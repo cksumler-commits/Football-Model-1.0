@@ -1,5 +1,6 @@
 
 import copy
+import json
 from dataclasses import fields
 
 from PySide6.QtCore import Qt
@@ -8,6 +9,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QApplication,
+    QPushButton,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -95,9 +98,208 @@ def build_pdf_mapping_result(pdf_analysis):
         "column_mapping": {},
         "pdf_source_records": source_records,
         "pdf_diagnostics": pdf_analysis.get("diagnostics", {}),
+        "pdf_analysis": pdf_analysis,
         "pdf_path": pdf_analysis.get("pdf_path"),
         "import_readiness": "needs_review",
     }
+
+
+def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000):
+    """
+    Build a chat-friendly, plain-text report from the complete PDF analysis.
+
+    The report separates source extraction, structural detection,
+    reconstruction decisions, normalization, and unresolved content.
+    It intentionally omits repetitive per-word geometry unless a word
+    is part of a candidate; candidate word coordinates remain available
+    in compact form for debugging spatial association.
+    """
+    if not isinstance(pdf_analysis, dict):
+        raise TypeError("PDF analysis must be a dictionary.")
+
+    lines = []
+    character_count = 0
+    truncated = False
+
+    def add(value=""):
+        nonlocal character_count, truncated
+        text = str(value)
+        if truncated:
+            return
+        remaining = max_characters - character_count
+        if len(text) + 1 > remaining:
+            if remaining > 80:
+                lines.append(text[:remaining - 50])
+                lines.append(
+                    "[REPORT TRUNCATED: diagnostic output exceeded "
+                    f"{max_characters:,} characters. Narrow the PDF "
+                    "to fewer pages or records and copy again.]"
+                )
+            else:
+                lines.append("[REPORT TRUNCATED]")
+            truncated = True
+            return
+        lines.append(text)
+        character_count += len(text) + 1
+
+    def compact_json(value, limit=1800):
+        try:
+            rendered = json.dumps(
+                value,
+                ensure_ascii=False,
+                default=str,
+                separators=(",", ":"),
+            )
+        except Exception:
+            rendered = repr(value)
+        if len(rendered) > limit:
+            return rendered[:limit] + "... [JSON shortened]"
+        return rendered
+
+    pdf_path = str(pdf_analysis.get("pdf_path") or "")
+    add("FOOTBALL MODEL - PDF ROSTER DIAGNOSTIC REPORT")
+    add("=" * 62)
+    add(f"FILE: {pdf_path.replace(chr(92), '/').split('/')[-1] or '[unknown]'}")
+    add(f"PAGES: {pdf_analysis.get('page_count', 0)}")
+    diagnostics = pdf_analysis.get("diagnostics", {}) or {}
+    add(
+        "DOCUMENT TOTALS: "
+        f"words={diagnostics.get('total_words', 0)} | "
+        f"assigned={diagnostics.get('assigned_words', 0)} | "
+        f"unassigned={diagnostics.get('unassigned_words', 0)} | "
+        f"candidates={diagnostics.get('total_candidate_records', 0)}"
+    )
+    add(f"ANALYSIS MESSAGE: {diagnostics.get('message', 'not provided')}")
+    errors = diagnostics.get("structural_analysis_errors", []) or []
+    if errors:
+        add("STRUCTURAL ANALYSIS ERRORS:")
+        for error in errors:
+            add(f"  page {error.get('page_number')}: {error.get('error')}")
+    add("")
+
+    pages = pdf_analysis.get("pages", []) or []
+    for page in pages:
+        page_number = page.get("page_number", "?")
+        page_diag = page.get("diagnostics", {}) or {}
+        add("-" * 62)
+        add(
+            f"PAGE {page_number} | words={page_diag.get('word_count', 0)} "
+            f"| visual_rows={page_diag.get('row_count', 0)} "
+            f"| candidates={page_diag.get('record_count', 0)} "
+            f"| structure={page_diag.get('structure_type', 'unknown')}"
+        )
+        accounting = page_diag.get("source_word_accounting", {}) or {}
+        add(
+            "ACCOUNTING: "
+            f"assigned={page_diag.get('assigned_word_count', 0)} "
+            f"unassigned={page_diag.get('unassigned_word_count', 0)} "
+            f"duplicates={page_diag.get('duplicate_record_assignments', 0)} "
+            f"coverage_complete={accounting.get('coverage_complete', 'n/a')} "
+            f"assignment_unique={accounting.get('assignment_unique', 'n/a')}"
+        )
+        add(
+            "LAYOUT: "
+            f"columns={page_diag.get('column_count', 'n/a')} "
+            f"regions={page_diag.get('structural_region_count', 'n/a')} "
+            f"parallel_lanes={page_diag.get('parallel_lane_count', 'n/a')} "
+            f"median_text_height={page_diag.get('median_text_height', 'n/a')} "
+            f"row_tolerance={page_diag.get('row_tolerance', 'n/a')} "
+            f"gap_threshold={page_diag.get('gap_threshold', 'n/a')}"
+        )
+        add(f"COLUMN BOUNDARIES: {compact_json(page_diag.get('column_boundaries', []), 900)}")
+
+        regions = page.get("structural_regions", []) or []
+        if regions:
+            add("STRUCTURAL REGIONS:")
+            for region in regions:
+                add(
+                    "  "
+                    f"{region.get('region_id', '?')} "
+                    f"type={region.get('region_type', '?')} "
+                    f"words={region.get('word_count', '?')} "
+                    f"candidates={region.get('candidate_record_count', '?')} "
+                    f"lane_split={region.get('lane_split', False)} "
+                    f"lane_evidence={compact_json(region.get('lane_evidence'), 700)}"
+                )
+
+        add("EXTRACTED VISUAL ROWS (source order):")
+        visual_rows = page.get("visual_rows", []) or []
+        for row in visual_rows:
+            flags = []
+            if row.get("is_header_candidate"):
+                flags.append("HEADER?")
+            if row.get("is_metadata_candidate"):
+                flags.append("METADATA?")
+            suffix = f" [{' '.join(flags)}]" if flags else ""
+            add(
+                f"  R{row.get('row_index', '?')}: "
+                f"{str(row.get('text', '')).strip()}{suffix}"
+            )
+        if not visual_rows and not page.get("source_words"):
+            add("  [No selectable text words extracted on this page.]")
+
+        records = page.get("records", []) or []
+        add(f"CANDIDATE RECORDS ({len(records)}):")
+        for record in records:
+            add(
+                f"  [{record.get('record_id', '?')}] "
+                f"confidence={record.get('confidence', 'unknown')} "
+                f"score={record.get('confidence_score', 'n/a')} "
+                f"content_score={record.get('content_confidence_score', 'n/a')} "
+                f"method={record.get('segmentation_method', 'unknown')} "
+                f"region={record.get('structural_region_id', 'unknown')} "
+                f"lane={record.get('lane_index', 'n/a')}/{record.get('lane_count', 'n/a')}"
+            )
+            add(f"    RAW RECORD TEXT: {str(record.get('text', '')).replace(chr(10), ' | ')}")
+            add(f"    ROW INDICES: {record.get('row_indices', [])}")
+            add("    NORMALIZED GENERIC COLUMNS:")
+            for field in record.get("normalized_fields", []) or []:
+                field_text = str(field.get("text", "") or "").replace("\n", " / ")
+                add(
+                    f"      Field {field.get('field_index', '?')} "
+                    f"[{field.get('label', 'unlabeled')}]: {field_text or '[EMPTY]'}"
+                )
+            features = record.get("record_features", {}) or {}
+            add(f"    ANCHOR FEATURES: {compact_json(features, 1000)}")
+            add(f"    BOUNDARY / ASSOCIATION EVIDENCE: {compact_json(record.get('boundary_evidence', {}), 2200)}")
+            add(
+                "    WORDS (text@bbox): "
+                + " ".join(
+                    f"{word.get('text', '')}@"
+                    f"{','.join(str(round(float(v), 1)) for v in word.get('bbox', []))}"
+                    for word in (record.get('source_words', []) or [])[:32]
+                    if isinstance(word, dict)
+                )
+            )
+            if len(record.get("source_words", []) or []) > 32:
+                add(f"      ... {len(record.get('source_words', [])) - 32} additional words omitted from coordinate listing")
+            recovered = record.get("recovered_fragments", []) or []
+            if recovered:
+                add(f"    RECOVERED FRAGMENTS: {compact_json(recovered, 1500)}")
+
+        unassigned = page.get("unassigned_content", []) or []
+        add(f"UNASSIGNED CONTENT ({len(unassigned)} items):")
+        if not unassigned:
+            add("  [None]")
+        for item in unassigned:
+            add(
+                f"  row={item.get('row_index', '?')} "
+                f"reason={item.get('reason', 'unknown')} "
+                f"text={str(item.get('text', '')).replace(chr(10), ' | ')} "
+                f"bbox={item.get('bbox')}"
+            )
+
+        add("")
+
+    add("=" * 62)
+    add("HOW TO READ THIS REPORT")
+    add("- Extracted visual rows are the engine's page-level text grouping.")
+    add("- Candidate records are the engine's proposed player groupings.")
+    add("- Normalized generic columns are spatial groupings, not football labels.")
+    add("- Unassigned content was not confidently associated with a candidate.")
+    add("- Confidence is a reconstruction estimate, not proof that the grouping is correct.")
+    return "\n".join(lines)
+
 
 
 class RosterImportMappingDialog(QDialog):
@@ -198,6 +400,19 @@ class RosterImportMappingDialog(QDialog):
         )
         layout.addWidget(self.preview_table)
 
+        if self.pipeline_type == "pdf":
+            self.copy_diagnostics_button = QPushButton(
+                "Copy PDF Diagnostic Report"
+            )
+            self.copy_diagnostics_button.setToolTip(
+                "Copy extracted rows, candidate groupings, column evidence, "
+                "unassigned text, and accounting details for troubleshooting."
+            )
+            self.copy_diagnostics_button.clicked.connect(
+                self.copy_pdf_diagnostic_report
+            )
+            layout.addWidget(self.copy_diagnostics_button)
+
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Apply
             | QDialogButtonBox.StandardButton.Cancel
@@ -214,6 +429,37 @@ class RosterImportMappingDialog(QDialog):
         self.button_box.rejected.connect(self.reject)
 
         layout.addWidget(self.button_box)
+
+
+    def copy_pdf_diagnostic_report(self):
+        """Copy a compact, chat-ready report of the original PDF analysis."""
+        analysis = self.original_result.get("pdf_analysis")
+        if not analysis:
+            QMessageBox.warning(
+                self,
+                "PDF Diagnostics Unavailable",
+                "The original PDF analysis was not retained in this import result.",
+            )
+            return
+
+        try:
+            report = build_pdf_diagnostic_report(analysis)
+            QApplication.clipboard().setText(report)
+            QMessageBox.information(
+                self,
+                "Diagnostic Report Copied",
+                (
+                    f"Copied {len(report):,} characters to your clipboard. "
+                    "Paste the report directly into the chat. "
+                    "The report does not include your database contents."
+                ),
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could Not Copy Diagnostics",
+                f"{type(error).__name__}: {error}",
+            )
 
     def get_source_columns(self):
         """
