@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -48,6 +49,12 @@ def build_field_inventory(players):
     """Aggregate source labels and representative values across players."""
     inventory = {}
 
+    system_evidence_labels = {
+        "source record text",
+        "pattern source text",
+        "card index",
+    }
+
     for player in players:
         sources = {}
         sources.update(player.get("raw_fields") or {})
@@ -55,7 +62,7 @@ def build_field_inventory(players):
 
         for label, value in sources.items():
             label = _clean(label)
-            if not label:
+            if not label or label.casefold() in system_evidence_labels:
                 continue
 
             entry = inventory.setdefault(label, {
@@ -187,7 +194,7 @@ class RosterFieldMappingDialog(QDialog):
         self.table.setHorizontalHeaderLabels([
             "Source Label", "Values Found", "Suggested / Saved Decision", "Classification"
         ])
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
 
         for row, (label, info) in enumerate(sorted(self.inventory.items(), key=lambda item: item[0].casefold())):
