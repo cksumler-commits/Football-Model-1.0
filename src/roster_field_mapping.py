@@ -107,29 +107,93 @@ def build_field_inventory(players):
     return inventory
 
 
+def _source_core_field(label):
+    """Conservative mirror of the extractor's core-field aliases."""
+    import re
+    normalized = re.sub(r"[^a-z0-9]", "", _clean(label).lower())
+
+    aliases = {
+        "name": {"name", "player", "playername", "athlete", "studentathlete", "fullname"},
+        "jersey_number": {"number", "jerseynumber", "jersey", "no", "uniformnumber", "num",
+                          "uniform", "uniformno", "squadnumber", "playernumber"},
+        "position": {"position", "pos"},
+        "height": {"height", "ht", "playerheight"},
+        "weight": {"weight", "wt", "playerweight"},
+        "class_year": {"class", "year", "academicclass", "classyear", "eligibility",
+                       "academicyear", "eligibilityyear", "rosterclass", "studentclass"},
+        "experience": {"experience", "eligibilityexperience", "seasonsplayed",
+                       "yearsplayed", "collegiateexperience"},
+        "hometown": {"hometown", "home", "hometownlocation", "citystate"},
+        "high_school": {"highschool", "prep", "prepschool"},
+        "previous_school": {"previousschool", "prevschool", "lastschool", "collegetransfer"},
+    }
+
+    for field, names in aliases.items():
+        if normalized in names:
+            return field
+    return ""
+
+
 def apply_field_mappings(players, mappings):
     """
-    Apply reviewed classifications to active player fields.
-    raw_fields is never modified or deleted.
+    Apply reviewed classifications while retaining all raw source evidence.
+
+    Existing standard values are only cleared when they exactly match a source
+    value being reclassified. Manually edited/different values are left alone.
     """
     records = deepcopy(players)
 
     for player in records:
         raw_fields = player.get("raw_fields") or {}
+        original_custom = player.get("custom_fields") or {}
+        sources = dict(raw_fields)
+        sources.update(original_custom)
+
         custom_fields = player.setdefault("custom_fields", {})
         conflicts = player.setdefault("source_conflicts", {})
 
+        # Work out which currently populated core values came from labels
+        # that the user is now moving away from their automatic core field.
+        values_to_remove = {}
+        values_to_keep = {}
+
         for source_label, decision in mappings.items():
-            if source_label not in raw_fields and source_label not in custom_fields:
+            if source_label not in sources:
                 continue
 
-            value = raw_fields.get(source_label, custom_fields.get(source_label))
+            value = _clean(sources[source_label])
+            if not value:
+                continue
+
+            original_field = _source_core_field(source_label)
+            target_field = (
+                decision.get("field")
+                if decision.get("type") == "standard"
+                else ""
+            )
+
+            if original_field and target_field != original_field:
+                values_to_remove.setdefault(original_field, set()).add(value)
+
+            if target_field:
+                values_to_keep.setdefault(target_field, set()).add(value)
+
+        for field, removable_values in values_to_remove.items():
+            current = _clean(player.get(field))
+            retained_values = values_to_keep.get(field, set())
+
+            if current and current in removable_values and current not in retained_values:
+                player[field] = ""
+
+        for source_label, decision in mappings.items():
+            if source_label not in sources:
+                continue
+
+            value = sources[source_label]
             if value in (None, ""):
                 continue
 
             decision_type = decision.get("type")
-
-            # Remove the old active custom representation; raw evidence remains.
             custom_fields.pop(source_label, None)
 
             if decision_type == "standard":
@@ -148,20 +212,21 @@ def apply_field_mappings(players, mappings):
                         alternatives.append(incoming)
 
             elif decision_type == "custom":
-                field_name = _clean(decision.get("field_name"))
-                if field_name:
-                    if field_name not in custom_fields:
-                        custom_fields[field_name] = value
-                    elif custom_fields[field_name] != value:
-                        key = f"{field_name} (additional values)"
-                        values = custom_fields.setdefault(key, [])
-                        if not isinstance(values, list):
-                            values = [values]
-                            custom_fields[key] = values
-                        if value not in values:
-                            values.append(value)
+                field_name = _clean(decision.get("field_name")) or source_label
 
-            # "ignore" and "unresolved" intentionally do not add active fields.
+                if field_name not in custom_fields:
+                    custom_fields[field_name] = value
+                elif custom_fields[field_name] != value:
+                    key = f"{field_name} (additional values)"
+                    values = custom_fields.setdefault(key, [])
+                    if not isinstance(values, list):
+                        values = [values]
+                        custom_fields[key] = values
+                    if value not in values:
+                        values.append(value)
+
+            # Ignore and unresolved hide the field from active roster columns.
+            # raw_fields remains unchanged, so the source can be reviewed later.
 
         player["field_mappings"] = deepcopy(mappings)
 
