@@ -1674,10 +1674,22 @@ class RosterReconstructionPipeline:
                         assigned_word_count
                         + unassigned_word_count
                     ),
+                    "coverage_complete": (
+                        assigned_word_count
+                        + unassigned_word_count
+                        == total_word_count
+                    ),
+                    "assignment_unique": (
+                        duplicate_record_assignments == 0
+                    ),
+                    "duplicate_record_assignments": (
+                        duplicate_record_assignments
+                    ),
                     "complete": (
                         assigned_word_count
                         + unassigned_word_count
                         == total_word_count
+                        and duplicate_record_assignments == 0
                     ),
                 },
                 "segmentation_strategy": (
