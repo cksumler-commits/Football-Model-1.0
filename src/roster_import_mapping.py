@@ -29,8 +29,6 @@ from roster_import_parser import (
 STANDARD_FIELDS = {
     "jersey_number": "Jersey Number",
     "full_name": "Player Name",
-    "first_name": "First Name",
-    "last_name": "Last Name",
     "position": "Position",
     "height": "Height",
     "weight": "Weight",
@@ -54,50 +52,6 @@ FIELD_OPTIONS = [
     (label, field)
     for field, label in STANDARD_FIELDS.items()
 ]
-
-
-def build_pdf_mapping_result(pdf_analysis):
-    """
-    Adapt generic PDF reconstruction output to the existing roster
-    column-mapping dialog without assigning football meanings.
-    """
-    source_records = list(pdf_analysis.get("records", []) or [])
-    column_count = max(
-        (len(record.get("normalized_fields", []) or []) for record in source_records),
-        default=0,
-    )
-
-    if not source_records or column_count == 0:
-        raise ValueError(
-            "The PDF reconstruction did not produce normalized player "
-            "columns to map. Inspect the PDF diagnostics and unassigned "
-            "text before trying again."
-        )
-
-    headers = [f"Field {index + 1}" for index in range(column_count)]
-    table_rows = [headers]
-
-    for record in source_records:
-        normalized = record.get("normalized_fields", []) or []
-        table_rows.append([
-            str((normalized[index] if index < len(normalized) else {}).get("text", "") or "").strip()
-            for index in range(column_count)
-        ])
-
-    return {
-        "pipeline_type": "pdf",
-        "table_rows": table_rows,
-        "header_result": {
-            "header_index": 0,
-            "headers": headers,
-            "has_header": True,
-        },
-        "column_mapping": {},
-        "pdf_source_records": source_records,
-        "pdf_diagnostics": pdf_analysis.get("diagnostics", {}),
-        "pdf_path": pdf_analysis.get("pdf_path"),
-        "import_readiness": "needs_review",
-    }
 
 
 class RosterImportMappingDialog(QDialog):
@@ -226,7 +180,7 @@ class RosterImportMappingDialog(QDialog):
 
         max_columns = max(len(row) for row in self.rows)
 
-        if self.pipeline_type in {"headered", "pdf"}:
+        if self.pipeline_type == "headered":
             headers = self.header_result.get("headers", [])
             header_index = self.header_result.get(
                 "header_index", 0
@@ -450,15 +404,19 @@ class RosterImportMappingDialog(QDialog):
         try:
             mapping = self.get_updated_mapping()
 
-            if self.pipeline_type == "pdf":
-                records = self._build_pdf_mapped_records(mapping)
-
-            elif self.pipeline_type == "headered":
+            if self.pipeline_type == "headered":
                 records = parse_table_records(
                     self.rows,
                     self.header_result,
                     mapping,
                 )
+
+                print("\n--- HEADERED COMPOUND HEADER DEBUG ---")
+                print("HEADER RESULT:", repr(self.header_result))
+                print("MAPPING:", repr(mapping))
+                print("FIRST SOURCE ROW:", repr(self.rows[0] if self.rows else None))
+                print("FIRST PARSED RECORD:", repr(records[0] if records else None))
+                print("--- END HEADER DEBUG ---\n")
 
             elif self.pipeline_type == "headerless":
                 analysis = copy.deepcopy(
@@ -490,15 +448,12 @@ class RosterImportMappingDialog(QDialog):
                 records = []
 
             self.records = records
-            if self.pipeline_type == "pdf":
-                self.component_candidates = []
-            else:
-                self.component_candidates = extract_compound_components(
-                    rows=self.rows,
-                    records=self.records,
-                    column_mapping=mapping,
-                    header_result=self.header_result,
-                    pipeline_type=self.pipeline_type,
+            self.component_candidates = extract_compound_components(
+                rows=self.rows,
+                records=self.records,
+                column_mapping=mapping,
+                header_result=self.header_result,
+                pipeline_type=self.pipeline_type,
                 )
 
             print("\n--- COMPONENT EXTRACTION TEST ---")
@@ -528,20 +483,9 @@ class RosterImportMappingDialog(QDialog):
 
             self.populate_preview_table()
 
-            if self.pipeline_type == "pdf":
-                missing_names = sum(
-                    1 for record in records
-                    if not str(record.get("full_name") or "").strip()
-                )
-                self.status_label.setText(
-                    f"Candidates: {len(records)} | "
-                    f"Missing mapped names: {missing_names} | "
-                    "Review source confidence before importing."
-                )
-            else:
-                self.status_label.setText(
-                    f"Players detected: {len(records)}"
-                )
+            self.status_label.setText(
+                f"Players detected: {len(records)}"
+            )
 
         except Exception as error:
             self.records = []
@@ -550,81 +494,10 @@ class RosterImportMappingDialog(QDialog):
             )
 
 
-    def _build_pdf_mapped_records(self, mapping):
-        """Map generic PDF columns and retain reconstruction evidence."""
-        mapped_records = []
-
-        for source_record in self.original_result.get("pdf_source_records", []):
-            result = {field: None for field in STANDARD_FIELDS}
-            result["custom_fields"] = {}
-            result["duplicate_columns"] = []
-            result["source_values"] = {}
-            result["source_record_id"] = source_record.get("record_id")
-            result["source_page"] = source_record.get("page_number")
-            result["source_confidence"] = source_record.get("confidence")
-            result["source_confidence_score"] = source_record.get("confidence_score")
-            result["source_record"] = source_record
-
-            normalized_fields = source_record.get("normalized_fields", []) or []
-
-            for column_index, field in enumerate(normalized_fields):
-                value = str(field.get("text", "") or "").strip()
-                if not value:
-                    continue
-
-                source_label = str(field.get("label") or f"Field {column_index + 1}")
-                result["source_values"][source_label] = value
-                destination = mapping.get(column_index)
-
-                if destination is None:
-                    continue
-
-                if isinstance(destination, dict):
-                    custom_name = str(destination.get("custom_field") or source_label).strip() or source_label
-                    existing = result["custom_fields"].get(custom_name)
-
-                    if existing is None:
-                        result["custom_fields"][custom_name] = value
-                    elif str(existing).casefold() != value.casefold():
-                        result["duplicate_columns"].append({
-                            "destination": custom_name,
-                            "source_column": source_label,
-                            "value": value,
-                        })
-                    continue
-
-                if destination not in STANDARD_FIELDS:
-                    continue
-
-                existing = result.get(destination)
-                if existing in (None, ""):
-                    result[destination] = value
-                elif str(existing).casefold() != value.casefold():
-                    result["duplicate_columns"].append({
-                        "destination": destination,
-                        "source_column": source_label,
-                        "value": value,
-                    })
-
-            first_name = str(result.get("first_name") or "").strip()
-            last_name = str(result.get("last_name") or "").strip()
-
-            if not result.get("full_name") and (first_name or last_name):
-                result["full_name"] = " ".join(
-                    part for part in (first_name, last_name) if part
-                )
-
-            mapped_records.append(result)
-
-        return mapped_records
-
-
     def populate_preview_table(self):
         fields = [
         "jersey_number",
         "full_name",
-        "first_name",
-        "last_name",
         "position",
         "classification",
         "height",
@@ -680,15 +553,11 @@ class RosterImportMappingDialog(QDialog):
         print("\n--- MAPPING DIAGNOSTIC ---")
         print("UPDATED MAPPING:", self.get_updated_mapping())
         print("FIRST REBUILT RECORD:", self.records[0] if self.records else None)
-        required_fields = (
-            ["full_name"]
-            if self.pipeline_type == "pdf"
-            else [
-                "jersey_number",
-                "full_name",
-                "position",
-            ]
-        )
+        required_fields = [
+            "jersey_number",
+            "full_name",
+            "position",
+        ]
 
         missing = [
             field
@@ -705,17 +574,9 @@ class RosterImportMappingDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Required Fields Missing",
-                (
-                    "The PDF import must map at least one player name. "
-                    "Map a source column to Player Name, or map First Name "
-                    "and Last Name so they can be joined."
-                    if self.pipeline_type == "pdf"
-                    else (
-                        "The following required fields have no values:\n\n"
-                        + names
-                        + "\n\nCorrect the mappings before applying."
-                    )
-                )
+                "The following required fields have no values:\n\n"
+                + names
+                + "\n\nCorrect the mappings before applying."
             )
             return
 

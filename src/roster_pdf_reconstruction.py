@@ -376,53 +376,37 @@ def _row_features(cells, row_text):
         if looks_like_name_token:
             name_tokens.append(cleaned)
 
-    # Profile-detail rows often contain proper nouns (hometown,
-    # state, school) that resemble a player's name. When a row has
-    # measurements plus class or position, only text before the
-    # first metadata marker can count as a possible player name.
+    # A measurement/classification row can contain a hometown
+    # and state that resemble two proper-name words. Do not let
+    # that combination independently become a player boundary.
     metadata_only_pattern = (
         has_height
         and has_weight
-        and (has_class or has_position)
+        and has_class
+        and not has_position
+        and not has_number
     )
 
     has_name_like_text = (
         2 <= len(name_tokens) <= 4
         and not _is_header_text(text)
         and not _is_page_metadata(text)
+        and not metadata_only_pattern
     )
 
-    if metadata_only_pattern:
-        marker_positions = []
-        marker_patterns = [
-            r"\b(?:FR|FRESHMAN|R[- ]?FR|SO|SOPH|SOPHOMORE|R[- ]?SO|JR|JUNIOR|R[- ]?JR|SR|SENIOR|R[- ]?SR|GR|GRAD|GRADUATE|1ST|2ND|3RD|4TH|5TH|6TH)\b",
-            r"\b\d{1,2}\s*[-′']\s*\d{1,2}",
-            r"\b\d{2,3}\s*(?:lbs?|pounds)\b",
-        ]
+    # Retain the previous multi-signal detection as a fallback.
+    has_roster_metadata_combination = (
+        has_position
+        and (has_height or has_weight or has_class)
+    ) or (
+        has_height
+        and has_weight
+        and has_class
+    )
 
-        for pattern in marker_patterns:
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                marker_positions.append(match.start())
-
-        if marker_positions:
-            prefix = text[:min(marker_positions)]
-            prefix_tokens = [
-                token for token in re.findall(
-                    r"[A-Za-z][A-Za-z.'’-]*",
-                    prefix,
-                )
-                if len(token.strip(".,'’")) >= 2
-                and token.upper().strip(".") not in (
-                    POSITION_TERMS | CLASS_TERMS | HEADER_TERMS
-                )
-            ]
-            has_name_like_text = len(prefix_tokens) >= 2
-        else:
-            has_name_like_text = False
-
-    # Measurements, class, and position are not enough by
-    # themselves to create a player boundary.
+    # A strong anchor has multiple independent clues.
+    # Name-only and number-only rows remain possible anchors,
+    # but receive lower confidence for later contextual review.
     if has_name_like_text and has_number:
         anchor_strength = 0.99
         anchor_type = "name_and_number"
@@ -434,6 +418,10 @@ def _row_features(cells, row_text):
     elif has_number and has_position:
         anchor_strength = 0.94
         anchor_type = "number_and_position"
+
+    elif has_roster_metadata_combination:
+        anchor_strength = 0.86
+        anchor_type = "roster_metadata_combination"
 
     elif has_name_like_text:
         anchor_strength = 0.72
@@ -927,11 +915,7 @@ def _build_structural_regions(structure_page):
         })
 
     # --------------------------------------------------
-    # TABLES: keep the whole table as one association scope.
-    #
-    # Structural table rows are not guaranteed to be player
-    # boundaries. A single player's profile can wrap over several
-    # rows, so reconstruction needs to see the full table together.
+    # TABLES: create one structural region per table row.
     # --------------------------------------------------
 
     for table in structure_page.get("tables", []):
@@ -939,31 +923,63 @@ def _build_structural_regions(structure_page):
         rows = table.get("rows", [])
         row_boundaries = table.get("row_boundaries", [])
 
-        source_lines = []
-        row_boxes = []
+        if rows:
+            for row_index, row in enumerate(rows):
+                source_lines = _table_row_source_lines(row)
 
-        for row in rows:
-            source_lines.extend(_table_row_source_lines(row))
+                row_bbox = row.get("bbox")
 
-            row_bbox = row.get("bbox")
-            if row_bbox and len(row_bbox) == 4:
-                row_boxes.append(row_bbox)
+                if not row_bbox and (
+                    table_bbox
+                    and len(row_boundaries) > row_index + 1
+                ):
+                    row_bbox = [
+                        table_bbox[0],
+                        row_boundaries[row_index],
+                        table_bbox[2],
+                        row_boundaries[row_index + 1],
+                    ]
 
-        if not table_bbox and row_boxes:
-            table_bbox = _bbox_union(row_boxes)
+                add_region(
+                    "table_row",
+                    row_bbox,
+                    source_lines,
+                    {
+                        "table_index": table.get("table_index"),
+                        "row_index": row_index,
+                        "structure_type": table.get("structure_type"),
+                    },
+                )
 
-        add_region(
-            "table",
-            table_bbox,
-            source_lines,
-            {
-                "table_index": table.get("table_index"),
-                "structure_type": table.get("structure_type"),
-                "row_count": len(rows),
-                "row_boundaries": row_boundaries,
-                "association_scope": "whole_table",
-            },
-        )
+        elif (
+            table_bbox
+            and len(row_boundaries) >= 2
+        ):
+            for row_index in range(len(row_boundaries) - 1):
+                row_bbox = [
+                    table_bbox[0],
+                    row_boundaries[row_index],
+                    table_bbox[2],
+                    row_boundaries[row_index + 1],
+                ]
+
+                add_region(
+                    "table_row",
+                    row_bbox,
+                    evidence={
+                        "table_index": table.get("table_index"),
+                        "row_index": row_index,
+                    },
+                )
+
+        else:
+            add_region(
+                "table",
+                table_bbox,
+                evidence={
+                    "table_index": table.get("table_index"),
+                },
+            )
 
     # --------------------------------------------------
     # REPEATED OUTLINED CONTAINERS.

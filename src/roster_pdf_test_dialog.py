@@ -1,7 +1,10 @@
+
 import sys
+from collections import Counter
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -20,32 +23,19 @@ from PySide6.QtWidgets import (
     QSplitter,
 )
 
-from roster_pdf_reconstruction import analyze_roster_pdf
-from roster_import_mapping import (
-    RosterImportMappingDialog,
-    build_pdf_mapping_result,
-)
+from roster_pdf_import import analyze_pdf, OUTPUT_HEADERS
 
 
 class RosterPDFTestWindow(QMainWindow):
-    """
-    Diagnostic front end for the generalized PDF roster pipeline.
-
-    This window intentionally stops before database writes. It lets
-    the user inspect reconstructed candidates, then hands the generic
-    columns to the same mapping dialog used by clipboard imports.
-    """
-
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle("Roster PDF Reconstruction and Import")
+        self.setWindowTitle("Roster PDF Testing")
         self.resize(1450, 850)
 
         self.current_file = None
         self.current_analysis = None
         self.current_records = []
-        self.mapped_import_result = None
 
         self.build_ui()
 
@@ -54,14 +44,15 @@ class RosterPDFTestWindow(QMainWindow):
         self.setCentralWidget(central)
 
         main_layout = QVBoxLayout(central)
+
+        # ----------------------------------------------------
+        # FILE SELECTION
+        # ----------------------------------------------------
+
         controls = QHBoxLayout()
 
         self.open_button = QPushButton("Select PDF")
         self.open_button.clicked.connect(self.select_pdf)
-
-        self.map_button = QPushButton("Map Extracted Columns")
-        self.map_button.setEnabled(False)
-        self.map_button.clicked.connect(self.open_mapping_dialog)
 
         self.file_label = QLabel("No PDF selected")
         self.file_label.setTextInteractionFlags(
@@ -69,19 +60,25 @@ class RosterPDFTestWindow(QMainWindow):
         )
 
         controls.addWidget(self.open_button)
-        controls.addWidget(self.map_button)
         controls.addWidget(self.file_label, 1)
+
         main_layout.addLayout(controls)
+
+        # ----------------------------------------------------
+        # SUMMARY
+        # ----------------------------------------------------
 
         summary_group = QGroupBox("PDF Analysis")
         summary_layout = QHBoxLayout(summary_group)
 
+        self.layout_label = QLabel("Layout: —")
         self.page_label = QLabel("Pages: —")
         self.word_label = QLabel("Words: —")
-        self.player_label = QLabel("Candidates: —")
+        self.player_label = QLabel("Players: —")
         self.status_label = QLabel("Waiting for PDF")
 
         for label in (
+            self.layout_label,
             self.page_label,
             self.word_label,
             self.player_label,
@@ -92,12 +89,19 @@ class RosterPDFTestWindow(QMainWindow):
 
         main_layout.addWidget(summary_group)
 
+        # ----------------------------------------------------
+        # PLAYER TABLE
+        # ----------------------------------------------------
+
         splitter = QSplitter(Qt.Orientation.Vertical)
 
-        table_group = QGroupBox("Generic Reconstructed Columns")
+        table_group = QGroupBox("Reconstructed Player Records")
         table_layout = QVBoxLayout(table_group)
 
         self.player_table = QTableWidget()
+        self.player_table.setColumnCount(len(OUTPUT_HEADERS))
+        self.player_table.setHorizontalHeaderLabels(OUTPUT_HEADERS)
+
         self.player_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
         )
@@ -108,10 +112,13 @@ class RosterPDFTestWindow(QMainWindow):
             QTableWidget.EditTrigger.NoEditTriggers
         )
         self.player_table.setAlternatingRowColors(True)
-        self.player_table.horizontalHeader().setSectionResizeMode(
+
+        header = self.player_table.horizontalHeader()
+        header.setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
-        self.player_table.horizontalHeader().setStretchLastSection(True)
+        header.setStretchLastSection(True)
+
         self.player_table.itemSelectionChanged.connect(
             self.show_selected_player
         )
@@ -119,261 +126,296 @@ class RosterPDFTestWindow(QMainWindow):
         table_layout.addWidget(self.player_table)
         splitter.addWidget(table_group)
 
+        # ----------------------------------------------------
+        # DETAILS AND RAW TEXT
+        # ----------------------------------------------------
+
         bottom_widget = QWidget()
         bottom_layout = QHBoxLayout(bottom_widget)
 
-        details_group = QGroupBox("Selected Candidate and Evidence")
+        details_group = QGroupBox("Selected Player")
         details_layout = QVBoxLayout(details_group)
+
         self.details_text = QPlainTextEdit()
         self.details_text.setReadOnly(True)
         self.details_text.setPlaceholderText(
-            "Select a reconstructed candidate above."
+            "Select a player record above."
         )
+
         details_layout.addWidget(self.details_text)
 
         raw_group = QGroupBox("PDF Text and Diagnostics")
         raw_layout = QVBoxLayout(raw_group)
+
         self.raw_text = QPlainTextEdit()
         self.raw_text.setReadOnly(True)
         self.raw_text.setLineWrapMode(
             QPlainTextEdit.LineWrapMode.WidgetWidth
         )
+
         raw_layout.addWidget(self.raw_text)
 
         bottom_layout.addWidget(details_group, 1)
         bottom_layout.addWidget(raw_group, 2)
+
         splitter.addWidget(bottom_widget)
         splitter.setSizes([500, 300])
 
         main_layout.addWidget(splitter, 1)
+
+    # ========================================================
+    # FILE SELECTION
+    # ========================================================
 
     def select_pdf(self):
         pdf_path, _ = QFileDialog.getOpenFileName(
             self,
             "Select roster PDF",
             str(Path.home()),
-            "PDF Files (*.pdf)",
+            "PDF Files (*.pdf)"
         )
-        if pdf_path:
-            self.load_pdf(pdf_path)
+
+        if not pdf_path:
+            return
+
+        self.load_pdf(pdf_path)
+
+    # ========================================================
+    # PDF ANALYSIS
+    # ========================================================
 
     def load_pdf(self, pdf_path):
         self.current_file = Path(pdf_path)
+
         self.file_label.setText(str(self.current_file))
-        self.player_table.clear()
+
         self.player_table.setRowCount(0)
-        self.player_table.setColumnCount(0)
         self.details_text.clear()
         self.raw_text.clear()
+
         self.current_records = []
         self.current_analysis = None
-        self.mapped_import_result = None
-        self.map_button.setEnabled(False)
-        self.status_label.setText("Analyzing PDF...")
+
+        self.status_label.setText("Analyzing...")
 
         try:
-            result = analyze_roster_pdf(self.current_file)
+            result = analyze_pdf(self.current_file)
+
             self.current_analysis = result
-            self.current_records = result.get("records", [])
+            self.current_records = result["records"]
 
             self.update_summary()
             self.populate_table()
             self.show_pdf_diagnostics()
 
-            has_normalized_columns = any(
-                record.get("normalized_fields")
-                for record in self.current_records
-            )
-            self.map_button.setEnabled(has_normalized_columns)
-
-            if not sum(
-                page.get("diagnostics", {}).get("word_count", 0)
-                for page in result.get("pages", [])
-            ):
+            if result["layout"] == "unknown":
+                if result["has_selectable_text"]:
+                    self.status_label.setText(
+                        "Unknown layout - text recovered"
+                    )
+                else:
+                    self.status_label.setText(
+                        "No selectable text - OCR may be needed"
+                    )
+            elif result["records"]:
                 self.status_label.setText(
-                    "No selectable text found — OCR is needed for this PDF."
-                )
-            elif self.current_records:
-                self.status_label.setText(
-                    "Reconstruction complete — review candidates and map columns."
+                    "Supported layout - records reconstructed"
                 )
             else:
                 self.status_label.setText(
-                    "Text extracted, but no supported player boundaries were found."
+                    "Layout recognized - no players reconstructed"
                 )
 
         except Exception as error:
             self.status_label.setText("PDF analysis failed")
+
             QMessageBox.critical(
                 self,
                 "PDF Analysis Error",
-                f"{type(error).__name__}: {error}",
+                f"{type(error).__name__}: {error}"
             )
 
+    # ========================================================
+    # SUMMARY
+    # ========================================================
+
     def update_summary(self):
-        result = self.current_analysis or {}
-        diagnostics = result.get("diagnostics", {})
+        result = self.current_analysis
+
+        if not result:
+            return
+
+        self.layout_label.setText(
+            f"Layout: {result['layout'].upper()}"
+        )
 
         self.page_label.setText(
-            f"Pages: {result.get('page_count', 0)}"
+            f"Pages: {result['page_count']}"
         )
+
         self.word_label.setText(
-            f"Words: {diagnostics.get('total_words', 0)}"
+            f"Words: {result['total_words']}"
         )
+
         self.player_label.setText(
-            f"Candidates: {len(self.current_records)}"
+            f"Players: {len(result['records'])}"
         )
+
+    # ========================================================
+    # PLAYER TABLE
+    # ========================================================
 
     def populate_table(self):
         records = self.current_records
-        column_count = max(
-            (
-                len(record.get("normalized_fields", []) or [])
-                for record in records
-            ),
-            default=0,
-        )
 
-        headers = [f"Field {index + 1}" for index in range(column_count)]
-        self.player_table.setColumnCount(column_count)
-        self.player_table.setHorizontalHeaderLabels(headers)
         self.player_table.setRowCount(len(records))
 
         for row_index, record in enumerate(records):
-            normalized = record.get("normalized_fields", []) or []
-            for column_index in range(column_count):
-                field = normalized[column_index] if column_index < len(normalized) else {}
-                value = str(field.get("text", "") or "")
-                item = QTableWidgetItem(value)
-                item.setToolTip(
-                    f"Candidate: {record.get('record_id', '')}\n"
-                    f"Confidence: {record.get('confidence', 'unknown')} "
-                    f"({record.get('confidence_score', 'n/a')})"
+            for column_index, field in enumerate(OUTPUT_HEADERS):
+                value = record.get(field, "") or ""
+
+                item = QTableWidgetItem(str(value))
+                item.setFlags(
+                    item.flags()
+                    & ~Qt.ItemFlag.ItemIsEditable
                 )
-                self.player_table.setItem(row_index, column_index, item)
+
+                if not value.strip():
+                    item.setBackground(QColor("#F8D7DA"))
+                    item.setForeground(QColor("#842029"))
+                    item.setToolTip(
+                        "No value was extracted for this field."
+                    )
+
+                self.player_table.setItem(
+                    row_index,
+                    column_index,
+                    item
+                )
 
         self.player_table.resizeRowsToContents()
-        self.player_table.resizeColumnsToContents()
 
     def show_selected_player(self):
         selected = self.player_table.selectionModel().selectedRows()
+
         if not selected:
             return
 
-        row_index = selected[0].row()
-        if row_index < 0 or row_index >= len(self.current_records):
-            return
+        row = selected[0].row()
+        record = self.current_records[row]
 
-        record = self.current_records[row_index]
         lines = [
-            f"RECORD: {record.get('record_id', row_index + 1)}",
-            f"PAGE: {record.get('page_number', 'unknown')}",
-            f"CONFIDENCE: {record.get('confidence', 'unknown')} "
-            f"({record.get('confidence_score', 'n/a')})",
-            f"SEGMENTATION: {record.get('segmentation_method', 'unknown')}",
+            f"RECORD: {row + 1}",
             "",
-            "NORMALIZED SOURCE COLUMNS:",
         ]
 
-        for field in record.get("normalized_fields", []) or []:
-            lines.append(f"{field.get('label', 'Field')}:")
-            lines.append(field.get("text", "") or "[BLANK]")
-            lines.append("")
-
-        lines.append("SOURCE ROWS:")
-        for source_row in record.get("rows", []) or []:
-            lines.append(str(source_row))
-
-        lines.append("")
-        lines.append("BOUNDARY EVIDENCE:")
-        lines.append(str(record.get("boundary_evidence", {})))
+        for field in OUTPUT_HEADERS:
+            value = record.get(field, "") or "[BLANK]"
+            lines.append(f"{field}: {value}")
 
         self.details_text.setPlainText("\n".join(lines))
 
+    # ========================================================
+    # RAW PDF TEXT AND DIAGNOSTICS
+    # ========================================================
+
     def show_pdf_diagnostics(self):
-        result = self.current_analysis or {}
-        lines = [
-            f"FILE: {result.get('pdf_path', self.current_file)}",
-            f"PAGES: {result.get('page_count', 0)}",
-            f"TOTAL WORDS: {result.get('diagnostics', {}).get('total_words', 0)}",
-            f"CANDIDATE RECORDS: {len(result.get('records', []))}",
-            "",
-            "=" * 75,
-            "DOCUMENT DIAGNOSTICS",
-            "=" * 75,
-            str(result.get("diagnostics", {})),
-        ]
+        result = self.current_analysis
 
-        for page in result.get("pages", []):
-            diagnostics = page.get("diagnostics", {})
-            lines.extend([
-                "",
-                "=" * 75,
-                f"PAGE {page.get('page_number', '?')}",
-                f"WORDS: {diagnostics.get('word_count', 0)}",
-                f"RECORDS: {diagnostics.get('record_count', 0)}",
-                f"ASSIGNED WORDS: {diagnostics.get('assigned_word_count', 0)}",
-                f"UNASSIGNED WORDS: {diagnostics.get('unassigned_word_count', 0)}",
-                f"ACCOUNTING: {diagnostics.get('source_word_accounting', {})}",
-                "-" * 75,
-            ])
-
-            if not page.get("source_words"):
-                lines.append("[No selectable PDF text on this page; OCR may be required.]")
-            else:
-                for visual_row in page.get("visual_rows", []):
-                    lines.append(visual_row.get("text", ""))
-
-            if page.get("unassigned_content"):
-                lines.append("")
-                lines.append("UNASSIGNED CONTENT:")
-                for item in page["unassigned_content"]:
-                    lines.append(
-                        f"[{item.get('reason', 'unassigned')}] "
-                        f"{item.get('text', '')}"
-                    )
-
-        self.raw_text.setPlainText("\n".join(lines))
-
-    def open_mapping_dialog(self):
-        if not self.current_analysis:
+        if not result:
             return
 
-        try:
-            import_result = build_pdf_mapping_result(
-                self.current_analysis
-            )
-            dialog = RosterImportMappingDialog(import_result, self)
+        lines = []
 
-            if dialog.exec() == dialog.DialogCode.Accepted:
-                self.mapped_import_result = dialog.import_result
-                mapped_count = len(
-                    self.mapped_import_result.get("records", [])
-                )
-                QMessageBox.information(
-                    self,
-                    "Column Mapping Applied",
-                    f"Mappings applied to {mapped_count} reconstructed candidates.\n\n"
-                    "The mapped records and their original PDF evidence are "
-                    "available in the import result. No database records have "
-                    "been written by this diagnostic window.",
-                )
-                self.status_label.setText(
-                    f"Column mapping applied to {mapped_count} candidates."
+        lines.append(f"FILE: {result['file_name']}")
+        lines.append(f"DETECTED LAYOUT: {result['layout']}")
+        lines.append(f"PAGES: {result['page_count']}")
+        lines.append(f"TOTAL WORDS: {result['total_words']}")
+        lines.append(
+            f"SELECTABLE TEXT: "
+            f"{'YES' if result['has_selectable_text'] else 'NO'}"
+        )
+
+        lines.append("")
+        lines.append("=" * 75)
+        lines.append("EXTRACTION SUMMARY")
+        lines.append("=" * 75)
+
+        records = result["records"]
+
+        if records:
+            blank_counts = Counter()
+            jersey_counts = Counter()
+
+            for record in records:
+                for field in OUTPUT_HEADERS:
+                    if not (record.get(field) or "").strip():
+                        blank_counts[field] += 1
+
+                jersey = (record.get("Jersey Number") or "").strip()
+                if jersey:
+                    jersey_counts[jersey] += 1
+
+            lines.append(f"PLAYER RECORDS: {len(records)}")
+            lines.append("")
+            lines.append("BLANK VALUES BY FIELD:")
+
+            for field in OUTPUT_HEADERS:
+                lines.append(
+                    f"  {field}: {blank_counts[field]}"
                 )
 
-        except Exception as error:
-            QMessageBox.critical(
-                self,
-                "Column Mapping Error",
-                f"{type(error).__name__}: {error}",
+            duplicates = {
+                jersey: count
+                for jersey, count in jersey_counts.items()
+                if count > 1
+            }
+
+            lines.append("")
+            lines.append("REPEATED JERSEY NUMBERS:")
+
+            if duplicates:
+                for jersey, count in sorted(duplicates.items()):
+                    lines.append(f"  #{jersey}: {count} players")
+            else:
+                lines.append("  None detected")
+
+        else:
+            lines.append("NO PLAYER RECORDS RECONSTRUCTED.")
+            lines.append(
+                "The PDF text is displayed below for layout inspection."
             )
+
+        lines.append("")
+        lines.append("=" * 75)
+        lines.append("EXTRACTED PDF TEXT BY PAGE")
+        lines.append("=" * 75)
+
+        for page in result["pages"]:
+            lines.append("")
+            lines.append(
+                f"PAGE {page['page_number']} "
+                f"({page['width']} x {page['height']})"
+            )
+            lines.append(f"WORDS: {page['word_count']}")
+            lines.append("-" * 75)
+
+            if page["text"].strip():
+                lines.append(page["text"].strip())
+            else:
+                lines.append(
+                    "[No selectable text found on this page]"
+                )
+
+        self.raw_text.setPlainText("\n".join(lines))
 
 
 def main():
     app = QApplication(sys.argv)
+
     window = RosterPDFTestWindow()
     window.show()
+
     sys.exit(app.exec())
 
 

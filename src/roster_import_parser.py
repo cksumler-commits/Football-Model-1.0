@@ -559,8 +559,6 @@ def parse_table_records(rows, header_result, column_mapping):
     standard_fields = {
         "jersey_number",
         "full_name",
-        "first_name",
-        "last_name",
         "position",
         "height",
         "weight",
@@ -763,14 +761,6 @@ def parse_table_records(rows, header_result, column_mapping):
                 source_row_index,
             )
 
-        first_name = str(record.get("first_name") or "").strip()
-        last_name = str(record.get("last_name") or "").strip()
-
-        if not record.get("full_name") and (first_name or last_name):
-            record["full_name"] = " ".join(
-                part for part in (first_name, last_name) if part
-            )
-
         records.append(record)
 
     return records
@@ -794,8 +784,6 @@ def parse_headerless_table_records(rows):
     standard_fields = {
         "jersey_number",
         "full_name",
-        "first_name",
-        "last_name",
         "position",
         "height",
         "weight",
@@ -1194,14 +1182,6 @@ def parse_headerless_table_records(rows):
             record["custom_fields"][
                 f"Unmapped Field {index}"
             ] = value
-        first_name = str(record.get("first_name") or "").strip()
-        last_name = str(record.get("last_name") or "").strip()
-
-        if not record.get("full_name") and (first_name or last_name):
-            record["full_name"] = " ".join(
-                part for part in (first_name, last_name) if part
-            )
-
         records.append(record)
 
     return records
@@ -3625,8 +3605,6 @@ def parse_inferred_headerless_records(rows, analysis):
     standard_fields = {
         "jersey_number",
         "full_name",
-        "first_name",
-        "last_name",
         "position",
         "height",
         "weight",
@@ -3946,14 +3924,6 @@ def parse_inferred_headerless_records(rows, analysis):
                 record["custom_fields"][
                     f"Unmapped Column {column_index + 1}"
                 ] = value
-
-        first_name = str(record.get("first_name") or "").strip()
-        last_name = str(record.get("last_name") or "").strip()
-
-        if not record.get("full_name") and (first_name or last_name):
-            record["full_name"] = " ".join(
-                part for part in (first_name, last_name) if part
-            )
 
         if any(record[field] for field in (
             "jersey_number",
