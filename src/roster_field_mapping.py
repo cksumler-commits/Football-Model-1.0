@@ -48,14 +48,15 @@ CORE_ALIASES = {
     "jersey": "jersey_number", "no": "jersey_number",
     "uniformnumber": "jersey_number", "num": "jersey_number",
     "position": "position", "pos": "position",
-    "height": "height", "ht": "height",
-    "weight": "weight", "wt": "weight",
+    "height": "height", "ht": "height", "playerheight": "height",
+    "weight": "weight", "wt": "weight", "playerweight": "weight",
     "class": "class_year", "year": "class_year",
     "academicclass": "class_year", "classyear": "class_year",
     "eligibility": "class_year", "academicyear": "class_year",
     "eligibilityyear": "class_year", "rosterclass": "class_year",
     "experience": "experience", "seasonsplayed": "experience",
     "eligibilityexperience": "experience",
+    "collegiateexperience": "experience", "yearsplayed": "experience",
     "hometown": "hometown", "home": "hometown",
     "hometownlocation": "hometown", "citystate": "hometown",
     "highschool": "high_school", "prep": "high_school",
@@ -168,10 +169,14 @@ class RosterFieldMappingDialog(QDialog):
 
     def _populate_fields(self):
         fields = self._discover_fields()
+        existing_mappings = (
+            self.base_players[0].get("field_mappings") or {}
+            if self.base_players else {}
+        )
         self.field_table.setRowCount(len(fields))
 
         for row, (label, values) in enumerate(fields.items()):
-            suggestion = suggested_mapping(label)
+            suggestion = existing_mappings.get(label) or suggested_mapping(label)
             self.field_table.setItem(row, 0, QTableWidgetItem(label))
             self.field_table.setItem(
                 row, 1, QTableWidgetItem(" | ".join(values))
@@ -316,17 +321,39 @@ class RosterFieldMappingDialog(QDialog):
 
         players = deepcopy(self.base_players)
 
-        # Clear only values that were automatically sourced from a raw label.
+        # Remove previous source-driven assignments before rebuilding.
+        # Manual values are retained unless they exactly match the old source.
         for player in players:
             raw_fields = player.get("raw_fields") or {}
+            custom_fields = dict(player.get("custom_fields") or {})
+            previous_mapping = player.get("field_mappings") or {}
+
             for label, value in raw_fields.items():
-                original_field = CORE_ALIASES.get(normalize_label(label))
+                old_decision = previous_mapping.get(label) or suggested_mapping(label)
+                old_type = old_decision.get("type")
+
+                if old_type == "standard":
+                    old_field = old_decision.get("field")
+                else:
+                    old_field = CORE_ALIASES.get(normalize_label(label))
+
                 if (
-                    original_field
-                    and str(player.get(original_field, "")).strip()
+                    old_field
+                    and str(player.get(old_field, "")).strip()
                     == str(value).strip()
                 ):
-                    player[original_field] = ""
+                    player[old_field] = ""
+
+                if old_type == "custom":
+                    old_name = old_decision.get("field_name", "").strip()
+                    if (
+                        old_name in custom_fields
+                        and str(custom_fields[old_name]).strip()
+                        == str(value).strip()
+                    ):
+                        custom_fields.pop(old_name, None)
+
+            player["custom_fields"] = custom_fields
 
         for player in players:
             raw_fields = player.get("raw_fields") or {}
