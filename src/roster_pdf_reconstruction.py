@@ -874,7 +874,8 @@ def _build_structural_regions(structure_page):
     Convert domain-neutral structural detections into regions
     that the roster-specific reconstruction layer can process.
 
-    A table row is kept separate from the rest of its table.
+    Complete tables are kept together so a player's wrapped profile
+    can be associated across adjacent structural rows.
     """
 
     if not structure_page:

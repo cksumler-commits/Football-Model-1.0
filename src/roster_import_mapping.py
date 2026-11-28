@@ -635,6 +635,7 @@ class RosterImportMappingDialog(QDialog):
         "major",
         "transfer_status",
         "experience",
+        "social_links",
         ]
 
     # Collect every custom field found in the rebuilt records.
