@@ -18,6 +18,8 @@ from urllib.parse import (
 
 from bs4 import BeautifulSoup
 
+from roster_field_mapping import RosterFieldMappingDialog
+
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,6 +39,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHeaderView,
     QProgressBar,
+    QDialog,
 )
 
 
@@ -503,8 +506,7 @@ def source_field_type(label):
             "playernumber", "number"
         },
         "class_year": {
-            "academicstanding", "eligibilityyear",
-            "rosterclass", "studentclass"
+            "eligibilityyear", "rosterclass", "studentclass"
         },
         "height": {"playerheight", "ht"},
         "weight": {"playerweight", "wt"},
@@ -2045,6 +2047,7 @@ class RosterDatabase:
         "extraction_methods",
         "source_candidates",
         "source_conflicts",
+        "field_mappings",
     }
 
     JSON_DEFAULTS = {
@@ -2056,6 +2059,7 @@ class RosterDatabase:
         "extraction_methods": [],
         "source_candidates": [],
         "source_conflicts": {},
+        "field_mappings": {},
     }
 
     def __init__(self):
@@ -2131,6 +2135,7 @@ class RosterDatabase:
             "duplicate_status": "TEXT",
             "duplicate_group": "TEXT",
             "duplicate_reason": "TEXT",
+            "field_mappings": "TEXT",
         }
 
         for column, column_type in new_columns.items():
@@ -2214,6 +2219,7 @@ class RosterDatabase:
                 "extraction_methods",
                 "source_candidates",
                 "source_conflicts",
+                "field_mappings",
                 "duplicate_status",
                 "duplicate_group",
                 "duplicate_reason",
@@ -2585,6 +2591,9 @@ class RosterExtractorWindow(QMainWindow):
             self.select_flagged_duplicates
         )
 
+        self.mapping_button = QPushButton("Review Field Mappings")
+        self.mapping_button.clicked.connect(self.review_field_mappings)
+
         self.delete_selected_button = QPushButton(
             "Delete Selected Rows"
         )
@@ -2599,6 +2608,7 @@ class RosterExtractorWindow(QMainWindow):
         actions.addWidget(self.json_button)
         actions.addWidget(self.csv_button)
         actions.addWidget(self.select_flagged_button)
+        actions.addWidget(self.mapping_button)
         actions.addWidget(self.delete_selected_button)
         actions.addWidget(self.clear_button)
 
@@ -2812,6 +2822,19 @@ class RosterExtractorWindow(QMainWindow):
         )
 
     def on_completed(self, players, failures):
+        if players:
+            try:
+                dialog = RosterFieldMappingDialog(players, self)
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    players = dialog.get_mapped_players()
+            except Exception as error:
+                QMessageBox.warning(
+                    self,
+                    "Field Mapping Unavailable",
+                    "The roster was extracted, but field mapping could not "
+                    f"be opened. All extracted data was retained.\n\n{error}",
+                )
+
         self.current_players = players
 
         self.display_players(players)
@@ -2994,6 +3017,22 @@ class RosterExtractorWindow(QMainWindow):
         PlayerValidator.flag_duplicates(records)
 
         return records
+    # --------------------------------------------------------
+    # FIELD MAPPING REVIEW
+    # --------------------------------------------------------
+
+    def review_field_mappings(self):
+        if not self.current_players:
+            return
+
+        dialog = RosterFieldMappingDialog(self.current_players, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.current_players = dialog.get_mapped_players()
+            self.display_players(self.current_players)
+            self.status_label.setText(
+                f"Applied field mappings to {len(self.current_players)} player records."
+            )
+
     # --------------------------------------------------------
     # SAVE RESULTS
     # --------------------------------------------------------
@@ -3307,6 +3346,7 @@ class RosterExtractorWindow(QMainWindow):
         self.csv_button.setEnabled(enabled)
         self.select_flagged_button.setEnabled(enabled)
         self.delete_selected_button.setEnabled(enabled)
+        self.mapping_button.setEnabled(enabled)
 
     def clear_results(self):
         self.current_players = []
