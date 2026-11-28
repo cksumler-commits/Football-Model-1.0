@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QSpinBox,
 )
 
 from roster_import_parser import (
@@ -104,7 +105,7 @@ def build_pdf_mapping_result(pdf_analysis):
     }
 
 
-def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000):
+def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000, page_number=None):
     """
     Build a chat-friendly, plain-text report from the complete PDF analysis.
 
@@ -157,7 +158,8 @@ def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000):
         return rendered
 
     pdf_path = str(pdf_analysis.get("pdf_path") or "")
-    add("FOOTBALL MODEL - PDF ROSTER DIAGNOSTIC REPORT")
+    report_scope = f"PAGE {page_number}" if page_number is not None else "FULL DOCUMENT"
+    add(f"FOOTBALL MODEL - PDF ROSTER DIAGNOSTIC REPORT ({report_scope})")
     add("=" * 62)
     add(f"FILE: {pdf_path.replace(chr(92), '/').split('/')[-1] or '[unknown]'}")
     add(f"PAGES: {pdf_analysis.get('page_count', 0)}")
@@ -178,6 +180,10 @@ def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000):
     add("")
 
     pages = pdf_analysis.get("pages", []) or []
+    if page_number is not None:
+        pages = [page for page in pages if page.get("page_number") == page_number]
+        if not pages:
+            raise ValueError(f"Page {page_number} was not found in the PDF analysis.")
     for page in pages:
         page_number = page.get("page_number", "?")
         page_diag = page.get("diagnostics", {}) or {}
@@ -413,6 +419,35 @@ class RosterImportMappingDialog(QDialog):
             )
             layout.addWidget(self.copy_diagnostics_button)
 
+            page_count = len(
+                (self.original_result.get("pdf_analysis") or {}).get("pages", []) or []
+            )
+            page_report_layout = QHBoxLayout()
+            page_report_layout.addWidget(QLabel("Page report:"))
+
+            self.diagnostic_page_spin = QSpinBox()
+            self.diagnostic_page_spin.setRange(1, max(1, page_count))
+            self.diagnostic_page_spin.setValue(1)
+            self.diagnostic_page_spin.setSuffix(f" of {max(1, page_count)}")
+            self.diagnostic_page_spin.setToolTip(
+                "Choose one PDF page so its complete reconstruction evidence "
+                "can be copied without the full-document report being truncated."
+            )
+            page_report_layout.addWidget(self.diagnostic_page_spin)
+
+            self.copy_page_diagnostics_button = QPushButton(
+                "Copy Selected Page Report"
+            )
+            self.copy_page_diagnostics_button.setToolTip(
+                "Copy all visual rows, candidate records, word coordinates, "
+                "structural regions, and unassigned content for one page."
+            )
+            self.copy_page_diagnostics_button.clicked.connect(
+                self.copy_selected_pdf_page_diagnostic_report
+            )
+            page_report_layout.addWidget(self.copy_page_diagnostics_button)
+            layout.addLayout(page_report_layout)
+
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Apply
             | QDialogButtonBox.StandardButton.Cancel
@@ -458,6 +493,44 @@ class RosterImportMappingDialog(QDialog):
             QMessageBox.critical(
                 self,
                 "Could Not Copy Diagnostics",
+                f"{type(error).__name__}: {error}",
+            )
+
+    def copy_selected_pdf_page_diagnostic_report(self):
+        """Copy the complete diagnostic evidence for one selected PDF page."""
+        analysis = self.original_result.get("pdf_analysis")
+        if not analysis:
+            QMessageBox.warning(
+                self,
+                "PDF Diagnostics Unavailable",
+                "The original PDF analysis was not retained in this import result.",
+            )
+            return
+
+        page_number = self.diagnostic_page_spin.value()
+        try:
+            # A single page gets a larger independent budget than the
+            # full-document report, preventing unrelated pages from consuming it.
+            report = build_pdf_diagnostic_report(
+                analysis,
+                max_characters=100000,
+                page_number=page_number,
+            )
+            QApplication.clipboard().setText(report)
+            QMessageBox.information(
+                self,
+                "Page Diagnostic Report Copied",
+                (
+                    f"Copied the complete diagnostic report for page {page_number} "
+                    f"({len(report):,} characters). Paste it directly into the chat. "
+                    "If the report itself says it was truncated, tell me and we will "
+                    "split that page into smaller diagnostic sections."
+                ),
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could Not Copy Page Diagnostics",
                 f"{type(error).__name__}: {error}",
             )
 
