@@ -1341,7 +1341,7 @@ class PatternExtractor:
         ],
         "class_year": [
             "class", "year", "academic year",
-            "eligibility", "academic standing"
+            "eligibility"
         ],
         "experience": [
             "experience", "years played"
