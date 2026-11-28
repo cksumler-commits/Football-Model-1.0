@@ -814,7 +814,7 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         match = re.search(
-            r"(?<!\\d)([4-8])\\s*[-']\\s*(\\d{1,2})",
+            r"(?<!\d)([4-8])\s*[-']\s*(\d{1,2})",
             normalized,
         )
 
@@ -830,7 +830,7 @@ class RosterMembershipManagementDialog(QDialog):
 
     @staticmethod
     def _parse_pdf_weight(value):
-        match = re.search(r"\\b(\\d{2,3})\\b", str(value or ""))
+        match = re.search(r"\b(\d{2,3})\b", str(value or ""))
         if not match:
             return None
 
@@ -918,7 +918,7 @@ class RosterMembershipManagementDialog(QDialog):
                 "Confirm PDF Roster Import",
                 (
                     f"Import {len(ready_records)} named player candidate(s) "
-                    f"into the {self.team_name} {self.season} roster?\\n\\n"
+                    f"into the {self.team_name} {self.season} roster?\n\n"
                     "Existing roster memberships will not be overwritten. "
                     "Unmapped source columns and extraction confidence "
                     "will be retained for review."
@@ -940,10 +940,10 @@ class RosterMembershipManagementDialog(QDialog):
                 self,
                 "PDF Roster Import Complete",
                 (
-                    f"New roster memberships: {result['imported']}\\n"
-                    f"Already on roster: {result['already_present']}\\n"
-                    f"Ambiguous existing player matches: {result['ambiguous']}\\n"
-                    f"Skipped (missing name): {result['missing_name']}\\n\\n"
+                    f"New roster memberships: {result['imported']}\n"
+                    f"Already on roster: {result['already_present']}\n"
+                    f"Ambiguous existing player matches: {result['ambiguous']}\n"
+                    f"Skipped (missing name): {result['missing_name']}\n\n"
                     "Original PDF column values and extraction evidence "
                     "were retained for each imported membership."
                 ),
@@ -956,7 +956,7 @@ class RosterMembershipManagementDialog(QDialog):
             QMessageBox.critical(
                 self,
                 "PDF Roster Import Failed",
-                f"{type(error).__name__}: {error}\\n\\n"
+                f"{type(error).__name__}: {error}\n\n"
                 "The database transaction was rolled back.",
             )
 
