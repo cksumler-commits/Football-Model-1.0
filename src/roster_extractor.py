@@ -8,7 +8,13 @@ import requests
 
 from pathlib import Path
 from datetime import datetime, timezone
-from urllib.parse import urlparse, urlunparse, parse_qs, urlencode
+from urllib.parse import (
+    urlparse,
+    urlunparse,
+    parse_qs,
+    urlencode,
+    urljoin,
+)
 
 from bs4 import BeautifulSoup
 
@@ -475,6 +481,306 @@ class WebsiteRetriever:
 
 
 # ============================================================
+# SHARED EXTRACTION UTILITIES
+# ============================================================
+
+def normalize_source_label(value):
+    value = clean_text(value).lower()
+    return re.sub(r"[^a-z0-9]", "", value)
+
+
+def source_field_type(label):
+    normalized = normalize_source_label(label)
+
+    for field, aliases in HEADER_ALIASES.items():
+        if normalized in aliases:
+            return field
+
+    # Common additional labels that map to existing core fields.
+    extra_aliases = {
+        "jersey_number": {
+            "uniform", "uniformno", "squadnumber",
+            "playernumber", "number"
+        },
+        "class_year": {
+            "academicstanding", "eligibilityyear",
+            "rosterclass", "studentclass"
+        },
+        "height": {"playerheight", "ht"},
+        "weight": {"playerweight", "wt"},
+        "experience": {
+            "yearsplayed", "collegiateexperience",
+            "eligibilityexperience"
+        },
+    }
+
+    for field, aliases in extra_aliases.items():
+        if normalized in aliases:
+            return field
+
+    return ""
+
+
+def normalize_height(value):
+    value = clean_text(value)
+
+    if not value:
+        return ""
+
+    value = value.replace("′", "'").replace("″", '"')
+    value = value.replace(" feet ", "'").replace(" foot ", "'")
+    value = value.replace(" inches", '"').replace(" inch", '"')
+
+    match = re.search(
+        r"(?<!\d)([4-7])\s*['-]\s*(\d{1,2})\s*(?:\"|in)?",
+        value,
+        re.IGNORECASE,
+    )
+
+    if match:
+        feet = int(match.group(1))
+        inches = int(match.group(2))
+
+        if 0 <= inches <= 11:
+            return f"{feet}'{inches}\""
+
+    return value
+
+
+def initialize_extracted_player(name=""):
+    player = empty_player()
+    player["name"] = clean_text(name)
+
+    player["raw_fields"] = {}
+    player["custom_fields"] = {}
+    player["source_headers"] = []
+    player["raw_source_row"] = []
+    player["warnings"] = []
+    player["extraction_methods"] = []
+    player["source_candidates"] = []
+    player["source_conflicts"] = {}
+
+    return player
+
+
+def store_source_field(player, label, value):
+    """
+    Preserve every source label/value pair.
+
+    Known labels populate core fields.
+    Unknown labels become individual custom fields.
+    Every non-empty value remains represented in raw_fields.
+    """
+
+    label = clean_text(label)
+    value = clean_text(value)
+
+    if not label or not value:
+        return
+
+    raw_fields = player.setdefault("raw_fields", {})
+    custom_fields = player.setdefault("custom_fields", {})
+
+    raw_fields[label] = value
+
+    field = source_field_type(label)
+
+    if field:
+        normalized_value = value
+
+        if field == "height":
+            normalized_value = normalize_height(value)
+
+        elif field == "position":
+            normalized_value = normalize_position(value)
+
+        current = clean_text(player.get(field, ""))
+
+        if not current:
+            player[field] = normalized_value
+
+        elif current.casefold() != normalized_value.casefold():
+            conflicts = player.setdefault("source_conflicts", {})
+            alternatives = conflicts.setdefault(field, [])
+
+            if normalized_value not in alternatives:
+                alternatives.append(normalized_value)
+
+            # Keep the alternate label/value available for review.
+            custom_fields[f"Alternative {label}"] = value
+
+    else:
+        # Do not overwrite an existing value from another source.
+        if label not in custom_fields:
+            custom_fields[label] = value
+
+        elif clean_text(custom_fields[label]).casefold() != value.casefold():
+            alternatives = custom_fields.setdefault(
+                f"{label} (additional values)", []
+            )
+
+            if not isinstance(alternatives, list):
+                alternatives = [alternatives]
+                custom_fields[f"{label} (additional values)"] = alternatives
+
+            if value not in alternatives:
+                alternatives.append(value)
+
+
+def extract_labeled_pairs(element):
+    """
+    Extract label/value pairs from common roster markup.
+
+    Supports:
+      - table rows
+      - definition lists
+      - data-label attributes
+      - aria-label attributes
+      - class names containing label/value semantics
+      - visible text in 'Label: Value' format
+    """
+
+    pairs = {}
+
+    if element is None:
+        return pairs
+
+    # Table-style rows.
+    for row in element.find_all("tr"):
+        cells = row.find_all(["th", "td"], recursive=False)
+
+        if len(cells) >= 2:
+            label = clean_text(cells[0].get_text(" ", strip=True))
+            value = clean_text(
+                " ".join(
+                    cell.get_text(" ", strip=True)
+                    for cell in cells[1:]
+                )
+            )
+
+            if label and value:
+                pairs[label] = value
+
+    # Definition lists.
+    for dt in element.find_all("dt"):
+        dd = dt.find_next_sibling("dd")
+
+        if dd:
+            label = clean_text(dt.get_text(" ", strip=True))
+            value = clean_text(dd.get_text(" ", strip=True))
+
+            if label and value:
+                pairs[label] = value
+
+    # Explicit semantic attributes.
+    for node in element.find_all(True):
+        labels = [
+            node.get("data-label"),
+            node.get("aria-label"),
+            node.get("title"),
+        ]
+
+        for label in labels:
+            label = clean_text(label)
+
+            if not label:
+                continue
+
+            value = clean_text(node.get_text(" ", strip=True))
+
+            if value and value.casefold() != label.casefold():
+                pairs.setdefault(label, value)
+
+    # Label/value class conventions.
+    label_nodes = element.select(
+        "[class*='label'], [class*='Label'], "
+        "[class*='title'], [class*='Title']"
+    )
+
+    for label_node in label_nodes:
+        label = clean_text(label_node.get_text(" ", strip=True))
+
+        if not label or len(label) > 60:
+            continue
+
+        value = ""
+
+        sibling = label_node.find_next_sibling()
+
+        if sibling:
+            value = clean_text(sibling.get_text(" ", strip=True))
+
+        if not value and label_node.parent:
+            parent_text = clean_text(
+                label_node.parent.get_text(" ", strip=True)
+            )
+
+            if parent_text.startswith(label):
+                value = clean_text(parent_text[len(label):])
+
+        if value and value.casefold() != label.casefold():
+            pairs.setdefault(label.rstrip(":"), value)
+
+    # Plain text "Label: Value" pairs.
+    text = element.get_text("\n", strip=True)
+
+    for line in text.splitlines():
+        line = clean_text(line)
+
+        if ":" not in line:
+            continue
+
+        label, value = line.split(":", 1)
+        label = clean_text(label)
+        value = clean_text(value)
+
+        if (
+            label
+            and value
+            and len(label) <= 60
+            and len(value) <= 250
+        ):
+            pairs.setdefault(label, value)
+
+    return pairs
+
+
+def preserve_source_element(player, element):
+    if element is None:
+        return
+
+    text = clean_text(element.get_text(" ", strip=True))
+
+    if text:
+        player.setdefault("raw_fields", {})[
+            "Source Record Text"
+        ] = text
+
+    pairs = extract_labeled_pairs(element)
+
+    for label, value in pairs.items():
+        store_source_field(player, label, value)
+
+
+def finalize_extracted_player(player):
+    complete_player(player)
+
+    player.setdefault("raw_fields", {})
+    player.setdefault("custom_fields", {})
+    player.setdefault("source_headers", [])
+    player.setdefault("raw_source_row", [])
+    player.setdefault("warnings", [])
+    player.setdefault("extraction_methods", [])
+    player.setdefault("source_candidates", [])
+    player.setdefault("source_conflicts", {})
+
+    if player.get("height"):
+        player["height"] = normalize_height(player["height"])
+
+    return player
+
+
+# ============================================================
 # EXTRACTION STRATEGY 1: HTML TABLES
 # ============================================================
 
@@ -485,12 +791,10 @@ class TableExtractor:
         mapping = {}
 
         for index, header in enumerate(headers):
-            normalized = normalize_header(header)
+            field = source_field_type(header)
 
-            for field, aliases in HEADER_ALIASES.items():
-                if normalized in aliases:
-                    mapping[field] = index
-                    break
+            if field and field not in mapping:
+                mapping[field] = index
 
         return mapping
 
@@ -498,13 +802,13 @@ class TableExtractor:
     def extract_candidates(soup):
         candidates = []
 
-        for table in soup.find_all("table"):
+        for table_index, table in enumerate(soup.find_all("table")):
             rows = table.find_all("tr")
 
-            for header_index, header_row in enumerate(rows[:12]):
+            for header_index, header_row in enumerate(rows[:15]):
                 header_cells = header_row.find_all(
                     ["th", "td"],
-                    recursive=False
+                    recursive=False,
                 )
 
                 headers = [
@@ -514,18 +818,18 @@ class TableExtractor:
 
                 mapping = TableExtractor.identify_columns(headers)
 
-                if "name" not in mapping or len(mapping) < 2:
+                if "name" not in mapping or len(headers) < 2:
                     continue
 
                 players = []
 
                 for row_index, row in enumerate(
                     rows[header_index + 1:],
-                    start=header_index + 1
+                    start=header_index + 1,
                 ):
                     cells = row.find_all(
                         ["td", "th"],
-                        recursive=False
+                        recursive=False,
                     )
 
                     if not cells:
@@ -536,116 +840,79 @@ class TableExtractor:
                         for cell in cells
                     ]
 
-                    player = empty_player()
+                    name_index = mapping["name"]
 
-                    for field, column in mapping.items():
-                        if column < len(values):
-                            player[field] = values[column]
+                    if name_index >= len(cells):
+                        continue
 
-                    name_column = mapping["name"]
+                    name = values[name_index]
 
-                    if name_column < len(cells):
-                        anchor = cells[name_column].find("a")
+                    anchor = cells[name_index].find("a")
 
-                        if anchor:
-                            linked_name = clean_text(
-                                anchor.get_text(" ", strip=True)
-                            )
+                    player = initialize_extracted_player(name)
 
-                            if linked_name:
-                                player["name"] = linked_name
-
-                    # Preserve every source column, including columns
-                    # the extractor does not recognize.
-                    player["raw_fields"] = {
-                        header: (
-                            values[index]
-                            if index < len(values)
-                            else ""
+                    if anchor:
+                        player["name"] = clean_text(
+                            anchor.get_text(" ", strip=True)
                         )
-                        for index, header in enumerate(headers)
-                    }
 
-                    player["custom_fields"] = {
-                        header: values[index]
-                        for index, header in enumerate(headers)
-                        if (
-                            index < len(values)
-                            and header
-                            and normalize_header(header)
-                            not in {
-                                alias
-                                for aliases in HEADER_ALIASES.values()
-                                for alias in aliases
-                            }
-                            and values[index]
-                        )
-                    }
+                        href = anchor.get("href")
 
+                        if href:
+                            player["profile_url"] = href
+
+                    if not player["name"]:
+                        continue
+
+                    # Preserve every column, not only recognized fields.
                     player["source_headers"] = list(headers)
                     player["raw_source_row"] = list(values)
                     player["source_row_index"] = row_index
 
-                    complete_player(player)
+                    for column_index, header in enumerate(headers):
+                        if column_index < len(values):
+                            store_source_field(
+                                player,
+                                header,
+                                values[column_index],
+                            )
 
-                    if player["name"]:
-                        players.append(player)
+                    # Extract profile links from the row as a fallback.
+                    if not player.get("profile_url"):
+                        link = row.find("a", href=True)
 
-                players = TableExtractor.remove_duplicates(players)
+                        if link:
+                            player["profile_url"] = link["href"]
+
+                    player["raw_fields"]["Table Index"] = table_index
+                    player["raw_fields"]["Table Row"] = row_index
+
+                    finalize_extracted_player(player)
+                    players.append(player)
 
                 if players:
                     candidates.append({
                         "method": "HTML Table",
                         "players": players,
                         "headers": headers,
+                        "table_index": table_index,
                         "score": TableExtractor.score(players),
                     })
 
-                # A table should only have one header row.
+                # Stop after the first plausible header in this table.
                 break
 
         return candidates
 
     @staticmethod
     def remove_duplicates(players):
-        unique = []
-        seen = set()
+        """
+        Compatibility method only.
 
-        for player in players:
-            name = clean_text(player.get("name", "")).casefold()
-            number = clean_text(
-                player.get("jersey_number", "")
-            ).casefold()
-            position = clean_text(
-                player.get("position", "")
-            ).casefold()
-
-            # A name alone is not a safe identity.
-            if not name:
-                continue
-
-            if number:
-                key = (name, number)
-            elif position:
-                key = (
-                    name,
-                    position,
-                    clean_text(player.get("height", "")),
-                    clean_text(player.get("weight", "")),
-                )
-            else:
-                # Preserve records when there is not enough information
-                # to confidently identify them as the same player.
-                unique.append(player)
-                continue
-
-            if key in seen:
-                continue
-
-            seen.add(key)
-            unique.append(player)
-
-        return unique
+        It intentionally does not remove anything.
+        Duplicate review happens after extraction.
+        """
+        return list(players)
 
     @staticmethod
     def score(players):
@@ -660,13 +927,11 @@ class TableExtractor:
                 for field in PLAYER_FIELDS
             )
 
-            populated += len(
-                player.get("custom_fields", {})
-            )
+            populated += len(player.get("custom_fields") or {})
 
-        average = populated / len(players)
-
-        return len(players) * 100 + average * 10
+        return len(players) * 100 + (
+            populated / len(players)
+        ) * 10
 
     @staticmethod
     def extract(soup):
@@ -677,11 +942,9 @@ class TableExtractor:
 
         return max(
             candidates,
-            key=lambda item: item["score"]
+            key=lambda item: item["score"],
         )["players"]
 
-
-    
 
 # ============================================================
 # EXTRACTION STRATEGY 2: ROSTER CARDS
@@ -706,51 +969,28 @@ class CardExtractor:
         ".roster-player-name",
         ".player-name",
         "[class*='player-name']",
+        "[class*='playerName']",
         "h3",
         "h2",
     ]
 
     FIELD_KEYWORDS = {
         "jersey_number": [
-            "jersey-number",
-            "player-number",
-            "uniform-number",
-            "number",
+            "jersey-number", "player-number",
+            "uniform-number", "number",
         ],
-        "position": [
-            "position",
-            "player-position",
-        ],
-        "height": [
-            "height",
-            "player-height",
-        ],
-        "weight": [
-            "weight",
-            "player-weight",
-        ],
+        "position": ["position", "player-position"],
+        "height": ["height", "player-height"],
+        "weight": ["weight", "player-weight"],
         "class_year": [
-            "academic-year",
-            "class-year",
-            "player-class",
-            "academic-class",
+            "academic-year", "class-year",
+            "player-class", "academic-class",
             "roster-class",
         ],
-        "experience": [
-            "experience",
-        ],
-        "hometown": [
-            "hometown",
-            "home-town",
-        ],
-        "high_school": [
-            "highschool",
-            "high-school",
-        ],
-        "previous_school": [
-            "previous-school",
-            "prev-school",
-        ],
+        "experience": ["experience"],
+        "hometown": ["hometown", "home-town"],
+        "high_school": ["highschool", "high-school"],
+        "previous_school": ["previous-school", "prev-school"],
     }
 
     @classmethod
@@ -764,55 +1004,61 @@ class CardExtractor:
                 )
 
                 if name:
-                    return name
+                    return element, name
 
-        return ""
+        return None, ""
+
+    @staticmethod
+    def _normalized_class_tokens(element):
+        classes = element.get("class", [])
+
+        if isinstance(classes, str):
+            classes = classes.split()
+
+        return [
+            normalize_source_label(token)
+            for token in classes
+        ]
 
     @classmethod
     def find_field(cls, card, keywords):
         normalized_keywords = {
-            normalize_header(keyword)
+            normalize_source_label(keyword)
             for keyword in keywords
         }
 
-        # Match exact class tokens, suffixes, and longer semantic
-        # class names such as sidearm-roster-player-position.
         for element in card.find_all(True):
-            class_tokens = cls._normalized_class_tokens(element)
+            tokens = cls._normalized_class_tokens(element)
 
-            matched = any(
+            if any(
                 token == keyword
                 or token.endswith(keyword)
                 or (
-                    len(keyword) >= 7
+                    len(keyword) >= 6
                     and keyword in token
                 )
-                for token in class_tokens
+                for token in tokens
                 for keyword in normalized_keywords
-            )
+            ):
+                value = clean_text(
+                    element.get_text(" ", strip=True)
+                )
 
-            if not matched:
-                continue
+                if value:
+                    return value
 
-            value = clean_text(
-                element.get_text(" ", strip=True)
-            )
-
-            if value:
-                return value
-
-        # Check semantic HTML attributes.
+        # Look for labels in data attributes.
         for element in card.find_all(True):
-            labels = [
-                element.get("data-label", ""),
-                element.get("aria-label", ""),
-                element.get("title", ""),
-            ]
+            for attribute in (
+                "data-label",
+                "aria-label",
+                "title",
+            ):
+                label = normalize_source_label(
+                    element.get(attribute, "")
+                )
 
-            for label in labels:
-                normalized_label = normalize_header(label)
-
-                if normalized_label in normalized_keywords:
+                if label in normalized_keywords:
                     value = clean_text(
                         element.get_text(" ", strip=True)
                     )
@@ -820,28 +1066,23 @@ class CardExtractor:
                     if value:
                         return value
 
-        # Definition-list format: <dt>Position</dt><dd>Linebacker</dd>
+        # Definition-list markup.
         for dt in card.find_all("dt"):
-            label = normalize_header(
+            label = normalize_source_label(
                 dt.get_text(" ", strip=True)
             )
 
-            if label not in normalized_keywords:
-                continue
+            if label in normalized_keywords:
+                dd = dt.find_next_sibling("dd")
 
-            dd = dt.find_next_sibling("dd")
+                if dd:
+                    return clean_text(
+                        dd.get_text(" ", strip=True)
+                    )
 
-            if dd:
-                value = clean_text(
-                    dd.get_text(" ", strip=True)
-                )
-
-                if value:
-                    return value
-
-        # Common label/value sibling format.
+        # Adjacent label/value markup.
         for element in card.find_all(True):
-            label = normalize_header(
+            label = normalize_source_label(
                 element.get_text(" ", strip=True)
             )
 
@@ -855,71 +1096,83 @@ class CardExtractor:
                     sibling.get_text(" ", strip=True)
                 )
 
-                if value and value != label:
+                if value:
                     return value
 
         return ""
 
-    
     @classmethod
     def extract(cls, soup):
-        matched_cards = []
-        seen_ids = set()
-
-        for selector in cls.CARD_SELECTORS:
-            for element in soup.select(selector):
-                if id(element) in seen_ids:
-                    continue
-
-                seen_ids.add(id(element))
-                matched_cards.append(element)
-
-        # If a matching element contains another matching element,
-        # prefer the inner element. This prevents a roster wrapper
-        # and its player card from being counted as separate players.
         cards = []
 
-        for element in matched_cards:
-            has_matching_child = any(
-                other is not element
-                and other in element.descendants
-                for other in matched_cards
+        for selector in cls.CARD_SELECTORS:
+            try:
+                found = soup.select(selector)
+            except Exception:
+                found = []
+
+            for card in found:
+                if card not in cards:
+                    cards.append(card)
+
+        # Prefer the smallest nested card containers.
+        selected = []
+
+        for card in cards:
+            nested = card.select(
+                ".sidearm-roster-player, .roster-player, "
+                ".player-card, .roster-card"
             )
 
-            if not has_matching_child:
-                cards.append(element)
+            if nested:
+                continue
+
+            selected.append(card)
+
+        if selected:
+            cards = selected
 
         players = []
 
-        for card in cards:
-            player = empty_player()
+        for card_index, card in enumerate(cards):
+            name_element, name = cls.find_name(card)
 
-            player["name"] = cls.find_name(card)
-
-            if not player["name"]:
+            if not name:
                 continue
 
+            player = initialize_extracted_player(name)
+
             for field, keywords in cls.FIELD_KEYWORDS.items():
-                player[field] = cls.find_field(card, keywords)
+                value = cls.find_field(card, keywords)
 
-            card_text = clean_text(
-                card.get_text(" ", strip=True)
-            )
+                if value:
+                    player[field] = value
+                    player["raw_fields"][field] = value
 
-            player["raw_fields"] = {
-                "Card Text": card_text
-            }
+            if name_element:
+                anchor = (
+                    name_element
+                    if name_element.name == "a"
+                    else name_element.find("a", href=True)
+                )
 
-            player["custom_fields"] = {}
-            player["source_headers"] = ["Card Text"]
-            player["raw_source_row"] = [card_text]
+                if anchor and anchor.get("href"):
+                    player["profile_url"] = anchor["href"]
 
-            complete_player(player)
+            if not player.get("profile_url"):
+                anchor = card.find("a", href=True)
+
+                if anchor:
+                    player["profile_url"] = anchor["href"]
+
+            preserve_source_element(player, card)
+
+            player["raw_fields"]["Card Index"] = card_index
+
+            finalize_extracted_player(player)
             players.append(player)
 
-        return TableExtractor.remove_duplicates(players)
-
-    
+        return players
 
 
 # ============================================================
@@ -928,883 +1181,305 @@ class CardExtractor:
 
 class StructuredDataExtractor:
 
-    @staticmethod
-    def extract(soup):
-        players = []
-
-        def walk(value):
-            if isinstance(value, list):
-                for item in value:
-                    walk(item)
-                return
-
-            if not isinstance(value, dict):
-                return
-
-            item_type = value.get("@type", "")
-
-            if isinstance(item_type, list):
-                item_type = " ".join(str(item) for item in item_type)
-
-            item_type = str(item_type).lower()
-
-            name = clean_text(value.get("name", ""))
-
-            is_player = any(
-                marker in item_type
-                for marker in (
-                    "person",
-                    "athlete",
-                    "player",
-                )
-            )
-
-            if name and is_player:
-                player = empty_player()
-                player["name"] = name
-
-                field_aliases = {
-                    "height": "height",
-                    "weight": "weight",
-                    "jobTitle": "position",
-                    "honorificSuffix": "class_year",
-                }
-
-                for source_field, target_field in field_aliases.items():
-                    if value.get(source_field):
-                        player[target_field] = clean_text(
-                            value[source_field]
-                        )
-
-                raw_fields = {}
-
-                for key, item in value.items():
-                    if not isinstance(item, (dict, list)):
-                        raw_fields[str(key)] = clean_text(item)
-
-                player["raw_fields"] = raw_fields
-                player["custom_fields"] = {}
-                player["source_headers"] = list(raw_fields.keys())
-                player["raw_source_row"] = list(raw_fields.values())
-
-                complete_player(player)
-                players.append(player)
-
-            for nested in value.values():
-                if isinstance(nested, (dict, list)):
-                    walk(nested)
-
-        for script in soup.find_all(
-            "script",
-            type="application/ld+json"
-        ):
-            try:
-                data = json.loads(
-                    script.string or script.get_text()
-                )
-            except (json.JSONDecodeError, TypeError):
-                continue
-
-            walk(data)
-
-        return TableExtractor.remove_duplicates(players)
-
-    
-
-
-
-class PatternExtractor:
-
-    """
-    General fallback extractor for roster pages.
-
-    Uses player-name links, surrounding record structure,
-    explicit field labels, HTML attributes, and text patterns.
-
-    Designed to preserve unfamiliar values instead of requiring
-    every school to use the same position or class-year vocabulary.
-    """
-
-    NAME_BLACKLIST = {
-        "football roster",
-        "view roster",
-        "full roster",
-        "coaching staff",
-        "support staff",
-        "team roster",
-        "view profile",
-        "full bio",
-        "read more",
-        "schedule",
-        "statistics",
+    PLAYER_TYPES = {
+        "person",
+        "athlete",
+        "sportsathlete",
     }
 
-    # Recognize both full and abbreviated academic classifications.
-    CLASS_PATTERNS = [
-        r"\bredshirt\s+(?:freshman|sophomore|junior|senior)\b",
-        r"\b(?:freshman|sophomore|junior|senior)\b",
-        r"\b(?:fifth|sixth|seventh|eighth)\s+year\b",
-        r"\bgraduate\s+student\b",
-        r"\b(?:1st|2nd|3rd|4th|5th|6th|7th|8th)\s+year\b",
-        r"\bR[- ]?(?:Fr|So|Jr|Sr)\.?\b",
-        r"\b(?:Fr|So|Jr|Sr)\.?\b",
-        r"\b(?:5th|6th|7th|8th)\b",
-        r"\bGr\.?\b",
-    ]
+    @staticmethod
+    def _walk(value):
+        if isinstance(value, dict):
+            yield value
 
-    # These are recognized position labels, not an exhaustive
-    # list. Explicitly labeled unfamiliar values are preserved.
-    POSITION_PATTERNS = [
-        ("OFFENSIVE LINE", "OL"),
-        ("DEFENSIVE LINE", "DL"),
-        ("WIDE RECEIVER", "WR"),
-        ("RUNNING BACK", "RB"),
-        ("TIGHT END", "TE"),
-        ("QUARTERBACK", "QB"),
-        ("LINEBACKER", "LB"),
-        ("CORNERBACK", "CB"),
-        ("DEFENSIVE BACK", "DB"),
-        ("OFFENSIVE TACKLE", "OT"),
-        ("OFFENSIVE GUARD", "OG"),
-        ("DEFENSIVE END", "DE"),
-        ("DEFENSIVE TACKLE", "DT"),
-        ("LONG SNAPPER", "LS"),
-        ("PLACE KICKER", "PK"),
-        ("FULLBACK", "FB"),
-        ("ATHLETE", "ATH"),
-        ("QB", "QB"),
-        ("RB", "RB"),
-        ("HB", "RB"),
-        ("TB", "RB"),
-        ("FB", "FB"),
-        ("WR", "WR"),
-        ("TE", "TE"),
-        ("OL", "OL"),
-        ("OT", "OT"),
-        ("OG", "OG"),
-        ("OC", "C"),
-        ("DL", "DL"),
-        ("DE", "DE"),
-        ("DT", "DT"),
-        ("NT", "NT"),
-        ("NG", "NG"),
-        ("LB", "LB"),
-        ("ILB", "ILB"),
-        ("MLB", "MLB"),
-        ("OLB", "OLB"),
-        ("EDGE", "EDGE"),
-        ("CB", "CB"),
-        ("DB", "DB"),
-        ("FS", "FS"),
-        ("SS", "SS"),
-        ("NB", "NB"),
-        ("LS", "LS"),
-        ("PK", "PK"),
-        ("PR", "PR"),
-        ("KR", "KR"),
-        ("SAF", "S"),
-        ("JACK", "JACK"),
-        ("STAR", "STAR"),
-        ("HOR", "HOR"),
-        ("ST", "ST"),
-        ("ROVER", "ROVER"),
-        ("BANDIT", "BANDIT"),
-        ("NICKEL", "NB"),
-        ("PUNTER", "P"),
-        ("KICKER", "K"),
-        ("SAFETY", "S"),
-    ]
+            for child in value.values():
+                yield from StructuredDataExtractor._walk(child)
 
-    POSITION_LABEL_PATTERN = re.compile(
-        r"\b(?:position|pos)\s*[:\-]?\s*",
-        re.IGNORECASE
-    )
-
-    JERSEY_LABEL_PATTERN = re.compile(
-        r"\b(?:jersey|uniform|player)\s*"
-        r"(?:number|no\.?|#)\s*[:#\-]?\s*(\d{1,2})\b",
-        re.IGNORECASE
-    )
-
-    FIELD_LABELS = {
-        "position": r"(?:position|pos)",
-        "class_year": (
-            r"(?:academic\s*year|class\s*year|class|eligibility)"
-        ),
-        "height": r"(?:height|ht)",
-        "weight": r"(?:weight|wt)",
-        "hometown": r"(?:hometown|home)",
-        "high_school": r"(?:high\s*school|prep\s*school)",
-        "previous_school": r"(?:previous\s*school|prev\s*school)",
-        "experience": r"(?:experience|seasons\s*played)",
-    }
-
-    # Boundaries used to identify where a labeled value ends.
-    FIELD_BOUNDARY_PATTERN = re.compile(
-        r"\b(?:"
-        + "|".join(
-            FIELD_LABELS.values()
-        )
-        + r")\b",
-        re.IGNORECASE
-    )
+        elif isinstance(value, list):
+            for child in value:
+                yield from StructuredDataExtractor._walk(child)
 
     @staticmethod
-    def is_likely_name(value):
-
-        value = clean_text(value)
-
-        if not value:
-            return False
-
-        if value.casefold() in PatternExtractor.NAME_BLACKLIST:
-            return False
-
-        if len(value) > 65 or re.search(r"\d", value):
-            return False
-
-        words = value.split()
-
-        if len(words) < 2 or len(words) > 5:
-            return False
-
-        for word in words:
-            if not re.fullmatch(
-                r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ.'’\-]*",
-                word
-            ):
-                return False
-
-        return True
-
-    @classmethod
-    def is_name_anchor(cls, anchor):
-
-        name = clean_text(
-            anchor.get_text(" ", strip=True)
-        )
-
-        if not cls.is_likely_name(name):
-            return False
-
-        href = str(
-            anchor.get("href", "")
-        ).lower()
-
-        classes = " ".join(
-            anchor.get("class", [])
-        ).lower()
-
-        parent = anchor.parent
-        inside_heading = False
-
-        while parent is not None and getattr(parent, "name", None):
-
-            if parent.name in ("h2", "h3", "h4"):
-                inside_heading = True
-                break
-
-            if parent.name in ("body", "html"):
-                break
-
-            parent = parent.parent
-
-        recognizable_link = any(
-            marker in href
-            for marker in (
-                "roster",
-                "player",
-                "athlete",
-                "bio",
-            )
-        )
-
-        recognizable_class = (
-            "player" in classes
-            or "roster" in classes
-        )
-
-        return (
-            recognizable_link
-            or recognizable_class
-            or inside_heading
-        )
-
-    @staticmethod
-    def has_player_details(text):
-
-        text = clean_text(text)
-
-        checks = [
-            re.search(
-                r"\b[4-7]\s*['′’]\s*\d{1,2}\s*[\"″”]?",
-                text
-            ),
-            re.search(
-                r"\b\d{2,3}\s*(?:lbs?\.?|pounds?)\b",
-                text,
-                re.IGNORECASE
-            ),
-            PatternExtractor.find_class_year(text),
-            PatternExtractor.find_position(text),
-            PatternExtractor.JERSEY_LABEL_PATTERN.search(text),
-        ]
-
-        return any(checks)
-
-    @classmethod
-    def find_record_container(cls, anchor):
-
-        name = clean_text(
-            anchor.get_text(" ", strip=True)
-        )
-
-        for parent in anchor.parents:
-
-            if not getattr(parent, "name", None):
-                continue
-
-            if parent.name in (
-                "body",
-                "html",
-                "main",
-            ):
-                break
-
-            text = clean_text(
-                parent.get_text(" ", strip=True)
-            )
-
-            if len(text) > 900:
-                continue
-
-            if len(text) <= len(name) + 3:
-                continue
-
-            if name.casefold() not in text.casefold():
-                continue
-
-            if not cls.has_player_details(text):
-                continue
-
-            name_links = [
-                link
-                for link in parent.find_all("a")
-                if cls.is_name_anchor(link)
-            ]
-
-            if len(name_links) == 1:
-                return parent
-
-        return None
-
-    @staticmethod
-    def find_height(text):
-
-        match = re.search(
-            r"\b([4-7])\s*['′’]\s*(\d{1,2})\s*[\"″”]?",
-            text
-        )
-
-        if not match:
+    def _scalar(value):
+        if value is None:
             return ""
 
-        return f"{match.group(1)}'{match.group(2)}\""
+        if isinstance(value, (str, int, float)):
+            return clean_text(value)
 
-    @staticmethod
-    def find_weight(text):
-
-        match = re.search(
-            r"\b(\d{2,3})\s*(?:lbs?\.?|pounds?)\b",
-            text,
-            re.IGNORECASE
-        )
-
-        if not match:
-            return ""
-
-        return f"{match.group(1)} lbs"
-
-    @staticmethod
-    def find_class_year(text):
-
-        text = clean_text(text)
-
-        for pattern in PatternExtractor.CLASS_PATTERNS:
-
-            match = re.search(
-                pattern,
-                text,
-                re.IGNORECASE
+        if isinstance(value, dict):
+            return clean_text(
+                value.get("name")
+                or value.get("value")
+                or value.get("@id")
+                or ""
             )
-
-            if match:
-                return clean_text(match.group(0))
 
         return ""
-
-    @classmethod
-    def extract_labeled_value(cls, text, field):
-
-        text = clean_text(text)
-
-        label_pattern = cls.FIELD_LABELS.get(field)
-
-        if not text or not label_pattern:
-            return ""
-
-        match = re.search(
-            r"\b" + label_pattern + r"\b\s*[:\-]?\s*",
-            text,
-            re.IGNORECASE
-        )
-
-        if not match:
-            return ""
-
-        start = match.end()
-
-        next_field = cls.FIELD_BOUNDARY_PATTERN.search(
-            text,
-            start
-        )
-
-        end = (
-            next_field.start()
-            if next_field
-            else len(text)
-        )
-
-        value = clean_text(
-            text[start:end]
-        )
-
-        value = re.sub(
-            r"^[\s:;,\-|]+|[\s:;,\-|]+$",
-            "",
-            value
-        )
-
-        return value
-
-    @classmethod
-    def find_position(cls, text):
-
-        text = clean_text(text)
-
-        if not text:
-            return ""
-
-        # First use the explicitly labeled position value.
-        labeled = cls.extract_labeled_value(
-            text,
-            "position"
-        )
-
-        if labeled:
-
-            # Remove unrelated metadata that may follow the position.
-            labeled = re.split(
-                r"\b(?:academic\s*year|class\s*year|class|"
-                r"height|ht|weight|wt|hometown|experience)\b",
-                labeled,
-                maxsplit=1,
-                flags=re.IGNORECASE
-            )[0]
-
-            labeled = clean_text(
-                labeled.strip(" :;,-|")
-            )
-
-            # Keep a reasonable labeled value, including unfamiliar
-            # football position names and combined position groups.
-            if (
-                labeled
-                and len(labeled) <= 35
-                and not re.search(r"\d", labeled)
-            ):
-                return labeled.upper()
-
-        # Fallback to recognized positions in unlabeled text.
-        text_upper = text.upper()
-
-        for label, position in cls.POSITION_PATTERNS:
-
-            pattern = (
-                r"(?<![A-Z])"
-                + re.escape(label)
-                + r"(?![A-Z])"
-            )
-
-            if re.search(pattern, text_upper):
-                return position
-
-        return ""
-
-    @staticmethod
-    def extract_number_from_value(value):
-
-        value = clean_text(value)
-
-        if not value:
-            return ""
-
-        patterns = [
-            r"^\s*#\s*(\d{1,2})\s*$",
-            r"^\s*(\d{1,2})\s*$",
-            r"\b(?:jersey|uniform|player)\s*"
-            r"(?:number|no\.?|#)\s*[:#\-]?\s*(\d{1,2})\b",
-        ]
-
-        for pattern in patterns:
-
-            match = re.search(
-                pattern,
-                value,
-                re.IGNORECASE
-            )
-
-            if match:
-                return match.group(1)
-
-        return ""
-
-    @classmethod
-    def find_jersey_number(cls, record, name):
-
-        record_text = clean_text(
-            record.get_text(" ", strip=True)
-        )
-
-        # Explicit text label.
-        labeled_match = cls.JERSEY_LABEL_PATTERN.search(
-            record_text
-        )
-
-        if labeled_match:
-            return labeled_match.group(1)
-
-        # Search element attributes and accessible labels.
-        for element in record.find_all(True):
-
-            attributes = []
-
-            for key, value in element.attrs.items():
-
-                if isinstance(value, list):
-                    value = " ".join(
-                        str(item) for item in value
-                    )
-
-                attributes.append(
-                    f"{key} {value}"
-                )
-
-            attribute_text = " ".join(attributes)
-
-            if not re.search(
-                r"jersey|uniform|player.?number|"
-                r"roster.?number|(^|[\s_-])number([\s_-]|$)",
-                attribute_text,
-                re.IGNORECASE
-            ):
-                continue
-
-            number = cls.extract_number_from_value(
-                attribute_text
-            )
-
-            if number:
-                return number
-
-            number = cls.extract_number_from_value(
-                element.get_text(" ", strip=True)
-            )
-
-            if number:
-                return number
-
-        # Explicit labels in definition lists or neighboring elements.
-        for label in record.find_all(
-            ["dt", "th", "label", "span", "div", "a"]
-        ):
-
-            label_text = clean_text(
-                label.get_text(" ", strip=True)
-            )
-
-            if not re.fullmatch(
-                r"(?:jersey|uniform|player)?\s*"
-                r"(?:number|no\.?|#)",
-                label_text,
-                re.IGNORECASE
-            ):
-                continue
-
-            value_element = (
-                label.find_next_sibling()
-                or label.find_next()
-            )
-
-            if value_element:
-
-                number = cls.extract_number_from_value(
-                    value_element.get_text(" ", strip=True)
-                )
-
-                if number:
-                    return number
-
-        # Nearby standalone numbers, checking both directions.
-        strings = [
-            clean_text(value)
-            for value in record.find_all(string=True)
-        ]
-
-        name_index = None
-
-        for index, value in enumerate(strings):
-
-            if name.casefold() in value.casefold():
-                name_index = index
-                break
-
-        if name_index is not None:
-
-            nearby = (
-                strings[max(0, name_index - 5):name_index]
-                + strings[name_index + 1:name_index + 4]
-            )
-
-            for value in nearby:
-
-                match = re.fullmatch(
-                    r"#?\s*(\d{1,2})",
-                    value
-                )
-
-                if match:
-                    return match.group(1)
-
-        return ""
-
-    @staticmethod
-    def find_labeled_fields(record):
-
-        player = empty_player()
-
-        for field, keywords in CardExtractor.FIELD_KEYWORDS.items():
-
-            try:
-
-                value = CardExtractor.find_field(
-                    record,
-                    keywords
-                )
-
-                if value:
-                    player[field] = value
-
-            except Exception:
-                continue
-
-        # Definition-list fields.
-        for dt in record.find_all("dt"):
-
-            label = clean_text(
-                dt.get_text(" ", strip=True)
-            )
-
-            dd = dt.find_next_sibling("dd")
-
-            if not dd:
-                continue
-
-            normalized = normalize_header(label)
-
-            for field, aliases in HEADER_ALIASES.items():
-
-                if normalized in aliases:
-
-                    player[field] = clean_text(
-                        dd.get_text(" ", strip=True)
-                    )
-
-        # Attribute-based labels.
-        for element in record.find_all(True):
-
-            label_parts = []
-
-            for attribute in (
-                "data-label",
-                "aria-label",
-                "title",
-                "data-field",
-                "data-stat",
-            ):
-
-                value = element.get(attribute)
-
-                if value:
-                    label_parts.append(
-                        clean_text(value)
-                    )
-
-            label = " ".join(label_parts)
-
-            if not label:
-                continue
-
-            normalized = normalize_header(label)
-
-            for field, aliases in HEADER_ALIASES.items():
-
-                if normalized in aliases:
-
-                    value = clean_text(
-                        element.get_text(" ", strip=True)
-                    )
-
-                    if value:
-                        player[field] = value
-
-        return player
-
-    @classmethod
-    def extract_player(cls, anchor, record):
-
-        name = clean_text(
-            anchor.get_text(" ", strip=True)
-        )
-
-        text = clean_text(
-            record.get_text(" ", strip=True)
-        )
-
-        player = cls.find_labeled_fields(record)
-
-        player["name"] = name
-
-        # Read fields from combined text when structured labels
-        # or card extractors did not identify them.
-        for field in (
-            "position",
-            "class_year",
-            "height",
-            "weight",
-            "hometown",
-            "high_school",
-            "previous_school",
-            "experience",
-        ):
-
-            if player.get(field):
-                continue
-
-            value = cls.extract_labeled_value(
-                text,
-                field
-            )
-
-            if value:
-                player[field] = value
-
-        if not player.get("jersey_number"):
-            player["jersey_number"] = (
-                cls.find_jersey_number(record, name)
-            )
-
-        if not player.get("height"):
-            player["height"] = cls.find_height(text)
-
-        if not player.get("weight"):
-            player["weight"] = cls.find_weight(text)
-
-        if not player.get("class_year"):
-            player["class_year"] = cls.find_class_year(text)
-
-        if not player.get("position"):
-            player["position"] = cls.find_position(text)
-
-        profile_url = clean_text(
-            anchor.get("href", "")
-        )
-
-        player["raw_fields"] = {
-            "Roster Details": text,
-            "Profile URL": profile_url,
-        }
-
-        player["custom_fields"] = {
-            "Roster Details": text,
-        }
-
-        player["source_headers"] = [
-            "Roster Details",
-            "Profile URL",
-        ]
-
-        player["raw_source_row"] = [
-            text,
-            profile_url,
-        ]
-
-        return complete_player(player)
 
     @classmethod
     def extract(cls, soup):
-
         players = []
-        seen = set()
 
-        anchors = soup.find_all("a")
-
-        for anchor in anchors:
-
-            if not cls.is_name_anchor(anchor):
+        for script in soup.find_all(
+            "script",
+            type="application/ld+json",
+        ):
+            try:
+                data = json.loads(script.string or script.get_text())
+            except (json.JSONDecodeError, TypeError):
                 continue
 
-            name = clean_text(
-                anchor.get_text(" ", strip=True)
-            )
+            for item in cls._walk(data):
+                raw_type = item.get("@type", "")
+                types = (
+                    raw_type
+                    if isinstance(raw_type, list)
+                    else [raw_type]
+                )
 
-            record = cls.find_record_container(anchor)
+                normalized_types = {
+                    clean_text(value).split("/")[-1].lower()
+                    for value in types
+                }
 
-            if not record:
-                continue
+                if not normalized_types.intersection(cls.PLAYER_TYPES):
+                    continue
 
-            player = cls.extract_player(
-                anchor,
-                record
-            )
+                name = cls._scalar(item.get("name"))
 
-            key = (
-                name.casefold(),
-                player.get("jersey_number", ""),
-                player.get("raw_fields", {}).get(
-                    "Profile URL", ""
-                ),
-            )
+                if not name:
+                    continue
 
-            if key in seen:
-                continue
+                player = initialize_extracted_player(name)
 
-            seen.add(key)
+                for key, value in item.items():
+                    if key.startswith("@"):
+                        continue
 
-            players.append(player)
+                    if isinstance(value, (dict, list)):
+                        player["raw_fields"][key] = json.dumps(
+                            value,
+                            ensure_ascii=False,
+                        )
+
+                        # Preserve nested objects as custom data too.
+                        if key not in {
+                            "address",
+                            "image",
+                            "sameAs",
+                        }:
+                            player["custom_fields"][key] = json.dumps(
+                                value,
+                                ensure_ascii=False,
+                            )
+
+                        continue
+
+                    scalar = cls._scalar(value)
+
+                    if scalar:
+                        store_source_field(
+                            player,
+                            key,
+                            scalar,
+                        )
+
+                profile = (
+                    item.get("url")
+                    or item.get("@id")
+                    or ""
+                )
+
+                if profile:
+                    player["profile_url"] = cls._scalar(profile)
+
+                finalize_extracted_player(player)
+                players.append(player)
 
         return players
 
 
-
-
-
-
-
-
 # ============================================================
-# NORMALIZATION AND VALIDATION
+# EXTRACTION STRATEGY 4: PATTERN-BASED ROSTER
 # ============================================================
+
+class PatternExtractor:
+
+    NAME_PATTERN = re.compile(
+        r"^[A-Z][A-Za-zÀ-ÿ'’.-]+"
+        r"(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}$"
+    )
+
+    HEIGHT_PATTERN = re.compile(
+        r"\b([4-7])\s*['′-]\s*(\d{1,2})\s*[\"″]?"
+    )
+
+    WEIGHT_PATTERN = re.compile(
+        r"\b(\d{2,3})\s*(?:lbs?|pounds)\b",
+        re.IGNORECASE,
+    )
+
+    JERSEY_PATTERN = re.compile(
+        r"(?:^|\s)#\s*(\d{1,2})\b"
+    )
+
+    FIELD_LABELS = {
+        "position": [
+            "position", "pos"
+        ],
+        "height": [
+            "height", "ht"
+        ],
+        "weight": [
+            "weight", "wt"
+        ],
+        "class_year": [
+            "class", "year", "academic year",
+            "eligibility", "academic standing"
+        ],
+        "experience": [
+            "experience", "years played"
+        ],
+        "hometown": [
+            "hometown", "home town"
+        ],
+        "high_school": [
+            "high school", "prep school"
+        ],
+        "previous_school": [
+            "previous school", "prev school"
+        ],
+    }
+
+    @classmethod
+    def is_likely_name(cls, value):
+        value = clean_text(value)
+
+        if not value or len(value) > 65:
+            return False
+
+        if any(char.isdigit() for char in value):
+            return False
+
+        if ":" in value or "@" in value:
+            return False
+
+        return bool(cls.NAME_PATTERN.match(value))
+
+    @classmethod
+    def find_record_container(cls, anchor):
+        current = anchor
+
+        for _ in range(6):
+            if current is None:
+                break
+
+            text = clean_text(
+                current.get_text(" ", strip=True)
+            )
+
+            if (
+                len(text) >= 20
+                and len(text) <= 1200
+                and (
+                    cls.HEIGHT_PATTERN.search(text)
+                    or cls.WEIGHT_PATTERN.search(text)
+                    or ":" in text
+                )
+            ):
+                return current
+
+            current = current.parent
+
+        return anchor.parent
+
+    @staticmethod
+    def extract_number_from_value(value):
+        match = re.search(r"\b(\d{1,2})\b", clean_text(value))
+
+        if match:
+            return match.group(1)
+
+        return ""
+
+    @classmethod
+    def extract_player(cls, anchor, record):
+        name = clean_text(anchor.get_text(" ", strip=True))
+
+        if not cls.is_likely_name(name):
+            return None
+
+        player = initialize_extracted_player(name)
+
+        if anchor.get("href"):
+            player["profile_url"] = anchor["href"]
+
+        text = clean_text(record.get_text(" ", strip=True))
+
+        height = cls.HEIGHT_PATTERN.search(text)
+        if height:
+            player["height"] = normalize_height(height.group(0))
+
+        weight = cls.WEIGHT_PATTERN.search(text)
+        if weight:
+            player["weight"] = weight.group(1)
+
+        number = cls.JERSEY_PATTERN.search(text)
+        if number:
+            player["jersey_number"] = number.group(1)
+
+        for label, field in (
+            (label, field)
+            for field, labels in cls.FIELD_LABELS.items()
+            for label in labels
+        ):
+            pattern = re.compile(
+                rf"\b{re.escape(label)}\s*:\s*([^|,;]+)",
+                re.IGNORECASE,
+            )
+
+            match = pattern.search(text)
+
+            if match:
+                store_source_field(
+                    player,
+                    label,
+                    match.group(1),
+                )
+
+        preserve_source_element(player, record)
+
+        # Keep the full source text as evidence, not as one custom field.
+        player["raw_fields"]["Pattern Source Text"] = text
+
+        finalize_extracted_player(player)
+
+        return player
+
+    @classmethod
+    def extract(cls, soup):
+        players = []
+
+        for anchor in soup.find_all("a", href=True):
+            name = clean_text(
+                anchor.get_text(" ", strip=True)
+            )
+
+            if not cls.is_likely_name(name):
+                continue
+
+            record = cls.find_record_container(anchor)
+
+            if record is None:
+                continue
+
+            player = cls.extract_player(anchor, record)
+
+            if player:
+                players.append(player)
+
+        return players
 
 
 # ============================================================
@@ -1815,196 +1490,75 @@ class PlayerValidator:
 
     @staticmethod
     def _normalized(value):
-        return clean_text(value).casefold()
-
-    @staticmethod
-    def _identity_values(player):
-        return {
-            "name": PlayerValidator._normalized(
-                player.get("name", "")
-            ),
-            "number": PlayerValidator._normalized(
-                player.get("jersey_number", "")
-            ).lstrip("#"),
-            "position": PlayerValidator._normalized(
-                player.get("position", "")
-            ),
-            "height": PlayerValidator._normalized(
-                player.get("height", "")
-            ),
-            "weight": PlayerValidator._normalized(
-                player.get("weight", "")
-            ),
-            "class_year": PlayerValidator._normalized(
-                player.get("class_year", "")
-            ),
-            "hometown": PlayerValidator._normalized(
-                player.get("hometown", "")
-            ),
-        }
-
-    @staticmethod
-    def _duplicate_relationship(first, second):
-        """
-        Return a duplicate classification only when the records
-        have enough identifying information to justify a flag.
-
-        Same-name players with different jersey numbers are not
-        treated as duplicates.
-        """
-
-        a = PlayerValidator._identity_values(first)
-        b = PlayerValidator._identity_values(second)
-
-        if not a["name"] or a["name"] != b["name"]:
-            return None
-
-        if (
-            a["number"]
-            and b["number"]
-            and a["number"] != b["number"]
-        ):
-            return None
-
-        if (
-            a["position"]
-            and b["position"]
-            and a["position"] != b["position"]
-        ):
-            return None
-
-        if a["number"] and b["number"]:
-            if a["position"] and b["position"]:
-                if a["position"] == b["position"]:
-                    return (
-                        "Exact duplicate",
-                        "Same name, jersey number, and position."
-                    )
-
-            return (
-                "Likely duplicate",
-                "Same name and jersey number."
-            )
-
-        corroborating_matches = 0
-
-        for field in (
-            "position",
-            "height",
-            "weight",
-            "class_year",
-            "hometown",
-        ):
-            if a[field] and b[field] and a[field] == b[field]:
-                corroborating_matches += 1
-
-        if corroborating_matches >= 3:
-            return (
-                "Likely duplicate",
-                "Same name and at least three matching player details."
-            )
-
-        if corroborating_matches >= 2:
-            return (
-                "Possible duplicate",
-                "Same name and two matching player details."
-            )
-
-        return None
+        value = clean_text(value).casefold()
+        return re.sub(r"\s+", " ", value)
 
     @staticmethod
     def flag_duplicates(players):
         """
-        Annotate duplicate records without removing or merging them.
+        Flag every repeated name within the same source roster.
+
+        No player records are merged or removed.
         """
 
-        for player in players:
+        groups = {}
+
+        for index, player in enumerate(players):
             player["duplicate_status"] = ""
             player["duplicate_group"] = ""
             player["duplicate_reason"] = ""
 
-        group_number = 0
-        assigned_groups = {}
+            name = PlayerValidator._normalized(
+                player.get("name", "")
+            )
 
-        for first_index in range(len(players)):
-            for second_index in range(
-                first_index + 1,
-                len(players)
-            ):
-                relationship = (
-                    PlayerValidator._duplicate_relationship(
-                        players[first_index],
-                        players[second_index]
-                    )
+            if not name:
+                continue
+
+            roster_identity = (
+                clean_text(player.get("source_url", "")).casefold(),
+                clean_text(player.get("school", "")).casefold(),
+                clean_text(player.get("season", "")).casefold(),
+            )
+
+            groups.setdefault(
+                (roster_identity, name),
+                [],
+            ).append(index)
+
+        group_number = 0
+
+        for (_, name), indexes in groups.items():
+            if len(indexes) < 2:
+                continue
+
+            group_number += 1
+            group_id = f"DUP-{group_number:03d}"
+
+            for index in indexes:
+                player = players[index]
+
+                player["duplicate_status"] = (
+                    "Repeated name — review required"
                 )
 
-                if not relationship:
-                    continue
+                player["duplicate_group"] = group_id
 
-                status, reason = relationship
-
-                first_group = assigned_groups.get(first_index)
-                second_group = assigned_groups.get(second_index)
-
-                if first_group and second_group:
-                    group = first_group
-                    if first_group != second_group:
-                        # Consolidate group references.
-                        for index, value in list(
-                            assigned_groups.items()
-                        ):
-                            if value == second_group:
-                                assigned_groups[index] = first_group
-
-                elif first_group:
-                    group = first_group
-
-                elif second_group:
-                    group = second_group
-
-                else:
-                    group_number += 1
-                    group = f"DUP-{group_number:03d}"
-
-                assigned_groups[first_index] = group
-                assigned_groups[second_index] = group
-
-                for index in (first_index, second_index):
-                    existing = players[index].get(
-                        "duplicate_status", ""
-                    )
-
-                    priority = {
-                        "": 0,
-                        "Possible duplicate": 1,
-                        "Likely duplicate": 2,
-                        "Exact duplicate": 3,
-                    }
-
-                    if priority[status] > priority.get(existing, 0):
-                        players[index]["duplicate_status"] = status
-
-                    players[index]["duplicate_group"] = group
-
-                    existing_reason = players[index].get(
-                        "duplicate_reason", ""
-                    )
-
-                    if reason not in existing_reason:
-                        players[index]["duplicate_reason"] = (
-                            f"{existing_reason}; {reason}"
-                            if existing_reason
-                            else reason
-                        )
+                player["duplicate_reason"] = (
+                    f"The name '{player.get('name', '')}' "
+                    f"appears {len(indexes)} times in this roster. "
+                    "Review each record manually. "
+                    "No records were merged or deleted."
+                )
 
         return players
 
     @staticmethod
     def validate(players):
         for player in players:
-            complete_player(player)
+            finalize_extracted_player(player)
 
-            warnings = list(player.get("warnings") or [])
+            warnings = player.get("warnings") or []
 
             if isinstance(warnings, str):
                 warnings = [
@@ -2013,30 +1567,27 @@ class PlayerValidator:
                     if item.strip()
                 ]
 
-            # Remove stale warnings that this validator owns.
-            owned_warnings = {
-                "Missing player name",
-                "Missing position",
-                "Missing jersey number",
-                "Missing class year",
-            }
-
             warnings = [
                 warning
                 for warning in warnings
-                if warning not in owned_warnings
+                if warning not in {
+                    "Missing player name",
+                    "Missing position",
+                    "Missing jersey number",
+                    "Missing class year",
+                }
             ]
 
-            if not clean_text(player.get("name", "")):
+            if not player.get("name"):
                 warnings.append("Missing player name")
 
-            if not clean_text(player.get("position", "")):
+            if not player.get("position"):
                 warnings.append("Missing position")
 
-            if not clean_text(player.get("jersey_number", "")):
+            if not player.get("jersey_number"):
                 warnings.append("Missing jersey number")
 
-            if not clean_text(player.get("class_year", "")):
+            if not player.get("class_year"):
                 warnings.append("Missing class year")
 
             player["warnings"] = list(dict.fromkeys(warnings))
@@ -2052,6 +1603,13 @@ class PlayerValidator:
 
 class RosterEngine:
 
+    STRATEGIES = [
+        ("HTML Table", TableExtractor.extract_candidates),
+        ("Roster Cards", CardExtractor.extract),
+        ("Structured JSON-LD", StructuredDataExtractor.extract),
+        ("Pattern-Based Roster", PatternExtractor.extract),
+    ]
+
     @staticmethod
     def build_url_variants(url):
         variants = [url]
@@ -2059,9 +1617,7 @@ class RosterEngine:
         parsed = urlparse(url)
         query = parse_qs(parsed.query)
 
-        current_view = query.get("view", [""])[0].lower()
-
-        if current_view != "table":
+        if query.get("view", [""])[0].lower() != "table":
             query["view"] = ["table"]
 
             table_url = urlunparse((
@@ -2093,102 +1649,17 @@ class RosterEngine:
                 for field in PLAYER_FIELDS
             )
 
-            populated += len(
-                player.get("custom_fields") or {}
-            )
-
-        average = populated / len(players)
-
-        method_bonus = {
-            "HTML Table": 5,
-            "Roster Cards": 3,
-            "Structured JSON-LD": 0,
-            "Pattern-Based Roster": 2,
-        }.get(candidate.get("method"), 0)
+            populated += len(player.get("custom_fields") or {})
 
         return (
             len(players) * 100
-            + average * 10
-            + method_bonus
+            + (populated / len(players)) * 10
         )
-
-    @staticmethod
-    def collect_candidates(soup):
-        """
-        Run every extraction strategy independently.
-
-        Errors from one strategy are retained for diagnostics,
-        rather than silently disappearing.
-        """
-
-        candidates = []
-        strategy_errors = []
-
-        strategies = [
-            ("HTML Table", TableExtractor.extract_candidates),
-            ("Roster Cards", CardExtractor.extract),
-            (
-                "Structured JSON-LD",
-                StructuredDataExtractor.extract
-            ),
-            ("Pattern-Based Roster", PatternExtractor.extract),
-        ]
-
-        for method, extractor in strategies:
-            try:
-                result = extractor(soup)
-
-                if method == "HTML Table":
-                    for candidate in result:
-                        candidate = dict(candidate)
-                        candidate["method"] = method
-                        candidates.append(candidate)
-
-                    continue
-
-                if result:
-                    candidates.append({
-                        "method": method,
-                        "players": result,
-                    })
-
-            except Exception as error:
-                strategy_errors.append(
-                    f"{method}: {type(error).__name__}: {error}"
-                )
-
-        for candidate_index, candidate in enumerate(candidates):
-            candidate["candidate_id"] = candidate_index
-
-            normalized_players = []
-
-            for player in candidate.get("players", []):
-                player = dict(player)
-                complete_player(player)
-
-                player.setdefault("raw_fields", {})
-                player.setdefault("custom_fields", {})
-                player.setdefault("source_headers", [])
-                player.setdefault("raw_source_row", [])
-
-                player["_candidate_id"] = candidate_index
-                player["_candidate_method"] = method = (
-                    candidate.get("method", "Unknown")
-                )
-
-                normalized_players.append(player)
-
-            candidate["players"] = normalized_players
-            candidate["score"] = RosterEngine.score_candidate(
-                candidate
-            )
-
-        return candidates, strategy_errors
 
     @staticmethod
     def _profile_key(player):
         profile = clean_text(
-            player.get("profile_url", "")
+            player.get("profile_url")
             or (player.get("raw_fields") or {}).get("Profile URL", "")
         )
 
@@ -2198,240 +1669,199 @@ class RosterEngine:
         return profile.split("#", 1)[0].rstrip("/").casefold()
 
     @staticmethod
-    def _can_merge(first, second):
+    def _merge_observation(primary, secondary):
         """
-        Decide whether records from different extraction candidates
-        are likely the same player.
+        Merge only observations already matched by profile URL.
 
-        Records from the same candidate are never merged. This
-        preserves repeated rows for duplicate review.
+        Conflicting values are preserved for manual review.
         """
 
-        if (
-            first.get("_candidate_id")
-            == second.get("_candidate_id")
-        ):
-            return False
-
-        first_profile = RosterEngine._profile_key(first)
-        second_profile = RosterEngine._profile_key(second)
-
-        if (
-            first_profile
-            and second_profile
-            and first_profile == second_profile
-        ):
-            return True
-
-        first_name = clean_text(
-            first.get("name", "")
-        ).casefold()
-
-        second_name = clean_text(
-            second.get("name", "")
-        ).casefold()
-
-        if not first_name or first_name != second_name:
-            return False
-
-        first_number = clean_text(
-            first.get("jersey_number", "")
-        ).lstrip("#").casefold()
-
-        second_number = clean_text(
-            second.get("jersey_number", "")
-        ).lstrip("#").casefold()
-
-        if (
-            first_number
-            and second_number
-            and first_number != second_number
-        ):
-            return False
-
-        first_position = clean_text(
-            first.get("position", "")
-        ).casefold()
-
-        second_position = clean_text(
-            second.get("position", "")
-        ).casefold()
-
-        if (
-            first_position
-            and second_position
-            and first_position != second_position
-        ):
-            return False
-
-        # A shared name and jersey number are strong evidence.
-        if first_number and second_number:
-            return True
-
-        # If jersey number is missing, require two other matching
-        # attributes before combining the records.
-        matches = 0
-
-        for field in (
-            "position",
-            "height",
-            "weight",
-            "class_year",
-            "hometown",
-        ):
-            first_value = clean_text(
-                first.get(field, "")
-            ).casefold()
-
-            second_value = clean_text(
-                second.get(field, "")
-            ).casefold()
-
-            if first_value and second_value:
-                if first_value == second_value:
-                    matches += 1
-
-        return matches >= 2
-
-    
-    @staticmethod
-    def _merge_player_data(primary, secondary):
-        """
-        Fill missing values while preserving conflicting source values.
-        Conflicts are stored inside raw_fields so the existing database
-        JSON storage can retain them.
-        """
-
-        raw_fields = primary.setdefault("raw_fields", {})
-        conflicts = raw_fields.setdefault("_field_conflicts", {})
+        conflicts = primary.setdefault("source_conflicts", {})
 
         for field in PLAYER_FIELDS:
-            first_value = clean_text(primary.get(field, ""))
-            second_value = clean_text(secondary.get(field, ""))
+            first = clean_text(primary.get(field, ""))
+            second = clean_text(secondary.get(field, ""))
 
-            if not first_value and second_value:
+            if not first and second:
                 primary[field] = secondary[field]
 
             elif (
-                first_value
-                and second_value
-                and first_value.casefold() != second_value.casefold()
+                first
+                and second
+                and first.casefold() != second.casefold()
             ):
                 alternatives = conflicts.setdefault(field, [])
 
-                conflict = {
-                    "existing_value": primary[field],
-                    "alternative_value": secondary[field],
-                    "existing_method": (
-                        primary.get("_candidate_method", "Unknown")
-                    ),
-                    "alternative_method": (
-                        secondary.get("_candidate_method", "Unknown")
-                    ),
-                }
-
-                if conflict not in alternatives:
-                    alternatives.append(conflict)
+                if second not in alternatives:
+                    alternatives.append(second)
 
         for container_name in ("raw_fields", "custom_fields"):
-            primary_container = primary.setdefault(
-                container_name, {}
-            )
-            secondary_container = (
-                secondary.get(container_name) or {}
-            )
+            target = primary.setdefault(container_name, {})
+            incoming = secondary.get(container_name) or {}
 
-            for key, value in secondary_container.items():
-                if key not in primary_container:
-                    primary_container[key] = value
+            for key, value in incoming.items():
+                if key not in target:
+                    target[key] = value
 
-        # Restore the conflict container in case the secondary record
-        # also contained raw fields.
-        primary.setdefault("raw_fields", {})[
-            "_field_conflicts"
-        ] = conflicts
+                elif target[key] != value:
+                    alternative_key = f"{key} (additional source)"
+                    existing = target.setdefault(alternative_key, [])
 
-        for list_field in ("source_headers", "raw_source_row"):
-            existing = primary.setdefault(list_field, [])
+                    if not isinstance(existing, list):
+                        existing = [existing]
+                        target[alternative_key] = existing
 
-            for value in secondary.get(list_field, []) or []:
-                if value not in existing:
-                    existing.append(value)
+                    if value not in existing:
+                        existing.append(value)
 
-        methods = primary.setdefault("extraction_methods", [])
-        secondary_method = secondary.get(
-            "_candidate_method", "Unknown"
-        )
+        for list_field in (
+            "source_headers",
+            "raw_source_row",
+            "extraction_methods",
+            "source_candidates",
+        ):
+            target = primary.setdefault(list_field, [])
 
-        if secondary_method not in methods:
-            methods.append(secondary_method)
-
-        sources = primary.setdefault("source_candidates", [])
-
-        source_description = {
-            "method": secondary_method,
-            "candidate_id": secondary.get("_candidate_id"),
-            "page_index": secondary.get("_page_index"),
-        }
-
-        if source_description not in sources:
-            sources.append(source_description)
+            for value in secondary.get(list_field) or []:
+                if value not in target:
+                    target.append(value)
 
         return primary
-
 
     @staticmethod
     def merge_candidates(candidates):
         """
-        Merge cross-strategy observations of the same player.
+        Preserve all records from every strategy.
 
-        Duplicate rows within a single extraction candidate remain
-        separate records and are flagged later.
+        Cross-strategy enrichment occurs only when both observations
+        have the same resolved profile URL and come from different
+        extraction candidates.
+
+        Same-candidate repeated entries are never merged.
         """
 
-        merged = []
+        records = []
+        profile_index = {}
 
         for candidate in candidates:
             method = candidate.get("method", "Unknown")
+            candidate_id = candidate.get("candidate_id")
 
             for incoming in candidate.get("players", []):
                 incoming = dict(incoming)
 
-                incoming.setdefault(
-                    "extraction_methods", [method]
-                )
+                incoming.setdefault("extraction_methods", [])
+                if method not in incoming["extraction_methods"]:
+                    incoming["extraction_methods"].append(method)
 
-                incoming.setdefault(
-                    "source_candidates",
-                    [{
-                        "method": method,
-                        "candidate_id": incoming.get(
-                            "_candidate_id"
-                        ),
-                    }]
-                )
+                incoming.setdefault("source_candidates", [])
+                source_description = {
+                    "method": method,
+                    "candidate_id": candidate_id,
+                    "page_index": candidate.get("page_index"),
+                }
 
-                match = None
+                if source_description not in incoming["source_candidates"]:
+                    incoming["source_candidates"].append(source_description)
 
-                for existing in merged:
-                    if RosterEngine._can_merge(
-                        existing,
-                        incoming
-                    ):
-                        match = existing
-                        break
+                profile = RosterEngine._profile_key(incoming)
 
-                if match is None:
-                    merged.append(incoming)
+                match_index = None
+
+                if profile:
+                    for existing_index in profile_index.get(profile, []):
+                        existing = records[existing_index]
+
+                        if existing.get("_candidate_id") != candidate_id:
+                            match_index = existing_index
+                            break
+
+                if match_index is None:
+                    incoming["_candidate_id"] = candidate_id
+                    records.append(incoming)
+
+                    if profile:
+                        profile_index.setdefault(profile, []).append(
+                            len(records) - 1
+                        )
                 else:
-                    RosterEngine._merge_player_data(
-                        match,
-                        incoming
+                    RosterEngine._merge_observation(
+                        records[match_index],
+                        incoming,
                     )
 
-        return merged
+        return records
 
-    
+    @staticmethod
+    def collect_candidates(soup, page_url, page_index):
+        candidates = []
+        errors = []
+
+        for method, extractor in RosterEngine.STRATEGIES:
+            try:
+                result = extractor(soup)
+
+                if method == "HTML Table":
+                    strategy_candidates = result or []
+                elif result:
+                    strategy_candidates = [{
+                        "method": method,
+                        "players": result,
+                    }]
+                else:
+                    strategy_candidates = []
+
+                for candidate in strategy_candidates:
+                    candidate = dict(candidate)
+                    candidate["method"] = method
+                    candidate["candidate_id"] = None
+                    candidate["page_index"] = page_index
+
+                    candidate_id = (
+                        f"{page_index}:{len(candidates)}:{method}"
+                    )
+
+                    candidate["candidate_id"] = candidate_id
+
+                    normalized_players = []
+
+                    for player in candidate.get("players", []):
+                        player = finalize_extracted_player(dict(player))
+
+                        player["_candidate_id"] = candidate_id
+                        player["_candidate_method"] = method
+                        player["_page_index"] = page_index
+
+                        profile = player.get("profile_url")
+
+                        if profile:
+                            absolute_profile = urljoin(
+                                page_url,
+                                profile,
+                            )
+
+                            player["profile_url"] = absolute_profile
+                            player["raw_fields"]["Profile URL"] = (
+                                absolute_profile
+                            )
+
+                        normalized_players.append(player)
+
+                    candidate["players"] = normalized_players
+                    candidate["score"] = (
+                        RosterEngine.score_candidate(candidate)
+                    )
+
+                    if normalized_players:
+                        candidates.append(candidate)
+
+            except Exception as error:
+                errors.append(
+                    f"{method}: {type(error).__name__}: {error}"
+                )
+
+        return candidates, errors
+
     @staticmethod
     def extract(url, school="", season=""):
         original_url = clean_text(url)
@@ -2443,18 +1873,19 @@ class RosterEngine:
             original_url = "https://" + original_url
 
         page_results = []
+        all_candidates = []
         errors = []
         strategy_errors = []
 
         variants = RosterEngine.build_url_variants(original_url)
 
-        # Normal HTTP retrieval.
+        # First attempt: normal HTTP retrieval.
         for candidate_url in variants:
             try:
                 soup, final_url, retrieval_method = (
                     WebsiteRetriever.retrieve(
                         candidate_url,
-                        use_browser=False
+                        use_browser=False,
                     )
                 )
 
@@ -2470,49 +1901,29 @@ class RosterEngine:
                     f"{type(error).__name__}: {error}"
                 )
 
-        all_candidates = []
-
-        def add_page_candidates(page, page_index):
-            candidates, page_errors = (
-                RosterEngine.collect_candidates(page["soup"])
+        def process_page(page, page_index):
+            candidates, page_errors = RosterEngine.collect_candidates(
+                page["soup"],
+                page["final_url"],
+                page_index,
             )
 
             strategy_errors.extend(
-                f"Page {page_index + 1} - {item}"
-                for item in page_errors
+                f"Page {page_index + 1}: {message}"
+                for message in page_errors
             )
 
-            for candidate in candidates:
-                candidate = dict(candidate)
+            all_candidates.extend(candidates)
 
-                # Globally unique candidate IDs are essential:
-                # different pages and strategies must be distinguishable.
-                candidate_id = len(all_candidates)
+        for index, page in enumerate(page_results):
+            process_page(page, index)
 
-                candidate["candidate_id"] = candidate_id
-                candidate["page_index"] = page_index
-
-                for player in candidate.get("players", []):
-                    player["_candidate_id"] = candidate_id
-                    player["_candidate_method"] = candidate.get(
-                        "method", "Unknown"
-                    )
-                    player["_page_index"] = page_index
-
-                all_candidates.append(candidate)
-
-        for page_index, page in enumerate(page_results):
-            add_page_candidates(page, page_index)
-
-        # Use browser retrieval only when ordinary retrieval produced
-        # no usable candidates.
+        # Browser fallback when normal retrieval finds no candidates.
         if not all_candidates:
             for candidate_url in variants:
                 try:
                     soup, final_url, retrieval_method = (
-                        WebsiteRetriever.retrieve_browser(
-                            candidate_url
-                        )
+                        WebsiteRetriever.retrieve_browser(candidate_url)
                     )
 
                     page = {
@@ -2522,45 +1933,49 @@ class RosterEngine:
                     }
 
                     page_index = len(page_results)
+                    page_results.append(page)
+                    process_page(page, page_index)
 
-                    candidates_before = len(all_candidates)
-                    add_page_candidates(page, page_index)
-
-                    if len(all_candidates) > candidates_before:
-                        page_results.append(page)
+                    if all_candidates:
+                        break
 
                 except Exception as error:
                     errors.append(
-                        f"Browser fallback ({candidate_url}): "
+                        f"Browser fallback {candidate_url}: "
                         f"{type(error).__name__}: {error}"
                     )
 
         if not all_candidates:
-            message = (
-                "No recognizable roster records were extracted. "
-                "The page may require JavaScript, use an unsupported "
-                "layout, or block automated retrieval."
-            )
+            details = []
 
             if errors:
-                message += "\n\nRetrieval errors:\n" + "\n".join(errors)
+                details.append(
+                    "Retrieval errors:\n" + "\n".join(errors)
+                )
 
             if strategy_errors:
-                message += (
-                    "\n\nExtraction strategy errors:\n"
-                    + "\n".join(strategy_errors)
+                details.append(
+                    "Extraction errors:\n" + "\n".join(strategy_errors)
                 )
+
+            message = (
+                "No recognizable player records were extracted. "
+                "The page may require JavaScript or use an unsupported layout."
+            )
+
+            if details:
+                message += "\n\n" + "\n\n".join(details)
 
             raise RuntimeError(message)
 
+        # Choose the best page for metadata, not as the sole source of players.
         best_candidate = max(
             all_candidates,
-            key=lambda item: item.get("score", 0)
+            key=lambda candidate: candidate.get("score", 0),
         )
 
-        best_page = page_results[
-            best_candidate.get("page_index", 0)
-        ]
+        best_page_index = best_candidate.get("page_index", 0)
+        best_page = page_results[best_page_index]
 
         soup = best_page["soup"]
         final_url = best_page["final_url"]
@@ -2584,16 +1999,14 @@ class RosterEngine:
         players = RosterEngine.merge_candidates(all_candidates)
 
         for player in players:
-            complete_player(player)
+            finalize_extracted_player(player)
 
             player["school"] = detected_school
             player["season"] = detected_season
             player["source_url"] = original_url
             player["retrieved_url"] = final_url
             player["source_title"] = title
-            player["retrieval_method"] = (
-                best_page["retrieval_method"]
-            )
+            player["retrieval_method"] = best_page["retrieval_method"]
 
             methods = player.get("extraction_methods") or []
 
@@ -2601,329 +2014,21 @@ class RosterEngine:
                 ", ".join(methods) if methods else "Unknown"
             )
 
-            player.setdefault("raw_fields", {})
-            player.setdefault("custom_fields", {})
-            player.setdefault("source_headers", [])
-            player.setdefault("raw_source_row", [])
-
             if strategy_errors:
-                warnings = player.setdefault("warnings", [])
-                warnings.append(
+                player.setdefault("warnings", []).append(
                     "One or more extraction strategies reported errors."
                 )
 
         return PlayerValidator.validate(players)
 
 
-
 # ============================================================
-# MAIN EXTRACTION ENGINE
-# ============================================================
-
-
-class RosterEngine:
-
-    @staticmethod
-    def build_url_variants(url):
-
-        variants = [url]
-
-        parsed = urlparse(url)
-        query = parse_qs(parsed.query)
-
-        current_view = query.get("view", [""])[0].lower()
-
-        # Many athletics websites support multiple roster views.
-        # Try the table version as a fallback without requiring
-        # a school-specific rule.
-        if current_view != "table":
-
-            query["view"] = ["table"]
-
-            table_url = urlunparse((
-                parsed.scheme,
-                parsed.netloc,
-                parsed.path,
-                parsed.params,
-                urlencode(query, doseq=True),
-                parsed.fragment,
-            ))
-
-            if table_url not in variants:
-                variants.append(table_url)
-
-        return variants
-
-    @staticmethod
-    def score_candidate(candidate):
-
-        players = candidate.get("players", [])
-
-        if not players:
-            return 0
-
-        populated = 0
-
-        for player in players:
-
-            populated += sum(
-                bool(clean_text(player.get(field, "")))
-                for field in PLAYER_FIELDS
-            )
-
-            populated += len(
-                player.get("custom_fields", {})
-            )
-
-        average = populated / len(players)
-
-        method_bonus = {
-            "HTML Table": 5,
-            "Roster Cards": 3,
-            "Structured JSON-LD": 0,
-            "Pattern-Based Roster": 2,
-        }.get(candidate.get("method"), 0)
-
-        return (
-            len(players) * 100
-            + average * 10
-            + method_bonus
-        )
-
-    @staticmethod
-    def collect_candidates(soup):
-
-        candidates = []
-
-        strategies = [
-            (
-                "HTML Table",
-                TableExtractor.extract_candidates,
-            ),
-            (
-                "Roster Cards",
-                CardExtractor.extract,
-            ),
-            (
-                "Structured JSON-LD",
-                StructuredDataExtractor.extract,
-            ),
-            (
-                "Pattern-Based Roster",
-                PatternExtractor.extract,
-            ),
-        ]
-
-        for method, extractor in strategies:
-
-            try:
-
-                result = extractor(soup)
-
-                # TableExtractor already returns candidate dictionaries.
-                if method == "HTML Table":
-
-                    candidates.extend(result)
-                    continue
-
-                if result:
-
-                    candidates.append({
-                        "method": method,
-                        "players": result,
-                    })
-
-            except Exception:
-                # One strategy failing must not prevent the
-                # remaining strategies from being evaluated.
-                continue
-
-        for candidate in candidates:
-
-            candidate["players"] = (
-                TableExtractor.remove_duplicates(
-                    candidate["players"]
-                )
-            )
-
-            candidate["score"] = (
-                RosterEngine.score_candidate(candidate)
-            )
-
-        return candidates
-
-    @staticmethod
-    def extract(url, school="", season=""):
-
-        original_url = url.strip()
-
-        if not original_url.startswith(
-            ("http://", "https://")
-        ):
-            original_url = "https://" + original_url
-
-        page_results = []
-        errors = []
-
-        # Retrieve all available URL variants.
-        for candidate_url in RosterEngine.build_url_variants(
-            original_url
-        ):
-
-            try:
-
-                soup, final_url, retrieval_method = (
-                    WebsiteRetriever.retrieve(
-                        candidate_url,
-                        use_browser=False
-                    )
-                )
-
-                page_results.append({
-                    "soup": soup,
-                    "final_url": final_url,
-                    "retrieval_method": retrieval_method,
-                })
-
-            except Exception as error:
-
-                errors.append(
-                    f"{candidate_url}: {error}"
-                )
-
-        best_candidate = None
-        best_page = None
-
-        # Evaluate every extraction strategy on every retrieved page.
-        for page in page_results:
-
-            candidates = RosterEngine.collect_candidates(
-                page["soup"]
-            )
-
-            for candidate in candidates:
-
-                if (
-                    best_candidate is None
-                    or candidate["score"] > best_candidate["score"]
-                ):
-
-                    best_candidate = candidate
-                    best_page = page
-
-        # Browser fallback if ordinary retrieval could not
-        # identify any roster records.
-        if best_candidate is None:
-
-            for candidate_url in RosterEngine.build_url_variants(
-                original_url
-            ):
-
-                try:
-
-                    soup, final_url, retrieval_method = (
-                        WebsiteRetriever.retrieve_browser(
-                            candidate_url
-                        )
-                    )
-
-                    page = {
-                        "soup": soup,
-                        "final_url": final_url,
-                        "retrieval_method": retrieval_method,
-                    }
-
-                    candidates = RosterEngine.collect_candidates(
-                        soup
-                    )
-
-                    if candidates:
-
-                        candidate = max(
-                            candidates,
-                            key=lambda item: item["score"]
-                        )
-
-                        if (
-                            best_candidate is None
-                            or candidate["score"] > best_candidate["score"]
-                        ):
-
-                            best_candidate = candidate
-                            best_page = page
-
-                except Exception as error:
-
-                    errors.append(
-                        f"Browser fallback ({candidate_url}): {error}"
-                    )
-
-        if best_candidate is None:
-
-            message = (
-                "No recognizable roster structure was found. "
-                "All available extraction strategies were attempted."
-            )
-
-            if errors:
-                message += "\n\n" + "\n".join(errors)
-
-            raise RuntimeError(message)
-
-        soup = best_page["soup"]
-        final_url = best_page["final_url"]
-
-        title = ""
-
-        if soup.title:
-
-            title = clean_text(
-                soup.title.get_text()
-            )
-
-        detected_school = (
-            clean_text(school)
-            or infer_school(soup, final_url)
-        )
-
-        detected_season = (
-            clean_text(season)
-            or infer_season(soup, final_url)
-        )
-
-        players = TableExtractor.remove_duplicates(
-            best_candidate["players"]
-        )
-
-        for player in players:
-
-            complete_player(player)
-
-            player["school"] = detected_school
-            player["season"] = detected_season
-
-            player["source_url"] = original_url
-            player["retrieved_url"] = final_url
-
-            player["source_title"] = title
-
-            player["retrieval_method"] = (
-                best_page["retrieval_method"]
-            )
-
-            player["extraction_method"] = (
-                best_candidate["method"]
-            )
-
-            player.setdefault("raw_fields", {})
-            player.setdefault("custom_fields", {})
-            player.setdefault("source_headers", [])
-            player.setdefault("raw_source_row", [])
-
-        return PlayerValidator.validate(players)
-
     
 
+
+# ============================================================
+# LOCAL DATABASE
+# ============================================================
 
 # ============================================================
 # LOCAL DATABASE
@@ -2937,12 +2042,27 @@ class RosterDatabase:
         "custom_fields",
         "source_headers",
         "raw_source_row",
+        "extraction_methods",
+        "source_candidates",
+        "source_conflicts",
+    }
+
+    JSON_DEFAULTS = {
+        "warnings": [],
+        "raw_fields": {},
+        "custom_fields": {},
+        "source_headers": [],
+        "raw_source_row": [],
+        "extraction_methods": [],
+        "source_candidates": [],
+        "source_conflicts": {},
     }
 
     def __init__(self):
         self.connection = sqlite3.connect(DATABASE_PATH)
         self.connection.row_factory = sqlite3.Row
 
+        self.connection.execute("PRAGMA foreign_keys = ON")
         self.create_tables()
 
     def create_tables(self):
@@ -2989,7 +2109,6 @@ class RosterDatabase:
             )
         """)
 
-        # Add new columns without deleting or rebuilding old records.
         existing_columns = {
             row["name"]
             for row in cursor.execute(
@@ -3000,10 +2119,18 @@ class RosterDatabase:
         new_columns = {
             "retrieved_url": "TEXT",
             "retrieval_method": "TEXT",
+            "profile_url": "TEXT",
+            "source_row_index": "INTEGER",
             "raw_fields": "TEXT",
             "custom_fields": "TEXT",
             "source_headers": "TEXT",
             "raw_source_row": "TEXT",
+            "extraction_methods": "TEXT",
+            "source_candidates": "TEXT",
+            "source_conflicts": "TEXT",
+            "duplicate_status": "TEXT",
+            "duplicate_group": "TEXT",
+            "duplicate_reason": "TEXT",
         }
 
         for column, column_type in new_columns.items():
@@ -3015,6 +2142,16 @@ class RosterDatabase:
 
         self.connection.commit()
 
+    @staticmethod
+    def _json_value(value, default):
+        if value is None:
+            value = default
+
+        return json.dumps(
+            value,
+            ensure_ascii=False,
+        )
+
     def save_roster(self, players):
         if not players:
             raise ValueError("No players to save.")
@@ -3022,93 +2159,99 @@ class RosterDatabase:
         first = players[0]
         cursor = self.connection.cursor()
 
-        cursor.execute("""
-            INSERT INTO rosters (
-                school,
-                season,
-                source_url,
-                source_title,
-                extraction_method,
-                imported_at,
-                player_count
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            first.get("school", ""),
-            first.get("season", ""),
-            first.get("source_url", ""),
-            first.get("source_title", ""),
-            first.get("extraction_method", ""),
-            datetime.now(timezone.utc).isoformat(),
-            len(players),
-        ))
-
-        roster_id = cursor.lastrowid
-
-        for player in players:
+        try:
             cursor.execute("""
-                INSERT INTO players (
-                    roster_id,
-                    name,
-                    first_name,
-                    last_name,
-                    jersey_number,
-                    position,
-                    height,
-                    weight,
-                    class_year,
-                    experience,
-                    hometown,
-                    high_school,
-                    previous_school,
+                INSERT INTO rosters (
                     school,
                     season,
                     source_url,
                     source_title,
                     extraction_method,
-                    warnings,
-                    retrieved_url,
-                    retrieval_method,
-                    raw_fields,
-                    custom_fields,
-                    source_headers,
-                    raw_source_row
+                    imported_at,
+                    player_count
                 )
-                VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?
-                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             """, (
-                roster_id,
-                player.get("name", ""),
-                player.get("first_name", ""),
-                player.get("last_name", ""),
-                player.get("jersey_number", ""),
-                player.get("position", ""),
-                player.get("height", ""),
-                player.get("weight", ""),
-                player.get("class_year", ""),
-                player.get("experience", ""),
-                player.get("hometown", ""),
-                player.get("high_school", ""),
-                player.get("previous_school", ""),
-                player.get("school", ""),
-                player.get("season", ""),
-                player.get("source_url", ""),
-                player.get("source_title", ""),
-                player.get("extraction_method", ""),
-                json.dumps(player.get("warnings", []), ensure_ascii=False),
-                player.get("retrieved_url", ""),
-                player.get("retrieval_method", ""),
-                json.dumps(player.get("raw_fields", {}), ensure_ascii=False),
-                json.dumps(player.get("custom_fields", {}), ensure_ascii=False),
-                json.dumps(player.get("source_headers", []), ensure_ascii=False),
-                json.dumps(player.get("raw_source_row", []), ensure_ascii=False),
+                first.get("school", ""),
+                first.get("season", ""),
+                first.get("source_url", ""),
+                first.get("source_title", ""),
+                first.get("extraction_method", ""),
+                datetime.now(timezone.utc).isoformat(),
+                len(players),
             ))
 
-        self.connection.commit()
-        return roster_id
+            roster_id = cursor.lastrowid
+
+            columns = [
+                "roster_id",
+                "name",
+                "first_name",
+                "last_name",
+                "jersey_number",
+                "position",
+                "height",
+                "weight",
+                "class_year",
+                "experience",
+                "hometown",
+                "high_school",
+                "previous_school",
+                "school",
+                "season",
+                "source_url",
+                "source_title",
+                "extraction_method",
+                "warnings",
+                "retrieved_url",
+                "retrieval_method",
+                "profile_url",
+                "source_row_index",
+                "raw_fields",
+                "custom_fields",
+                "source_headers",
+                "raw_source_row",
+                "extraction_methods",
+                "source_candidates",
+                "source_conflicts",
+                "duplicate_status",
+                "duplicate_group",
+                "duplicate_reason",
+            ]
+
+            placeholders = ", ".join("?" for _ in columns)
+
+            sql = (
+                f"INSERT INTO players ({', '.join(columns)}) "
+                f"VALUES ({placeholders})"
+            )
+
+            for player in players:
+                values = []
+
+                for column in columns:
+                    if column == "roster_id":
+                        values.append(roster_id)
+
+                    elif column in self.JSON_FIELDS:
+                        values.append(
+                            self._json_value(
+                                player.get(column),
+                                self.JSON_DEFAULTS[column],
+                            )
+                        )
+
+                    else:
+                        values.append(player.get(column, ""))
+
+                cursor.execute(sql, values)
+
+            self.connection.commit()
+            return roster_id
+
+        except Exception:
+            self.connection.rollback()
+            raise
 
     def get_rosters(self):
         cursor = self.connection.cursor()
@@ -3137,8 +2280,6 @@ class RosterDatabase:
         self.connection.close()
 
 
-
-
 # ============================================================
 # EXPORT ENGINE
 # ============================================================
@@ -3150,18 +2291,28 @@ class RosterExporter:
         with open(
             path,
             "w",
-            encoding="utf-8"
+            encoding="utf-8",
         ) as file:
             json.dump(
                 players,
                 file,
                 indent=4,
-                ensure_ascii=False
+                ensure_ascii=False,
             )
 
     @staticmethod
     def export_csv(players, path):
         fields = list(DISPLAY_FIELDS)
+
+        review_fields = [
+            "duplicate_status",
+            "duplicate_group",
+            "duplicate_reason",
+        ]
+
+        for field in review_fields:
+            if field not in fields:
+                fields.append(field)
 
         custom_names = []
         raw_names = []
@@ -3185,24 +2336,31 @@ class RosterExporter:
             if source_name not in fields:
                 fields.append(source_name)
 
-        for name in (
+        extra_fields = [
             "retrieved_url",
             "retrieval_method",
+            "profile_url",
+            "source_row_index",
             "extraction_method",
-        ):
-            if name not in fields:
-                fields.append(name)
+            "extraction_methods",
+            "source_candidates",
+            "source_conflicts",
+        ]
+
+        for field in extra_fields:
+            if field not in fields:
+                fields.append(field)
 
         with open(
             path,
             "w",
             newline="",
-            encoding="utf-8-sig"
+            encoding="utf-8-sig",
         ) as file:
             writer = csv.DictWriter(
                 file,
                 fieldnames=fields,
-                extrasaction="ignore"
+                extrasaction="ignore",
             )
 
             writer.writeheader()
@@ -3210,22 +2368,46 @@ class RosterExporter:
             for player in players:
                 row = dict(player)
 
-                warnings = row.get("warnings", [])
+                for field in (
+                    "warnings",
+                    "extraction_methods",
+                    "source_candidates",
+                    "source_conflicts",
+                ):
+                    value = row.get(field)
 
-                if isinstance(warnings, list):
-                    row["warnings"] = "; ".join(warnings)
+                    if isinstance(value, (list, dict)):
+                        row[field] = json.dumps(
+                            value,
+                            ensure_ascii=False,
+                        )
 
                 for name, value in (
                     player.get("custom_fields") or {}
                 ).items():
+                    if isinstance(value, (list, dict)):
+                        value = json.dumps(
+                            value,
+                            ensure_ascii=False,
+                        )
+
                     row[name] = value
 
                 for name, value in (
                     player.get("raw_fields") or {}
                 ).items():
+                    if isinstance(value, (list, dict)):
+                        value = json.dumps(
+                            value,
+                            ensure_ascii=False,
+                        )
+
                     row[f"Source: {name}"] = value
 
                 writer.writerow(row)
+
+
+# ============================================================
 
 
 # ============================================================
@@ -3692,11 +2874,18 @@ class RosterExtractorWindow(QMainWindow):
     # RESULT DISPLAY
     # --------------------------------------------------------
 
+        # --------------------------------------------------------
+    # RESULT DISPLAY
+    # --------------------------------------------------------
+
     def display_players(self, players):
         self.results_table.setSortingEnabled(False)
 
         fields = list(DISPLAY_FIELDS)
-        fields.extend(self.review_fields)
+
+        for field in self.review_fields:
+            if field not in fields:
+                fields.append(field)
 
         custom_fields = []
 
@@ -3737,15 +2926,16 @@ class RosterExtractorWindow(QMainWindow):
                         player.get("custom_fields") or {}
                     ).get(field, "")
 
-                if isinstance(value, list):
-                    value = "; ".join(
-                        str(item) for item in value
+                if isinstance(value, (list, dict)):
+                    value = json.dumps(
+                        value,
+                        ensure_ascii=False,
                     )
 
                 self.results_table.setItem(
                     row,
                     column,
-                    QTableWidgetItem(str(value or ""))
+                    QTableWidgetItem(str(value or "")),
                 )
 
         self.results_table.horizontalHeader().setSectionResizeMode(
@@ -3759,7 +2949,6 @@ class RosterExtractorWindow(QMainWindow):
         records = []
 
         for row in range(self.results_table.rowCount()):
-
             if row < len(self.current_players):
                 player = dict(self.current_players[row])
             else:
@@ -3771,11 +2960,9 @@ class RosterExtractorWindow(QMainWindow):
 
             for column, field in enumerate(self.result_fields):
                 item = self.results_table.item(row, column)
-
                 value = item.text() if item else ""
 
                 if field in DISPLAY_FIELDS:
-
                     if field == "warnings":
                         value = [
                             warning.strip()
@@ -3802,8 +2989,11 @@ class RosterExtractorWindow(QMainWindow):
 
             records.append(player)
 
-        return records
+        # Recalculate repeated-name flags from the current preview.
+        # This never merges or removes any record.
+        PlayerValidator.flag_duplicates(records)
 
+        return records
     # --------------------------------------------------------
     # SAVE RESULTS
     # --------------------------------------------------------
@@ -3970,21 +3160,29 @@ class RosterExtractorWindow(QMainWindow):
             for field in RosterDatabase.JSON_FIELDS:
                 raw_value = player.get(field)
 
+                default = RosterDatabase.JSON_DEFAULTS[field]
+
                 try:
                     if raw_value:
                         player[field] = json.loads(raw_value)
-                    elif field in ("raw_fields", "custom_fields"):
-                        player[field] = {}
                     else:
-                        player[field] = []
+                        player[field] = default.copy()
 
                 except (json.JSONDecodeError, TypeError):
-                    if field in ("raw_fields", "custom_fields"):
-                        player[field] = {}
-                    else:
-                        player[field] = []
+                    player[field] = default.copy()
+
+            # Older database records may not contain these fields.
+            player.setdefault("profile_url", "")
+            player.setdefault("source_row_index", None)
+            player.setdefault("duplicate_status", "")
+            player.setdefault("duplicate_group", "")
+            player.setdefault("duplicate_reason", "")
+            player.setdefault("source_conflicts", {})
 
             players.append(player)
+
+        # Rebuild review flags for older saved records too.
+        PlayerValidator.flag_duplicates(players)
 
         self.current_players = players
 

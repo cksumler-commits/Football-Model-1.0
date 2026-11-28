@@ -277,9 +277,13 @@ def _is_page_metadata(text):
 
 def _row_features(cells, row_text):
     """
-    Score a row using multiple independent football-roster clues.
+    Identify possible player-boundary clues.
 
-    Numeric jersey-like values are supporting evidence only.
+    Names and jersey numbers are primary clues. Position, height,
+    weight, and class provide additional evidence.
+
+    This function proposes boundaries; it does not assign football
+    meanings to the eventual generic columns.
     """
 
     cell_values = [
@@ -288,11 +292,15 @@ def _row_features(cells, row_text):
         if str(cell.get("text", "")).strip()
     ]
 
-    text = " ".join(cell_values) or row_text
+    text = " ".join(cell_values) or str(row_text or "")
     tokens = re.findall(r"[A-Za-z0-9#'\"-]+", text)
-    upper_tokens = {token.upper().strip(".") for token in tokens}
+    upper_tokens = {
+        token.upper().strip(".")
+        for token in tokens
+    }
 
     has_position = bool(upper_tokens & POSITION_TERMS)
+    has_class = bool(upper_tokens & CLASS_TERMS)
 
     has_height = bool(
         re.search(
@@ -300,30 +308,134 @@ def _row_features(cells, row_text):
             text,
         )
         or re.search(
-            r"\b\d{1,2}\s*(?:ft|feet)\s*\d{1,2}\s*(?:in|inches)?\b",
+            r"\b\d{1,2}\s*(?:ft|feet)\s*\d{1,2}"
+            r"\s*(?:in|inches)?\b",
             text,
             re.IGNORECASE,
         )
     )
 
     has_weight = bool(
-        re.search(r"\b\d{2,3}\s*(?:lbs?|pounds)\b", text, re.I)
+        re.search(
+            r"\b\d{2,3}\s*(?:lbs?|pounds)\b",
+            text,
+            re.IGNORECASE,
+        )
     )
 
-    has_class = bool(upper_tokens & CLASS_TERMS)
+    # A jersey-like number is a standalone one- or two-digit
+    # value. Height expressions and page metadata are excluded.
+    number_matches = re.findall(
+        r"(?<![A-Za-z0-9])#?\d{1,2}(?![A-Za-z0-9])",
+        text,
+    )
 
-    # Number is only a supporting clue, and only in the first cell.
-    first_cell = cell_values[0] if cell_values else ""
     has_number = bool(
-        re.fullmatch(r"#?\d{1,2}", first_cell.strip())
+        number_matches
+        and not has_height
+        and not _is_page_metadata(text)
     )
 
-    has_name_like_text = any(
-        len(token) >= 2
-        and token[0].isalpha()
-        and token[1:].replace("-", "").isalpha()
-        for token in tokens
+    # Find possible name tokens. Known football labels and
+    # common roster headings are excluded.
+    name_tokens = []
+
+    excluded_terms = (
+        POSITION_TERMS
+        | CLASS_TERMS
+        | HEADER_TERMS
     )
+
+    for token in re.findall(
+        r"[A-Za-z][A-Za-z.'’-]*",
+        text,
+    ):
+        cleaned = token.strip(".,'’")
+
+        if len(cleaned) < 2:
+            continue
+
+        normalized = cleaned.upper().strip(".")
+
+        if normalized in excluded_terms:
+            continue
+
+        letters_only = cleaned.replace("-", "").replace("'", "")
+
+        if not letters_only.isalpha():
+            continue
+
+        looks_like_name_token = (
+            cleaned.istitle()
+            or (
+                cleaned.isupper()
+                and len(cleaned) <= 3
+            )
+        )
+
+        if looks_like_name_token:
+            name_tokens.append(cleaned)
+
+    # A measurement/classification row can contain a hometown
+    # and state that resemble two proper-name words. Do not let
+    # that combination independently become a player boundary.
+    metadata_only_pattern = (
+        has_height
+        and has_weight
+        and has_class
+        and not has_position
+        and not has_number
+    )
+
+    has_name_like_text = (
+        2 <= len(name_tokens) <= 4
+        and not _is_header_text(text)
+        and not _is_page_metadata(text)
+        and not metadata_only_pattern
+    )
+
+    # Retain the previous multi-signal detection as a fallback.
+    has_roster_metadata_combination = (
+        has_position
+        and (has_height or has_weight or has_class)
+    ) or (
+        has_height
+        and has_weight
+        and has_class
+    )
+
+    # A strong anchor has multiple independent clues.
+    # Name-only and number-only rows remain possible anchors,
+    # but receive lower confidence for later contextual review.
+    if has_name_like_text and has_number:
+        anchor_strength = 0.99
+        anchor_type = "name_and_number"
+
+    elif has_name_like_text and has_position:
+        anchor_strength = 0.96
+        anchor_type = "name_and_position"
+
+    elif has_number and has_position:
+        anchor_strength = 0.94
+        anchor_type = "number_and_position"
+
+    elif has_roster_metadata_combination:
+        anchor_strength = 0.86
+        anchor_type = "roster_metadata_combination"
+
+    elif has_name_like_text:
+        anchor_strength = 0.72
+        anchor_type = "name_only"
+
+    elif has_number:
+        anchor_strength = 0.62
+        anchor_type = "number_only"
+
+    else:
+        anchor_strength = 0.0
+        anchor_type = "none"
+
+    is_anchor = anchor_strength > 0
 
     score = (
         2 * has_position
@@ -334,17 +446,6 @@ def _row_features(cells, row_text):
         + has_name_like_text
     )
 
-    # A strong row requires multiple independent kinds of evidence.
-    is_anchor = (
-        (has_position and (has_height or has_weight or has_class))
-        or (has_height and has_weight and has_class)
-        or (
-            has_number
-            and has_position
-            and (has_height or has_weight or has_class)
-        )
-    )
-
     return {
         "score": int(score),
         "has_position": has_position,
@@ -353,7 +454,10 @@ def _row_features(cells, row_text):
         "has_class": has_class,
         "has_number": has_number,
         "has_name_like_text": has_name_like_text,
-        "is_anchor": bool(is_anchor),
+        "name_tokens": name_tokens,
+        "anchor_type": anchor_type,
+        "anchor_strength": anchor_strength,
+        "is_anchor": is_anchor,
     }
 
 
@@ -1319,706 +1423,24 @@ def _detect_parallel_lanes(geometries, median_height):
 
 def _reconstruct_page(page_number, source_words, structure_page=None):
     """
-    Reconstruct candidate records using document structure first,
-    spatial lanes second, and roster-like evidence third.
+    Public internal entry point for roster-specific reconstruction.
 
-    No source word is silently discarded.
+    Structural detection remains in the existing analyzers.
+    The dedicated pipeline handles candidate reconstruction,
+    fragment association, normalization, and word accounting.
     """
 
-    geometries = [
-        item
-        for item in (
-            _word_geometry(word)
-            for word in source_words
-        )
-        if item is not None
-    ]
-
-    if not geometries:
-        return {
-            "page_number": page_number,
-            "source_words": source_words,
-            "visual_rows": [],
-            "rows": [],
-            "records": [],
-            "columns": [],
-            "normalization": {
-                "strategy": "record_relative_alignment",
-                "column_count": 0,
-                "columns": [],
-                "records": {},
-                "diagnostics": {
-                    "records_processed": 0,
-                    "visual_rows_processed": 0,
-                    "reason": "No usable word geometry was extracted.",
-                },
-            },
-            "unassigned_text": "",
-            "unassigned_content": [],
-            "structure": structure_page or {},
-            "diagnostics": {
-                "word_count": 0,
-                "row_count": 0,
-                "record_count": 0,
-                "column_count": 0,
-                "structural_region_count": 0,
-                "parallel_lane_count": 0,
-                "reason": "No usable word geometry was extracted.",
-            },
-        }
-
-    median_height = median(
-        item["height"] for item in geometries
+    from roster_pdf_reconstruction_pipeline import (
+        RosterReconstructionPipeline,
     )
 
-    row_tolerance = max(
-        2.0,
-        median_height * 0.65,
+    pipeline = RosterReconstructionPipeline(
+        page_number=page_number,
+        source_words=source_words,
+        structure_page=structure_page,
     )
 
-    # --------------------------------------------------
-    # 1. BUILD PAGE-LEVEL VISUAL ROWS.
-    #
-    # These are retained for the inspector and diagnostics.
-    # They are not used as the primary record boundaries.
-    # --------------------------------------------------
-
-    page_rows = _group_visual_rows(
-        geometries,
-        row_tolerance,
-    )
-
-    page_column_starts, gap_threshold, position_tolerance = (
-        _detect_columns(
-            page_rows,
-            median_height,
-        )
-    )
-
-    visual_rows = []
-    source_to_global_row = {}
-
-    for row_index, row in enumerate(page_rows):
-        cells = _split_row_into_cells(
-            row,
-            page_column_starts,
-            position_tolerance,
-        )
-
-        text = _row_text(row)
-
-        bbox = [
-            min(word["x0"] for word in row),
-            min(word["y0"] for word in row),
-            max(word["x1"] for word in row),
-            max(word["y1"] for word in row),
-        ]
-
-        features = _row_features(cells, text)
-
-        nonempty_cells = [
-            cell for cell in cells
-            if cell["text"]
-        ]
-
-        header_hits = sum(
-            1
-            for cell in nonempty_cells
-            if _is_header_text(cell["text"])
-        )
-
-        is_header = (
-            header_hits >= 2
-            or (
-                len(nonempty_cells) == 1
-                and _is_header_text(text)
-            )
-        )
-
-        is_metadata = _is_page_metadata(text)
-
-        source_row_words = [
-            word["source"] for word in row
-        ]
-
-        for word in source_row_words:
-            source_to_global_row[id(word)] = row_index
-
-        visual_rows.append({
-            "row_index": row_index,
-            "text": text,
-            "cells": cells,
-            "bbox": bbox,
-            "word_count": len(row),
-            "is_header_candidate": is_header,
-            "is_metadata_candidate": is_metadata,
-            "source_words": source_row_words,
-            "features": features,
-        })
-
-    # --------------------------------------------------
-    # 2. ASSIGN WORDS TO STRUCTURAL REGIONS.
-    # --------------------------------------------------
-
-    structural_regions = _assign_words_to_structural_regions(
-        geometries,
-        structure_page,
-    )
-
-    records = []
-    assigned_word_ids = set()
-
-    candidate_number = 0
-    parallel_lane_count = 0
-    region_diagnostics = []
-
-    base_segmentation_scores = {
-        "table_row": 0.92,
-        "table": 0.82,
-        "container": 0.88,
-        "separator_region": 0.84,
-        "text_region": 0.62,
-        "page_remainder": 0.42,
-    }
-
-    # --------------------------------------------------
-    # 3. PROCESS EACH STRUCTURAL REGION INDEPENDENTLY.
-    # --------------------------------------------------
-
-    for region in structural_regions:
-        region_geometries = region.get("geometries", [])
-
-        if not region_geometries:
-            continue
-
-        region_type = region.get(
-            "region_type",
-            "page_remainder",
-        )
-
-        lane_result = _detect_parallel_lanes(
-            region_geometries,
-            median_height,
-        )
-
-        if lane_result:
-            lane_specs = lane_result["lanes"]
-            lane_evidence = lane_result["evidence"]
-            parallel_lane_count += len(lane_specs)
-        else:
-            region_bbox = _bbox_union([
-                [
-                    item["x0"],
-                    item["y0"],
-                    item["x1"],
-                    item["y1"],
-                ]
-                for item in region_geometries
-            ])
-
-            lane_specs = [{
-                "lane_index": 0,
-                "x_min": region_bbox[0],
-                "x_max": region_bbox[2],
-            }]
-
-            lane_evidence = None
-
-        region_record_count = 0
-
-        # --------------------------------------------------
-        # 4. PROCESS EACH LANE SEPARATELY.
-        # --------------------------------------------------
-
-        for lane in lane_specs:
-            lane_geometries = [
-                item
-                for item in region_geometries
-                if (
-                    lane["x_min"] - 1.0
-                    <= item["cx"]
-                    < lane["x_max"] + 1.0
-                )
-            ]
-
-            if not lane_geometries:
-                continue
-
-            lane_rows = _group_visual_rows(
-                lane_geometries,
-                row_tolerance,
-            )
-
-            lane_columns, lane_gap_threshold, lane_tolerance = (
-                _detect_columns(
-                    lane_rows,
-                    median_height,
-                )
-            )
-
-            candidate_rows = []
-
-            for local_row_index, row in enumerate(lane_rows):
-                cells = _split_row_into_cells(
-                    row,
-                    lane_columns,
-                    lane_tolerance,
-                )
-
-                text = _row_text(row)
-
-                bbox = [
-                    min(word["x0"] for word in row),
-                    min(word["y0"] for word in row),
-                    max(word["x1"] for word in row),
-                    max(word["y1"] for word in row),
-                ]
-
-                features = _row_features(cells, text)
-
-                nonempty_cells = [
-                    cell for cell in cells
-                    if cell["text"]
-                ]
-
-                header_hits = sum(
-                    1
-                    for cell in nonempty_cells
-                    if _is_header_text(cell["text"])
-                )
-
-                is_header = (
-                    header_hits >= 2
-                    or (
-                        len(nonempty_cells) == 1
-                        and _is_header_text(text)
-                    )
-                )
-
-                is_metadata = _is_page_metadata(text)
-
-                source_row_words = [
-                    word["source"] for word in row
-                ]
-
-                global_row_indices = [
-                    source_to_global_row[id(word)]
-                    for word in source_row_words
-                    if id(word) in source_to_global_row
-                ]
-
-                global_row_index = (
-                    min(global_row_indices)
-                    if global_row_indices
-                    else -1
-                )
-
-                candidate_rows.append({
-                    "row_index": global_row_index,
-                    "region_row_index": local_row_index,
-                    "text": text,
-                    "cells": cells,
-                    "bbox": bbox,
-                    "word_count": len(row),
-                    "is_header_candidate": is_header,
-                    "is_metadata_candidate": is_metadata,
-                    "source_words": source_row_words,
-                    "features": features,
-                })
-
-            eligible_rows = [
-                row
-                for row in candidate_rows
-                if (
-                    not row["is_header_candidate"]
-                    and not row["is_metadata_candidate"]
-                )
-            ]
-
-            if not eligible_rows:
-                continue
-
-            # --------------------------------------------------
-            # 5. FIND ANCHORS WITHIN THIS LANE ONLY.
-            # --------------------------------------------------
-
-            anchors = [
-                row
-                for row in eligible_rows
-                if row["features"]["is_anchor"]
-            ]
-
-            used_fallback_anchors = False
-
-            if not anchors:
-                fallback_anchors = [
-                    row
-                    for row in eligible_rows
-                    if (
-                        row["features"]["score"] >= 5
-                        and len([
-                            cell for cell in row["cells"]
-                            if cell["text"]
-                        ]) >= 2
-                    )
-                ]
-
-                if fallback_anchors:
-                    anchors = fallback_anchors
-                    used_fallback_anchors = True
-
-            anchors.sort(
-                key=lambda row: (
-                    row["bbox"][1],
-                    row["bbox"][0],
-                )
-            )
-
-            if not anchors:
-                continue
-
-            # --------------------------------------------------
-            # 6. BUILD RECORD GROUPS.
-            #
-            # A structural table row is already a record-sized
-            # region unless it contains independently detected
-            # parallel lanes.
-            #
-            # Other regions use vertical anchor bands, but only
-            # within their own lane.
-            # --------------------------------------------------
-
-            record_groups = []
-
-            if (
-                region_type == "table_row"
-                and len(anchors) == 1
-            ):
-                record_groups.append((
-                    anchors[0],
-                    eligible_rows,
-                ))
-
-            else:
-                anchor_centers = [
-                    (
-                        row["bbox"][1]
-                        + row["bbox"][3]
-                    ) / 2
-                    for row in anchors
-                ]
-
-                for anchor_index, anchor in enumerate(anchors):
-                    if anchor_index == 0:
-                        top = float("-inf")
-                    else:
-                        top = (
-                            anchor_centers[anchor_index - 1]
-                            + anchor_centers[anchor_index]
-                        ) / 2
-
-                    if anchor_index == len(anchors) - 1:
-                        bottom = float("inf")
-                    else:
-                        bottom = (
-                            anchor_centers[anchor_index]
-                            + anchor_centers[anchor_index + 1]
-                        ) / 2
-
-                    group = [
-                        row
-                        for row in eligible_rows
-                        if (
-                            top
-                            < (
-                                row["bbox"][1]
-                                + row["bbox"][3]
-                            ) / 2
-                            <= bottom
-                        )
-                    ]
-
-                    if group:
-                        record_groups.append((anchor, group))
-
-            # --------------------------------------------------
-            # 7. CREATE CANDIDATE RECORDS.
-            # --------------------------------------------------
-
-            for anchor, group in record_groups:
-                if not group:
-                    continue
-
-                record = _merge_record_rows(
-                    page_number,
-                    group,
-                    anchor["row_index"],
-                )
-
-                candidate_number += 1
-                region_record_count += 1
-
-                record["record_id"] = (
-                    f"page_{page_number}_"
-                    f"candidate_{candidate_number}"
-                )
-
-                record["record_features"] = (
-                    anchor["features"]
-                )
-
-                content_score = (
-                    anchor["features"]["score"]
-                )
-
-                content_confidence_score = min(
-                    1.0,
-                    content_score / 10.0,
-                )
-
-                segmentation_score = (
-                    base_segmentation_scores.get(
-                        region_type,
-                        0.50,
-                    )
-                )
-
-                if lane_result:
-                    segmentation_score = 0.78
-
-                if len(anchors) > 1:
-                    segmentation_score += 0.03
-
-                if used_fallback_anchors:
-                    segmentation_score -= 0.08
-
-                segmentation_score = max(
-                    0.0,
-                    min(1.0, segmentation_score),
-                )
-
-                if segmentation_score >= 0.85:
-                    segmentation_label = "high"
-                elif segmentation_score >= 0.65:
-                    segmentation_label = "medium"
-                else:
-                    segmentation_label = "low"
-
-                record["confidence"] = segmentation_label
-
-                # Keep the legacy field, but make it represent
-                # segmentation evidence rather than content clues.
-                record["confidence_score"] = round(
-                    segmentation_score,
-                    3,
-                )
-
-                record["content_confidence_score"] = round(
-                    content_confidence_score,
-                    3,
-                )
-
-                record["segmentation_confidence"] = (
-                    segmentation_label
-                )
-
-                record["segmentation_score"] = round(
-                    segmentation_score,
-                    3,
-                )
-
-                record["segmentation_method"] = (
-                    "structural_region_parallel_lane"
-                    if lane_result
-                    else f"structural_region_{region_type}"
-                )
-
-                record["structural_region_id"] = (
-                    region["region_id"]
-                )
-
-                record["structural_region_type"] = (
-                    region_type
-                )
-
-                record["structural_region_bbox"] = (
-                    region.get("bbox")
-                )
-
-                record["lane_index"] = lane["lane_index"]
-
-                record["lane_count"] = len(lane_specs)
-
-                record["lane_bounds"] = [
-                    lane["x_min"],
-                    lane["x_max"],
-                ]
-
-                record["boundary_evidence"] = {
-                    "region_type": region_type,
-                    "region_evidence": region.get(
-                        "evidence", {}
-                    ),
-                    "parallel_lane_evidence": lane_evidence,
-                    "anchor_count_in_lane": len(anchors),
-                    "used_fallback_anchor": used_fallback_anchors,
-                    "group_row_count": len(group),
-                }
-
-                record["review_required"] = True
-
-                records.append(record)
-
-                for word in record.get("source_words", []):
-                    assigned_word_ids.add(id(word))
-
-        region_diagnostics.append({
-            "region_id": region["region_id"],
-            "region_type": region_type,
-            "word_count": len(region_geometries),
-            "candidate_record_count": region_record_count,
-            "lane_split": bool(lane_result),
-            "lane_evidence": lane_evidence,
-        })
-
-    # --------------------------------------------------
-    # 8. GENERIC NORMALIZATION.
-    #
-    # This happens only after candidate boundaries exist.
-    # --------------------------------------------------
-
-    normalization = _normalize_reconstructed_records(
-        records,
-        median_height,
-    )
-
-    for record in records:
-        record["normalized_fields"] = (
-            normalization["records"].get(
-                record["record_id"],
-                [],
-            )
-        )
-
-    # --------------------------------------------------
-    # 9. PRESERVE EVERY WORD NOT ASSIGNED TO A CANDIDATE.
-    # --------------------------------------------------
-
-    unassigned_geometries = [
-        geometry
-        for geometry in geometries
-        if id(geometry["source"]) not in assigned_word_ids
-    ]
-
-    unassigned_rows = _group_visual_rows(
-        unassigned_geometries,
-        row_tolerance,
-    )
-
-    unassigned_content = []
-
-    for row in unassigned_rows:
-        text = _row_text(row)
-
-        source_row_words = [
-            word["source"] for word in row
-        ]
-
-        global_indices = [
-            source_to_global_row[id(word)]
-            for word in source_row_words
-            if id(word) in source_to_global_row
-        ]
-
-        global_row_index = (
-            min(global_indices)
-            if global_indices
-            else -1
-        )
-
-        if _is_page_metadata(text):
-            reason = "page metadata"
-        elif _is_header_text(text):
-            reason = "header or field label"
-        else:
-            reason = "no sufficiently supported record boundary"
-
-        unassigned_content.append({
-            "page_number": page_number,
-            "row_index": global_row_index,
-            "text": text,
-            "bbox": [
-                min(item["x0"] for item in row),
-                min(item["y0"] for item in row),
-                max(item["x1"] for item in row),
-                max(item["y1"] for item in row),
-            ],
-            "reason": reason,
-            "source_words": source_row_words,
-        })
-
-    # --------------------------------------------------
-    # 10. FINAL PAGE RESULT.
-    # --------------------------------------------------
-
-    structure_type = (
-        structure_page.get("structure_type")
-        if structure_page
-        else "unavailable"
-    )
-
-    return {
-        "page_number": page_number,
-        "source_words": source_words,
-        "visual_rows": visual_rows,
-        "rows": visual_rows,
-        "records": records,
-        "columns": page_column_starts,
-        "normalization": normalization,
-        "structure": structure_page or {},
-        "structural_regions": region_diagnostics,
-        "unassigned_text": "\n".join(
-            item["text"]
-            for item in unassigned_content
-        ),
-        "unassigned_content": unassigned_content,
-        "diagnostics": {
-            "word_count": len(geometries),
-            "row_count": len(visual_rows),
-            "record_count": len(records),
-            "column_count": len(page_column_starts) + 1,
-            "anchor_count": sum(
-                1
-                for record in records
-                if record.get("record_features", {}).get(
-                    "is_anchor"
-                )
-            ),
-            "median_text_height": round(median_height, 2),
-            "row_tolerance": round(row_tolerance, 2),
-            "gap_threshold": round(gap_threshold, 2),
-            "column_boundaries": page_column_starts,
-            "structure_type": structure_type,
-            "structural_region_count": len(structural_regions),
-            "parallel_lane_count": parallel_lane_count,
-            "assigned_word_count": len(assigned_word_ids),
-            "unassigned_word_count": len(unassigned_geometries),
-            "segmentation_strategy": (
-                "structure_first_region_and_lane_segmentation"
-            ),
-            "reason": (
-                "Candidate records were reconstructed inside "
-                "structural regions and independently supported "
-                "horizontal lanes. Generic normalization followed "
-                "candidate reconstruction."
-                if records
-                else
-                "No sufficiently supported record boundaries "
-                "were found. All extracted words remain available "
-                "in unassigned content."
-            ),
-        },
-    }
+    return pipeline.run()
 
 
 

@@ -1,0 +1,1700 @@
+from statistics import median
+from collections import Counter
+import math
+
+from roster_pdf_reconstruction import (
+    _word_geometry,
+    _group_visual_rows,
+    _row_text,
+    _row_features,
+    _is_page_metadata,
+    _is_header_text,
+    _detect_columns,
+    _split_row_into_cells,
+    _assign_words_to_structural_regions,
+    _detect_parallel_lanes,
+    _merge_record_rows,
+    _bbox_union,
+)
+
+
+class RosterReconstructionPipeline:
+    """
+    Reconstruct candidate player records from existing PDF structure.
+
+    Responsibilities:
+        1. Preserve visual reading order.
+        2. Identify candidate player boundaries.
+        3. Separate parallel content lanes.
+        4. Associate rows with candidate records.
+        5. Recover fragments when association is sufficiently clear.
+        6. Preserve ambiguous material as unassigned content.
+        7. Normalize reconstructed records into generic columns.
+        8. Audit source-word accounting.
+
+    This class does not map generic columns to football fields.
+    """
+
+    REGION_CONFIDENCE = {
+        "table_row": 0.92,
+        "table": 0.82,
+        "container": 0.88,
+        "separator_region": 0.84,
+        "text_region": 0.62,
+        "page_remainder": 0.42,
+    }
+
+    def __init__(
+        self,
+        page_number,
+        source_words,
+        structure_page=None,
+    ):
+        self.page_number = page_number
+        self.source_words = list(source_words or [])
+        self.structure_page = structure_page or {}
+
+        self.geometries = [
+            geometry
+            for geometry in (
+                _word_geometry(word)
+                for word in self.source_words
+            )
+            if geometry is not None
+        ]
+
+        self.median_height = (
+            median(item["height"] for item in self.geometries)
+            if self.geometries
+            else 0.0
+        )
+
+        self.row_tolerance = max(
+            2.0,
+            self.median_height * 0.65,
+        )
+
+        self.page_rows = []
+        self.source_to_global_row = {}
+
+        self.records = []
+        self.assigned_word_ids = set()
+
+        self.candidate_number = 0
+        self.parallel_lane_count = 0
+
+        self.region_diagnostics = []
+
+    # ========================================================
+    # BASIC GEOMETRY
+    # ========================================================
+
+    @staticmethod
+    def _center_y(row):
+        return (
+            float(row["bbox"][1])
+            + float(row["bbox"][3])
+        ) / 2
+
+    @staticmethod
+    def _center_x(row):
+        return (
+            float(row["bbox"][0])
+            + float(row["bbox"][2])
+        ) / 2
+
+    @staticmethod
+    def _row_bbox(row):
+        return row["bbox"]
+
+    @staticmethod
+    def _horizontal_overlap(first, second):
+        """
+        Return horizontal overlap relative to the narrower box.
+        """
+
+        if not first or not second:
+            return 0.0
+
+        intersection = max(
+            0.0,
+            min(first[2], second[2])
+            - max(first[0], second[0]),
+        )
+
+        first_width = max(1.0, first[2] - first[0])
+        second_width = max(1.0, second[2] - second[0])
+
+        return intersection / min(first_width, second_width)
+
+    @staticmethod
+    def _vertical_gap(first, second):
+        """
+        Return the vertical gap between two boxes.
+        Overlapping boxes have a gap of zero.
+        """
+
+        if first[3] < second[1]:
+            return second[1] - first[3]
+
+        if second[3] < first[1]:
+            return first[1] - second[3]
+
+        return 0.0
+
+    # ========================================================
+    # VISUAL ROW RECONSTRUCTION
+    # ========================================================
+
+    def _build_visual_rows(self, geometries):
+        rows = _group_visual_rows(
+            geometries,
+            self.row_tolerance,
+        )
+
+        result = []
+
+        for local_index, row in enumerate(rows):
+            cells, gap_threshold, position_tolerance = (
+                _detect_columns(
+                    [row],
+                    self.median_height,
+                )
+            )
+
+            cells = _split_row_into_cells(
+                row,
+                cells,
+                position_tolerance,
+            )
+
+            text = _row_text(row)
+
+            bbox = [
+                min(item["x0"] for item in row),
+                min(item["y0"] for item in row),
+                max(item["x1"] for item in row),
+                max(item["y1"] for item in row),
+            ]
+
+            source_words = [
+                item["source"] for item in row
+            ]
+
+            global_indices = [
+                self.source_to_global_row[id(word)]
+                for word in source_words
+                if id(word) in self.source_to_global_row
+            ]
+
+            global_index = (
+                min(global_indices)
+                if global_indices
+                else -1
+            )
+
+            nonempty_cells = [
+                cell for cell in cells
+                if cell.get("text")
+            ]
+
+            header_hits = sum(
+                1
+                for cell in nonempty_cells
+                if _is_header_text(cell["text"])
+            )
+
+            is_header = (
+                header_hits >= 2
+                or (
+                    len(nonempty_cells) == 1
+                    and _is_header_text(text)
+                )
+            )
+
+            features = _row_features(cells, text)
+
+            result.append({
+                "row_index": global_index,
+                "local_row_index": local_index,
+                "text": text,
+                "cells": cells,
+                "bbox": bbox,
+                "source_words": source_words,
+                "word_count": len(source_words),
+                "is_header_candidate": is_header,
+                "is_metadata_candidate": _is_page_metadata(text),
+                "features": features,
+                "column_gap_threshold": gap_threshold,
+            })
+
+        return result
+
+    def _build_page_visual_rows(self):
+        rows = _group_visual_rows(
+            self.geometries,
+            self.row_tolerance,
+        )
+
+        self.page_rows = rows
+
+        for row_index, row in enumerate(rows):
+            for item in row:
+                self.source_to_global_row[
+                    id(item["source"])
+                ] = row_index
+
+    # ========================================================
+    # ANCHOR RECONSTRUCTION
+    # ========================================================
+
+    def _estimate_row_spacing(self, rows):
+        centers = sorted(
+            self._center_y(row)
+            for row in rows
+        )
+
+        gaps = [
+            second - first
+            for first, second in zip(
+                centers,
+                centers[1:],
+            )
+            if second > first
+        ]
+
+        return median(gaps) if gaps else self.median_height
+
+    def _build_anchor_descriptors(self, rows):
+        """
+        Build player-boundary hypotheses.
+
+        Strong anchors remain independent.
+
+        Weak name-only and number-only clues can support a nearby
+        strong anchor. A number-only row can also pair with a
+        nearby name-only row.
+
+        This avoids treating every capitalized school-name fragment
+        as a new player.
+        """
+
+        row_spacing = self._estimate_row_spacing(rows)
+
+        weak_attachment_distance = max(
+            self.median_height * 3.5,
+            row_spacing * 1.8,
+        )
+
+        strong_rows = [
+            row for row in rows
+            if (
+                row["features"]["is_anchor"]
+                and row["features"]["anchor_strength"] >= 0.84
+            )
+        ]
+
+        weak_rows = [
+            row for row in rows
+            if (
+                row["features"]["is_anchor"]
+                and row["features"]["anchor_strength"] < 0.84
+            )
+        ]
+
+        descriptors = []
+
+        for row in strong_rows:
+            descriptors.append({
+                "anchor": row,
+                "anchor_rows": [row],
+                "anchor_strength": (
+                    row["features"]["anchor_strength"]
+                ),
+                "anchor_types": [
+                    row["features"]["anchor_type"]
+                ],
+                "supporting_anchor_rows": [],
+            })
+
+        pending_weak_rows = []
+
+        # First, associate weak clues with nearby strong anchors.
+        for weak_row in weak_rows:
+            nearby = []
+
+            for descriptor in descriptors:
+                anchor = descriptor["anchor"]
+
+                distance = abs(
+                    self._center_y(weak_row)
+                    - self._center_y(anchor)
+                )
+
+                overlap = self._horizontal_overlap(
+                    weak_row["bbox"],
+                    anchor["bbox"],
+                )
+
+                if (
+                    distance <= weak_attachment_distance
+                    and overlap >= 0.15
+                ):
+                    nearby.append((
+                        distance,
+                        descriptor,
+                    ))
+
+            if nearby:
+                nearby.sort(key=lambda item: item[0])
+
+                nearest_distance = nearby[0][0]
+
+                tied = [
+                    item
+                    for item in nearby
+                    if abs(item[0] - nearest_distance)
+                    <= max(1.0, self.median_height * 0.25)
+                ]
+
+                # If two strong candidates are equally plausible,
+                # do not attach the weak row to either one.
+                if len(tied) == 1:
+                    descriptor = tied[0][1]
+
+                    descriptor["anchor_rows"].append(
+                        weak_row
+                    )
+
+                    descriptor["supporting_anchor_rows"].append(
+                        weak_row["row_index"]
+                    )
+
+                    descriptor["anchor_types"].append(
+                        weak_row["features"]["anchor_type"]
+                    )
+
+                    continue
+
+            pending_weak_rows.append(weak_row)
+
+        # Pair number-only and name-only rows when they appear
+        # to describe one entry.
+        consumed = set()
+
+        for row in pending_weak_rows:
+            if id(row) in consumed:
+                continue
+
+            anchor_type = row["features"]["anchor_type"]
+
+            if anchor_type != "number_only":
+                continue
+
+            possible_names = []
+
+            for other in pending_weak_rows:
+                if other is row or id(other) in consumed:
+                    continue
+
+                if (
+                    other["features"]["anchor_type"]
+                    != "name_only"
+                ):
+                    continue
+
+                distance = abs(
+                    self._center_y(row)
+                    - self._center_y(other)
+                )
+
+                overlap = self._horizontal_overlap(
+                    row["bbox"],
+                    other["bbox"],
+                )
+
+                if (
+                    distance <= weak_attachment_distance
+                    and overlap >= 0.15
+                ):
+                    possible_names.append((
+                        distance,
+                        other,
+                    ))
+
+            if possible_names:
+                possible_names.sort(
+                    key=lambda item: item[0]
+                )
+
+                nearest_distance = possible_names[0][0]
+
+                tied = [
+                    item
+                    for item in possible_names
+                    if abs(item[0] - nearest_distance)
+                    <= max(1.0, self.median_height * 0.25)
+                ]
+
+                if len(tied) == 1:
+                    name_row = tied[0][1]
+
+                    descriptors.append({
+                        "anchor": name_row,
+                        "anchor_rows": [row, name_row],
+                        "anchor_strength": 0.78,
+                        "anchor_types": [
+                            "number_only",
+                            "name_only",
+                        ],
+                        "supporting_anchor_rows": [
+                            row["row_index"],
+                        ],
+                    })
+
+                    consumed.add(id(row))
+                    consumed.add(id(name_row))
+
+        # Remaining weak clues are retained as possible boundaries.
+        for row in pending_weak_rows:
+            if id(row) in consumed:
+                continue
+
+            descriptors.append({
+                "anchor": row,
+                "anchor_rows": [row],
+                "anchor_strength": (
+                    row["features"]["anchor_strength"]
+                ),
+                "anchor_types": [
+                    row["features"]["anchor_type"]
+                ],
+                "supporting_anchor_rows": [],
+            })
+
+        descriptors.sort(
+            key=lambda item: (
+                self._center_y(item["anchor"]),
+                item["anchor"]["bbox"][0],
+            )
+        )
+
+        return descriptors
+
+    # ========================================================
+    # ROW-TO-RECORD ASSOCIATION
+    # ========================================================
+
+    def _anchor_bbox(self, descriptor):
+        return _bbox_union([
+            row["bbox"]
+            for row in descriptor["anchor_rows"]
+        ])
+
+    def _assign_rows_to_candidates(
+        self,
+        rows,
+        descriptors,
+        region_bbox,
+    ):
+        """
+        Assign rows only when their relationship to a candidate
+        is sufficiently supported.
+
+        Unlike the old midpoint approach, a row is not automatically
+        assigned simply because it falls between two anchors.
+        """
+
+        if not descriptors:
+            return [], list(rows)
+
+        centers = [
+            self._center_y(item["anchor"])
+            for item in descriptors
+        ]
+
+        row_spacing = self._estimate_row_spacing(rows)
+
+        candidate_groups = []
+
+        for index, descriptor in enumerate(descriptors):
+            if index == 0:
+                top = float("-inf")
+            else:
+                top = (
+                    centers[index - 1]
+                    + centers[index]
+                ) / 2
+
+            if index == len(descriptors) - 1:
+                bottom = float("inf")
+            else:
+                bottom = (
+                    centers[index]
+                    + centers[index + 1]
+                ) / 2
+
+            candidate_groups.append({
+                "descriptor": descriptor,
+                "rows": list(descriptor["anchor_rows"]),
+                "top": top,
+                "bottom": bottom,
+                "assignments": [],
+                "recovered_fragments": [],
+            })
+
+        anchor_row_ids = {
+            id(row)
+            for descriptor in descriptors
+            for row in descriptor["anchor_rows"]
+        }
+
+        unassigned = []
+
+        region_width = max(
+            1.0,
+            region_bbox[2] - region_bbox[0],
+        )
+
+        region_height = max(
+            1.0,
+            region_bbox[3] - region_bbox[1],
+        )
+
+        for row in rows:
+            if id(row) in anchor_row_ids:
+                continue
+
+            if (
+                row["is_header_candidate"]
+                or row["is_metadata_candidate"]
+            ):
+                unassigned.append(row)
+                continue
+
+            row_center = self._center_y(row)
+
+            possible = []
+
+            for group in candidate_groups:
+                descriptor = group["descriptor"]
+                anchor = descriptor["anchor"]
+
+                if not (
+                    group["top"] < row_center <= group["bottom"]
+                ):
+                    continue
+
+                anchor_center = self._center_y(anchor)
+                distance = abs(row_center - anchor_center)
+
+                if len(candidate_groups) == 1:
+                    maximum_distance = max(
+                        self.median_height * 5.0,
+                        min(
+                            region_height * 0.60,
+                            row_spacing * 6.0,
+                        ),
+                    )
+                else:
+                    band_height = group["bottom"] - group["top"]
+
+                    maximum_distance = max(
+                        self.median_height * 3.0,
+                        band_height * 0.72,
+                    )
+
+                if distance > maximum_distance:
+                    continue
+
+                vertical_score = max(
+                    0.0,
+                    1.0 - distance / max(1.0, maximum_distance),
+                )
+
+                anchor_bbox = self._anchor_bbox(descriptor)
+
+                horizontal_overlap = self._horizontal_overlap(
+                    row["bbox"],
+                    anchor_bbox,
+                )
+
+                horizontal_score = (
+                    0.5 + 0.5 * horizontal_overlap
+                )
+
+                left_alignment = 1.0 - min(
+                    1.0,
+                    abs(
+                        row["bbox"][0]
+                        - anchor_bbox[0]
+                    ) / max(1.0, region_width * 0.25),
+                )
+
+                score = (
+                    0.65 * vertical_score
+                    + 0.25 * horizontal_score
+                    + 0.10 * left_alignment
+                )
+
+                possible.append({
+                    "group": group,
+                    "score": score,
+                    "vertical_distance": distance,
+                    "horizontal_overlap": horizontal_overlap,
+                })
+
+            if not possible:
+                unassigned.append(row)
+                continue
+
+            possible.sort(
+                key=lambda item: item["score"],
+                reverse=True,
+            )
+
+            best = possible[0]
+
+            if len(possible) > 1:
+                margin = (
+                    best["score"]
+                    - possible[1]["score"]
+                )
+            else:
+                margin = 1.0
+
+            # Rows close to a boundary between two candidates
+            # remain unresolved instead of being forced into one.
+            if (
+                best["score"] < 0.48
+                or margin < 0.10
+            ):
+                unassigned.append(row)
+                continue
+
+            best["group"]["rows"].append(row)
+
+            best["group"]["assignments"].append({
+                "row_index": row["row_index"],
+                "score": round(best["score"], 3),
+                "vertical_distance": round(
+                    best["vertical_distance"],
+                    2,
+                ),
+                "horizontal_overlap": round(
+                    best["horizontal_overlap"],
+                    3,
+                ),
+                "method": "anchor_band_and_geometry",
+            })
+
+        return candidate_groups, unassigned
+
+    # ========================================================
+    # FRAGMENT RECOVERY
+    # ========================================================
+
+    def _recover_fragments(
+        self,
+        candidate_groups,
+        unassigned_rows,
+    ):
+        """
+        Reconsider unassigned rows after the first association pass.
+
+        Recovery requires one clearly better candidate. Ambiguous
+        fragments remain unassigned.
+        """
+
+        remaining = []
+
+        row_spacing = self._estimate_row_spacing(
+            unassigned_rows
+        ) if unassigned_rows else self.median_height
+
+        maximum_distance = max(
+            self.median_height * 3.0,
+            row_spacing * 2.5,
+        )
+
+        for row in unassigned_rows:
+            if (
+                row["is_header_candidate"]
+                or row["is_metadata_candidate"]
+                or row["features"]["is_anchor"]
+            ):
+                remaining.append(row)
+                continue
+
+            possible = []
+
+            for group in candidate_groups:
+                group_bbox = _bbox_union([
+                    item["bbox"]
+                    for item in group["rows"]
+                ])
+
+                if not group_bbox:
+                    continue
+
+                vertical_gap = self._vertical_gap(
+                    row["bbox"],
+                    group_bbox,
+                )
+
+                if vertical_gap > maximum_distance:
+                    continue
+
+                vertical_score = max(
+                    0.0,
+                    1.0 - vertical_gap / maximum_distance,
+                )
+
+                horizontal_overlap = self._horizontal_overlap(
+                    row["bbox"],
+                    group_bbox,
+                )
+
+                horizontal_score = (
+                    0.5 + 0.5 * horizontal_overlap
+                )
+
+                score = (
+                    0.70 * vertical_score
+                    + 0.30 * horizontal_score
+                )
+
+                possible.append({
+                    "group": group,
+                    "score": score,
+                    "vertical_gap": vertical_gap,
+                    "horizontal_overlap": horizontal_overlap,
+                })
+
+            if not possible:
+                remaining.append(row)
+                continue
+
+            possible.sort(
+                key=lambda item: item["score"],
+                reverse=True,
+            )
+
+            best = possible[0]
+
+            margin = (
+                best["score"] - possible[1]["score"]
+                if len(possible) > 1
+                else 1.0
+            )
+
+            minimum_score = (
+                0.58 if len(possible) == 1
+                else 0.68
+            )
+
+            if (
+                best["score"] >= minimum_score
+                and margin >= 0.15
+            ):
+                group = best["group"]
+
+                group["rows"].append(row)
+
+                group["recovered_fragments"].append({
+                    "row_index": row["row_index"],
+                    "text": row["text"],
+                    "score": round(best["score"], 3),
+                    "vertical_gap": round(
+                        best["vertical_gap"],
+                        2,
+                    ),
+                    "horizontal_overlap": round(
+                        best["horizontal_overlap"],
+                        3,
+                    ),
+                    "method": "conservative_fragment_recovery",
+                })
+
+            else:
+                remaining.append(row)
+
+        return remaining
+
+    # ========================================================
+    # GENERIC COLUMN NORMALIZATION
+    # ========================================================
+
+    def _normalize_records(self, records):
+        """
+        Infer generic columns from repeated spatial boundaries.
+
+        A normal word gap is not automatically a column boundary.
+        Boundaries require repeated evidence and sufficiently large
+        whitespace relative to ordinary gaps within visual rows.
+        """
+
+        record_rows = {}
+        observations = []
+        total_visual_rows = 0
+        suppressed_gap_count = 0
+
+        for record in records:
+            record_id = record["record_id"]
+            source_words = record.get("source_words", [])
+            record_bbox = record.get("bbox")
+
+            if not record_bbox:
+                record_rows[record_id] = []
+                continue
+
+            record_x0 = float(record_bbox[0])
+            record_x1 = float(record_bbox[2])
+
+            record_width = max(
+                1.0,
+                record_x1 - record_x0,
+            )
+
+            geometries = [
+                geometry
+                for geometry in (
+                    _word_geometry(word)
+                    for word in source_words
+                )
+                if geometry is not None
+            ]
+
+            rows = _group_visual_rows(
+                geometries,
+                self.row_tolerance,
+            )
+
+            record_rows[record_id] = rows
+            total_visual_rows += len(rows)
+
+            for row_index, row in enumerate(rows):
+                gaps = [
+                    right["x0"] - left["x1"]
+                    for left, right in zip(row, row[1:])
+                ]
+
+                ordinary_gaps = [
+                    gap for gap in gaps
+                    if 0 < gap < self.median_height * 2.0
+                ]
+
+                ordinary_gap = (
+                    median(ordinary_gaps)
+                    if ordinary_gaps
+                    else max(1.0, self.median_height * 0.25)
+                )
+
+                minimum_column_gap = max(
+                    5.0,
+                    self.median_height * 0.90,
+                    ordinary_gap * 2.2,
+                )
+
+                for left, right in zip(row, row[1:]):
+                    gap = right["x0"] - left["x1"]
+
+                    if gap < minimum_column_gap:
+                        suppressed_gap_count += 1
+                        continue
+
+                    boundary_x = (
+                        left["x1"] + right["x0"]
+                    ) / 2
+
+                    relative_x = (
+                        boundary_x - record_x0
+                    ) / record_width
+
+                    if not 0.02 < relative_x < 0.98:
+                        continue
+
+                    observations.append({
+                        "x": relative_x,
+                        "record_id": record_id,
+                        "row_key": f"{record_id}:{row_index}",
+                        "gap": gap,
+                        "gap_ratio": gap / max(1.0, ordinary_gap),
+                    })
+
+        # Cluster spatially recurring gaps.
+        clusters = []
+
+        for observation in sorted(
+            observations,
+            key=lambda item: item["x"],
+        ):
+            matching = None
+
+            for cluster in clusters:
+                center = median(
+                    item["x"] for item in cluster
+                )
+
+                if abs(observation["x"] - center) <= 0.025:
+                    matching = cluster
+                    break
+
+            if matching is None:
+                clusters.append([observation])
+            else:
+                matching.append(observation)
+
+        boundaries = []
+
+        for cluster in clusters:
+            record_support = len({
+                item["record_id"]
+                for item in cluster
+            })
+
+            row_support = len({
+                item["row_key"]
+                for item in cluster
+            })
+
+            median_gap_ratio = median(
+                item["gap_ratio"]
+                for item in cluster
+            )
+
+            if len(records) > 1:
+                supported = (
+                    record_support >= 2
+                    or (
+                        record_support >= 1
+                        and row_support >= 3
+                    )
+                )
+            else:
+                supported = row_support >= 2
+
+            if not supported or median_gap_ratio < 2.0:
+                continue
+
+            boundaries.append({
+                "x": median(
+                    item["x"] for item in cluster
+                ),
+                "record_support": record_support,
+                "row_support": row_support,
+                "observations": len(cluster),
+                "median_gap_ratio": round(
+                    median_gap_ratio,
+                    2,
+                ),
+            })
+
+        boundaries.sort(
+            key=lambda item: item["x"]
+        )
+
+        # Merge boundaries that are effectively the same divider.
+        merged_boundaries = []
+
+        for boundary in boundaries:
+            if (
+                merged_boundaries
+                and abs(
+                    boundary["x"]
+                    - merged_boundaries[-1]["x"]
+                ) <= 0.025
+            ):
+                previous = merged_boundaries[-1]
+
+                previous["x"] = median([
+                    previous["x"],
+                    boundary["x"],
+                ])
+
+                previous["record_support"] = max(
+                    previous["record_support"],
+                    boundary["record_support"],
+                )
+
+                previous["row_support"] = max(
+                    previous["row_support"],
+                    boundary["row_support"],
+                )
+
+            else:
+                merged_boundaries.append(dict(boundary))
+
+        boundaries = merged_boundaries
+
+        column_count = len(boundaries) + 1
+
+        columns = [
+            {
+                "column_index": index,
+                "label": f"Field {index + 1}",
+                "x_start_relative": (
+                    boundaries[index - 1]["x"]
+                    if index > 0
+                    else 0.0
+                ),
+            }
+            for index in range(column_count)
+        ]
+
+        normalized_records = {}
+
+        for record in records:
+            record_id = record["record_id"]
+            rows = record_rows.get(record_id, [])
+            record_bbox = record.get("bbox")
+
+            if not record_bbox:
+                normalized_records[record_id] = []
+                continue
+
+            record_x0 = float(record_bbox[0])
+            record_x1 = float(record_bbox[2])
+
+            record_width = max(
+                1.0,
+                record_x1 - record_x0,
+            )
+
+            field_fragments = [
+                [] for _ in range(column_count)
+            ]
+
+            for visual_row_index, row in enumerate(rows):
+                cell_words = [
+                    [] for _ in range(column_count)
+                ]
+
+                for word in row:
+                    relative_x = (
+                        word["cx"] - record_x0
+                    ) / record_width
+
+                    column_index = 0
+
+                    for boundary_index, boundary in enumerate(
+                        boundaries
+                    ):
+                        if (
+                            relative_x
+                            >= boundary["x"] - 0.012
+                        ):
+                            column_index = boundary_index + 1
+
+                    cell_words[column_index].append(word)
+
+                for column_index, words in enumerate(cell_words):
+                    if not words:
+                        continue
+
+                    words.sort(
+                        key=lambda item: item["x0"]
+                    )
+
+                    bbox = [
+                        min(item["x0"] for item in words),
+                        min(item["y0"] for item in words),
+                        max(item["x1"] for item in words),
+                        max(item["y1"] for item in words),
+                    ]
+
+                    field_fragments[column_index].append({
+                        "visual_row_index": visual_row_index,
+                        "text": " ".join(
+                            item["text"] for item in words
+                        ),
+                        "bbox": bbox,
+                        "source_words": [
+                            item["source"] for item in words
+                        ],
+                    })
+
+            normalized_fields = []
+
+            for column_index, fragments in enumerate(
+                field_fragments
+            ):
+                source_words = [
+                    word
+                    for fragment in fragments
+                    for word in fragment["source_words"]
+                ]
+
+                normalized_fields.append({
+                    "field_index": column_index,
+                    "label": f"Field {column_index + 1}",
+                    "text": "\n".join(
+                        fragment["text"]
+                        for fragment in fragments
+                    ),
+                    "fragments": fragments,
+                    "source_words": source_words,
+                    "bbox": _bbox_union([
+                        fragment["bbox"]
+                        for fragment in fragments
+                    ]),
+                    "word_count": len(source_words),
+                    "contributing_visual_rows": [
+                        fragment["visual_row_index"]
+                        for fragment in fragments
+                    ],
+                })
+
+            normalized_records[record_id] = normalized_fields
+
+        # Check that normalization did not duplicate or lose words.
+        normalized_word_ids = []
+
+        for fields in normalized_records.values():
+            for field in fields:
+                normalized_word_ids.extend(
+                    id(word)
+                    for word in field["source_words"]
+                )
+
+        normalized_counts = Counter(normalized_word_ids)
+
+        duplicate_normalized_words = sum(
+            count - 1
+            for count in normalized_counts.values()
+            if count > 1
+        )
+
+        return {
+            "strategy": "repeated_gap_and_record_relative_alignment",
+            "column_count": column_count,
+            "columns": columns,
+            "records": normalized_records,
+            "diagnostics": {
+                "records_processed": len(records),
+                "visual_rows_processed": total_visual_rows,
+                "relative_column_boundaries": boundaries,
+                "suppressed_gap_count": suppressed_gap_count,
+                "normalized_word_count": len(normalized_word_ids),
+                "duplicate_normalized_word_count": (
+                    duplicate_normalized_words
+                ),
+            },
+        }
+
+    # ========================================================
+    # MAIN PIPELINE
+    # ========================================================
+
+    def run(self):
+        if not self.geometries:
+            return {
+                "page_number": self.page_number,
+                "source_words": self.source_words,
+                "visual_rows": [],
+                "rows": [],
+                "records": [],
+                "columns": [],
+                "normalization": {
+                    "strategy": "repeated_gap_and_record_relative_alignment",
+                    "column_count": 0,
+                    "columns": [],
+                    "records": {},
+                    "diagnostics": {
+                        "records_processed": 0,
+                        "visual_rows_processed": 0,
+                        "reason": "No usable word geometry was extracted.",
+                    },
+                },
+                "unassigned_text": "",
+                "unassigned_content": [],
+                "structure": self.structure_page,
+                "diagnostics": {
+                    "word_count": 0,
+                    "row_count": 0,
+                    "record_count": 0,
+                    "assigned_word_count": 0,
+                    "unassigned_word_count": 0,
+                    "reason": "No usable word geometry was extracted.",
+                },
+            }
+
+        self._build_page_visual_rows()
+
+        page_column_starts, gap_threshold, position_tolerance = (
+            _detect_columns(
+                self.page_rows,
+                self.median_height,
+            )
+        )
+
+        visual_rows = []
+
+        for row_index, row in enumerate(self.page_rows):
+            cells = _split_row_into_cells(
+                row,
+                page_column_starts,
+                position_tolerance,
+            )
+
+            text = _row_text(row)
+
+            visual_rows.append({
+                "row_index": row_index,
+                "text": text,
+                "cells": cells,
+                "bbox": _bbox_union([
+                    [
+                        item["x0"],
+                        item["y0"],
+                        item["x1"],
+                        item["y1"],
+                    ]
+                    for item in row
+                ]),
+                "word_count": len(row),
+                "is_header_candidate": _is_header_text(text),
+                "is_metadata_candidate": _is_page_metadata(text),
+                "source_words": [
+                    item["source"] for item in row
+                ],
+                "features": _row_features(cells, text),
+            })
+
+        structural_regions = _assign_words_to_structural_regions(
+            self.geometries,
+            self.structure_page,
+        )
+
+        for region in structural_regions:
+            region_geometries = region.get("geometries", [])
+
+            if not region_geometries:
+                continue
+
+            region_type = region.get(
+                "region_type",
+                "page_remainder",
+            )
+
+            lane_result = _detect_parallel_lanes(
+                region_geometries,
+                self.median_height,
+            )
+
+            if lane_result:
+                lane_specs = lane_result["lanes"]
+                lane_evidence = lane_result["evidence"]
+                self.parallel_lane_count += len(lane_specs)
+
+            else:
+                region_bbox = _bbox_union([
+                    [
+                        item["x0"],
+                        item["y0"],
+                        item["x1"],
+                        item["y1"],
+                    ]
+                    for item in region_geometries
+                ])
+
+                lane_specs = [{
+                    "lane_index": 0,
+                    "x_min": region_bbox[0],
+                    "x_max": region_bbox[2],
+                }]
+
+                lane_evidence = None
+
+            region_record_count = 0
+
+            for lane in lane_specs:
+                lane_geometries = [
+                    item
+                    for item in region_geometries
+                    if (
+                        lane["x_min"] - 1.0
+                        <= item["cx"]
+                        < lane["x_max"] + 1.0
+                    )
+                ]
+
+                if not lane_geometries:
+                    continue
+
+                lane_rows = self._build_visual_rows(
+                    lane_geometries
+                )
+
+                eligible_rows = [
+                    row
+                    for row in lane_rows
+                    if (
+                        not row["is_header_candidate"]
+                        and not row["is_metadata_candidate"]
+                    )
+                ]
+
+                if not eligible_rows:
+                    continue
+
+                descriptors = self._build_anchor_descriptors(
+                    eligible_rows
+                )
+
+                if not descriptors:
+                    continue
+
+                region_bbox = _bbox_union([
+                    [
+                        item["x0"],
+                        item["y0"],
+                        item["x1"],
+                        item["y1"],
+                    ]
+                    for item in lane_geometries
+                ])
+
+                candidate_groups, unassigned_rows = (
+                    self._assign_rows_to_candidates(
+                        eligible_rows,
+                        descriptors,
+                        region_bbox,
+                    )
+                )
+
+                unassigned_rows = self._recover_fragments(
+                    candidate_groups,
+                    unassigned_rows,
+                )
+
+                for group in candidate_groups:
+                    group_rows = sorted(
+                        group["rows"],
+                        key=lambda item: (
+                            self._center_y(item),
+                            item["bbox"][0],
+                        ),
+                    )
+
+                    if not group_rows:
+                        continue
+
+                    descriptor = group["descriptor"]
+                    anchor = descriptor["anchor"]
+
+                    record = _merge_record_rows(
+                        self.page_number,
+                        group_rows,
+                        anchor["row_index"],
+                    )
+
+                    self.candidate_number += 1
+                    region_record_count += 1
+
+                    record_id = (
+                        f"page_{self.page_number}_"
+                        f"candidate_{self.candidate_number}"
+                    )
+
+                    record["record_id"] = record_id
+                    record["record_features"] = (
+                        anchor["features"]
+                    )
+
+                    content_score = anchor["features"]["score"]
+
+                    content_confidence = min(
+                        1.0,
+                        content_score / 10.0,
+                    )
+
+                    segmentation_score = (
+                        self.REGION_CONFIDENCE.get(
+                            region_type,
+                            0.50,
+                        )
+                    )
+
+                    if lane_result:
+                        segmentation_score = 0.78
+
+                    segmentation_score += (
+                        descriptor["anchor_strength"] - 0.75
+                    ) * 0.12
+
+                    segmentation_score = max(
+                        0.0,
+                        min(1.0, segmentation_score),
+                    )
+
+                    if segmentation_score >= 0.85:
+                        confidence = "high"
+                    elif segmentation_score >= 0.65:
+                        confidence = "medium"
+                    else:
+                        confidence = "low"
+
+                    record["confidence"] = confidence
+                    record["confidence_score"] = round(
+                        segmentation_score,
+                        3,
+                    )
+
+                    record["content_confidence_score"] = round(
+                        content_confidence,
+                        3,
+                    )
+
+                    record["segmentation_confidence"] = confidence
+                    record["segmentation_score"] = round(
+                        segmentation_score,
+                        3,
+                    )
+
+                    record["segmentation_method"] = (
+                        "structural_region_parallel_lane"
+                        if lane_result
+                        else f"structural_region_{region_type}"
+                    )
+
+                    record["structural_region_id"] = (
+                        region["region_id"]
+                    )
+
+                    record["structural_region_type"] = region_type
+                    record["structural_region_bbox"] = (
+                        region.get("bbox")
+                    )
+
+                    record["lane_index"] = lane["lane_index"]
+                    record["lane_count"] = len(lane_specs)
+                    record["lane_bounds"] = [
+                        lane["x_min"],
+                        lane["x_max"],
+                    ]
+
+                    record["boundary_evidence"] = {
+                        "anchor_type": descriptor["anchor_types"],
+                        "anchor_strength": round(
+                            descriptor["anchor_strength"],
+                            3,
+                        ),
+                        "anchor_row": anchor["row_index"],
+                        "supporting_anchor_rows": (
+                            descriptor["supporting_anchor_rows"]
+                        ),
+                        "region_type": region_type,
+                        "region_evidence": region.get(
+                            "evidence",
+                            {},
+                        ),
+                        "parallel_lane_evidence": lane_evidence,
+                        "candidate_count_in_lane": len(descriptors),
+                        "assigned_rows": group["assignments"],
+                        "recovered_fragments": (
+                            group["recovered_fragments"]
+                        ),
+                    }
+
+                    record["recovered_fragments"] = (
+                        group["recovered_fragments"]
+                    )
+
+                    record["review_required"] = True
+
+                    self.records.append(record)
+
+                    for word in record.get("source_words", []):
+                        self.assigned_word_ids.add(id(word))
+
+            self.region_diagnostics.append({
+                "region_id": region["region_id"],
+                "region_type": region_type,
+                "word_count": len(region_geometries),
+                "candidate_record_count": region_record_count,
+                "lane_split": bool(lane_result),
+                "lane_evidence": lane_evidence,
+            })
+
+        # ----------------------------------------------------
+        # NORMALIZATION AFTER RECORD RECONSTRUCTION
+        # ----------------------------------------------------
+
+        normalization = self._normalize_records(
+            self.records
+        )
+
+        for record in self.records:
+            record["normalized_fields"] = (
+                normalization["records"].get(
+                    record["record_id"],
+                    [],
+                )
+            )
+
+        # ----------------------------------------------------
+        # SOURCE-WORD ACCOUNTING
+        # ----------------------------------------------------
+
+        unassigned_geometries = [
+            geometry
+            for geometry in self.geometries
+            if (
+                id(geometry["source"])
+                not in self.assigned_word_ids
+            )
+        ]
+
+        unassigned_rows = _group_visual_rows(
+            unassigned_geometries,
+            self.row_tolerance,
+        )
+
+        unassigned_content = []
+
+        for row in unassigned_rows:
+            text = _row_text(row)
+
+            source_row_words = [
+                item["source"] for item in row
+            ]
+
+            global_indices = [
+                self.source_to_global_row[id(word)]
+                for word in source_row_words
+                if id(word) in self.source_to_global_row
+            ]
+
+            global_row_index = (
+                min(global_indices)
+                if global_indices
+                else -1
+            )
+
+            if _is_page_metadata(text):
+                reason = "page metadata"
+
+            elif _is_header_text(text):
+                reason = "header or field label"
+
+            else:
+                reason = (
+                    "no sufficiently supported record association"
+                )
+
+            unassigned_content.append({
+                "page_number": self.page_number,
+                "row_index": global_row_index,
+                "text": text,
+                "bbox": _bbox_union([
+                    [
+                        item["x0"],
+                        item["y0"],
+                        item["x1"],
+                        item["y1"],
+                    ]
+                    for item in row
+                ]),
+                "reason": reason,
+                "source_words": source_row_words,
+            })
+
+        # Count source words appearing in more than one record.
+        assigned_occurrences = Counter(
+            id(word)
+            for record in self.records
+            for word in record.get("source_words", [])
+        )
+
+        duplicate_record_assignments = sum(
+            count - 1
+            for count in assigned_occurrences.values()
+            if count > 1
+        )
+
+        assigned_word_count = len(self.assigned_word_ids)
+        unassigned_word_count = len(unassigned_geometries)
+
+        total_word_count = len(self.geometries)
+
+        structure_type = self.structure_page.get(
+            "structure_type",
+            "unavailable",
+        )
+
+        return {
+            "page_number": self.page_number,
+            "source_words": self.source_words,
+            "visual_rows": visual_rows,
+            "rows": visual_rows,
+            "records": self.records,
+            "columns": page_column_starts,
+            "normalization": normalization,
+            "structure": self.structure_page,
+            "structural_regions": self.region_diagnostics,
+            "unassigned_text": "\n".join(
+                item["text"]
+                for item in unassigned_content
+            ),
+            "unassigned_content": unassigned_content,
+            "diagnostics": {
+                "word_count": total_word_count,
+                "row_count": len(visual_rows),
+                "record_count": len(self.records),
+                "column_count": len(page_column_starts) + 1,
+                "anchor_count": len(self.records),
+                "median_text_height": round(
+                    self.median_height,
+                    2,
+                ),
+                "row_tolerance": round(
+                    self.row_tolerance,
+                    2,
+                ),
+                "gap_threshold": round(gap_threshold, 2),
+                "column_boundaries": page_column_starts,
+                "structure_type": structure_type,
+                "structural_region_count": len(
+                    structural_regions
+                ),
+                "parallel_lane_count": (
+                    self.parallel_lane_count
+                ),
+                "assigned_word_count": assigned_word_count,
+                "unassigned_word_count": unassigned_word_count,
+                "duplicate_record_assignments": (
+                    duplicate_record_assignments
+                ),
+                "source_word_accounting": {
+                    "total": total_word_count,
+                    "assigned": assigned_word_count,
+                    "unassigned": unassigned_word_count,
+                    "accounted_for": (
+                        assigned_word_count
+                        + unassigned_word_count
+                    ),
+                    "complete": (
+                        assigned_word_count
+                        + unassigned_word_count
+                        == total_word_count
+                    ),
+                },
+                "segmentation_strategy": (
+                    "structure_lanes_scored_anchors_"
+                    "conservative_fragment_recovery"
+                ),
+                "reason": (
+                    "Candidate records were reconstructed using "
+                    "structural regions, independent content lanes, "
+                    "scored name/number boundaries, conservative "
+                    "row association, and supplemental fragment "
+                    "recovery. Generic normalization followed."
+                    if self.records
+                    else
+                    "No sufficiently supported record boundaries "
+                    "were found. All extracted words remain "
+                    "available in unassigned content."
+                ),
+            },
+        }
