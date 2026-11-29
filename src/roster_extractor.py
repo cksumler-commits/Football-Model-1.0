@@ -18,10 +18,7 @@ from urllib.parse import (
 
 from bs4 import BeautifulSoup
 
-from roster_field_mapping import (
-    RosterFieldMappingDialog,
-    apply_field_mappings,
-)
+from roster_field_mapping import classify_player_fields
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
@@ -772,6 +769,7 @@ def finalize_extracted_player(player):
 
     player.setdefault("raw_fields", {})
     player.setdefault("custom_fields", {})
+    player.setdefault("archived_fields", {})
     player.setdefault("source_headers", [])
     player.setdefault("raw_source_row", [])
     player.setdefault("warnings", [])
@@ -779,11 +777,12 @@ def finalize_extracted_player(player):
     player.setdefault("source_candidates", [])
     player.setdefault("source_conflicts", {})
 
+    classify_player_fields(player)
+
     if player.get("height"):
         player["height"] = normalize_height(player["height"])
 
     return player
-
 
 # ============================================================
 # EXTRACTION STRATEGY 1: HTML TABLES
@@ -2051,6 +2050,7 @@ class RosterDatabase:
         "source_candidates",
         "source_conflicts",
         "field_mappings",
+        "archived_fields",
     }
 
     JSON_DEFAULTS = {
@@ -2063,6 +2063,7 @@ class RosterDatabase:
         "source_candidates": [],
         "source_conflicts": {},
         "field_mappings": {},
+        "archived_fields": {},
     }
 
     def __init__(self):
@@ -2139,6 +2140,7 @@ class RosterDatabase:
             "duplicate_group": "TEXT",
             "duplicate_reason": "TEXT",
             "field_mappings": "TEXT",
+            "archived_fields": "TEXT",
         }
 
         for column, column_type in new_columns.items():
@@ -2226,6 +2228,7 @@ class RosterDatabase:
                 "duplicate_group",
                 "duplicate_reason",
                 "field_mappings",
+                "archived_fields",
             ]
 
             placeholders = ", ".join("?" for _ in columns)
@@ -2609,10 +2612,6 @@ class RosterExtractorWindow(QMainWindow):
         actions.addWidget(self.csv_button)
         actions.addWidget(self.select_flagged_button)
         actions.addWidget(self.delete_selected_button)
-        self.map_fields_button = QPushButton("Classify Source Fields")
-        self.map_fields_button.clicked.connect(self.open_field_mapping)
-
-        actions.addWidget(self.map_fields_button)
         actions.addWidget(self.clear_button)
 
         layout.addLayout(actions)
@@ -2881,50 +2880,6 @@ class RosterExtractorWindow(QMainWindow):
             self,
             "Extraction Error",
             error
-        )
-
-    # --------------------------------------------------------
-    # SOURCE FIELD CLASSIFICATION
-    # --------------------------------------------------------
-
-    def open_field_mapping(self):
-        if not self.current_players:
-            QMessageBox.information(
-                self,
-                "No Roster Loaded",
-                "Extract or load a roster before classifying its source fields.",
-            )
-            return
-
-        existing = {}
-        for player in self.current_players:
-            for label, decision in (player.get("field_mappings") or {}).items():
-                existing.setdefault(label, decision)
-
-        dialog = RosterFieldMappingDialog(
-            self.current_players,
-            existing_mappings=existing,
-            parent=self,
-        )
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        mappings = dialog.get_mappings()
-        self.current_players = apply_field_mappings(
-            self.current_players,
-            mappings,
-        )
-
-        self.display_players(self.current_players)
-        self.set_actions_enabled(bool(self.current_players))
-
-        QMessageBox.information(
-            self,
-            "Field Classification Applied",
-            "The reviewed classifications have been applied. "
-            "Original source labels and values remain preserved in Raw Source Data. "
-            "Save the roster to keep these decisions in the local library.",
         )
 
     # --------------------------------------------------------
