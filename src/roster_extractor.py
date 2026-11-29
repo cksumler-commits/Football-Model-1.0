@@ -576,6 +576,7 @@ def is_plausible_player_name(value):
         return False
     if normalize_source_label(value) in {
         "name", "player", "playername", "athlete", "roster",
+        "footballroster", "football", "rostername", "teamroster",
         "number", "jersey", "position", "class", "height", "weight",
     }:
         return False
@@ -1253,8 +1254,11 @@ class CardExtractor:
                 value = cls.find_field(card, keywords)
 
                 if value:
-                    player[field] = value
-                    player["raw_fields"][field] = value
+                    # Route card values through the shared field normalizer.
+                    # Direct assignment here bypassed class/position cleanup
+                    # and caused combined values such as "R-Sr. Hometown"
+                    # to leak into canonical fields.
+                    store_source_field(player, field, value)
 
             if name_element:
                 anchor = (
