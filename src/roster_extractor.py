@@ -1992,7 +1992,25 @@ class RosterEngine:
                 if possible is not None:
                     existing_profile = RosterEngine._profile_key(records[possible])
                     incoming_profile = RosterEngine._profile_key(incoming)
-                    if not existing_profile or not incoming_profile or existing_profile == incoming_profile:
+                    existing_number = clean_text(
+                        records[possible].get("jersey_number", "")
+                    ).lstrip("#")
+                    incoming_number = clean_text(
+                        incoming.get("jersey_number", "")
+                    ).lstrip("#")
+                    same_number_or_missing = (
+                        not existing_number
+                        or not incoming_number
+                        or existing_number == incoming_number
+                    )
+                    if (
+                        same_number_or_missing
+                        and (
+                            not existing_profile
+                            or not incoming_profile
+                            or existing_profile == incoming_profile
+                        )
+                    ):
                         match_index = possible
 
             if match_index is None:
