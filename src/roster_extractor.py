@@ -211,6 +211,7 @@ def normalize_position(position):
         "TE": "TE",
 
         "OFFENSIVE LINE": "OL",
+        "OFFENSIVE LINEMAN": "OL",
         "OL": "OL",
         "OFFENSIVE TACKLE": "OT",
         "OT": "OT",
@@ -221,6 +222,7 @@ def normalize_position(position):
         "C": "C",
 
         "DEFENSIVE LINE": "DL",
+        "DEFENSIVE LINEMAN": "DL",
         "DL": "DL",
         "DEFENSIVE END": "DE",
         "DE": "DE",
@@ -287,8 +289,16 @@ def normalize_position(position):
         "JACK": "JACK",
     }
 
+    if position in aliases:
+        return aliases[position]
+
+    # Some roster sources append measurements after the position label.
+    for label in sorted(aliases, key=len, reverse=True):
+        if position.startswith(label + " "):
+            return aliases[label]
+
     # Keep unfamiliar position labels rather than discarding them.
-    return aliases.get(position, position)
+    return position
     
 
 
@@ -577,6 +587,42 @@ def is_plausible_player_name(value):
     ))
 
 
+def normalize_class_year(value):
+    """Normalize class labels even when the source appends extra metadata."""
+    value = clean_text(value)
+    if not value:
+        return ""
+
+    labels = {
+        "fr": "Freshman", "fr.": "Freshman",
+        "r-fr": "Redshirt Freshman", "r-fr.": "Redshirt Freshman",
+        "so": "Sophomore", "so.": "Sophomore",
+        "r-so": "Redshirt Sophomore", "r-so.": "Redshirt Sophomore",
+        "jr": "Junior", "jr.": "Junior",
+        "r-jr": "Redshirt Junior", "r-jr.": "Redshirt Junior",
+        "sr": "Senior", "sr.": "Senior",
+        "r-sr": "Redshirt Senior", "r-sr.": "Redshirt Senior",
+        "gr": "Graduate", "gr.": "Graduate",
+        "graduate": "Graduate",
+        "freshman": "Freshman", "sophomore": "Sophomore",
+        "junior": "Junior", "senior": "Senior",
+        "redshirt freshman": "Redshirt Freshman",
+        "redshirt sophomore": "Redshirt Sophomore",
+        "redshirt junior": "Redshirt Junior",
+        "redshirt senior": "Redshirt Senior",
+    }
+    normalized = value.casefold()
+    if normalized in labels:
+        return labels[normalized]
+
+    match = re.match(r"^(R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)\\b", value, re.I)
+    if match:
+        key = match.group(1).casefold()
+        return labels.get(key, labels.get(key.rstrip("."), match.group(1)))
+
+    return value
+
+
 def initialize_extracted_player(name=""):
     player = empty_player()
     player["name"], leading_number = split_roster_name_and_number(name)
@@ -625,6 +671,20 @@ def store_source_field(player, label, value):
 
         elif field == "position":
             normalized_value = normalize_position(value)
+
+            embedded_height = normalize_height(value)
+            if embedded_height != value and not clean_text(player.get("height", "")):
+                player["height"] = embedded_height
+
+            embedded_weight = re.search(r"\\b(\\d{2,3})\\s*(?:lbs?|pounds)\\b", value, re.I)
+            if embedded_weight and not clean_text(player.get("weight", "")):
+                player["weight"] = embedded_weight.group(1)
+
+        elif field == "class_year":
+            normalized_value = normalize_class_year(value)
+            class_match = re.match(r"^(?:R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)\\b\\s*(.*)$", value, re.I)
+            if class_match and class_match.group(1).strip():
+                player.setdefault("raw_fields", {})["Class Metadata Remainder"] = class_match.group(1).strip()
 
         current = clean_text(player.get(field, ""))
 
