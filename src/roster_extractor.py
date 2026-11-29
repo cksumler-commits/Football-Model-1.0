@@ -1907,70 +1907,83 @@ class RosterEngine:
     @staticmethod
     def merge_candidates(candidates):
         """
-        Build one canonical roster from overlapping extraction strategies.
+        Merge observations from every extraction candidate.
 
-        The strongest individual candidate is the roster backbone. Other
-        strategies enrich matching players; they do not append a second copy
-        of the roster. This prevents table/card/pattern overlap from turning
-        one athlete into multiple rows.
+        No extraction strategy is allowed to define the entire roster.
+        Every candidate contributes records; identity resolution then
+        consolidates overlapping observations without discarding unmatched
+        players. Profile URLs are strongest, followed by exact name/number.
+        Name-only matching is allowed only when it is unambiguous.
         """
 
         def normalized(value):
-            return re.sub(r"\s+", " ", clean_text(value).casefold())
+            return re.sub(r"\\s+", " ", clean_text(value).casefold())
 
-        def identity(player):
-            profile = RosterEngine._profile_key(player)
-            if profile:
-                return ("profile", profile)
+        def player_number(player):
+            return clean_text(player.get("jersey_number", "")).lstrip("#")
 
-            name = normalized(player.get("name", ""))
-            number = clean_text(player.get("jersey_number", "")).lstrip("#")
-            if name and number:
-                return ("name_number", name, number)
+        def player_name(player):
+            return normalized(player.get("name", ""))
 
-            # Name-only fallback is deliberately weaker, but avoids
-            # duplicating a record when one strategy omitted the number.
-            if name:
-                return ("name", name)
+        records = []
+        profile_index = {}
+        name_index = {}
+
+        def compatible_profiles(first, second):
+            first_profile = RosterEngine._profile_key(first)
+            second_profile = RosterEngine._profile_key(second)
+            return (
+                not first_profile
+                or not second_profile
+                or first_profile == second_profile
+            )
+
+        def find_match(incoming):
+            profile = RosterEngine._profile_key(incoming)
+            name = player_name(incoming)
+            number = player_number(incoming)
+
+            # An exact player-specific profile URL is the strongest key.
+            if profile and profile in profile_index:
+                return profile_index[profile]
+
+            if not name:
+                return None
+
+            possible = name_index.get(name, [])
+
+            # Prefer an exact jersey match, provided profile URLs do not
+            # contradict one another.
+            if number:
+                for index in possible:
+                    existing = records[index]
+                    if (
+                        player_number(existing) == number
+                        and compatible_profiles(existing, incoming)
+                    ):
+                        return index
+
+            # A missing jersey number can be enriched by another source only
+            # when the same-name match is unique and profile URLs agree.
+            compatible = [
+                index for index in possible
+                if compatible_profiles(records[index], incoming)
+                and (
+                    not number
+                    or not player_number(records[index])
+                    or player_number(records[index]) == number
+                )
+            ]
+
+            if len(compatible) == 1:
+                return compatible[0]
 
             return None
 
-        def candidate_quality(candidate):
-            players = candidate.get("players") or []
-            if not players:
-                return (-1, -1, -1)
-
-            keys = [identity(player) for player in players]
-            valid_keys = [key for key in keys if key]
-            unique_count = len(set(valid_keys))
-            populated = sum(
-                sum(bool(clean_text(player.get(field, ""))) for field in PLAYER_FIELDS)
-                for player in players
-            )
-            average_fields = populated / max(len(players), 1)
-
-            # Prefer a complete, deduplicated roster. Player count matters,
-            # but not enough to let a noisy strategy beat a clean one.
-            duplicate_penalty = len(valid_keys) - unique_count
-            return (
-                unique_count - duplicate_penalty,
-                average_fields,
-                len(players),
-            )
-
-        usable = [
-            candidate for candidate in candidates
-            if candidate.get("players")
-        ]
-        if not usable:
-            return []
-
-        primary_candidate = max(usable, key=candidate_quality)
-        records = []
-        identity_index = {}
-
-        def add_or_merge(incoming, method, candidate):
+        def add_or_merge(incoming, candidate):
             incoming = dict(incoming)
+            method = candidate.get("method", "Unknown")
+
             incoming.setdefault("extraction_methods", [])
             if method not in incoming["extraction_methods"]:
                 incoming["extraction_methods"].append(method)
@@ -1984,92 +1997,52 @@ class RosterEngine:
             if source_description not in incoming["source_candidates"]:
                 incoming["source_candidates"].append(source_description)
 
-            key = identity(incoming)
-            if key is None:
-                return
-
-            match_index = identity_index.get(key)
-
-            # If one observation has a profile URL and another doesn't,
-            # allow a name/number match to enrich it.
-            if match_index is None and key[0] == "profile":
-                fallback = (
-                    "name_number",
-                    normalized(incoming.get("name", "")),
-                    clean_text(incoming.get("jersey_number", "")).lstrip("#"),
-                )
-                if fallback[1] and fallback[2]:
-                    match_index = identity_index.get(fallback)
-
-            if match_index is None and key[0] in {"name_number", "name"}:
-                name_key = ("name", key[1])
-                possible = identity_index.get(name_key)
-                if possible is not None:
-                    existing_profile = RosterEngine._profile_key(records[possible])
-                    incoming_profile = RosterEngine._profile_key(incoming)
-                    existing_number = clean_text(
-                        records[possible].get("jersey_number", "")
-                    ).lstrip("#")
-                    incoming_number = clean_text(
-                        incoming.get("jersey_number", "")
-                    ).lstrip("#")
-                    same_number_or_missing = (
-                        not existing_number
-                        or not incoming_number
-                        or existing_number == incoming_number
-                    )
-                    if (
-                        same_number_or_missing
-                        and (
-                            not existing_profile
-                            or not incoming_profile
-                            or existing_profile == incoming_profile
-                        )
-                    ):
-                        match_index = possible
+            match_index = find_match(incoming)
 
             if match_index is None:
                 index = len(records)
                 records.append(incoming)
-                identity_index[key] = index
-                name_key = ("name", normalized(incoming.get("name", "")))
-                if name_key[1]:
-                    identity_index.setdefault(name_key, index)
-                number = clean_text(incoming.get("jersey_number", "")).lstrip("#")
-                if number and name_key[1]:
-                    identity_index.setdefault(("name_number", name_key[1], number), index)
+
+                profile = RosterEngine._profile_key(incoming)
+                if profile:
+                    profile_index[profile] = index
+
+                name = player_name(incoming)
+                if name:
+                    name_index.setdefault(name, []).append(index)
+
                 return
 
             RosterEngine._merge_observation(records[match_index], incoming)
 
-            # Refresh identity aliases after enrichment supplies missing data.
+            # Re-index after merging may have supplied a missing profile URL
+            # or jersey number.
             merged = records[match_index]
-            merged_profile = RosterEngine._profile_key(merged)
-            if merged_profile:
-                identity_index[("profile", merged_profile)] = match_index
-            merged_name = normalized(merged.get("name", ""))
-            merged_number = clean_text(merged.get("jersey_number", "")).lstrip("#")
-            if merged_name:
-                identity_index[("name", merged_name)] = match_index
-                if merged_number:
-                    identity_index[("name_number", merged_name, merged_number)] = match_index
+            profile = RosterEngine._profile_key(merged)
+            if profile:
+                profile_index[profile] = match_index
 
-        # First establish the backbone, deduplicating repeated observations
-        # within the selected candidate itself.
-        primary_method = primary_candidate.get("method", "Unknown")
-        for player in primary_candidate.get("players", []):
-            add_or_merge(player, primary_method, primary_candidate)
+        # Process stronger/more complete candidates first for field quality,
+        # but never use a candidate as a roster gatekeeper.
+        def candidate_quality(candidate):
+            players = candidate.get("players") or []
+            populated = sum(
+                sum(bool(clean_text(player.get(field, ""))) for field in PLAYER_FIELDS)
+                for player in players
+            )
+            return (
+                populated / max(len(players), 1),
+                len(players),
+            )
 
-        # Enrich only; secondary strategies cannot introduce unrelated rows.
+        usable = [candidate for candidate in candidates if candidate.get("players")]
+        usable.sort(key=candidate_quality, reverse=True)
+
         for candidate in usable:
-            if candidate is primary_candidate:
-                continue
-            method = candidate.get("method", "Unknown")
             for player in candidate.get("players", []):
-                add_or_merge(player, method, candidate)
+                add_or_merge(player, candidate)
 
         return records
-
 
 
     @staticmethod
