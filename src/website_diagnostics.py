@@ -27,16 +27,26 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
-from roster_extractor import (
-    HEADERS,
-    TIMEOUT,
-    CardExtractor,
-    PatternExtractor,
-    RosterEngine,
-    StructuredDataExtractor,
-    TableExtractor,
-    clean_text,
-)
+if __package__:
+    from .roster_extractor import (
+        HEADERS,
+        TIMEOUT,
+        CardExtractor,
+        PatternExtractor,
+        StructuredDataExtractor,
+        TableExtractor,
+        clean_text,
+    )
+else:
+    from roster_extractor import (
+        HEADERS,
+        TIMEOUT,
+        CardExtractor,
+        PatternExtractor,
+        StructuredDataExtractor,
+        TableExtractor,
+        clean_text,
+    )
 
 
 DEFAULT_TEST_URLS = [
