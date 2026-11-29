@@ -24,7 +24,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: "pip"
 
       - name: Install PDF processing dependency
         run: |
@@ -38,5 +37,5 @@ jobs:
         env:
           PYTHONPATH: src
         run: |
-          python -c "import pymupdf; from roster_pdf_reconstruction import analyze_roster_pdf; from roster_pdf_reconstruction_pipeline import RosterPDFReconstructionPipeline; print('PDF reconstruction imports passed')"
+          python -c "import pymupdf; from roster_pdf_reconstruction import analyze_roster_pdf; from roster_pdf_reconstruction_pipeline import RosterReconstructionPipeline; print('PDF reconstruction imports passed')"
           python src/roster_pdf_diagnostics.py --help
