@@ -3183,13 +3183,10 @@ class RosterExtractorWindow(QMainWindow):
                 except (json.JSONDecodeError, TypeError):
                     player[field] = default.copy()
 
-            # Older database records may not contain these fields.
-            player.setdefault("profile_url", "")
-            player.setdefault("source_row_index", None)
-            player.setdefault("duplicate_status", "")
-            player.setdefault("duplicate_group", "")
-            player.setdefault("duplicate_reason", "")
-            player.setdefault("source_conflicts", {})
+            # Rebuild the active player/custom/archive view from preserved
+            # source evidence when loading rosters saved by older versions.
+            player.setdefault("archived_fields", {})
+            classify_player_fields(player)
 
             players.append(player)
 
