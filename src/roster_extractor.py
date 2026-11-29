@@ -1612,25 +1612,37 @@ class RosterEngine:
 
     @staticmethod
     def build_url_variants(url):
-        variants = [url]
+        """
+        Try the structured roster-table view first.
 
+        Sidearm and several athletics CMS platforms expose multiple
+        presentations of the same roster. The table view is generally
+        the most reliable source because each player is represented by
+        one row with explicit column labels.
+        """
         parsed = urlparse(url)
-        query = parse_qs(parsed.query)
+        query = parse_qs(parsed.query, keep_blank_values=True)
 
-        if query.get("view", [""])[0].lower() != "table":
-            query["view"] = ["table"]
+        variants = []
 
-            table_url = urlunparse((
+        for view in ("table", "list", "card"):
+            updated_query = dict(query)
+            updated_query["view"] = [view]
+
+            variant = urlunparse((
                 parsed.scheme,
                 parsed.netloc,
                 parsed.path,
                 parsed.params,
-                urlencode(query, doseq=True),
+                urlencode(updated_query, doseq=True),
                 parsed.fragment,
             ))
 
-            if table_url not in variants:
-                variants.append(table_url)
+            if variant not in variants:
+                variants.append(variant)
+
+        if url not in variants:
+            variants.append(url)
 
         return variants
 
@@ -1658,6 +1670,13 @@ class RosterEngine:
 
     @staticmethod
     def _profile_key(player):
+        """
+        Return a stable profile identity for cross-strategy matching.
+
+        Fragments and common tracking parameters do not identify a
+        different player. The hostname, path, and meaningful query
+        parameters are retained.
+        """
         profile = clean_text(
             player.get("profile_url")
             or (player.get("raw_fields") or {}).get("Profile URL", "")
@@ -1666,7 +1685,38 @@ class RosterEngine:
         if not profile:
             return ""
 
-        return profile.split("#", 1)[0].rstrip("/").casefold()
+        parsed = urlparse(profile)
+        hostname = (parsed.hostname or "").lower()
+
+        if hostname.startswith("www."):
+            hostname = hostname[4:]
+
+        path = re.sub(r"/+", "/", parsed.path or "/").rstrip("/") or "/"
+
+        ignored_parameters = {
+            "fbclid", "gclid", "mc_cid", "mc_eid",
+            "utm_source", "utm_medium", "utm_campaign",
+            "utm_term", "utm_content",
+        }
+
+        query_items = []
+        for key, values in parse_qs(parsed.query, keep_blank_values=True).items():
+            if key.casefold() in ignored_parameters:
+                continue
+            for value in values:
+                query_items.append((key.casefold(), value))
+
+        query_items.sort()
+        normalized_query = urlencode(query_items)
+
+        return urlunparse((
+            "",
+            hostname,
+            path,
+            "",
+            normalized_query,
+            "",
+        )).casefold()
 
     @staticmethod
     def _merge_observation(primary, secondary):
@@ -1731,15 +1781,14 @@ class RosterEngine:
     @staticmethod
     def merge_candidates(candidates):
         """
-        Preserve all records from every strategy.
+        Consolidate observations that resolve to the same player profile.
 
-        Cross-strategy enrichment occurs only when both observations
-        have the same resolved profile URL and come from different
-        extraction candidates.
-
-        Same-candidate repeated entries are never merged.
+        A profile URL is the strongest identity available across the
+        extraction strategies. Repeated anchors to that same profile
+        are merged even when they came from the same strategy. Records
+        without a profile URL are retained independently; matching only
+        on a name or jersey number could incorrectly combine teammates.
         """
-
         records = []
         profile_index = {}
 
@@ -1765,30 +1814,22 @@ class RosterEngine:
                     incoming["source_candidates"].append(source_description)
 
                 profile = RosterEngine._profile_key(incoming)
-
-                match_index = None
-
-                if profile:
-                    for existing_index in profile_index.get(profile, []):
-                        existing = records[existing_index]
-
-                        if existing.get("_candidate_id") != candidate_id:
-                            match_index = existing_index
-                            break
+                match_index = profile_index.get(profile) if profile else None
 
                 if match_index is None:
                     incoming["_candidate_id"] = candidate_id
                     records.append(incoming)
 
                     if profile:
-                        profile_index.setdefault(profile, []).append(
-                            len(records) - 1
-                        )
+                        profile_index[profile] = len(records) - 1
                 else:
                     RosterEngine._merge_observation(
                         records[match_index],
                         incoming,
                     )
+
+        for record in records:
+            record.pop("_candidate_id", None)
 
         return records
 
@@ -1798,6 +1839,22 @@ class RosterEngine:
         errors = []
 
         for method, extractor in RosterEngine.STRATEGIES:
+            # Pattern extraction is deliberately a fallback. When the
+            # page already exposes a real roster table or individual
+            # player cards, scanning every name-shaped link creates
+            # duplicate and sometimes cross-player records.
+            if (
+                method == "Pattern-Based Roster"
+                and any(
+                    candidate.get("method") in {
+                        "HTML Table",
+                        "Roster Cards",
+                    }
+                    for candidate in candidates
+                )
+            ):
+                continue
+
             try:
                 result = extractor(soup)
 
