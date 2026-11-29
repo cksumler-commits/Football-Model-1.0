@@ -29,6 +29,18 @@ TEST_URLS = [
     ("Florida A&M 2025 view 2", "https://famuathletics.com/sports/football/roster/2025?view=2"),
     ("Florida A&M 2025 view 1", "https://famuathletics.com/sports/football/roster/2025?view=1"),
     ("Baylor default", "https://baylorbears.com/sports/football/roster"),
+    ("James Madison default", "https://jmusports.com/sports/football/roster"),
+    ("App State view 2", "https://appstatesports.com/sports/football/roster?view=2"),
+    ("App State view 3", "https://appstatesports.com/sports/football/roster?view=3"),
+    ("SMU default", "https://smumustangs.com/sports/football/roster"),
+    ("Louisiana Tech default", "https://latechsports.com/sports/football/roster"),
+    ("Nebraska table", "https://huskers.com/sports/football/roster?view=table"),
+    ("Nebraska list", "https://huskers.com/sports/football/roster?view=list"),
+    ("Nebraska card", "https://huskers.com/sports/football/roster?view=card"),
+    ("Maryland Eastern Shore Marauders 2026 view 2", "https://maraudersports.com/sports/football/roster/2026?view=2"),
+    ("Notre Dame list", "https://fightingirish.com/sports/football/roster?view=list"),
+    ("Notre Dame card", "https://fightingirish.com/sports/football/roster?view=card"),
+    ("Notre Dame table", "https://fightingirish.com/sports/football/roster?view=table"),
 ]
 
 
@@ -237,6 +249,15 @@ def run_merge_regression_tests() -> None:
     assert len(enriched) == 1, "Unique name with a missing jersey number was duplicated"
     assert enriched[0]["jersey_number"] == "9", "Missing jersey number was not enriched"
 
+    # Jersey numbers accidentally included in the displayed name must be
+    # split out, and table headings must never become player records.
+    from src.roster_extractor import split_roster_name_and_number, is_plausible_player_name
+    assert split_roster_name_and_number("0 Nicholas Dimitris") == ("Nicholas Dimitris", "0")
+    assert split_roster_name_and_number("#17 John Smith") == ("John Smith", "17")
+    assert is_plausible_player_name("Nicholas Dimitris")
+    assert not is_plausible_player_name("Name")
+    assert not is_plausible_player_name("0 Nicholas Dimitris")
+
     # An ambiguous name-only observation must not be assigned to either
     # of two athletes who share a name but have different jersey numbers.
     ambiguous = RosterEngine.merge_candidates([
@@ -254,7 +275,7 @@ def main() -> int:
     print("Running deterministic roster-merge regression checks.", flush=True)
     run_merge_regression_tests()
     print("Roster-merge regression checks passed.", flush=True)
-    print("Running production roster extraction against all configured live sites.", flush=True)
+    print("Running production roster extraction against all 22 configured live URLs.", flush=True)
     print("The run continues after individual site failures.", flush=True)
     results = []
     for index, (label, url) in enumerate(TEST_URLS, start=1):
