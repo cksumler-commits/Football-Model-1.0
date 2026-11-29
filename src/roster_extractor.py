@@ -547,9 +547,41 @@ def normalize_height(value):
     return value
 
 
+def split_roster_name_and_number(value):
+    """Separate a leading jersey number from a player's displayed name."""
+    value = clean_text(value)
+    match = re.match(
+        r"^#?(\\d{1,2})\\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
+        value,
+    )
+    if match:
+        return clean_text(match.group(2)), match.group(1)
+    return value, ""
+
+
+def is_plausible_player_name(value):
+    """Reject table headings, navigation labels, and non-name row content."""
+    value = clean_text(value)
+    if not value or len(value) > 65 or any(char.isdigit() for char in value):
+        return False
+    if normalize_source_label(value) in {
+        "name", "player", "playername", "athlete", "roster",
+        "number", "jersey", "position", "class", "height", "weight",
+    }:
+        return False
+    if ":" in value or "@" in value:
+        return False
+    return bool(re.fullmatch(
+        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
+        value,
+    ))
+
+
 def initialize_extracted_player(name=""):
     player = empty_player()
-    player["name"] = clean_text(name)
+    player["name"], leading_number = split_roster_name_and_number(name)
+    if leading_number:
+        player["jersey_number"] = leading_number
 
     player["raw_fields"] = {}
     player["custom_fields"] = {}
@@ -846,15 +878,26 @@ class TableExtractor:
                         continue
 
                     name = values[name_index]
+                    cleaned_name, leading_number = split_roster_name_and_number(name)
 
                     anchor = cells[name_index].find("a")
-
-                    player = initialize_extracted_player(name)
-
                     if anchor:
-                        player["name"] = clean_text(
+                        cleaned_name, anchor_number = split_roster_name_and_number(
                             anchor.get_text(" ", strip=True)
                         )
+                        leading_number = leading_number or anchor_number
+
+                    if not is_plausible_player_name(cleaned_name):
+                        continue
+
+                    player = initialize_extracted_player(cleaned_name)
+                    if leading_number and not player.get("jersey_number"):
+                        player["jersey_number"] = leading_number
+
+                    if anchor:
+                        player["name"] = split_roster_name_and_number(
+                            anchor.get_text(" ", strip=True)
+                        )[0]
 
                         href = anchor.get("href")
 
@@ -1137,10 +1180,13 @@ class CardExtractor:
         for card_index, card in enumerate(cards):
             name_element, name = cls.find_name(card)
 
-            if not name:
+            name, leading_number = split_roster_name_and_number(name)
+            if not is_plausible_player_name(name):
                 continue
 
             player = initialize_extracted_player(name)
+            if leading_number and not player.get("jersey_number"):
+                player["jersey_number"] = leading_number
 
             for field, keywords in cls.FIELD_KEYWORDS.items():
                 value = cls.find_field(card, keywords)
@@ -1385,18 +1431,8 @@ class PatternExtractor:
 
     @classmethod
     def is_likely_name(cls, value):
-        value = clean_text(value)
-
-        if not value or len(value) > 65:
-            return False
-
-        if any(char.isdigit() for char in value):
-            return False
-
-        if ":" in value or "@" in value:
-            return False
-
-        return bool(cls.NAME_PATTERN.match(value))
+        value, _ = split_roster_name_and_number(value)
+        return is_plausible_player_name(value)
 
     @classmethod
     def find_record_container(cls, anchor):
@@ -1847,9 +1883,11 @@ class RosterEngine:
     @staticmethod
     def _merge_observation(primary, secondary):
         """
-        Merge only observations already matched by profile URL.
+        Merge observations already matched by the identity resolver.
 
-        Conflicting values are preserved for manual review.
+        Identity may be established by exact profile URL, exact name/number,
+        or an unambiguous compatible name-only match. Conflicting values are
+        preserved for manual review.
         """
 
         conflicts = primary.setdefault("source_conflicts", {})
