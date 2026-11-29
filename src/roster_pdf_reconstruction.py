@@ -1479,6 +1479,12 @@ def analyze_roster_pdf(pdf_path):
         for record in page["records"]
     ]
 
+    all_association_hypotheses = [
+        record
+        for page in pages
+        for record in page.get("association_hypotheses", [])
+    ]
+
     all_unassigned = [
         item
         for page in pages
@@ -1505,12 +1511,14 @@ def analyze_roster_pdf(pdf_path):
         "page_count": len(pages),
         "pages": pages,
         "records": all_records,
+        "association_hypotheses": all_association_hypotheses,
         "unassigned_content": all_unassigned,
         "diagnostics": {
             "total_words": total_words,
             "assigned_words": assigned_words,
             "unassigned_words": unassigned_words,
             "total_candidate_records": len(all_records),
+            "total_association_hypotheses": len(all_association_hypotheses),
             "pages_with_records": sum(
                 bool(page["records"])
                 for page in pages
