@@ -251,7 +251,10 @@ def run_merge_regression_tests() -> None:
 
 
 def main() -> int:
-    print("Running deterministic roster-merge regression checks.", flush=True)\n    run_merge_regression_tests()\n    print("Roster-merge regression checks passed.", flush=True)\n    print("Running production roster extraction against all configured live sites.", flush=True)
+    print("Running deterministic roster-merge regression checks.", flush=True)
+    run_merge_regression_tests()
+    print("Roster-merge regression checks passed.", flush=True)
+    print("Running production roster extraction against all configured live sites.", flush=True)
     print("The run continues after individual site failures.", flush=True)
     results = []
     for index, (label, url) in enumerate(TEST_URLS, start=1):
