@@ -20,7 +20,7 @@ from src.roster_extractor import (
     RosterEngine, PLAYER_FIELDS, clean_text, TableExtractor,
     split_roster_name_and_number, is_plausible_player_name,
     normalize_class_year, normalize_position, initialize_extracted_player,
-    store_source_field, CardExtractor,
+    store_source_field, CardExtractor, source_field_type,
 )
 
 
@@ -78,7 +78,7 @@ def summarize_site(label: str, url: str) -> dict:
         "label": label, "url": url, "status": "ERROR", "seconds": 0,
         "player_count": 0, "duplicate_profile_groups": [],
         "duplicate_name_jersey_groups": [], "missing_fields": {},
-        "methods": {}, "first_players": [], "error": "",
+        "methods": {}, "first_players": [], "incomplete_players": [], "quality_issues": [], "source_supported_missing": {}, "source_headers": [], "error": "",
     }
     try:
         # Exercise the same production entry point called by the application.
@@ -105,6 +105,43 @@ def summarize_site(label: str, url: str) -> dict:
             field: sum(not clean_text(player.get(field)) for player in players)
             for field in PLAYER_FIELDS if field not in {"first_name", "last_name"}
         }
+
+        advertised_fields = set()
+        for player in players:
+            for header in player.get('source_headers') or []:
+                mapped = source_field_type(header)
+                if mapped:
+                    advertised_fields.add(mapped)
+        result['source_headers'] = sorted(advertised_fields)
+        supported_missing = Counter()
+        for player in players:
+            row_fields = {source_field_type(h) for h in (player.get('source_headers') or [])}
+            for field in ('jersey_number', 'position', 'class_year', 'height', 'weight'):
+                if field in advertised_fields and field in row_fields and not clean_text(player.get(field)):
+                    supported_missing[field] += 1
+        result['source_supported_missing'] = dict(supported_missing)
+        result['incomplete_players'] = [
+            {'source_row_index': p.get('source_row_index'), 'name': clean_text(p.get('name')),
+             'jersey': clean_text(p.get('jersey_number')), 'position': clean_text(p.get('position')),
+             'class': clean_text(p.get('class_year')), 'height': clean_text(p.get('height')),
+             'weight': clean_text(p.get('weight')),
+             'missing': [f for f in ('jersey_number', 'position', 'class_year', 'height', 'weight') if not clean_text(p.get(f))],
+             'method': clean_text(p.get('extraction_method')), 'methods': p.get('extraction_methods') or [],
+             'profile_url': clean_text(p.get('profile_url')), 'source_headers': p.get('source_headers') or [],
+             'raw_source_row': p.get('raw_source_row') or [], 'raw_fields': p.get('raw_fields') or {}}
+            for p in players
+            if any(not clean_text(p.get(f)) for f in ('jersey_number', 'position', 'class_year', 'height', 'weight'))
+        ]
+        quality_issues = []
+        if profile_duplicates:
+            quality_issues.append(str(len(profile_duplicates)) + ' duplicate profile URL group(s)')
+        bad_names = [clean_text(p.get('name')) for p in players if not is_plausible_player_name(p.get('name', ''))]
+        if bad_names:
+            quality_issues.append(str(len(bad_names)) + ' invalid/non-player name(s)')
+        if supported_missing:
+            quality_issues.append('source-advertised fields missing: ' + ', '.join(f'{k}={v}' for k, v in sorted(supported_missing.items())))
+        result['quality_issues'] = quality_issues
+        result['status'] = 'PASS' if players and not quality_issues else 'FAIL'
 
         methods = Counter()
         for player in players:
