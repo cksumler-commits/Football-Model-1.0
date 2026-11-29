@@ -57,7 +57,8 @@ CARD_SELECTORS = list(CardExtractor.CARD_SELECTORS)
 
 
 def _count_strategy_outputs(soup):
-    results = []
+    records = []
+    summaries = []
     errors = []
 
     strategies = [
@@ -88,7 +89,7 @@ def _count_strategy_outputs(soup):
                 ]
                 for candidate_index, candidate in enumerate(extracted, 1):
                     for player in candidate.get("players", []):
-                        results.append({
+                        records.append({
                             "strategy": name,
                             "candidate": candidate_index,
                             "player": player,
@@ -97,35 +98,30 @@ def _count_strategy_outputs(soup):
                 count = len(extracted)
                 details = []
                 for player in extracted:
-                    results.append({
+                    records.append({
                         "strategy": name,
                         "candidate": 1,
                         "player": player,
                     })
 
-            errors_for_strategy = []
-            results_for_strategy = {
+            summaries.append({
                 "strategy": name,
                 "count": count,
                 "details": details,
                 "error": "",
-            }
+            })
+
         except Exception as error:
-            results_for_strategy = {
+            message = f"{name}: {type(error).__name__}: {error}"
+            errors.append(message)
+            summaries.append({
                 "strategy": name,
                 "count": 0,
                 "details": [],
-                "error": f"{type(error).__name__}: {error}",
-            }
-            errors.append(f"{name}: {type(error).__name__}: {error}")
+                "error": message,
+            })
 
-        errors.extend(errors_for_strategy)
-        if "strategy_summaries" not in locals():
-            strategy_summaries = []
-        strategy_summaries.append(results_for_strategy)
-
-    return results, strategy_summaries, errors
-
+    return records, summaries, errors
 
 def _inspect_structure(soup):
     tables = []
