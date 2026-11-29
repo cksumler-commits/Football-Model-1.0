@@ -988,11 +988,17 @@ class RosterReconstructionPipeline:
 
         for secondary_lane in secondary:
             secondary_words = []
+            secondary_word_record_ids = {}
             seen_word_ids = set()
             for record in secondary_lane["records"]:
                 for word in record.get("source_words", []):
-                    if id(word) not in seen_word_ids:
-                        seen_word_ids.add(id(word))
+                    word_id = id(word)
+                    secondary_word_record_ids.setdefault(
+                        word_id,
+                        record["record_id"],
+                    )
+                    if word_id not in seen_word_ids:
+                        seen_word_ids.add(word_id)
                         secondary_words.append(word)
 
             secondary_geometries = [
@@ -1091,11 +1097,17 @@ class RosterReconstructionPipeline:
                             combined_ids.add(id(word))
                             combined_words.append(word)
 
+                    contributing_record_ids = sorted({
+                        secondary_word_record_ids[id(word)]
+                        for word in row["source_words"]
+                        if id(word) in secondary_word_record_ids
+                    })
                     association_rows.append({
                         "row_index": row["row_index"],
                         "text": row["text"],
                         "bbox": row["bbox"],
                         "lane_index": match["lane_index"],
+                        "source_record_ids": contributing_record_ids,
                         "vertical_distance": round(match["distance"], 2),
                         "proximity_score": round(match["score"], 3),
                         "method": "anchor_band_alignment",
@@ -1138,12 +1150,14 @@ class RosterReconstructionPipeline:
                 hypothesis["bbox"] = combined_bbox
                 hypothesis["association_hypothesis"] = True
                 hypothesis["association_status"] = "needs_review"
-                hypothesis["source_record_ids"] = [
-                    primary_record["record_id"]
-                ] + [
-                    record["record_id"]
-                    for record in secondary_lane["records"]
-                ]
+                hypothesis["source_record_ids"] = sorted({
+                    primary_record["record_id"],
+                    *(
+                        source_record_id
+                        for row_evidence in association_rows
+                        for source_record_id in row_evidence["source_record_ids"]
+                    ),
+                })
                 hypothesis["association_evidence"] = {
                     "method": "cross_lane_anchor_band_alignment",
                     "region_id": region_id,
