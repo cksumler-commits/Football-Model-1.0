@@ -101,8 +101,8 @@ HEADER_ALIASES = {
         "athlete", "studentathlete", "fullname"
     },
     "jersey_number": {
-        "number", "jerseynumber", "numberjerseynumber",
-        "jersey", "no", "uniformnumber", "num"
+        "number", "jerseynumber", "jersey",
+        "no", "uniformnumber", "num"
     },
     "position": {
         "position", "pos"
@@ -1369,16 +1369,9 @@ class PatternExtractor:
 
     @classmethod
     def find_record_container(cls, anchor):
-        """
-        Find the nearest compact container belonging to this player.
-
-        A common source of false duplicates is selecting a parent that
-        contains several neighboring player links. Never use a container
-        that contains another name-shaped roster link.
-        """
         current = anchor
 
-        for _ in range(7):
+        for _ in range(6):
             if current is None:
                 break
 
@@ -1386,39 +1379,19 @@ class PatternExtractor:
                 current.get_text(" ", strip=True)
             )
 
-            if len(text) <= 1200:
-                name_links = [
-                    link
-                    for link in current.find_all("a", href=True)
-                    if cls.is_likely_name(
-                        clean_text(link.get_text(" ", strip=True))
-                    )
-                ]
-
-                contains_only_this_player = (
-                    len(name_links) <= 1
-                    or (
-                        len(name_links) == 1
-                        and name_links[0] is anchor
-                    )
-                )
-
-                has_player_details = bool(
+            if (
+                len(text) >= 20
+                and len(text) <= 1200
+                and (
                     cls.HEIGHT_PATTERN.search(text)
                     or cls.WEIGHT_PATTERN.search(text)
                     or ":" in text
                 )
-
-                if (
-                    len(text) >= 12
-                    and contains_only_this_player
-                    and has_player_details
-                ):
-                    return current
+            ):
+                return current
 
             current = current.parent
 
-        # The anchor's immediate parent is safer than a broad ancestor.
         return anchor.parent
 
     @staticmethod
@@ -1639,37 +1612,25 @@ class RosterEngine:
 
     @staticmethod
     def build_url_variants(url):
-        """
-        Try the structured roster-table view first.
+        variants = [url]
 
-        Sidearm and several athletics CMS platforms expose multiple
-        presentations of the same roster. The table view is generally
-        the most reliable source because each player is represented by
-        one row with explicit column labels.
-        """
         parsed = urlparse(url)
-        query = parse_qs(parsed.query, keep_blank_values=True)
+        query = parse_qs(parsed.query)
 
-        variants = []
+        if query.get("view", [""])[0].lower() != "table":
+            query["view"] = ["table"]
 
-        for view in ("table", "list", "card"):
-            updated_query = dict(query)
-            updated_query["view"] = [view]
-
-            variant = urlunparse((
+            table_url = urlunparse((
                 parsed.scheme,
                 parsed.netloc,
                 parsed.path,
                 parsed.params,
-                urlencode(updated_query, doseq=True),
+                urlencode(query, doseq=True),
                 parsed.fragment,
             ))
 
-            if variant not in variants:
-                variants.append(variant)
-
-        if url not in variants:
-            variants.append(url)
+            if table_url not in variants:
+                variants.append(table_url)
 
         return variants
 
@@ -1697,13 +1658,6 @@ class RosterEngine:
 
     @staticmethod
     def _profile_key(player):
-        """
-        Return a stable profile identity for cross-strategy matching.
-
-        Fragments and common tracking parameters do not identify a
-        different player. The hostname, path, and meaningful query
-        parameters are retained.
-        """
         profile = clean_text(
             player.get("profile_url")
             or (player.get("raw_fields") or {}).get("Profile URL", "")
@@ -1712,38 +1666,7 @@ class RosterEngine:
         if not profile:
             return ""
 
-        parsed = urlparse(profile)
-        hostname = (parsed.hostname or "").lower()
-
-        if hostname.startswith("www."):
-            hostname = hostname[4:]
-
-        path = re.sub(r"/+", "/", parsed.path or "/").rstrip("/") or "/"
-
-        ignored_parameters = {
-            "fbclid", "gclid", "mc_cid", "mc_eid",
-            "utm_source", "utm_medium", "utm_campaign",
-            "utm_term", "utm_content",
-        }
-
-        query_items = []
-        for key, values in parse_qs(parsed.query, keep_blank_values=True).items():
-            if key.casefold() in ignored_parameters:
-                continue
-            for value in values:
-                query_items.append((key.casefold(), value))
-
-        query_items.sort()
-        normalized_query = urlencode(query_items)
-
-        return urlunparse((
-            "",
-            hostname,
-            path,
-            "",
-            normalized_query,
-            "",
-        )).casefold()
+        return profile.split("#", 1)[0].rstrip("/").casefold()
 
     @staticmethod
     def _merge_observation(primary, secondary):
@@ -1808,14 +1731,15 @@ class RosterEngine:
     @staticmethod
     def merge_candidates(candidates):
         """
-        Consolidate observations that resolve to the same player profile.
+        Preserve all records from every strategy.
 
-        A profile URL is the strongest identity available across the
-        extraction strategies. Repeated anchors to that same profile
-        are merged even when they came from the same strategy. Records
-        without a profile URL are retained independently; matching only
-        on a name or jersey number could incorrectly combine teammates.
+        Cross-strategy enrichment occurs only when both observations
+        have the same resolved profile URL and come from different
+        extraction candidates.
+
+        Same-candidate repeated entries are never merged.
         """
+
         records = []
         profile_index = {}
 
@@ -1841,22 +1765,30 @@ class RosterEngine:
                     incoming["source_candidates"].append(source_description)
 
                 profile = RosterEngine._profile_key(incoming)
-                match_index = profile_index.get(profile) if profile else None
+
+                match_index = None
+
+                if profile:
+                    for existing_index in profile_index.get(profile, []):
+                        existing = records[existing_index]
+
+                        if existing.get("_candidate_id") != candidate_id:
+                            match_index = existing_index
+                            break
 
                 if match_index is None:
                     incoming["_candidate_id"] = candidate_id
                     records.append(incoming)
 
                     if profile:
-                        profile_index[profile] = len(records) - 1
+                        profile_index.setdefault(profile, []).append(
+                            len(records) - 1
+                        )
                 else:
                     RosterEngine._merge_observation(
                         records[match_index],
                         incoming,
                     )
-
-        for record in records:
-            record.pop("_candidate_id", None)
 
         return records
 
