@@ -1901,7 +1901,7 @@ class RosterEngine:
         """
 
         def normalized(value):
-            return re.sub(r"\\s+", " ", clean_text(value).casefold())
+            return re.sub(r"\s+", " ", clean_text(value).casefold())
 
         def identity(player):
             profile = RosterEngine._profile_key(player)
