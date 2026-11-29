@@ -2559,6 +2559,12 @@ class RosterExtractorWindow(QMainWindow):
             QLabel("FOOTBALL ROSTER EXTRACTOR")
         )
 
+        self.diagnostics_button = QPushButton("Website Diagnostics")
+        self.diagnostics_button.clicked.connect(
+            self.open_website_diagnostics
+        )
+        layout.addWidget(self.diagnostics_button)
+
         layout.addWidget(self.tabs)
 
         layout.addWidget(
@@ -2610,6 +2616,21 @@ class RosterExtractorWindow(QMainWindow):
 
         self.set_actions_enabled(False)
         self.refresh_library()
+
+    def open_website_diagnostics(self):
+        try:
+            from website_diagnostics import WebsiteDiagnosticsDialog
+
+            dialog = WebsiteDiagnosticsDialog(self)
+            dialog.exec()
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Website Diagnostics Error",
+                f"Unable to open website diagnostics:\n\n"
+                f"{type(error).__name__}: {error}",
+            )
 
     # --------------------------------------------------------
     # INDIVIDUAL EXTRACTION
