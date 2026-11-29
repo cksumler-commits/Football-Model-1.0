@@ -1022,12 +1022,18 @@ class RosterReconstructionPipeline:
                     continue
 
                 ranked = sorted(
-                    (
-                        abs(self._center_y(row) - anchor["center_y"]),
-                        anchor,
-                    )
-                    for anchor in anchor_positions
-                , key=lambda item: item[0])
+                    [
+                        (
+                            abs(
+                                self._center_y(row)
+                                - anchor["center_y"]
+                            ),
+                            anchor,
+                        )
+                        for anchor in anchor_positions
+                    ],
+                    key=lambda item: item[0],
+                )
 
                 if not ranked:
                     unmatched_row_count += 1
