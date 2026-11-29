@@ -15,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.roster_extractor import RosterEngine, PLAYER_FIELDS, clean_text
+from bs4 import BeautifulSoup
+from src.roster_extractor import (
+    RosterEngine, PLAYER_FIELDS, clean_text, TableExtractor,
+    split_roster_name_and_number, is_plausible_player_name,
+)
 
 
 TEST_URLS = [
@@ -251,12 +255,24 @@ def run_merge_regression_tests() -> None:
 
     # Jersey numbers accidentally included in the displayed name must be
     # split out, and table headings must never become player records.
-    from src.roster_extractor import split_roster_name_and_number, is_plausible_player_name
     assert split_roster_name_and_number("0 Nicholas Dimitris") == ("Nicholas Dimitris", "0")
     assert split_roster_name_and_number("#17 John Smith") == ("John Smith", "17")
     assert is_plausible_player_name("Nicholas Dimitris")
     assert not is_plausible_player_name("Name")
     assert not is_plausible_player_name("0 Nicholas Dimitris")
+
+    sample_table = BeautifulSoup("""
+        <table>
+          <tr><th>Name</th><th>Number</th><th>Position</th></tr>
+          <tr><td><a href="/roster/nicholas-dimitris">0 Nicholas Dimitris</a></td><td>0</td><td>DL</td></tr>
+        </table>
+    """, "html.parser")
+    table_candidates = TableExtractor.extract_candidates(sample_table)
+    assert len(table_candidates) == 1, "Valid synthetic roster table was not detected"
+    table_players = table_candidates[0]["players"]
+    assert len(table_players) == 1, "Table header was incorrectly emitted as a player"
+    assert table_players[0]["name"] == "Nicholas Dimitris", "Jersey prefix leaked into player name"
+    assert table_players[0]["jersey_number"] == "0", "Zero jersey number was not preserved"
 
     # An ambiguous name-only observation must not be assigned to either
     # of two athletes who share a name but have different jersey numbers.
