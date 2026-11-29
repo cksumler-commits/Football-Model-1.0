@@ -1369,9 +1369,16 @@ class PatternExtractor:
 
     @classmethod
     def find_record_container(cls, anchor):
+        """
+        Find the nearest compact container belonging to this player.
+
+        A common source of false duplicates is selecting a parent that
+        contains several neighboring player links. Never use a container
+        that contains another name-shaped roster link.
+        """
         current = anchor
 
-        for _ in range(6):
+        for _ in range(7):
             if current is None:
                 break
 
@@ -1379,19 +1386,39 @@ class PatternExtractor:
                 current.get_text(" ", strip=True)
             )
 
-            if (
-                len(text) >= 20
-                and len(text) <= 1200
-                and (
+            if len(text) <= 1200:
+                name_links = [
+                    link
+                    for link in current.find_all("a", href=True)
+                    if cls.is_likely_name(
+                        clean_text(link.get_text(" ", strip=True))
+                    )
+                ]
+
+                contains_only_this_player = (
+                    len(name_links) <= 1
+                    or (
+                        len(name_links) == 1
+                        and name_links[0] is anchor
+                    )
+                )
+
+                has_player_details = bool(
                     cls.HEIGHT_PATTERN.search(text)
                     or cls.WEIGHT_PATTERN.search(text)
                     or ":" in text
                 )
-            ):
-                return current
+
+                if (
+                    len(text) >= 12
+                    and contains_only_this_player
+                    and has_player_details
+                ):
+                    return current
 
             current = current.parent
 
+        # The anchor's immediate parent is safer than a broad ancestor.
         return anchor.parent
 
     @staticmethod
@@ -1839,22 +1866,6 @@ class RosterEngine:
         errors = []
 
         for method, extractor in RosterEngine.STRATEGIES:
-            # Pattern extraction is deliberately a fallback. When the
-            # page already exposes a real roster table or individual
-            # player cards, scanning every name-shaped link creates
-            # duplicate and sometimes cross-player records.
-            if (
-                method == "Pattern-Based Roster"
-                and any(
-                    candidate.get("method") in {
-                        "HTML Table",
-                        "Roster Cards",
-                    }
-                    for candidate in candidates
-                )
-            ):
-                continue
-
             try:
                 result = extractor(soup)
 
