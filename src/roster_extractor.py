@@ -917,7 +917,8 @@ class TableExtractor:
                             store_source_field(
                                 player,
                                 header,
-                                values[column_index],
+                                cleaned_name if source_field_type(header) == "name"
+                                else values[column_index],
                             )
 
                     # Extract profile links from the row as a fallback.
