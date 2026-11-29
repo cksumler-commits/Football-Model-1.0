@@ -65,11 +65,24 @@ def build_pdf_mapping_result(pdf_analysis):
     Adapt generic PDF reconstruction output to the existing roster
     column-mapping dialog without assigning football meanings.
     """
-    # Prefer cross-lane association hypotheses when available. Original
-    # lane candidates remain in pdf_analysis["records"] for diagnostics.
-    source_records = list(
+    # Replace source candidates that participated in a successful
+    # cross-lane hypothesis, but retain every unrelated candidate from
+    # other regions/pages. Original candidates remain in pdf_analysis.
+    original_records = list(pdf_analysis.get("records", []) or [])
+    association_hypotheses = list(
         pdf_analysis.get("association_hypotheses", []) or []
-    ) or list(pdf_analysis.get("records", []) or [])
+    )
+    associated_source_ids = {
+        source_record_id
+        for hypothesis in association_hypotheses
+        for source_record_id in hypothesis.get("source_record_ids", [])
+    }
+    standalone_records = [
+        record
+        for record in original_records
+        if record.get("record_id") not in associated_source_ids
+    ]
+    source_records = association_hypotheses + standalone_records
     column_count = max(
         (len(record.get("normalized_fields", []) or []) for record in source_records),
         default=0,
