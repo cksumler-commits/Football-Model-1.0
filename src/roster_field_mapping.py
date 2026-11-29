@@ -99,7 +99,7 @@ def classify_player_fields(player):
     # may have been stored under an unfamiliar but explicit source label.
     fallback_patterns = {
         "jersey_number": (r"(?:jersey|uniform|squad|player)\s*(?:no\.?|number|#)\s*[:#-]?\s*(\d{1,2})\b",),
-        "position": (r"\b(QB|RB|FB|WR|TE|OL|OT|OG|C|DL|DE|DT|NT|LB|ILB|MLB|OLB|EDGE|CB|DB|S|FS|SS|K|PK|P|LS|ATH)\b",),
+        "position": (r"\b(QB|RB|FB|WR|TE|OL|OT|OG|DL|DE|DT|NT|LB|ILB|MLB|OLB|EDGE|CB|DB|FS|SS|PK|LS|ATH)\b",),
         "height": (r"\b([4-7]\s*['′-]\s*\d{1,2}\s*(?:[\"″])?)\b",),
         "weight": (r"\b(\d{2,3})\s*(?:lbs?|pounds?)\b",),
     }
