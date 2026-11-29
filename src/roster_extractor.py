@@ -1297,16 +1297,31 @@ class StructuredDataExtractor:
                 if profile:
                     parsed_profile = urlparse(profile)
                     profile_path = (parsed_profile.path or "").strip("/").casefold()
-                    final_segment = profile_path.rsplit("/", 1)[-1] if profile_path else ""
+                    path_segments = [
+                        part for part in profile_path.split("/") if part
+                    ]
+                    final_segment = path_segments[-1] if path_segments else ""
+                    final_stem = final_segment.rsplit(".", 1)[0]
                     generic_segments = {
                         "roster", "players", "football", "fb",
                         "list", "table", "card", "cards",
                     }
-                    if (
-                        final_segment
-                        and final_segment not in generic_segments
-                        and not final_segment.isdigit()
-                    ):
+                    # Some Sidearm sites use /roster.aspx for the entire
+                    # team, while others use /roster/player-name/12345.
+                    # A numeric final ID is valid only when preceded by a
+                    # player-specific slug.
+                    generic_profile = (
+                        not final_segment
+                        or final_stem in generic_segments
+                        or (
+                            final_segment.isdigit()
+                            and (
+                                len(path_segments) < 2
+                                or path_segments[-2] in generic_segments
+                            )
+                        )
+                    )
+                    if not generic_profile:
                         player["profile_url"] = profile
 
 
