@@ -615,7 +615,7 @@ def normalize_class_year(value):
     if normalized in labels:
         return labels[normalized]
 
-    match = re.match(r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)\b", value, re.I)
+    match = re.match(r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?=\s|$)", value, re.I)
     if match:
         key = match.group(1).casefold()
         return labels.get(key, labels.get(key.rstrip("."), match.group(1)))
@@ -682,7 +682,7 @@ def store_source_field(player, label, value):
 
         elif field == "class_year":
             normalized_value = normalize_class_year(value)
-            class_match = re.match(r"^(?:R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)\b\s*(.*)$", value, re.I)
+            class_match = re.match(r"^(?:R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)(.*)$", value, re.I)
             if class_match and class_match.group(1).strip():
                 player.setdefault("raw_fields", {})["Class Metadata Remainder"] = class_match.group(1).strip()
 
