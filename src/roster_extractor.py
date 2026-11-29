@@ -101,8 +101,8 @@ HEADER_ALIASES = {
         "athlete", "studentathlete", "fullname"
     },
     "jersey_number": {
-        "number", "jerseynumber", "jersey",
-        "no", "uniformnumber", "num"
+        "number", "jerseynumber", "numberjerseynumber",
+        "jersey", "no", "uniformnumber", "num"
     },
     "position": {
         "position", "pos"
