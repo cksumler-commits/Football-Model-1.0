@@ -20,7 +20,7 @@ from src.roster_extractor import (
     RosterEngine, PLAYER_FIELDS, clean_text, TableExtractor,
     split_roster_name_and_number, is_plausible_player_name,
     normalize_class_year, normalize_position, initialize_extracted_player,
-    store_source_field,
+    store_source_field, CardExtractor,
 )
 
 
@@ -123,6 +123,8 @@ def summarize_site(label: str, url: str) -> dict:
                 "weight": clean_text(p.get("weight")),
                 "method": clean_text(p.get("extraction_method")),
                 "profile_url": clean_text(p.get("profile_url")),
+                "source_headers": p.get("source_headers") or [],
+                "raw_source_row": p.get("raw_source_row") or [],
             }
             for p in players[:10]
         ]
@@ -283,6 +285,36 @@ def run_merge_regression_tests() -> None:
     assert combined_position["position"] == "DL"
     assert combined_position["height"] == "6'5\""
     assert combined_position["weight"] == "305"
+
+    # Card extraction must use the same normalization path as table extraction.
+    sample_card = BeautifulSoup("""
+        <div class="roster-player">
+          <h3 class="player-name">Sample Player</h3>
+          <span class="jersey-number">12</span>
+          <span class="position">DL 6'5" 305 lbs</span>
+          <span class="class-year">R-Sr. Hometown Previous School</span>
+        </div>
+    """, "html.parser")
+    card_players = CardExtractor.extract(sample_card)
+    assert len(card_players) == 1, "Synthetic roster card was not extracted"
+    assert card_players[0]["class_year"] == "Redshirt Senior", (
+        "Card class metadata leaked into canonical class_year"
+    )
+    assert card_players[0]["position"] == "DL", (
+        "Card position/measurement text was not normalized"
+    )
+    assert card_players[0]["height"] == '6\'5"', (
+        "Card embedded height was not extracted"
+    )
+    assert card_players[0]["weight"] == "305", (
+        "Card embedded weight was not extracted"
+    )
+    assert card_players[0]["raw_fields"].get("Class Metadata Remainder") == (
+        "Hometown Previous School"
+    )
+    assert not is_plausible_player_name("Football Roster"), (
+        "Generic page heading was accepted as a player name"
+    )
 
     # An ambiguous name-only observation must not be assigned to either
     # of two athletes who share a name but have different jersey numbers.
