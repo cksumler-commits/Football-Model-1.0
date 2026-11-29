@@ -310,15 +310,10 @@ def inspect_website(url):
             return 0
         return sum(item["count"] for item in analysis["strategy_summaries"])
 
-    # Use the browser-rendered DOM as the primary view when it exposes at least
-    # as many strategy observations as the raw HTTP response.
-    if browser_analysis and (
-        not request_analysis
-        or total_players(browser_analysis) >= total_players(request_analysis)
-    ):
-        primary = browser_analysis
-    else:
-        primary = request_analysis
+    # The rendered DOM is the primary view because it is closest to what
+    # the user sees in a browser. The Requests result remains visible beside it
+    # for diagnosing content that is present only in the initial HTML.
+    primary = browser_analysis or request_analysis
 
     diagnostics["primary_analysis"] = primary
 
