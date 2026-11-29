@@ -62,6 +62,10 @@ def classify_player_fields(player):
     raw = player.setdefault("raw_fields", {})
     archived = player.setdefault("archived_fields", {})
     custom = player.setdefault("custom_fields", {})
+    # Keep any previously saved custom values that are not represented in
+    # raw_fields; never discard user-added data during automatic rebuilding.
+    for label, value in list(custom.items()):
+        raw.setdefault(label, value)
     # Re-evaluate automatically on every extraction so stale classifications
     # never prevent a later recovery from source evidence.
     archived.clear()
