@@ -175,8 +175,83 @@ def markdown_report(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
+
+def run_merge_regression_tests() -> None:
+    """Deterministic checks for roster completeness and identity resolution."""
+
+    def player(name: str, number: str = "", profile: str = "", **fields) -> dict:
+        record = {
+            "name": name,
+            "jersey_number": number,
+            "profile_url": profile,
+            "raw_fields": {},
+            "custom_fields": {},
+            "source_conflicts": {},
+            "extraction_methods": [],
+            "source_candidates": [],
+        }
+        record.update(fields)
+        return record
+
+    def candidate(method: str, players: list[dict], index: int) -> dict:
+        return {
+            "method": method,
+            "players": players,
+            "candidate_id": f"unit:{index}:{method}",
+            "page_index": 0,
+        }
+
+    # A secondary strategy must contribute players absent from the first
+    # strategy, while overlapping players are consolidated.
+    merged = RosterEngine.merge_candidates([
+        candidate("HTML Table", [
+            player("Alex Smith", "1", "https://school.test/alex"),
+            player("Jordan Lee", "2", "https://school.test/jordan"),
+        ], 1),
+        candidate("Roster Cards", [
+            player("Alex Smith", "1", "https://school.test/alex", height="6'1\""),
+            player("Jordan Lee", "2", "https://school.test/jordan"),
+            player("Taylor Brown", "3", "https://school.test/taylor"),
+        ], 2),
+    ])
+    assert len(merged) == 3, f"Secondary candidate player was lost: {len(merged)}"
+    alex = next(p for p in merged if p["name"] == "Alex Smith")
+    assert alex.get("height") == "6'1\"", "Matching observation did not enrich missing fields"
+    assert len(alex.get("extraction_methods", [])) == 2, "Overlapping observations were not consolidated"
+
+    # Identical names with different jersey numbers are distinct athletes.
+    same_name = RosterEngine.merge_candidates([
+        candidate("HTML Table", [
+            player("Chris Johnson", "4", "https://school.test/chris-4"),
+            player("Chris Johnson", "7", "https://school.test/chris-7"),
+        ], 3),
+    ])
+    assert len(same_name) == 2, "Same-name players with different numbers were merged"
+
+    # Name-only matching is safe when the name is unique and one source
+    # omitted the jersey number.
+    enriched = RosterEngine.merge_candidates([
+        candidate("HTML Table", [player("Morgan Davis")], 4),
+        candidate("Roster Cards", [player("Morgan Davis", "9")], 5),
+    ])
+    assert len(enriched) == 1, "Unique name with a missing jersey number was duplicated"
+    assert enriched[0]["jersey_number"] == "9", "Missing jersey number was not enriched"
+
+    # An ambiguous name-only observation must not be assigned to either
+    # of two athletes who share a name but have different jersey numbers.
+    ambiguous = RosterEngine.merge_candidates([
+        candidate("HTML Table", [
+            player("Jamie Williams", "10"),
+            player("Jamie Williams", "20"),
+        ], 6),
+        candidate("Roster Cards", [player("Jamie Williams")], 7),
+    ])
+    assert len(ambiguous) == 3, "Ambiguous name-only observation was merged into a specific athlete"
+
+
+
 def main() -> int:
-    print("Running production roster extraction against all configured live sites.", flush=True)
+    print("Running deterministic roster-merge regression checks.", flush=True)\n    run_merge_regression_tests()\n    print("Roster-merge regression checks passed.", flush=True)\n    print("Running production roster extraction against all configured live sites.", flush=True)
     print("The run continues after individual site failures.", flush=True)
     results = []
     for index, (label, url) in enumerate(TEST_URLS, start=1):
