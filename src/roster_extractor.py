@@ -1458,10 +1458,146 @@ class PatternExtractor:
         return player
 
     @classmethod
+    def is_roster_profile_link(cls, anchor):
+        """
+        Reject ordinary navigation links that happen to look like names.
+        A candidate link must point into a roster path and identify a
+        specific profile rather than the roster landing page or a view.
+        """
+        href = clean_text(anchor.get("href", ""))
+        if not href:
+            return False
+
+        parsed = urlparse(href)
+        path = (parsed.path or "").strip("/").casefold()
+        segments = [part for part in path.split("/") if part]
+
+        if not any("roster" in part for part in segments):
+            return False
+
+        if not segments:
+            return False
+
+        last = segments[-1]
+        excluded = {
+            "roster", "list", "table", "card", "cards",
+            "football", "players", "player", "2024", "2025",
+            "2026", "2027", "2028",
+        }
+
+        if last in excluded or last.isdigit():
+            return False
+
+        # Profile slugs normally contain a name or other identifying text.
+        return bool(re.search(r"[a-z]", last) and len(last) >= 3)
+
+    @classmethod
+    def parse_unlabeled_sequence(cls, player, anchor, record):
+        """
+        Read common roster list/card sequences without assuming every
+        school uses the same markup or that every field is present.
+        Only assign values when their formats are recognizable.
+        """
+        lines = [
+            clean_text(value)
+            for value in record.stripped_strings
+            if clean_text(value)
+        ]
+
+        name = clean_text(anchor.get_text(" ", strip=True))
+        try:
+            name_index = next(
+                index for index, value in enumerate(lines)
+                if value.casefold() == name.casefold()
+            )
+        except StopIteration:
+            return
+
+        # Jersey number is often a standalone text node immediately
+        # before the player name (including valid number zero).
+        for value in reversed(lines[:name_index]):
+            if re.fullmatch(r"#?\d{1,2}", value):
+                player["jersey_number"] = value.lstrip("#")
+                player["raw_fields"]["Jersey Number (sequence)"] = value
+                break
+            if value.casefold() not in {"instagram", "twitter", "x"}:
+                break
+
+        metadata = []
+        for value in lines[name_index + 1:]:
+            if value.casefold() == name.casefold():
+                continue
+            metadata.append(value)
+            if len(metadata) >= 10:
+                break
+
+        class_map = {
+            "fr.": "Freshman", "fr": "Freshman",
+            "r-fr.": "Redshirt Freshman", "r-fr": "Redshirt Freshman",
+            "so.": "Sophomore", "so": "Sophomore",
+            "r-so.": "Redshirt Sophomore", "r-so": "Redshirt Sophomore",
+            "jr.": "Junior", "jr": "Junior",
+            "r-jr.": "Redshirt Junior", "r-jr": "Redshirt Junior",
+            "sr.": "Senior", "sr": "Senior",
+            "r-sr.": "Redshirt Senior", "r-sr": "Redshirt Senior",
+            "gr.": "Graduate", "gr": "Graduate",
+            "graduate": "Graduate",
+        }
+
+        position_values = {
+            "QB", "RB", "FB", "WR", "TE", "OL", "OT", "OG", "C",
+            "DL", "DE", "DT", "NT", "NG", "LB", "ILB", "MLB",
+            "OLB", "EDGE", "CB", "DB", "S", "FS", "SS", "NB",
+            "K", "PK", "P", "LS", "ATH", "RET", "KR", "PR",
+        }
+
+        for index, value in enumerate(metadata):
+            normalized = value.strip().casefold()
+
+            if not player.get("class_year") and normalized in class_map:
+                player["class_year"] = class_map[normalized]
+                player["raw_fields"]["Class (sequence)"] = value
+                continue
+
+            if not player.get("height") and cls.HEIGHT_PATTERN.search(value):
+                player["height"] = normalize_height(value)
+                player["raw_fields"]["Height (sequence)"] = value
+                continue
+
+            if not player.get("weight"):
+                weight_match = re.search(r"\b(\d{2,3})\s*(?:lbs?|pounds)?\b", value, re.I)
+                if weight_match and re.fullmatch(r"\d{2,3}\s*(?:lbs?|pounds)?", value, re.I):
+                    weight = weight_match.group(1)
+                    if 100 <= int(weight) <= 450:
+                        player["weight"] = weight
+                        player["raw_fields"]["Weight (sequence)"] = value
+                        continue
+
+            if not player.get("position") and normalized.upper() in position_values:
+                player["position"] = normalize_position(value)
+                player["raw_fields"]["Position (sequence)"] = value
+
+                # In this common sequence, the next two descriptive
+                # values are hometown and school. Keep them as evidence.
+                following = metadata[index + 1:index + 3]
+                if following:
+                    player["hometown"] = following[0]
+                    player["raw_fields"]["Hometown (sequence)"] = following[0]
+                if len(following) > 1:
+                    school_value = following[1]
+                    player["high_school"] = school_value
+                    player["raw_fields"]["High School (sequence)"] = school_value
+                break
+
+    @classmethod
     def extract(cls, soup):
         players = []
+        seen_profiles = set()
 
         for anchor in soup.find_all("a", href=True):
+            if not cls.is_roster_profile_link(anchor):
+                continue
+
             name = clean_text(
                 anchor.get_text(" ", strip=True)
             )
@@ -1469,15 +1605,24 @@ class PatternExtractor:
             if not cls.is_likely_name(name):
                 continue
 
-            record = cls.find_record_container(anchor)
+            profile_key = clean_text(anchor.get("href", "")).split("#", 1)[0].rstrip("/").casefold()
+            if profile_key in seen_profiles:
+                continue
 
+            record = cls.find_record_container(anchor)
             if record is None:
                 continue
 
             player = cls.extract_player(anchor, record)
+            if not player:
+                continue
 
-            if player:
-                players.append(player)
+            cls.parse_unlabeled_sequence(player, anchor, record)
+
+            if profile_key:
+                seen_profiles.add(profile_key)
+
+            players.append(finalize_extracted_player(player))
 
         return players
 
