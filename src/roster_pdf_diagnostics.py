@@ -86,6 +86,70 @@ def summarize_record(record):
     }
 
 
+def _record_field_text(record):
+    values = []
+
+    for field in record.get("normalized_fields", []):
+        value = str(field.get("text", "")).strip()
+        if value and value not in values:
+            values.append(value)
+
+    for cell in record.get("cells", []):
+        value = str(cell.get("text", "")).strip()
+        if value and value not in values:
+            values.append(value)
+
+    original_text = str(record.get("original_text") or "").strip()
+    if original_text and original_text not in values:
+        values.insert(0, original_text)
+
+    return values
+
+
+def print_summary_page(page):
+    page_number = page.get("page_number")
+    records = page.get("records", [])
+    hypotheses = page.get("association_hypotheses", [])
+    unassigned = page.get("unassigned_content", [])
+
+    print()
+    print("=" * 88)
+    print(
+        f"PAGE {page_number} — ROSTER SUMMARY "
+        f"({len(records)} candidates, {len(hypotheses)} associations)"
+    )
+    print("=" * 88)
+
+    for record in records:
+        fields = " | ".join(_record_field_text(record)) or "[no extracted field text]"
+        print(
+            f"CANDIDATE {record.get('record_id', '?')} "
+            f"[{record.get('confidence', '?')} "
+            f"{record.get('confidence_score', '?')}] "
+            f"{fields}"
+        )
+
+    if hypotheses:
+        print()
+        print("CROSS-LANE ASSOCIATIONS:")
+        for record in hypotheses:
+            fields = " | ".join(_record_field_text(record)) or "[no extracted field text]"
+            print(
+                f"ASSOCIATION {record.get('record_id', '?')} "
+                f"[{record.get('confidence', '?')} "
+                f"{record.get('confidence_score', '?')}] "
+                f"{fields}"
+            )
+
+    if unassigned:
+        print()
+        print(f"UNASSIGNED CONTENT ({len(unassigned)} items):")
+        for item in unassigned:
+            text = str(item.get("text", "")).strip()
+            if text:
+                print(f"- {text} (reason: {item.get('reason', 'unknown')})")
+
+
 def print_page(page):
     diagnostics = page.get("diagnostics", {})
     page_number = page.get("page_number")
@@ -157,6 +221,11 @@ def main():
         help="Path to the local PDF to inspect.",
     )
     parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Print compact candidate fields and cross-lane associations only.",
+    )
+    parser.add_argument(
         "--pages",
         nargs="+",
         default=None,
@@ -185,6 +254,9 @@ def main():
     except argparse.ArgumentTypeError as error:
         parser.error(str(error))
 
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     print(f"PDF: {pdf_path.resolve()}")
     print("Running the same analyze_roster_pdf() function used by the PDF tester...")
     print("No files will be created and no database writes will occur.")
@@ -198,7 +270,8 @@ def main():
         )
         raise
 
-    print_section("DOCUMENT SUMMARY", result.get("diagnostics", {}))
+    if args.summary:
+        print_section("DOCUMENT SUMMARY", result.get("diagnostics", {}))
 
     pages = result.get("pages", [])
     if requested_pages:
@@ -223,7 +296,10 @@ def main():
         return 1
 
     for page in selected_pages:
-        print_page(page)
+        if args.summary:
+            print_summary_page(page)
+        else:
+            print_page(page)
 
     print()
     print("=" * 88)
