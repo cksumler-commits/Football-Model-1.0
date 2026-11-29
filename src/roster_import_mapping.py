@@ -65,7 +65,11 @@ def build_pdf_mapping_result(pdf_analysis):
     Adapt generic PDF reconstruction output to the existing roster
     column-mapping dialog without assigning football meanings.
     """
-    source_records = list(pdf_analysis.get("records", []) or [])
+    # Prefer cross-lane association hypotheses when available. Original
+    # lane candidates remain in pdf_analysis["records"] for diagnostics.
+    source_records = list(
+        pdf_analysis.get("association_hypotheses", []) or []
+    ) or list(pdf_analysis.get("records", []) or [])
     column_count = max(
         (len(record.get("normalized_fields", []) or []) for record in source_records),
         default=0,
@@ -169,7 +173,8 @@ def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000, page_number=
         f"words={diagnostics.get('total_words', 0)} | "
         f"assigned={diagnostics.get('assigned_words', 0)} | "
         f"unassigned={diagnostics.get('unassigned_words', 0)} | "
-        f"candidates={diagnostics.get('total_candidate_records', 0)}"
+        f"candidates={diagnostics.get('total_candidate_records', 0)} | "
+        f"associated_hypotheses={diagnostics.get('total_association_hypotheses', 0)}"
     )
     add(f"ANALYSIS MESSAGE: {diagnostics.get('message', 'not provided')}")
     errors = diagnostics.get("structural_analysis_errors", []) or []
@@ -227,6 +232,11 @@ def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000, page_number=
                     f"lane_split={region.get('lane_split', False)} "
                     f"lane_evidence={compact_json(region.get('lane_evidence'), 700)}"
                 )
+                if region.get("cross_lane_association"):
+                    add(
+                        "    CROSS-LANE ASSOCIATION: "
+                        + compact_json(region.get("cross_lane_association"), 1200)
+                    )
 
         add("EXTRACTED VISUAL ROWS (source order):")
         visual_rows = page.get("visual_rows", []) or []
@@ -282,6 +292,26 @@ def build_pdf_diagnostic_report(pdf_analysis, max_characters=26000, page_number=
             recovered = record.get("recovered_fragments", []) or []
             if recovered:
                 add(f"    RECOVERED FRAGMENTS: {compact_json(recovered, 1500)}")
+
+        hypotheses = page.get("association_hypotheses", []) or []
+        add(f"ASSOCIATION HYPOTHESES ({len(hypotheses)}):")
+        for hypothesis in hypotheses:
+            add(
+                f"  [{hypothesis.get('record_id', '?')}] "
+                f"coherence={hypothesis.get('record_coherence_confidence', 'unknown')} "
+                f"score={hypothesis.get('record_coherence_score', 'n/a')} "
+                f"source_records={hypothesis.get('source_record_ids', [])}"
+            )
+            for field in hypothesis.get("normalized_fields", []) or []:
+                field_text = str(field.get("text", "") or "").replace("\n", " / ")
+                add(
+                    f"    Field {field.get('field_index', '?')}: "
+                    f"{field_text or '[EMPTY]'}"
+                )
+            add(
+                "    EVIDENCE: "
+                + compact_json(hypothesis.get("association_evidence", {}), 1600)
+            )
 
         unassigned = page.get("unassigned_content", []) or []
         add(f"UNASSIGNED CONTENT ({len(unassigned)} items):")
