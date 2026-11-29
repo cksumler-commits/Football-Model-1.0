@@ -19,6 +19,8 @@ from bs4 import BeautifulSoup
 from src.roster_extractor import (
     RosterEngine, PLAYER_FIELDS, clean_text, TableExtractor,
     split_roster_name_and_number, is_plausible_player_name,
+    normalize_class_year, normalize_position, initialize_extracted_player,
+    store_source_field,
 )
 
 
@@ -273,6 +275,14 @@ def run_merge_regression_tests() -> None:
     assert len(table_players) == 1, "Table header was incorrectly emitted as a player"
     assert table_players[0]["name"] == "Nicholas Dimitris", "Jersey prefix leaked into player name"
     assert table_players[0]["jersey_number"] == "0", "Zero jersey number was not preserved"
+
+    assert normalize_class_year("R-Sr. Watts, Calif. UNLV") == "Redshirt Senior"
+    assert normalize_position("DEFENSIVE LINEMAN DL 6'5\" 305 LBS") == "DL"
+    combined_position = initialize_extracted_player("Sample Player")
+    store_source_field(combined_position, "Position", "DEFENSIVE LINEMAN DL 6'5\" 305 LBS")
+    assert combined_position["position"] == "DL"
+    assert combined_position["height"] == "6'5\""
+    assert combined_position["weight"] == "305"
 
     # An ambiguous name-only observation must not be assigned to either
     # of two athletes who share a name but have different jersey numbers.
