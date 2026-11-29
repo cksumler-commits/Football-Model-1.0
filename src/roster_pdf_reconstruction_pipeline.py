@@ -84,6 +84,7 @@ class RosterReconstructionPipeline:
         self.parallel_lane_count = 0
 
         self.region_diagnostics = []
+        self.association_hypotheses = []
 
     # ========================================================
     # BASIC GEOMETRY
@@ -822,6 +823,374 @@ class RosterReconstructionPipeline:
         return remaining
 
     # ========================================================
+    # CROSS-LANE ASSOCIATION HYPOTHESES
+    # ========================================================
+
+    def _build_cross_lane_association_hypotheses(
+        self,
+        lane_records,
+        lane_specs,
+        region_id,
+    ):
+        """
+        Build reviewable records by associating fragments from a
+        non-anchor lane with independently reconstructed anchor-lane
+        candidates.
+
+        Original lane candidates are never modified or discarded.
+        Association is attempted only when one lane has repeated,
+        strong player-boundary evidence and the other lane does not.
+        This avoids merging two genuinely independent player columns.
+        """
+
+        if len(lane_specs) < 2 or not lane_records:
+            return {
+                "hypotheses": [],
+                "diagnostics": {
+                    "attempted": False,
+                    "reason": "The region did not contain multiple detected lanes.",
+                },
+            }
+
+        records_by_lane = {}
+        for lane, record in lane_records:
+            records_by_lane.setdefault(lane["lane_index"], []).append(record)
+
+        strong_anchor_types = {
+            "name_and_number",
+            "name_and_position",
+            "number_and_position",
+        }
+
+        lane_scores = []
+        for lane_index, records in records_by_lane.items():
+            strengths = []
+            strong_count = 0
+            for record in records:
+                features = record.get("record_features") or {}
+                anchor_type = features.get("anchor_type", "")
+                strengths.append(
+                    float(features.get("anchor_strength", 0.0) or 0.0)
+                )
+                if anchor_type in strong_anchor_types:
+                    strong_count += 1
+
+            lane_scores.append({
+                "lane_index": lane_index,
+                "records": records,
+                "record_count": len(records),
+                "strong_anchor_count": strong_count,
+                "mean_anchor_strength": (
+                    sum(strengths) / len(strengths) if strengths else 0.0
+                ),
+            })
+
+        lane_scores.sort(
+            key=lambda item: (
+                item["strong_anchor_count"],
+                item["mean_anchor_strength"],
+                item["record_count"],
+            ),
+            reverse=True,
+        )
+
+        primary = lane_scores[0]
+        secondary = lane_scores[1:]
+        secondary_strong_count = sum(
+            item["strong_anchor_count"] for item in secondary
+        )
+
+        # Two lanes with substantial identity evidence are more likely
+        # to be independent columns than fragments of the same records.
+        if (
+            primary["strong_anchor_count"] < 2
+            or secondary_strong_count
+            > max(1, int(primary["strong_anchor_count"] * 0.25))
+        ):
+            return {
+                "hypotheses": [],
+                "diagnostics": {
+                    "attempted": False,
+                    "reason": (
+                        "The lane evidence does not distinguish one "
+                        "player-anchor lane from fragment-only lanes."
+                    ),
+                    "lane_evidence": [
+                        {
+                            "lane_index": item["lane_index"],
+                            "record_count": item["record_count"],
+                            "strong_anchor_count": item["strong_anchor_count"],
+                            "mean_anchor_strength": round(
+                                item["mean_anchor_strength"], 3
+                            ),
+                        }
+                        for item in lane_scores
+                    ],
+                },
+            }
+
+        anchor_positions = []
+        for record in primary["records"]:
+            anchor_row_index = record.get("anchor_row_index")
+            if (
+                not isinstance(anchor_row_index, int)
+                or anchor_row_index < 0
+                or anchor_row_index >= len(self.page_rows)
+            ):
+                continue
+
+            geometry_row = self.page_rows[anchor_row_index]
+            if not geometry_row:
+                continue
+
+            y0 = min(item["y0"] for item in geometry_row)
+            y1 = max(item["y1"] for item in geometry_row)
+            anchor_positions.append({
+                "record": record,
+                "center_y": (y0 + y1) / 2,
+            })
+
+        anchor_positions.sort(key=lambda item: item["center_y"])
+
+        if len(anchor_positions) < 2:
+            return {
+                "hypotheses": [],
+                "diagnostics": {
+                    "attempted": False,
+                    "reason": (
+                        "Fewer than two usable anchor positions were "
+                        "available for cross-lane alignment."
+                    ),
+                },
+            }
+
+        anchor_gaps = [
+            second["center_y"] - first["center_y"]
+            for first, second in zip(
+                anchor_positions, anchor_positions[1:]
+            )
+            if second["center_y"] > first["center_y"]
+        ]
+        typical_anchor_spacing = (
+            median(anchor_gaps)
+            if anchor_gaps
+            else self.median_height * 5.0
+        )
+        maximum_vertical_distance = max(
+            self.median_height * 2.5,
+            typical_anchor_spacing * 0.45,
+        )
+
+        hypotheses = []
+        hypothesis_number = 0
+        matched_row_count = 0
+        unmatched_row_count = 0
+
+        for secondary_lane in secondary:
+            secondary_words = []
+            seen_word_ids = set()
+            for record in secondary_lane["records"]:
+                for word in record.get("source_words", []):
+                    if id(word) not in seen_word_ids:
+                        seen_word_ids.add(id(word))
+                        secondary_words.append(word)
+
+            secondary_geometries = [
+                geometry
+                for geometry in (
+                    _word_geometry(word) for word in secondary_words
+                )
+                if geometry is not None
+            ]
+            if not secondary_geometries:
+                continue
+
+            secondary_rows = self._build_visual_rows(secondary_geometries)
+            matched_by_record = {
+                item["record"]["record_id"]: []
+                for item in anchor_positions
+            }
+
+            for row in secondary_rows:
+                # A strong identity row in another lane is a separate
+                # record boundary, not a profile-detail fragment.
+                if (
+                    row["features"]["anchor_strength"] >= 0.84
+                    and row["features"]["anchor_type"] in strong_anchor_types
+                ):
+                    unmatched_row_count += 1
+                    continue
+
+                ranked = sorted(
+                    (
+                        abs(self._center_y(row) - anchor["center_y"]),
+                        anchor,
+                    )
+                    for anchor in anchor_positions
+                , key=lambda item: item[0])
+
+                if not ranked:
+                    unmatched_row_count += 1
+                    continue
+
+                best_distance, best_anchor = ranked[0]
+                if best_distance > maximum_vertical_distance:
+                    unmatched_row_count += 1
+                    continue
+
+                if len(ranked) > 1:
+                    separation_margin = ranked[1][0] - best_distance
+                    if separation_margin < max(
+                        1.0, self.median_height * 0.50
+                    ):
+                        unmatched_row_count += 1
+                        continue
+                else:
+                    separation_margin = maximum_vertical_distance
+
+                proximity_score = max(
+                    0.0,
+                    1.0 - best_distance / max(
+                        1.0, maximum_vertical_distance
+                    ),
+                )
+                matched_by_record[
+                    best_anchor["record"]["record_id"]
+                ].append({
+                    "row": row,
+                    "distance": best_distance,
+                    "score": proximity_score,
+                    "separation_margin": separation_margin,
+                    "lane_index": secondary_lane["lane_index"],
+                })
+
+            for anchor in anchor_positions:
+                primary_record = anchor["record"]
+                matches = matched_by_record.get(
+                    primary_record["record_id"], []
+                )
+                if not matches:
+                    continue
+
+                combined_words = list(
+                    primary_record.get("source_words", [])
+                )
+                combined_ids = {id(word) for word in combined_words}
+                association_rows = []
+
+                for match in matches:
+                    row = match["row"]
+                    for word in row["source_words"]:
+                        if id(word) not in combined_ids:
+                            combined_ids.add(id(word))
+                            combined_words.append(word)
+
+                    association_rows.append({
+                        "row_index": row["row_index"],
+                        "text": row["text"],
+                        "bbox": row["bbox"],
+                        "lane_index": match["lane_index"],
+                        "vertical_distance": round(match["distance"], 2),
+                        "proximity_score": round(match["score"], 3),
+                        "method": "anchor_band_alignment",
+                    })
+
+                combined_geometries = [
+                    geometry
+                    for geometry in (
+                        _word_geometry(word) for word in combined_words
+                    )
+                    if geometry is not None
+                ]
+                combined_bbox = _bbox_union([
+                    [
+                        item["x0"], item["y0"],
+                        item["x1"], item["y1"],
+                    ]
+                    for item in combined_geometries
+                ])
+
+                coherence_score = round(
+                    sum(item["score"] for item in matches) / len(matches),
+                    3,
+                )
+                if coherence_score >= 0.80 and len(matches) >= 2:
+                    coherence_label = "high"
+                elif coherence_score >= 0.58:
+                    coherence_label = "medium"
+                else:
+                    coherence_label = "low"
+
+                hypothesis_number += 1
+                hypothesis = dict(primary_record)
+                hypothesis["record_id"] = (
+                    f"page_{self.page_number}_region_{region_id}_"
+                    f"association_{hypothesis_number}"
+                )
+                hypothesis["source_words"] = combined_words
+                hypothesis["word_count"] = len(combined_words)
+                hypothesis["bbox"] = combined_bbox
+                hypothesis["association_hypothesis"] = True
+                hypothesis["association_status"] = "needs_review"
+                hypothesis["source_record_ids"] = [
+                    primary_record["record_id"]
+                ] + [
+                    record["record_id"]
+                    for record in secondary_lane["records"]
+                ]
+                hypothesis["association_evidence"] = {
+                    "method": "cross_lane_anchor_band_alignment",
+                    "region_id": region_id,
+                    "primary_lane_index": primary["lane_index"],
+                    "associated_lane_index": secondary_lane["lane_index"],
+                    "primary_anchor_row": primary_record.get(
+                        "anchor_row_index"
+                    ),
+                    "matched_rows": association_rows,
+                    "matched_row_count": len(matches),
+                    "maximum_vertical_distance": round(
+                        maximum_vertical_distance, 2
+                    ),
+                }
+                hypothesis["record_coherence_score"] = coherence_score
+                hypothesis["record_coherence_confidence"] = coherence_label
+                hypothesis["review_required"] = True
+                hypotheses.append(hypothesis)
+                matched_row_count += len(matches)
+
+        return {
+            "hypotheses": hypotheses,
+            "diagnostics": {
+                "attempted": True,
+                "method": "cross_lane_anchor_band_alignment",
+                "region_id": region_id,
+                "primary_lane_index": primary["lane_index"],
+                "primary_anchor_count": len(anchor_positions),
+                "secondary_lane_count": len(secondary),
+                "hypothesis_count": len(hypotheses),
+                "matched_row_count": matched_row_count,
+                "unmatched_row_count": unmatched_row_count,
+                "typical_anchor_spacing": round(
+                    typical_anchor_spacing, 2
+                ),
+                "maximum_vertical_distance": round(
+                    maximum_vertical_distance, 2
+                ),
+                "lane_evidence": [
+                    {
+                        "lane_index": item["lane_index"],
+                        "record_count": item["record_count"],
+                        "strong_anchor_count": item["strong_anchor_count"],
+                        "mean_anchor_strength": round(
+                            item["mean_anchor_strength"], 3
+                        ),
+                    }
+                    for item in lane_scores
+                ],
+            },
+        }
+
+    # ========================================================
     # GENERIC COLUMN NORMALIZATION
     # ========================================================
 
@@ -1194,6 +1563,7 @@ class RosterReconstructionPipeline:
                 "visual_rows": [],
                 "rows": [],
                 "records": [],
+                "association_hypotheses": [],
                 "columns": [],
                 "normalization": {
                     "strategy": "repeated_gap_and_record_relative_alignment",
@@ -1307,6 +1677,7 @@ class RosterReconstructionPipeline:
                 lane_evidence = None
 
             region_record_count = 0
+            region_lane_records = []
 
             for lane in lane_specs:
                 lane_geometries = [
@@ -1504,9 +1875,28 @@ class RosterReconstructionPipeline:
                     record["review_required"] = True
 
                     self.records.append(record)
+                    region_lane_records.append((lane, record))
 
                     for word in record.get("source_words", []):
                         self.assigned_word_ids.add(id(word))
+
+            association_result = (
+                self._build_cross_lane_association_hypotheses(
+                    region_lane_records,
+                    lane_specs,
+                    region["region_id"],
+                )
+                if lane_result
+                else {
+                    "hypotheses": [],
+                    "diagnostics": {
+                        "attempted": False,
+                        "reason": "No parallel lanes were detected.",
+                    },
+                }
+            )
+            region_hypotheses = association_result["hypotheses"]
+            self.association_hypotheses.extend(region_hypotheses)
 
             self.region_diagnostics.append({
                 "region_id": region["region_id"],
@@ -1515,6 +1905,7 @@ class RosterReconstructionPipeline:
                 "candidate_record_count": region_record_count,
                 "lane_split": bool(lane_result),
                 "lane_evidence": lane_evidence,
+                "cross_lane_association": association_result["diagnostics"],
             })
 
         # ----------------------------------------------------
@@ -1529,6 +1920,17 @@ class RosterReconstructionPipeline:
             record["normalized_fields"] = (
                 normalization["records"].get(
                     record["record_id"],
+                    [],
+                )
+            )
+
+        association_normalization = self._normalize_records(
+            self.association_hypotheses
+        )
+        for hypothesis in self.association_hypotheses:
+            hypothesis["normalized_fields"] = (
+                association_normalization["records"].get(
+                    hypothesis["record_id"],
                     [],
                 )
             )
@@ -1629,6 +2031,8 @@ class RosterReconstructionPipeline:
             "visual_rows": visual_rows,
             "rows": visual_rows,
             "records": self.records,
+            "association_hypotheses": self.association_hypotheses,
+            "association_normalization": association_normalization,
             "columns": page_column_starts,
             "normalization": normalization,
             "structure": self.structure_page,
@@ -1642,6 +2046,7 @@ class RosterReconstructionPipeline:
                 "word_count": total_word_count,
                 "row_count": len(visual_rows),
                 "record_count": len(self.records),
+                "association_hypothesis_count": len(self.association_hypotheses),
                 "column_count": len(page_column_starts) + 1,
                 "anchor_count": len(self.records),
                 "median_text_height": round(
