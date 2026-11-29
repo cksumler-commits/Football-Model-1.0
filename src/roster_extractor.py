@@ -211,6 +211,7 @@ def normalize_position(position):
         "TE": "TE",
 
         "OFFENSIVE LINE": "OL",
+        "OFFENSIVE LINEMAN": "OL",
         "OL": "OL",
         "OFFENSIVE TACKLE": "OT",
         "OT": "OT",
@@ -221,6 +222,7 @@ def normalize_position(position):
         "C": "C",
 
         "DEFENSIVE LINE": "DL",
+        "DEFENSIVE LINEMAN": "DL",
         "DL": "DL",
         "DEFENSIVE END": "DE",
         "DE": "DE",
@@ -287,8 +289,16 @@ def normalize_position(position):
         "JACK": "JACK",
     }
 
+    if position in aliases:
+        return aliases[position]
+
+    # Some roster sources append measurements after the position label.
+    for label in sorted(aliases, key=len, reverse=True):
+        if position.startswith(label + " "):
+            return aliases[label]
+
     # Keep unfamiliar position labels rather than discarding them.
-    return aliases.get(position, position)
+    return position
     
 
 
@@ -547,9 +557,78 @@ def normalize_height(value):
     return value
 
 
+def split_roster_name_and_number(value):
+    """Separate a leading jersey number from a player's displayed name."""
+    value = clean_text(value)
+    match = re.match(
+        r"^#?(\d{1,2})\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
+        value,
+    )
+    if match:
+        return clean_text(match.group(2)), match.group(1)
+    return value, ""
+
+
+def is_plausible_player_name(value):
+    """Reject table headings, navigation labels, and non-name row content."""
+    value = clean_text(value)
+    if not value or len(value) > 65 or any(char.isdigit() for char in value):
+        return False
+    if normalize_source_label(value) in {
+        "name", "player", "playername", "athlete", "roster",
+        "footballroster", "football", "rostername", "teamroster",
+        "number", "jersey", "position", "class", "height", "weight",
+    }:
+        return False
+    if ":" in value or "@" in value:
+        return False
+    return bool(re.fullmatch(
+        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
+        value,
+    ))
+
+
+def normalize_class_year(value):
+    """Normalize class labels even when the source appends extra metadata."""
+    value = clean_text(value)
+    if not value:
+        return ""
+
+    labels = {
+        "fr": "Freshman", "fr.": "Freshman",
+        "r-fr": "Redshirt Freshman", "r-fr.": "Redshirt Freshman",
+        "so": "Sophomore", "so.": "Sophomore",
+        "r-so": "Redshirt Sophomore", "r-so.": "Redshirt Sophomore",
+        "jr": "Junior", "jr.": "Junior",
+        "r-jr": "Redshirt Junior", "r-jr.": "Redshirt Junior",
+        "sr": "Senior", "sr.": "Senior",
+        "r-sr": "Redshirt Senior", "r-sr.": "Redshirt Senior",
+        "gr": "Graduate", "gr.": "Graduate",
+        "graduate": "Graduate",
+        "freshman": "Freshman", "sophomore": "Sophomore",
+        "junior": "Junior", "senior": "Senior",
+        "redshirt freshman": "Redshirt Freshman",
+        "redshirt sophomore": "Redshirt Sophomore",
+        "redshirt junior": "Redshirt Junior",
+        "redshirt senior": "Redshirt Senior",
+    }
+    normalized = value.casefold()
+    if normalized in labels:
+        return labels[normalized]
+
+    match = re.match(r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?=\s|$)", value, re.I)
+    if match:
+        key = match.group(1).casefold()
+        return labels.get(key, labels.get(key.rstrip("."), match.group(1)))
+
+    return value
+
+
 def initialize_extracted_player(name=""):
     player = empty_player()
-    player["name"] = clean_text(name)
+    player["name"], leading_number = split_roster_name_and_number(name)
+    if leading_number:
+        player["jersey_number"] = leading_number
 
     player["raw_fields"] = {}
     player["custom_fields"] = {}
@@ -593,6 +672,20 @@ def store_source_field(player, label, value):
 
         elif field == "position":
             normalized_value = normalize_position(value)
+
+            embedded_height = normalize_height(value)
+            if embedded_height != value and not clean_text(player.get("height", "")):
+                player["height"] = embedded_height
+
+            embedded_weight = re.search(r"\b(\d{2,3})\s*(?:lbs?|pounds)\b", value, re.I)
+            if embedded_weight and not clean_text(player.get("weight", "")):
+                player["weight"] = embedded_weight.group(1)
+
+        elif field == "class_year":
+            normalized_value = normalize_class_year(value)
+            class_match = re.match(r"^(?:R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)(.*)$", value, re.I)
+            if class_match and class_match.group(1).strip():
+                player.setdefault("raw_fields", {})["Class Metadata Remainder"] = class_match.group(1).strip()
 
         current = clean_text(player.get(field, ""))
 
@@ -846,15 +939,26 @@ class TableExtractor:
                         continue
 
                     name = values[name_index]
+                    cleaned_name, leading_number = split_roster_name_and_number(name)
 
                     anchor = cells[name_index].find("a")
-
-                    player = initialize_extracted_player(name)
-
                     if anchor:
-                        player["name"] = clean_text(
+                        cleaned_name, anchor_number = split_roster_name_and_number(
                             anchor.get_text(" ", strip=True)
                         )
+                        leading_number = leading_number or anchor_number
+
+                    if not is_plausible_player_name(cleaned_name):
+                        continue
+
+                    player = initialize_extracted_player(cleaned_name)
+                    if leading_number and not player.get("jersey_number"):
+                        player["jersey_number"] = leading_number
+
+                    if anchor:
+                        player["name"] = split_roster_name_and_number(
+                            anchor.get_text(" ", strip=True)
+                        )[0]
 
                         href = anchor.get("href")
 
@@ -874,7 +978,8 @@ class TableExtractor:
                             store_source_field(
                                 player,
                                 header,
-                                values[column_index],
+                                cleaned_name if source_field_type(header) == "name"
+                                else values[column_index],
                             )
 
                     # Extract profile links from the row as a fallback.
@@ -1137,17 +1242,23 @@ class CardExtractor:
         for card_index, card in enumerate(cards):
             name_element, name = cls.find_name(card)
 
-            if not name:
+            name, leading_number = split_roster_name_and_number(name)
+            if not is_plausible_player_name(name):
                 continue
 
             player = initialize_extracted_player(name)
+            if leading_number and not player.get("jersey_number"):
+                player["jersey_number"] = leading_number
 
             for field, keywords in cls.FIELD_KEYWORDS.items():
                 value = cls.find_field(card, keywords)
 
                 if value:
-                    player[field] = value
-                    player["raw_fields"][field] = value
+                    # Route card values through the shared field normalizer.
+                    # Direct assignment here bypassed class/position cleanup
+                    # and caused combined values such as "R-Sr. Hometown"
+                    # to leak into canonical fields.
+                    store_source_field(player, field, value)
 
             if name_element:
                 anchor = (
@@ -1285,14 +1396,45 @@ class StructuredDataExtractor:
                             scalar,
                         )
 
+                # JSON-LD often describes the roster landing page rather
+                # than an individual athlete. Never use a generic roster URL
+                # as a player identity; it makes every athlete look identical.
                 profile = (
                     item.get("url")
                     or item.get("@id")
                     or ""
                 )
-
+                profile = cls._scalar(profile)
                 if profile:
-                    player["profile_url"] = cls._scalar(profile)
+                    parsed_profile = urlparse(profile)
+                    profile_path = (parsed_profile.path or "").strip("/").casefold()
+                    path_segments = [
+                        part for part in profile_path.split("/") if part
+                    ]
+                    final_segment = path_segments[-1] if path_segments else ""
+                    final_stem = final_segment.rsplit(".", 1)[0]
+                    generic_segments = {
+                        "roster", "players", "football", "fb",
+                        "list", "table", "card", "cards",
+                    }
+                    # Some Sidearm sites use /roster.aspx for the entire
+                    # team, while others use /roster/player-name/12345.
+                    # A numeric final ID is valid only when preceded by a
+                    # player-specific slug.
+                    generic_profile = (
+                        not final_segment
+                        or final_stem in generic_segments
+                        or (
+                            final_segment.isdigit()
+                            and (
+                                len(path_segments) < 2
+                                or path_segments[-2] in generic_segments
+                            )
+                        )
+                    )
+                    if not generic_profile:
+                        player["profile_url"] = profile
+
 
                 finalize_extracted_player(player)
                 players.append(player)
@@ -1354,18 +1496,8 @@ class PatternExtractor:
 
     @classmethod
     def is_likely_name(cls, value):
-        value = clean_text(value)
-
-        if not value or len(value) > 65:
-            return False
-
-        if any(char.isdigit() for char in value):
-            return False
-
-        if ":" in value or "@" in value:
-            return False
-
-        return bool(cls.NAME_PATTERN.match(value))
+        value, _ = split_roster_name_and_number(value)
+        return is_plausible_player_name(value)
 
     @classmethod
     def find_record_container(cls, anchor):
@@ -1458,10 +1590,146 @@ class PatternExtractor:
         return player
 
     @classmethod
+    def is_roster_profile_link(cls, anchor):
+        """
+        Reject ordinary navigation links that happen to look like names.
+        A candidate link must point into a roster path and identify a
+        specific profile rather than the roster landing page or a view.
+        """
+        href = clean_text(anchor.get("href", ""))
+        if not href:
+            return False
+
+        parsed = urlparse(href)
+        path = (parsed.path or "").strip("/").casefold()
+        segments = [part for part in path.split("/") if part]
+
+        if not any("roster" in part for part in segments):
+            return False
+
+        if not segments:
+            return False
+
+        last = segments[-1]
+        excluded = {
+            "roster", "list", "table", "card", "cards",
+            "football", "players", "player", "2024", "2025",
+            "2026", "2027", "2028",
+        }
+
+        if last in excluded or last.isdigit():
+            return False
+
+        # Profile slugs normally contain a name or other identifying text.
+        return bool(re.search(r"[a-z]", last) and len(last) >= 3)
+
+    @classmethod
+    def parse_unlabeled_sequence(cls, player, anchor, record):
+        """
+        Read common roster list/card sequences without assuming every
+        school uses the same markup or that every field is present.
+        Only assign values when their formats are recognizable.
+        """
+        lines = [
+            clean_text(value)
+            for value in record.stripped_strings
+            if clean_text(value)
+        ]
+
+        name = clean_text(anchor.get_text(" ", strip=True))
+        try:
+            name_index = next(
+                index for index, value in enumerate(lines)
+                if value.casefold() == name.casefold()
+            )
+        except StopIteration:
+            return
+
+        # Jersey number is often a standalone text node immediately
+        # before the player name (including valid number zero).
+        for value in reversed(lines[:name_index]):
+            if re.fullmatch(r"#?\d{1,2}", value):
+                player["jersey_number"] = value.lstrip("#")
+                player["raw_fields"]["Jersey Number (sequence)"] = value
+                break
+            if value.casefold() not in {"instagram", "twitter", "x"}:
+                break
+
+        metadata = []
+        for value in lines[name_index + 1:]:
+            if value.casefold() == name.casefold():
+                continue
+            metadata.append(value)
+            if len(metadata) >= 10:
+                break
+
+        class_map = {
+            "fr.": "Freshman", "fr": "Freshman",
+            "r-fr.": "Redshirt Freshman", "r-fr": "Redshirt Freshman",
+            "so.": "Sophomore", "so": "Sophomore",
+            "r-so.": "Redshirt Sophomore", "r-so": "Redshirt Sophomore",
+            "jr.": "Junior", "jr": "Junior",
+            "r-jr.": "Redshirt Junior", "r-jr": "Redshirt Junior",
+            "sr.": "Senior", "sr": "Senior",
+            "r-sr.": "Redshirt Senior", "r-sr": "Redshirt Senior",
+            "gr.": "Graduate", "gr": "Graduate",
+            "graduate": "Graduate",
+        }
+
+        position_values = {
+            "QB", "RB", "FB", "WR", "TE", "OL", "OT", "OG", "C",
+            "DL", "DE", "DT", "NT", "NG", "LB", "ILB", "MLB",
+            "OLB", "EDGE", "CB", "DB", "S", "FS", "SS", "NB",
+            "K", "PK", "P", "LS", "ATH", "RET", "KR", "PR",
+        }
+
+        for index, value in enumerate(metadata):
+            normalized = value.strip().casefold()
+
+            if not player.get("class_year") and normalized in class_map:
+                player["class_year"] = class_map[normalized]
+                player["raw_fields"]["Class (sequence)"] = value
+                continue
+
+            if not player.get("height") and cls.HEIGHT_PATTERN.search(value):
+                player["height"] = normalize_height(value)
+                player["raw_fields"]["Height (sequence)"] = value
+                continue
+
+            if not player.get("weight"):
+                weight_match = re.search(r"\b(\d{2,3})\s*(?:lbs?|pounds)?\b", value, re.I)
+                if weight_match and re.fullmatch(r"\d{2,3}\s*(?:lbs?|pounds)?", value, re.I):
+                    weight = weight_match.group(1)
+                    if 100 <= int(weight) <= 450:
+                        player["weight"] = weight
+                        player["raw_fields"]["Weight (sequence)"] = value
+                        continue
+
+            if not player.get("position") and normalized.upper() in position_values:
+                player["position"] = normalize_position(value)
+                player["raw_fields"]["Position (sequence)"] = value
+
+                # In this common sequence, the next two descriptive
+                # values are hometown and school. Keep them as evidence.
+                following = metadata[index + 1:index + 3]
+                if following:
+                    player["hometown"] = following[0]
+                    player["raw_fields"]["Hometown (sequence)"] = following[0]
+                if len(following) > 1:
+                    school_value = following[1]
+                    player["high_school"] = school_value
+                    player["raw_fields"]["High School (sequence)"] = school_value
+                break
+
+    @classmethod
     def extract(cls, soup):
         players = []
+        seen_profiles = set()
 
         for anchor in soup.find_all("a", href=True):
+            if not cls.is_roster_profile_link(anchor):
+                continue
+
             name = clean_text(
                 anchor.get_text(" ", strip=True)
             )
@@ -1469,15 +1737,24 @@ class PatternExtractor:
             if not cls.is_likely_name(name):
                 continue
 
-            record = cls.find_record_container(anchor)
+            profile_key = clean_text(anchor.get("href", "")).split("#", 1)[0].rstrip("/").casefold()
+            if profile_key in seen_profiles:
+                continue
 
+            record = cls.find_record_container(anchor)
             if record is None:
                 continue
 
             player = cls.extract_player(anchor, record)
+            if not player:
+                continue
 
-            if player:
-                players.append(player)
+            cls.parse_unlabeled_sequence(player, anchor, record)
+
+            if profile_key:
+                seen_profiles.add(profile_key)
+
+            players.append(finalize_extracted_player(player))
 
         return players
 
@@ -1671,9 +1948,11 @@ class RosterEngine:
     @staticmethod
     def _merge_observation(primary, secondary):
         """
-        Merge only observations already matched by profile URL.
+        Merge observations already matched by the identity resolver.
 
-        Conflicting values are preserved for manual review.
+        Identity may be established by exact profile URL, exact name/number,
+        or an unambiguous compatible name-only match. Conflicting values are
+        preserved for manual review.
         """
 
         conflicts = primary.setdefault("source_conflicts", {})
@@ -1731,66 +2010,143 @@ class RosterEngine:
     @staticmethod
     def merge_candidates(candidates):
         """
-        Preserve all records from every strategy.
+        Merge observations from every extraction candidate.
 
-        Cross-strategy enrichment occurs only when both observations
-        have the same resolved profile URL and come from different
-        extraction candidates.
-
-        Same-candidate repeated entries are never merged.
+        No extraction strategy is allowed to define the entire roster.
+        Every candidate contributes records; identity resolution then
+        consolidates overlapping observations without discarding unmatched
+        players. Profile URLs are strongest, followed by exact name/number.
+        Name-only matching is allowed only when it is unambiguous.
         """
+
+        def normalized(value):
+            return re.sub(r"\s+", " ", clean_text(value).casefold())
+
+        def player_number(player):
+            return clean_text(player.get("jersey_number", "")).lstrip("#")
+
+        def player_name(player):
+            return normalized(player.get("name", ""))
 
         records = []
         profile_index = {}
+        name_index = {}
 
-        for candidate in candidates:
+        def compatible_profiles(first, second):
+            first_profile = RosterEngine._profile_key(first)
+            second_profile = RosterEngine._profile_key(second)
+            return (
+                not first_profile
+                or not second_profile
+                or first_profile == second_profile
+            )
+
+        def find_match(incoming):
+            profile = RosterEngine._profile_key(incoming)
+            name = player_name(incoming)
+            number = player_number(incoming)
+
+            # An exact player-specific profile URL is the strongest key.
+            if profile and profile in profile_index:
+                return profile_index[profile]
+
+            if not name:
+                return None
+
+            possible = name_index.get(name, [])
+
+            # Prefer an exact jersey match, provided profile URLs do not
+            # contradict one another.
+            if number:
+                for index in possible:
+                    existing = records[index]
+                    if (
+                        player_number(existing) == number
+                        and compatible_profiles(existing, incoming)
+                    ):
+                        return index
+
+            # A missing jersey number can be enriched by another source only
+            # when the same-name match is unique and profile URLs agree.
+            compatible = [
+                index for index in possible
+                if compatible_profiles(records[index], incoming)
+                and (
+                    not number
+                    or not player_number(records[index])
+                    or player_number(records[index]) == number
+                )
+            ]
+
+            if len(compatible) == 1:
+                return compatible[0]
+
+            return None
+
+        def add_or_merge(incoming, candidate):
+            incoming = dict(incoming)
             method = candidate.get("method", "Unknown")
-            candidate_id = candidate.get("candidate_id")
 
-            for incoming in candidate.get("players", []):
-                incoming = dict(incoming)
+            incoming.setdefault("extraction_methods", [])
+            if method not in incoming["extraction_methods"]:
+                incoming["extraction_methods"].append(method)
 
-                incoming.setdefault("extraction_methods", [])
-                if method not in incoming["extraction_methods"]:
-                    incoming["extraction_methods"].append(method)
+            incoming.setdefault("source_candidates", [])
+            source_description = {
+                "method": method,
+                "candidate_id": candidate.get("candidate_id"),
+                "page_index": candidate.get("page_index"),
+            }
+            if source_description not in incoming["source_candidates"]:
+                incoming["source_candidates"].append(source_description)
 
-                incoming.setdefault("source_candidates", [])
-                source_description = {
-                    "method": method,
-                    "candidate_id": candidate_id,
-                    "page_index": candidate.get("page_index"),
-                }
+            match_index = find_match(incoming)
 
-                if source_description not in incoming["source_candidates"]:
-                    incoming["source_candidates"].append(source_description)
+            if match_index is None:
+                index = len(records)
+                records.append(incoming)
 
                 profile = RosterEngine._profile_key(incoming)
-
-                match_index = None
-
                 if profile:
-                    for existing_index in profile_index.get(profile, []):
-                        existing = records[existing_index]
+                    profile_index[profile] = index
 
-                        if existing.get("_candidate_id") != candidate_id:
-                            match_index = existing_index
-                            break
+                name = player_name(incoming)
+                if name:
+                    name_index.setdefault(name, []).append(index)
 
-                if match_index is None:
-                    incoming["_candidate_id"] = candidate_id
-                    records.append(incoming)
+                return
 
-                    if profile:
-                        profile_index.setdefault(profile, []).append(
-                            len(records) - 1
-                        )
-                else:
-                    RosterEngine._merge_observation(
-                        records[match_index],
-                        incoming,
-                    )
+            RosterEngine._merge_observation(records[match_index], incoming)
+
+            # Re-index after merging may have supplied a missing profile URL
+            # or jersey number.
+            merged = records[match_index]
+            profile = RosterEngine._profile_key(merged)
+            if profile:
+                profile_index[profile] = match_index
+
+        # Process stronger/more complete candidates first for field quality,
+        # but never use a candidate as a roster gatekeeper.
+        def candidate_quality(candidate):
+            players = candidate.get("players") or []
+            populated = sum(
+                sum(bool(clean_text(player.get(field, ""))) for field in PLAYER_FIELDS)
+                for player in players
+            )
+            return (
+                populated / max(len(players), 1),
+                len(players),
+            )
+
+        usable = [candidate for candidate in candidates if candidate.get("players")]
+        usable.sort(key=candidate_quality, reverse=True)
+
+        for candidate in usable:
+            for player in candidate.get("players", []):
+                add_or_merge(player, candidate)
 
         return records
+
 
     @staticmethod
     def collect_candidates(soup, page_url, page_index):
@@ -2559,6 +2915,12 @@ class RosterExtractorWindow(QMainWindow):
             QLabel("FOOTBALL ROSTER EXTRACTOR")
         )
 
+        self.diagnostics_button = QPushButton("Website Diagnostics")
+        self.diagnostics_button.clicked.connect(
+            self.open_website_diagnostics
+        )
+        layout.addWidget(self.diagnostics_button)
+
         layout.addWidget(self.tabs)
 
         layout.addWidget(
@@ -2610,6 +2972,21 @@ class RosterExtractorWindow(QMainWindow):
 
         self.set_actions_enabled(False)
         self.refresh_library()
+
+    def open_website_diagnostics(self):
+        try:
+            from website_diagnostics import WebsiteDiagnosticsDialog
+
+            dialog = WebsiteDiagnosticsDialog(self)
+            dialog.exec()
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Website Diagnostics Error",
+                f"Unable to open website diagnostics:\n\n"
+                f"{type(error).__name__}: {error}",
+            )
 
     # --------------------------------------------------------
     # INDIVIDUAL EXTRACTION
