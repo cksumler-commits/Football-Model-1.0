@@ -1,6 +1,10 @@
 
+import re
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QFileDialog,
     QDialog,
     QVBoxLayout,
     QHBoxLayout,
@@ -14,6 +18,13 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QMessageBox,
+)
+
+
+from roster_pdf_reconstruction import analyze_roster_pdf
+from roster_import_mapping import (
+    RosterImportMappingDialog,
+    build_pdf_mapping_result,
 )
 
 
@@ -342,6 +353,11 @@ class RosterMembershipManagementDialog(QDialog):
             self.archive_or_restore_membership
         )
 
+        self.import_pdf_button = QPushButton("Import PDF Roster")
+        self.import_pdf_button.clicked.connect(
+            self.import_pdf_roster
+        )
+
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(
             self.refresh_memberships
@@ -353,6 +369,7 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.new_button)
         button_layout.addWidget(self.save_button)
         button_layout.addWidget(self.archive_button)
+        button_layout.addWidget(self.import_pdf_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -778,6 +795,418 @@ class RosterMembershipManagementDialog(QDialog):
         self.status_label.setText(
             "New membership. Select a player and enter roster information."
         )
+
+    # --------------------------------------------------
+    # PDF ROSTER IMPORT
+    # --------------------------------------------------
+
+    @staticmethod
+    def _parse_pdf_height_inches(value):
+        text = str(value or "").strip()
+        if not text:
+            return None
+
+        normalized = (
+            text.replace("′", "'")
+            .replace("’", "'")
+            .replace("″", '"')
+            .replace("”", '"')
+        )
+
+        match = re.search(
+            r"(?<!\\d)([4-8])\\s*[-']\\s*(\\d{1,2})",
+            normalized,
+        )
+
+        if not match:
+            return None
+
+        feet = int(match.group(1))
+        inches = int(match.group(2))
+        if inches > 11:
+            return None
+
+        return feet * 12 + inches
+
+    @staticmethod
+    def _parse_pdf_weight(value):
+        match = re.search(r"\\b(\\d{2,3})\\b", str(value or ""))
+        if not match:
+            return None
+
+        weight = int(match.group(1))
+        return weight if 50 <= weight <= 500 else None
+
+    @staticmethod
+    def _split_import_name(full_name, first_name=None, last_name=None):
+        first = str(first_name or "").strip()
+        last = str(last_name or "").strip()
+
+        if first or last:
+            return first or None, last or None
+
+        parts = str(full_name or "").strip().split()
+        if len(parts) < 2:
+            return None, None
+
+        return " ".join(parts[:-1]), parts[-1]
+
+    def import_pdf_roster(self):
+        pdf_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select roster PDF",
+            str(Path.home()),
+            "PDF Files (*.pdf)",
+        )
+        if not pdf_path:
+            return
+
+        self.import_pdf_button.setEnabled(False)
+        self.import_pdf_button.setText("Analyzing PDF...")
+
+        try:
+            analysis = analyze_roster_pdf(pdf_path)
+
+            if not analysis.get("records"):
+                total_words = analysis.get("diagnostics", {}).get(
+                    "total_words", 0
+                )
+                detail = (
+                    "No selectable text was found. This PDF may be scanned "
+                    "and require OCR."
+                    if total_words == 0
+                    else
+                    "Text was extracted, but no sufficiently supported "
+                    "player candidates were reconstructed. Review the PDF "
+                    "diagnostics before trying again."
+                )
+                QMessageBox.warning(
+                    self,
+                    "No Player Candidates",
+                    detail,
+                )
+                return
+
+            import_result = build_pdf_mapping_result(analysis)
+            mapping_dialog = RosterImportMappingDialog(
+                import_result,
+                self,
+            )
+
+            if mapping_dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+
+            mapped_records = mapping_dialog.import_result.get(
+                "records", []
+            )
+            ready_records = [
+                record for record in mapped_records
+                if str(record.get("full_name") or "").strip()
+            ]
+
+            if not ready_records:
+                QMessageBox.warning(
+                    self,
+                    "Player Names Required",
+                    "Map a source column to Player Name, or map First Name "
+                    "and Last Name. No database records were changed.",
+                )
+                return
+
+            answer = QMessageBox.question(
+                self,
+                "Confirm PDF Roster Import",
+                (
+                    f"Import {len(ready_records)} named player candidate(s) "
+                    f"into the {self.team_name} {self.season} roster?\\n\\n"
+                    "Existing roster memberships will not be overwritten. "
+                    "Unmapped source columns and extraction confidence "
+                    "will be retained for review."
+                ),
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+            result = self._save_pdf_roster_records(
+                ready_records,
+                pdf_path,
+            )
+            self.refresh_memberships()
+
+            QMessageBox.information(
+                self,
+                "PDF Roster Import Complete",
+                (
+                    f"New roster memberships: {result['imported']}\\n"
+                    f"Already on roster: {result['already_present']}\\n"
+                    f"Ambiguous existing player matches: {result['ambiguous']}\\n"
+                    f"Skipped (missing name): {result['missing_name']}\\n\\n"
+                    "Original PDF column values and extraction evidence "
+                    "were retained for each imported membership."
+                ),
+            )
+            self.status_label.setText(
+                f"PDF import complete: {result['imported']} new memberships."
+            )
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "PDF Roster Import Failed",
+                f"{type(error).__name__}: {error}\\n\\n"
+                "The database transaction was rolled back.",
+            )
+
+        finally:
+            self.import_pdf_button.setEnabled(True)
+            self.import_pdf_button.setText("Import PDF Roster")
+
+    def _save_pdf_roster_records(self, records, pdf_path):
+        """
+        Save mapped PDF records to the selected roster in one transaction.
+
+        Core identity and roster fields use the existing players and
+        roster_memberships tables. Generic source columns, custom fields,
+        fields not represented by the current roster schema, and
+        reconstruction evidence are retained in a companion table.
+        """
+        counts = {
+            "imported": 0,
+            "already_present": 0,
+            "ambiguous": 0,
+            "missing_name": 0,
+        }
+
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS roster_membership_import_fields (
+                        organization_id BIGINT NOT NULL,
+                        roster_id BIGINT NOT NULL,
+                        membership_id BIGINT NOT NULL,
+                        field_name TEXT NOT NULL,
+                        field_value TEXT NOT NULL,
+                        source_pdf TEXT,
+                        source_record_id TEXT,
+                        source_page INTEGER,
+                        source_confidence TEXT,
+                        source_confidence_score DOUBLE PRECISION,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (membership_id, field_name)
+                    )
+                    """
+                )
+
+                for record in records:
+                    full_name = str(record.get("full_name") or "").strip()
+                    if not full_name:
+                        counts["missing_name"] += 1
+                        continue
+
+                    first_name, last_name = self._split_import_name(
+                        full_name,
+                        record.get("first_name"),
+                        record.get("last_name"),
+                    )
+
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM players
+                        WHERE organization_id = %s
+                          AND archived_at IS NULL
+                          AND LOWER(TRIM(full_name)) = LOWER(TRIM(%s))
+                        ORDER BY id
+                        LIMIT 2
+                        """,
+                        (self.organization_id, full_name),
+                    )
+                    player_matches = cur.fetchall()
+
+                    if len(player_matches) > 1:
+                        counts["ambiguous"] += 1
+                        continue
+
+                    if player_matches:
+                        player_id = player_matches[0][0]
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO players (
+                                organization_id,
+                                full_name,
+                                first_name,
+                                last_name
+                            )
+                            VALUES (%s, %s, %s, %s)
+                            RETURNING id
+                            """,
+                            (
+                                self.organization_id,
+                                full_name,
+                                first_name,
+                                last_name,
+                            ),
+                        )
+                        player_id = cur.fetchone()[0]
+
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM roster_memberships
+                        WHERE organization_id = %s
+                          AND roster_id = %s
+                          AND player_id = %s
+                        LIMIT 1
+                        """,
+                        (
+                            self.organization_id,
+                            self.roster_id,
+                            player_id,
+                        ),
+                    )
+                    if cur.fetchone() is not None:
+                        counts["already_present"] += 1
+                        continue
+
+                    jersey_number = str(
+                        record.get("jersey_number") or ""
+                    ).strip().lstrip("#").strip() or None
+                    height_inches = self._parse_pdf_height(
+                        record.get("height")
+                    )
+                    weight_lbs = self._parse_pdf_weight(
+                        record.get("weight")
+                    )
+                    classification = str(
+                        record.get("classification") or ""
+                    ).strip() or None
+                    major = str(record.get("major") or "").strip() or None
+                    hometown = str(record.get("hometown") or "").strip() or None
+                    high_school = str(record.get("high_school") or "").strip() or None
+                    previous_school = str(
+                        record.get("previous_school") or ""
+                    ).strip() or None
+
+                    cur.execute(
+                        """
+                        INSERT INTO roster_memberships (
+                            organization_id,
+                            roster_id,
+                            player_id,
+                            jersey_number,
+                            height_inches,
+                            weight_lbs,
+                            classification,
+                            major,
+                            hometown,
+                            high_school,
+                            previous_school
+                        )
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s
+                        )
+                        RETURNING id
+                        """,
+                        (
+                            self.organization_id,
+                            self.roster_id,
+                            player_id,
+                            jersey_number,
+                            height_inches,
+                            weight_lbs,
+                            classification,
+                            major,
+                            hometown,
+                            high_school,
+                            previous_school,
+                        ),
+                    )
+                    membership_id = cur.fetchone()[0]
+
+                    retained_fields = {}
+
+                    for label, value in (record.get("source_values") or {}).items():
+                        if value is not None and str(value).strip():
+                            retained_fields[f"PDF Source: {label}"] = str(value)
+
+                    for label, value in (record.get("custom_fields") or {}).items():
+                        if value is not None and str(value).strip():
+                            retained_fields[str(label)] = str(value)
+
+                    for field_name in (
+                        "position",
+                        "transfer_status",
+                        "experience",
+                        "social_links",
+                    ):
+                        value = record.get(field_name)
+                        if value is not None and str(value).strip():
+                            retained_fields[field_name] = str(value)
+
+                    raw_height = str(record.get("height") or "").strip()
+                    if raw_height and height_inches is None:
+                        retained_fields["Unparsed Height"] = raw_height
+
+                    raw_weight = str(record.get("weight") or "").strip()
+                    if raw_weight and weight_lbs is None:
+                        retained_fields["Unparsed Weight"] = raw_weight
+
+                    source_record_id = str(
+                        record.get("source_record_id") or ""
+                    ) or None
+                    source_page = record.get("source_page")
+                    confidence = record.get("source_confidence")
+                    confidence_score = record.get("source_confidence_score")
+
+                    for field_name, field_value in retained_fields.items():
+                        cur.execute(
+                            """
+                            INSERT INTO roster_membership_import_fields (
+                                organization_id,
+                                roster_id,
+                                membership_id,
+                                field_name,
+                                field_value,
+                                source_pdf,
+                                source_record_id,
+                                source_page,
+                                source_confidence,
+                                source_confidence_score
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (membership_id, field_name)
+                            DO UPDATE SET
+                                field_value = EXCLUDED.field_value,
+                                source_pdf = EXCLUDED.source_pdf,
+                                source_record_id = EXCLUDED.source_record_id,
+                                source_page = EXCLUDED.source_page,
+                                source_confidence = EXCLUDED.source_confidence,
+                                source_confidence_score = EXCLUDED.source_confidence_score
+                            """,
+                            (
+                                self.organization_id,
+                                self.roster_id,
+                                membership_id,
+                                field_name,
+                                field_value,
+                                str(pdf_path),
+                                source_record_id,
+                                source_page,
+                                confidence,
+                                confidence_score,
+                            ),
+                        )
+
+                    counts["imported"] += 1
+
+        return counts
+
 
     # --------------------------------------------------
     # Save Membership
