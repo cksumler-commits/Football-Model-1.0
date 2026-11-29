@@ -551,7 +551,7 @@ def split_roster_name_and_number(value):
     """Separate a leading jersey number from a player's displayed name."""
     value = clean_text(value)
     match = re.match(
-        r"^#?(\\d{1,2})\\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
+        r"^#?(\d{1,2})\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
         value,
     )
     if match:
@@ -572,7 +572,7 @@ def is_plausible_player_name(value):
     if ":" in value or "@" in value:
         return False
     return bool(re.fullmatch(
-        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
+        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
         value,
     ))
 
@@ -1956,7 +1956,7 @@ class RosterEngine:
         """
 
         def normalized(value):
-            return re.sub(r"\\s+", " ", clean_text(value).casefold())
+            return re.sub(r"\s+", " ", clean_text(value).casefold())
 
         def player_number(player):
             return clean_text(player.get("jersey_number", "")).lstrip("#")
