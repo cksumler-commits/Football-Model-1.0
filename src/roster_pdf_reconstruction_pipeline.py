@@ -268,16 +268,19 @@ class RosterReconstructionPipeline:
 
     def _build_anchor_descriptors(self, rows):
         """
-        Build player-boundary hypotheses.
+        Build player-boundary hypotheses from multiple independent clues.
 
-        Strong anchors remain independent.
+        Strong identity rows remain independent. Weak name-only rows are
+        not allowed to create a record boundary by themselves: they must
+        either pair with a number-only row or have nearby profile evidence
+        (for example, measurements/classification) that supports a roster
+        entry. This prevents headings, staff names, hometowns, and school
+        names from becoming player candidates solely because they look
+        like proper nouns.
 
-        Weak name-only and number-only clues can support a nearby
-        strong anchor. A number-only row can also pair with a
-        nearby name-only row.
-
-        This avoids treating every capitalized school-name fragment
-        as a new player.
+        Weak fragments may support a nearby strong anchor even when they
+        occupy a different horizontal field column. In that case, tight
+        vertical alignment and an unambiguous nearest anchor are required.
         """
 
         row_spacing = self._estimate_row_spacing(rows)
@@ -285,6 +288,13 @@ class RosterReconstructionPipeline:
         weak_attachment_distance = max(
             self.median_height * 3.5,
             row_spacing * 1.8,
+        )
+        tight_alignment_distance = max(
+            self.median_height * 2.5,
+            min(
+                row_spacing * 0.55,
+                weak_attachment_distance,
+            ),
         )
 
         strong_rows = [
@@ -320,7 +330,9 @@ class RosterReconstructionPipeline:
 
         pending_weak_rows = []
 
-        # First, associate weak clues with nearby strong anchors.
+        # Attach weak clues to strong anchors. Horizontal overlap remains
+        # useful evidence, but it is not mandatory when the rows are very
+        # close vertically and one anchor is clearly nearer than all others.
         for weak_row in weak_rows:
             nearby = []
 
@@ -332,64 +344,64 @@ class RosterReconstructionPipeline:
                     - self._center_y(anchor)
                 )
 
+                if distance > weak_attachment_distance:
+                    continue
+
                 overlap = self._horizontal_overlap(
                     weak_row["bbox"],
                     anchor["bbox"],
                 )
 
                 if (
-                    distance <= weak_attachment_distance
-                    and overlap >= 0.15
+                    overlap < 0.15
+                    and distance > tight_alignment_distance
                 ):
-                    nearby.append((
-                        distance,
-                        descriptor,
-                    ))
+                    continue
+
+                nearby.append({
+                    "distance": distance,
+                    "overlap": overlap,
+                    "descriptor": descriptor,
+                })
+
+            nearby.sort(key=lambda item: item["distance"])
 
             if nearby:
-                nearby.sort(key=lambda item: item[0])
-
-                nearest_distance = nearby[0][0]
-
-                tied = [
-                    item
-                    for item in nearby
-                    if abs(item[0] - nearest_distance)
-                    <= max(1.0, self.median_height * 0.25)
-                ]
-
-                # If two strong candidates are equally plausible,
-                # do not attach the weak row to either one.
-                if len(tied) == 1:
-                    descriptor = tied[0][1]
-
-                    descriptor["anchor_rows"].append(
-                        weak_row
+                best = nearby[0]
+                if len(nearby) == 1:
+                    unambiguous = True
+                else:
+                    separation = (
+                        nearby[1]["distance"] - best["distance"]
+                    )
+                    unambiguous = separation >= max(
+                        1.0,
+                        self.median_height * 0.50,
                     )
 
+                if unambiguous:
+                    descriptor = best["descriptor"]
+                    descriptor["anchor_rows"].append(weak_row)
                     descriptor["supporting_anchor_rows"].append(
                         weak_row["row_index"]
                     )
-
                     descriptor["anchor_types"].append(
                         weak_row["features"]["anchor_type"]
                     )
-
                     continue
 
             pending_weak_rows.append(weak_row)
 
-        # Pair number-only and name-only rows when they appear
-        # to describe one entry.
+        # Pair number-only and name-only clues when their relationship is
+        # spatially unambiguous. This preserves layouts where identity
+        # information is split across separate visual rows.
         consumed = set()
 
         for row in pending_weak_rows:
             if id(row) in consumed:
                 continue
 
-            anchor_type = row["features"]["anchor_type"]
-
-            if anchor_type != "number_only":
+            if row["features"]["anchor_type"] != "number_only":
                 continue
 
             possible_names = []
@@ -416,29 +428,36 @@ class RosterReconstructionPipeline:
 
                 if (
                     distance <= weak_attachment_distance
-                    and overlap >= 0.15
+                    and (
+                        overlap >= 0.15
+                        or distance <= tight_alignment_distance
+                    )
                 ):
-                    possible_names.append((
-                        distance,
-                        other,
-                    ))
+                    possible_names.append({
+                        "distance": distance,
+                        "row": other,
+                    })
+
+            possible_names.sort(
+                key=lambda item: item["distance"]
+            )
 
             if possible_names:
-                possible_names.sort(
-                    key=lambda item: item[0]
-                )
+                best = possible_names[0]
+                if len(possible_names) == 1:
+                    unambiguous = True
+                else:
+                    separation = (
+                        possible_names[1]["distance"]
+                        - best["distance"]
+                    )
+                    unambiguous = separation >= max(
+                        1.0,
+                        self.median_height * 0.50,
+                    )
 
-                nearest_distance = possible_names[0][0]
-
-                tied = [
-                    item
-                    for item in possible_names
-                    if abs(item[0] - nearest_distance)
-                    <= max(1.0, self.median_height * 0.25)
-                ]
-
-                if len(tied) == 1:
-                    name_row = tied[0][1]
+                if unambiguous:
+                    name_row = best["row"]
 
                     descriptors.append({
                         "anchor": name_row,
@@ -456,20 +475,118 @@ class RosterReconstructionPipeline:
                     consumed.add(id(row))
                     consumed.add(id(name_row))
 
-        # Remaining weak clues are retained as possible boundaries.
+        # A name-only row is promoted to a candidate boundary only when
+        # another nearby row independently contains multiple profile
+        # signals. Proper nouns by themselves are not enough.
+        used_profile_support_rows = set()
+
         for row in pending_weak_rows:
             if id(row) in consumed:
                 continue
 
+            anchor_type = row["features"]["anchor_type"]
+
+            if anchor_type == "name_only":
+                possible_support = []
+
+                for other in rows:
+                    if other is row:
+                        continue
+
+                    if (
+                        other["features"]["is_anchor"]
+                        or other["is_header_candidate"]
+                        or other["is_metadata_candidate"]
+                    ):
+                        continue
+
+                    if id(other) in used_profile_support_rows:
+                        continue
+
+                    features = other["features"]
+                    profile_signal_count = sum([
+                        bool(features.get("has_position")),
+                        bool(features.get("has_height")),
+                        bool(features.get("has_weight")),
+                        bool(features.get("has_class")),
+                        bool(features.get("has_number")),
+                    ])
+
+                    if profile_signal_count < 2:
+                        continue
+
+                    distance = abs(
+                        self._center_y(row)
+                        - self._center_y(other)
+                    )
+
+                    if distance > weak_attachment_distance:
+                        continue
+
+                    overlap = self._horizontal_overlap(
+                        row["bbox"],
+                        other["bbox"],
+                    )
+
+                    if (
+                        overlap < 0.15
+                        and distance > tight_alignment_distance
+                    ):
+                        continue
+
+                    possible_support.append({
+                        "distance": distance,
+                        "row": other,
+                    })
+
+                possible_support.sort(
+                    key=lambda item: item["distance"]
+                )
+
+                if not possible_support:
+                    # Preserve this content as unresolved rather than
+                    # manufacturing a player candidate from proper nouns.
+                    continue
+
+                best_support = possible_support[0]
+
+                if len(possible_support) > 1:
+                    separation = (
+                        possible_support[1]["distance"]
+                        - best_support["distance"]
+                    )
+                    if separation < max(
+                        1.0,
+                        self.median_height * 0.50,
+                    ):
+                        continue
+
+                support_row = best_support["row"]
+                used_profile_support_rows.add(id(support_row))
+
+                descriptors.append({
+                    "anchor": row,
+                    "anchor_rows": [row, support_row],
+                    "anchor_strength": 0.78,
+                    "anchor_types": [
+                        "name_only",
+                        "profile_context",
+                    ],
+                    "supporting_anchor_rows": [
+                        support_row["row_index"],
+                    ],
+                })
+                continue
+
+            # Number-only clues remain possible boundaries. Their
+            # confidence stays weak until corroborated by other evidence.
             descriptors.append({
                 "anchor": row,
                 "anchor_rows": [row],
                 "anchor_strength": (
                     row["features"]["anchor_strength"]
                 ),
-                "anchor_types": [
-                    row["features"]["anchor_type"]
-                ],
+                "anchor_types": [anchor_type],
                 "supporting_anchor_rows": [],
             })
 
