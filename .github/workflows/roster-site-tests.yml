@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: roster-site-tests
-  cancel-in-progress: true
+  group: roster-site-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   live-roster-sites:
