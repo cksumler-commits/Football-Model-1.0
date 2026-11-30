@@ -1,19 +1,16 @@
 
+import re
 from typing import Literal, Optional
+from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from database import get_intelligence_connection
-import re
-from uuid import UUID
-from fastapi import HTTPException
-
-
+from intelligence_service.database import get_intelligence_connection
 
 
 SERVICE_NAME = "Football Intelligence Service"
-SERVICE_VERSION = "0.2.0"
+SERVICE_VERSION = "0.2.1"
 KNOWLEDGE_VERSION = "bootstrap-0"
 
 
@@ -26,6 +23,10 @@ app = FastAPI(
     version=SERVICE_VERSION,
 )
 
+
+# ============================================================
+# REQUEST AND RESPONSE MODELS
+# ============================================================
 
 class FieldInterpretationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -54,7 +55,11 @@ class FieldInterpretationRequest(BaseModel):
 class FieldInterpretationResponse(BaseModel):
     source_label: str
     canonical_field: Optional[str] = None
-    status: Literal["recognized", "ambiguous", "unrecognized"]
+    status: Literal[
+        "recognized",
+        "ambiguous",
+        "unrecognized",
+    ]
     confidence: float = Field(ge=0.0, le=1.0)
     source: str
     knowledge_version: str
@@ -62,9 +67,69 @@ class FieldInterpretationResponse(BaseModel):
     explanation: str
 
 
-def normalize_label(label: str) -> str:
-    return " ".join(str(label or "").lower().split())
+class CandidateSubmissionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
+    source_label: str = Field(
+        min_length=1,
+        max_length=150,
+    )
+
+    batch_id: UUID
+
+    source_domain: Optional[str] = Field(
+        default=None,
+        max_length=255,
+    )
+
+    occurrence_count: int = Field(
+        default=1,
+        ge=1,
+        le=10000,
+    )
+
+
+# ============================================================
+# NORMALIZATION HELPERS
+# ============================================================
+
+def normalize_label(label: str) -> str:
+    return " ".join(
+        str(label or "").casefold().split()
+    )
+
+
+def normalize_source_domain(domain: Optional[str]):
+    if domain is None:
+        return None
+
+    domain = domain.strip().lower().rstrip(".")
+
+    if not domain:
+        return None
+
+    pattern = (
+        r"^(?=.{1,253}$)"
+        r"[a-z0-9]+"
+        r"(?:[a-z0-9-]*[a-z0-9])?"
+        r"(?:\.[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?)*$"
+    )
+
+    if not re.fullmatch(pattern, domain):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "source_domain must contain only "
+                "a valid hostname."
+            ),
+        )
+
+    return domain
+
+
+# ============================================================
+# SERVICE HEALTH AND VERSION
+# ============================================================
 
 @app.get("/health")
 def health_check():
@@ -79,16 +144,25 @@ def health_check():
 def get_version():
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
+
             cursor.execute(
-                "SELECT COUNT(*) FROM knowledge_concepts "
-                "WHERE status = 'active'"
+                """
+                SELECT COUNT(*)
+                FROM knowledge_concepts
+                WHERE status = 'active'
+                """
             )
+
             concept_count = cursor.fetchone()[0]
 
             cursor.execute(
-                "SELECT COUNT(*) FROM knowledge_aliases "
-                "WHERE status = 'active'"
+                """
+                SELECT COUNT(*)
+                FROM knowledge_aliases
+                WHERE status = 'active'
+                """
             )
+
             alias_count = cursor.fetchone()[0]
 
     return {
@@ -101,105 +175,17 @@ def get_version():
     }
 
 
+# ============================================================
+# FIELD INTERPRETATION
+# ============================================================
+
 @app.post(
     "/v1/fields/interpret",
     response_model=FieldInterpretationResponse,
 )
-
-@app.post("/v1/candidates/submit")
-def submit_candidate(request: CandidateSubmissionRequest):
-    label = request.source_label.strip()
-
-    if not label:
-        raise HTTPException(
-            status_code=422,
-            detail="The source label cannot be empty.",
-        )
-
-    normalized = normalize_label(label)
-    source_domain = normalize_source_domain(
-        request.source_domain
-    )
-
-    with get_intelligence_connection() as conn:
-        with conn.cursor() as cursor:
-
-            # Find or create the terminology candidate.
-            cursor.execute(
-                """
-                INSERT INTO knowledge_candidates (
-                    candidate_type,
-                    proposed_alias,
-                    normalized_alias,
-                    context
-                )
-                VALUES (
-                    'alias',
-                    %s,
-                    %s,
-                    'college_roster'
-                )
-                ON CONFLICT (
-                    normalized_alias,
-                    (COALESCE(context, ''))
-                )
-                DO UPDATE SET
-                    updated_at = NOW()
-                RETURNING id, status
-                """,
-                (label, normalized),
-            )
-
-            candidate_id, candidate_status = cursor.fetchone()
-
-            # Record evidence for this extraction batch.
-            # Repeated submissions from the same batch cannot
-            # artificially inflate the occurrence count.
-            cursor.execute(
-                """
-                INSERT INTO knowledge_candidate_evidence (
-                    candidate_id,
-                    batch_id,
-                    source_domain,
-                    occurrence_count
-                )
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (candidate_id, batch_id)
-                DO UPDATE SET
-                    occurrence_count = GREATEST(
-                        knowledge_candidate_evidence.occurrence_count,
-                        EXCLUDED.occurrence_count
-                    ),
-                    source_domain = COALESCE(
-                        knowledge_candidate_evidence.source_domain,
-                        EXCLUDED.source_domain
-                    )
-                RETURNING id
-                """,
-                (
-                    candidate_id,
-                    request.batch_id,
-                    source_domain,
-                    request.occurrence_count,
-                ),
-            )
-
-            evidence_id = cursor.fetchone()[0]
-
-    return {
-        "result": "recorded",
-        "candidate_id": candidate_id,
-        "evidence_id": evidence_id,
-        "candidate_status": candidate_status,
-        "source_label": label,
-        "knowledge_version": KNOWLEDGE_VERSION,
-        "explanation": (
-            "Terminology and extraction evidence recorded. "
-            "No trusted knowledge was changed."
-        ),
-    }
-
-def interpret_field(request: FieldInterpretationRequest):
+def interpret_field(
+    request: FieldInterpretationRequest,
+):
     label = str(request.source_label or "").strip()
     normalized = normalize_label(label)
 
@@ -215,6 +201,7 @@ def interpret_field(request: FieldInterpretationRequest):
 
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
+
             cursor.execute(
                 """
                 SELECT DISTINCT
@@ -282,49 +269,105 @@ def interpret_field(request: FieldInterpretationRequest):
         ),
     )
 
-class CandidateSubmissionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
-    source_label: str = Field(
-        min_length=1,
-        max_length=150,
-    )
+# ============================================================
+# CANDIDATE SUBMISSION
+# ============================================================
 
-    batch_id: UUID
+@app.post("/v1/candidates/submit")
+def submit_candidate(
+    request: CandidateSubmissionRequest,
+):
+    label = str(request.source_label or "").strip()
 
-    source_domain: Optional[str] = Field(
-        default=None,
-        max_length=255,
-    )
-
-    occurrence_count: int = Field(
-        default=1,
-        ge=1,
-        le=10000,
-    )
-
-
-def normalize_source_domain(domain):
-    if domain is None:
-        return None
-
-    domain = domain.strip().lower().rstrip(".")
-
-    if not domain:
-        return None
-
-    # Accept only a hostname, never a full URL or path.
-    pattern = (
-        r"^(?=.{1,253}$)"
-        r"[a-z0-9]+"
-        r"(?:[a-z0-9-]*[a-z0-9])?"
-        r"(?:\.[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?)*$"
-    )
-
-    if not re.fullmatch(pattern, domain):
+    if not label:
         raise HTTPException(
             status_code=422,
-            detail="source_domain must contain only a valid hostname.",
+            detail="The source label cannot be empty.",
         )
 
-    return domain
+    normalized = normalize_label(label)
+
+    source_domain = normalize_source_domain(
+        request.source_domain
+    )
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+
+            # Find or create the terminology candidate.
+            cursor.execute(
+                """
+                INSERT INTO knowledge_candidates (
+                    candidate_type,
+                    proposed_alias,
+                    normalized_alias,
+                    context
+                )
+                VALUES (
+                    'alias',
+                    %s,
+                    %s,
+                    'college_roster'
+                )
+                ON CONFLICT (
+                    normalized_alias,
+                    (COALESCE(context, ''))
+                )
+                DO UPDATE SET
+                    updated_at = NOW()
+                RETURNING id, status
+                """,
+                (label, normalized),
+            )
+
+            candidate_id, candidate_status = (
+                cursor.fetchone()
+            )
+
+            # Record evidence for this extraction batch.
+            # Repeated submissions in the same batch do not
+            # artificially increase the occurrence count.
+            cursor.execute(
+                """
+                INSERT INTO knowledge_candidate_evidence (
+                    candidate_id,
+                    batch_id,
+                    source_domain,
+                    occurrence_count
+                )
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (candidate_id, batch_id)
+                DO UPDATE SET
+                    occurrence_count = GREATEST(
+                        knowledge_candidate_evidence.occurrence_count,
+                        EXCLUDED.occurrence_count
+                    ),
+                    source_domain = COALESCE(
+                        knowledge_candidate_evidence.source_domain,
+                        EXCLUDED.source_domain
+                    )
+                RETURNING id
+                """,
+                (
+                    candidate_id,
+                    request.batch_id,
+                    source_domain,
+                    request.occurrence_count,
+                ),
+            )
+
+            evidence_id = cursor.fetchone()[0]
+
+    return {
+        "result": "recorded",
+        "candidate_id": candidate_id,
+        "evidence_id": evidence_id,
+        "candidate_status": candidate_status,
+        "source_label": label,
+        "knowledge_version": KNOWLEDGE_VERSION,
+        "explanation": (
+            "Terminology and extraction evidence recorded. "
+            "No trusted knowledge was changed."
+        ),
+    }
