@@ -1,10 +1,11 @@
-
 import json
 import os
+
 from dataclasses import dataclass, field
 from typing import Callable, Optional
-from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 
 @dataclass
@@ -37,14 +38,9 @@ class ServiceIntelligenceProvider:
 
         self.timeout = timeout
 
-    def interpret_field(self, label):
-        payload = {
-            "source_label": label,
-            "context": "College football roster field",
-        }
-
+    def _post_json(self, endpoint, payload):
         request = Request(
-            f"{self.base_url}/v1/fields/interpret",
+            f"{self.base_url}{endpoint}",
             data=json.dumps(payload).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
@@ -54,9 +50,37 @@ class ServiceIntelligenceProvider:
         )
 
         with urlopen(request, timeout=self.timeout) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            return json.loads(response.read().decode("utf-8"))
 
-        return result
+    def interpret_field(self, label):
+        payload = {
+            "source_label": label,
+            "context": "College football roster field",
+        }
+
+        return self._post_json(
+            "/v1/fields/interpret",
+            payload,
+        )
+
+    def submit_candidate(
+        self,
+        label,
+        batch_id,
+        source_domain,
+        occurrence_count,
+    ):
+        payload = {
+            "source_label": label,
+            "batch_id": str(batch_id),
+            "source_domain": source_domain,
+            "occurrence_count": occurrence_count,
+        }
+
+        return self._post_json(
+            "/v1/candidates/submit",
+            payload,
+        )
 
 
 class RosterIntelligence:
@@ -71,12 +95,121 @@ class RosterIntelligence:
         self.local_field_resolver = local_field_resolver
         self.hosted_provider = hosted_provider
 
-        # Avoid repeatedly asking the API about the same label.
         self._cache = {}
+
+        # Candidate observations belong to one extraction batch.
+        self._batch_id = None
+        self._source_domain = None
+        self._candidate_observations = {}
 
     @staticmethod
     def normalize_label(label):
         return " ".join(str(label or "").casefold().split())
+
+    def begin_extraction_batch(self, source_url):
+        """
+        Start a new evidence batch.
+
+        Only the batch ID, source hostname, unknown labels, and
+        occurrence counts can be submitted to the shared service.
+        """
+
+        self._batch_id = str(uuid4())
+
+        parsed_url = urlparse(
+            str(source_url or "").strip()
+        )
+
+        self._source_domain = (
+            parsed_url.hostname.lower().rstrip(".")
+            if parsed_url.hostname
+            else None
+        )
+
+        self._candidate_observations = {}
+
+        return self._batch_id
+
+    def record_unknown_field(self, label):
+        """
+        Count an unknown source label within the current batch.
+
+        Player names, player values, and complete roster records
+        are deliberately not accepted by this method.
+        """
+
+        if not self._batch_id:
+            return
+
+        label = str(label or "").strip()
+
+        if not label:
+            return
+
+        normalized = self.normalize_label(label)
+
+        if not normalized:
+            return
+
+        observation = self._candidate_observations.get(normalized)
+
+        if observation is None:
+            self._candidate_observations[normalized] = {
+                "label": label,
+                "occurrence_count": 1,
+            }
+        else:
+            observation["occurrence_count"] += 1
+
+    def submit_unknown_candidates(self):
+        """
+        Submit each unique unknown label once for this batch.
+
+        Submission failures are returned as results instead of
+        interrupting roster extraction.
+        """
+
+        if not self._batch_id:
+            return []
+
+        if self.hosted_provider is None:
+            return []
+
+        results = []
+
+        for observation in self._candidate_observations.values():
+            label = observation["label"]
+            occurrence_count = observation["occurrence_count"]
+
+            try:
+                response = self.hosted_provider.submit_candidate(
+                    label=label,
+                    batch_id=self._batch_id,
+                    source_domain=self._source_domain,
+                    occurrence_count=occurrence_count,
+                )
+
+                results.append({
+                    "label": label,
+                    "status": "submitted",
+                    "response": response,
+                })
+
+            except Exception as error:
+                results.append({
+                    "label": label,
+                    "status": "failed",
+                    "error": (
+                        f"{type(error).__name__}: {error}"
+                    ),
+                })
+
+        # Prevent accidental reuse of this batch.
+        self._batch_id = None
+        self._source_domain = None
+        self._candidate_observations = {}
+
+        return results
 
     def interpret_field(self, label):
         label = str(label or "").strip()
@@ -91,6 +224,7 @@ class RosterIntelligence:
 
         if cache_key in self._cache:
             cached = self._cache[cache_key]
+
             return FieldInterpretation(
                 **{
                     **cached.__dict__,

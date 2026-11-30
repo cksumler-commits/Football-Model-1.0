@@ -596,6 +596,8 @@ def store_source_field(player, label, value):
     raw_fields[label] = value
 
     interpretation = ROSTER_INTELLIGENCE.interpret_field(label)
+    if interpretation.status == "unrecognized":
+        ROSTER_INTELLIGENCE.record_unknown_field(label)
 
     field = interpretation.canonical_field
 
@@ -1885,6 +1887,7 @@ class RosterEngine:
 
         if not original_url.startswith(("http://", "https://")):
             original_url = "https://" + original_url
+        ROSTER_INTELLIGENCE.begin_extraction_batch(original_url)
 
         page_results = []
         all_candidates = []
@@ -2032,6 +2035,8 @@ class RosterEngine:
                 player.setdefault("warnings", []).append(
                     "One or more extraction strategies reported errors."
                 )
+
+        ROSTER_INTELLIGENCE.submit_unknown_candidates()
 
         return PlayerValidator.validate(players)
 
