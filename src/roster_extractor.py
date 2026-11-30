@@ -970,6 +970,7 @@ class TableExtractor:
 # EXTRACTION STRATEGY 2: ROSTER CARDS
 # ============================================================
 
+
 class CardExtractor:
 
     CARD_SELECTORS = [
@@ -996,34 +997,53 @@ class CardExtractor:
 
     FIELD_KEYWORDS = {
         "jersey_number": [
-            "jersey-number", "player-number",
-            "uniform-number", "number",
+            "jersey-number",
+            "player-number",
+            "uniform-number",
+            "number",
         ],
-        "position": ["position", "player-position"],
-        "height": ["height", "player-height"],
-        "weight": ["weight", "player-weight"],
+        "position": [
+            "position",
+            "player-position",
+        ],
+        "height": [
+            "height",
+            "player-height",
+        ],
+        "weight": [
+            "weight",
+            "player-weight",
+        ],
         "class_year": [
-            "academic-year", "class-year",
-            "player-class", "academic-class",
+            "academic-year",
+            "class-year",
+            "player-class",
+            "academic-class",
             "roster-class",
         ],
         "experience": ["experience"],
         "hometown": ["hometown", "home-town"],
         "high_school": ["highschool", "high-school"],
-        "previous_school": ["previous-school", "prev-school"],
+        "previous_school": [
+            "previous-school",
+            "prev-school",
+        ],
     }
 
     @classmethod
     def find_name(cls, card):
         for selector in cls.NAME_SELECTORS:
-            element = card.select_one(selector)
+            try:
+                elements = card.select(selector)
+            except Exception:
+                elements = []
 
-            if element:
+            for element in elements:
                 name = clean_text(
                     element.get_text(" ", strip=True)
                 )
 
-                if name:
+                if PatternExtractor.is_likely_name(name):
                     return element, name
 
         return None, ""
@@ -1041,12 +1061,47 @@ class CardExtractor:
         ]
 
     @classmethod
+    def contains_multiple_player_names(cls, card):
+        """
+        Reject containers that contain multiple distinct
+        player names instead of representing one player.
+        """
+
+        player_names = set()
+
+        for selector in cls.NAME_SELECTORS:
+            try:
+                elements = card.select(selector)
+            except Exception:
+                elements = []
+
+            for element in elements:
+                name = clean_text(
+                    element.get_text(" ", strip=True)
+                )
+
+                if not PatternExtractor.is_likely_name(name):
+                    continue
+
+                normalized = " ".join(
+                    name.casefold().split()
+                )
+
+                player_names.add(normalized)
+
+                if len(player_names) > 1:
+                    return True
+
+        return False
+
+    @classmethod
     def find_field(cls, card, keywords):
         normalized_keywords = {
             normalize_source_label(keyword)
             for keyword in keywords
         }
 
+        # Search class-based field identifiers.
         for element in card.find_all(True):
             tokens = cls._normalized_class_tokens(element)
 
@@ -1067,7 +1122,7 @@ class CardExtractor:
                 if value:
                     return value
 
-        # Look for labels in data attributes.
+        # Search data attributes.
         for element in card.find_all(True):
             for attribute in (
                 "data-label",
@@ -1086,7 +1141,7 @@ class CardExtractor:
                     if value:
                         return value
 
-        # Definition-list markup.
+        # Search definition-list markup.
         for dt in card.find_all("dt"):
             label = normalize_source_label(
                 dt.get_text(" ", strip=True)
@@ -1100,7 +1155,7 @@ class CardExtractor:
                         dd.get_text(" ", strip=True)
                     )
 
-        # Adjacent label/value markup.
+        # Search adjacent label/value markup.
         for element in card.find_all(True):
             label = normalize_source_label(
                 element.get_text(" ", strip=True)
@@ -1125,6 +1180,7 @@ class CardExtractor:
     def extract(cls, soup):
         cards = []
 
+        # Collect possible card containers.
         for selector in cls.CARD_SELECTORS:
             try:
                 found = soup.select(selector)
@@ -1135,13 +1191,12 @@ class CardExtractor:
                 if card not in cards:
                     cards.append(card)
 
-        # Prefer the smallest nested card containers.
+        # Prefer the smallest recognized card containers.
         selected = []
 
         for card in cards:
             nested = card.select(
-                ".sidearm-roster-player, .roster-player, "
-                ".player-card, .roster-card"
+                ", ".join(cls.CARD_SELECTORS)
             )
 
             if nested:
@@ -1153,8 +1208,16 @@ class CardExtractor:
             cards = selected
 
         players = []
+        seen_profiles = set()
+        seen_records = set()
 
         for card_index, card in enumerate(cards):
+
+            # Reject page-level and section-level containers
+            # containing multiple different player names.
+            if cls.contains_multiple_player_names(card):
+                continue
+
             name_element, name = cls.find_name(card)
 
             if not name:
@@ -1162,6 +1225,7 @@ class CardExtractor:
 
             player = initialize_extracted_player(name)
 
+            # Extract fields.
             for field, keywords in cls.FIELD_KEYWORDS.items():
                 value = cls.find_field(card, keywords)
 
@@ -1169,6 +1233,7 @@ class CardExtractor:
                     player[field] = value
                     player["raw_fields"][field] = value
 
+            # Resolve the player's profile link.
             if name_element:
                 anchor = (
                     name_element
@@ -1185,14 +1250,59 @@ class CardExtractor:
                 if anchor:
                     player["profile_url"] = anchor["href"]
 
+            # Preserve source evidence.
             preserve_source_element(player, card)
 
             player["raw_fields"]["Card Index"] = card_index
 
             finalize_extracted_player(player)
+
+            # Do not accept empty or obviously incomplete cards.
+            if not any(
+                clean_text(player.get(field, ""))
+                for field in (
+                    "jersey_number",
+                    "position",
+                    "height",
+                    "weight",
+                    "class_year",
+                )
+            ):
+                continue
+
+            # Prevent the same profile from being emitted twice
+            # by overlapping selectors.
+            profile = clean_text(
+                player.get("profile_url", "")
+            )
+
+            if profile:
+                normalized_profile = profile.rstrip("/").casefold()
+
+                if normalized_profile in seen_profiles:
+                    continue
+
+                seen_profiles.add(normalized_profile)
+
+            else:
+                # Fallback identity when no profile URL exists.
+                identity = (
+                    name.casefold(),
+                    clean_text(player.get("jersey_number", "")),
+                    clean_text(player.get("position", "")).casefold(),
+                    clean_text(player.get("height", "")),
+                    clean_text(player.get("weight", "")),
+                )
+
+                if identity in seen_records:
+                    continue
+
+                seen_records.add(identity)
+
             players.append(player)
 
         return players
+
 
 
 # ============================================================
