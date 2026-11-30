@@ -673,7 +673,21 @@ def extract_labeled_pairs(element):
                 )
             )
 
-            if label and value:
+            is_numeric_label = bool(
+                re.fullmatch(r"#?\s*\d{1,3}", label)
+            )
+
+            is_player_name = (
+                bool(label)
+                and PatternExtractor.is_likely_name(label)
+            )
+
+            if (
+                label
+                and value
+                and not is_numeric_label
+                and not is_player_name
+            ):
                 pairs[label] = value
 
     # Definition lists.
@@ -971,6 +985,7 @@ class TableExtractor:
 # ============================================================
 
 
+
 class CardExtractor:
 
     CARD_SELECTORS = [
@@ -1063,12 +1078,30 @@ class CardExtractor:
     @classmethod
     def contains_multiple_player_names(cls, card):
         """
-        Reject containers that contain multiple distinct
-        player names instead of representing one player.
+        Reject containers representing multiple players.
+
+        Checks both configured name elements and profile links.
+        This catches oversized roster containers where player
+        names are links rather than headings.
         """
 
         player_names = set()
 
+        def add_name(value):
+            name = clean_text(value)
+
+            if not PatternExtractor.is_likely_name(name):
+                return False
+
+            normalized = " ".join(
+                name.casefold().split()
+            )
+
+            player_names.add(normalized)
+
+            return len(player_names) > 1
+
+        # First inspect configured name elements.
         for selector in cls.NAME_SELECTORS:
             try:
                 elements = card.select(selector)
@@ -1080,17 +1113,18 @@ class CardExtractor:
                     element.get_text(" ", strip=True)
                 )
 
-                if not PatternExtractor.is_likely_name(name):
-                    continue
-
-                normalized = " ".join(
-                    name.casefold().split()
-                )
-
-                player_names.add(normalized)
-
-                if len(player_names) > 1:
+                if add_name(name):
                     return True
+
+        # Also inspect links. Some athletic websites put each
+        # player's name inside an anchor without using a heading.
+        for anchor in card.find_all("a", href=True):
+            name = clean_text(
+                anchor.get_text(" ", strip=True)
+            )
+
+            if add_name(name):
+                return True
 
         return False
 
@@ -1277,7 +1311,9 @@ class CardExtractor:
             )
 
             if profile:
-                normalized_profile = profile.rstrip("/").casefold()
+                normalized_profile = (
+                    profile.rstrip("/").casefold()
+                )
 
                 if normalized_profile in seen_profiles:
                     continue
@@ -1288,10 +1324,18 @@ class CardExtractor:
                 # Fallback identity when no profile URL exists.
                 identity = (
                     name.casefold(),
-                    clean_text(player.get("jersey_number", "")),
-                    clean_text(player.get("position", "")).casefold(),
-                    clean_text(player.get("height", "")),
-                    clean_text(player.get("weight", "")),
+                    clean_text(
+                        player.get("jersey_number", "")
+                    ),
+                    clean_text(
+                        player.get("position", "")
+                    ).casefold(),
+                    clean_text(
+                        player.get("height", "")
+                    ),
+                    clean_text(
+                        player.get("weight", "")
+                    ),
                 )
 
                 if identity in seen_records:
@@ -3182,7 +3226,7 @@ class RosterExtractorWindow(QMainWindow):
                 elif field in self.review_fields:
                     player[field] = value
 
-                else:
+                elif value or field in custom_fields:
                     custom_fields[field] = value
 
             player["custom_fields"] = custom_fields
