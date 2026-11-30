@@ -1324,6 +1324,7 @@ class StructuredDataExtractor:
 # EXTRACTION STRATEGY 4: PATTERN-BASED ROSTER
 # ============================================================
 
+
 class PatternExtractor:
 
     NAME_PATTERN = re.compile(
@@ -1336,7 +1337,7 @@ class PatternExtractor:
     )
 
     WEIGHT_PATTERN = re.compile(
-        r"\b(\d{2,3})\s*(?:lbs?|pounds)\b",
+        r"\b(?:1[4-9]\d|[2-3]\d{2})\s*(?:lbs?|pounds)?\b",
         re.IGNORECASE,
     )
 
@@ -1344,32 +1345,54 @@ class PatternExtractor:
         r"(?:^|\s)#\s*(\d{1,2})\b"
     )
 
+    POSITION_PATTERN = re.compile(
+        r"\b(?:"
+        r"quarterback|QB|"
+        r"running back|halfback|tailback|RB|HB|"
+        r"fullback|FB|"
+        r"wide receiver|WR|"
+        r"tight end|TE|"
+        r"offensive line|offensive tackle|offensive guard|OL|OT|OG|"
+        r"center|"
+        r"defensive line|defensive end|defensive tackle|DL|DE|DT|"
+        r"nose tackle|NT|"
+        r"linebacker|inside linebacker|middle linebacker|outside linebacker|LB|ILB|MLB|OLB|"
+        r"edge|edge rusher|EDGE|"
+        r"cornerback|CB|"
+        r"defensive back|DB|"
+        r"safety|free safety|strong safety|FS|SS|S|"
+        r"nickel|nickelback|NB|"
+        r"place kicker|placekicker|kicker|PK|K|"
+        r"punter|P|"
+        r"long snapper|LS|"
+        r"athlete|ATH|"
+        r")\b",
+        re.IGNORECASE,
+    )
+
+    CLASS_PATTERN = re.compile(
+        r"\b(?:"
+        r"freshman|sophomore|junior|senior|"
+        r"graduate student|graduate|"
+        r"redshirt freshman|redshirt sophomore|"
+        r"redshirt junior|redshirt senior|"
+        r"5th.year senior"
+        r")\b",
+        re.IGNORECASE,
+    )
+
     FIELD_LABELS = {
-        "position": [
-            "position", "pos"
-        ],
-        "height": [
-            "height", "ht"
-        ],
-        "weight": [
-            "weight", "wt"
-        ],
+        "position": ["position", "pos"],
+        "height": ["height", "ht"],
+        "weight": ["weight", "wt"],
         "class_year": [
             "class", "year", "academic year",
             "eligibility", "academic standing"
         ],
-        "experience": [
-            "experience", "years played"
-        ],
-        "hometown": [
-            "hometown", "home town"
-        ],
-        "high_school": [
-            "high school", "prep school"
-        ],
-        "previous_school": [
-            "previous school", "prev school"
-        ],
+        "experience": ["experience", "years played"],
+        "hometown": ["hometown", "home town"],
+        "high_school": ["high school", "prep school"],
+        "previous_school": ["previous school", "prev school"],
     }
 
     @classmethod
@@ -1388,10 +1411,26 @@ class PatternExtractor:
         return bool(cls.NAME_PATTERN.match(value))
 
     @classmethod
+    def has_player_evidence(cls, text):
+        text = clean_text(text)
+
+        if not cls.POSITION_PATTERN.search(text):
+            return False
+
+        supporting_signals = sum([
+            bool(cls.HEIGHT_PATTERN.search(text)),
+            bool(cls.WEIGHT_PATTERN.search(text)),
+            bool(cls.CLASS_PATTERN.search(text)),
+            bool(cls.JERSEY_PATTERN.search(text)),
+        ])
+
+        return supporting_signals >= 2
+
+    @classmethod
     def find_record_container(cls, anchor):
         current = anchor
 
-        for _ in range(6):
+        for _ in range(8):
             if current is None:
                 break
 
@@ -1399,35 +1438,48 @@ class PatternExtractor:
                 current.get_text(" ", strip=True)
             )
 
+            link_count = len(
+                current.find_all("a", href=True)
+            )
+
             if (
-                len(text) >= 20
-                and len(text) <= 1200
-                and (
-                    cls.HEIGHT_PATTERN.search(text)
-                    or cls.WEIGHT_PATTERN.search(text)
-                    or ":" in text
-                )
+                30 <= len(text) <= 1200
+                and link_count <= 8
+                and cls.has_player_evidence(text)
             ):
                 return current
 
             current = current.parent
 
-        return anchor.parent
+        # Never fall back to an arbitrary parent.
+        return None
 
     @staticmethod
     def extract_number_from_value(value):
-        match = re.search(r"\b(\d{1,2})\b", clean_text(value))
+        match = re.search(
+            r"\b(\d{1,2})\b",
+            clean_text(value)
+        )
 
-        if match:
-            return match.group(1)
-
-        return ""
+        return match.group(1) if match else ""
 
     @classmethod
     def extract_player(cls, anchor, record):
-        name = clean_text(anchor.get_text(" ", strip=True))
+        name = clean_text(
+            anchor.get_text(" ", strip=True)
+        )
 
         if not cls.is_likely_name(name):
+            return None
+
+        if record is None:
+            return None
+
+        text = clean_text(
+            record.get_text(" ", strip=True)
+        )
+
+        if not cls.has_player_evidence(text):
             return None
 
         player = initialize_extracted_player(name)
@@ -1435,17 +1487,20 @@ class PatternExtractor:
         if anchor.get("href"):
             player["profile_url"] = anchor["href"]
 
-        text = clean_text(record.get_text(" ", strip=True))
-
         height = cls.HEIGHT_PATTERN.search(text)
+
         if height:
-            player["height"] = normalize_height(height.group(0))
+            player["height"] = normalize_height(
+                height.group(0)
+            )
 
         weight = cls.WEIGHT_PATTERN.search(text)
+
         if weight:
-            player["weight"] = weight.group(1)
+            player["weight"] = weight.group(0).split()[0]
 
         number = cls.JERSEY_PATTERN.search(text)
+
         if number:
             player["jersey_number"] = number.group(1)
 
@@ -1470,10 +1525,28 @@ class PatternExtractor:
 
         preserve_source_element(player, record)
 
-        # Keep the full source text as evidence, not as one custom field.
+        # Retain the evidence used to identify the player.
         player["raw_fields"]["Pattern Source Text"] = text
 
         finalize_extracted_player(player)
+
+        # Final validation: position plus at least two
+        # independent supporting roster fields.
+        if not player.get("position"):
+            return None
+
+        supporting_fields = [
+            "height",
+            "weight",
+            "class_year",
+            "jersey_number",
+        ]
+
+        if sum(
+            bool(clean_text(player.get(field, "")))
+            for field in supporting_fields
+        ) < 2:
+            return None
 
         return player
 
@@ -1500,6 +1573,7 @@ class PatternExtractor:
                 players.append(player)
 
         return players
+
 
 
 # ============================================================
