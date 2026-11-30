@@ -4,6 +4,7 @@ import re
 import json
 import csv
 import sqlite3
+from wsgiref import headers
 import requests
 
 from pathlib import Path
@@ -596,8 +597,6 @@ def store_source_field(player, label, value):
     raw_fields[label] = value
 
     interpretation = ROSTER_INTELLIGENCE.interpret_field(label)
-    if interpretation.status == "unrecognized":
-        ROSTER_INTELLIGENCE.record_unknown_field(label)
 
     field = interpretation.canonical_field
 
@@ -907,14 +906,19 @@ class TableExtractor:
                     players.append(player)
 
                 if players:
-                    candidates.append({
-                        "method": "HTML Table",
-                        "players": players,
-                        "headers": headers,
-                        "table_index": table_index,
-                        "score": TableExtractor.score(players),
-                    })
+    # Only collect unknown labels from a confirmed roster table.
+    # These are actual column headers, not player values.
+                    for header in headers:
+                        if not source_field_type(header):
+                            ROSTER_INTELLIGENCE.record_unknown_header(header)
 
+                    candidates.append({
+        "method": "HTML Table",
+        "players": players,
+        "headers": headers,
+        "table_index": table_index,
+        "score": TableExtractor.score(players),
+    })
                 # Stop after the first plausible header in this table.
                 break
 

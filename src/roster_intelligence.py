@@ -1,3 +1,4 @@
+from cProfile import label
 import json
 import os
 
@@ -130,25 +131,39 @@ class RosterIntelligence:
 
         return self._batch_id
 
-    def record_unknown_field(self, label):
+    def record_unknown_header(self, label):
         """
-        Count an unknown source label within the current batch.
+    Record an unknown label only when it has been identified
+    as a potential roster column header.
 
-        Player names, player values, and complete roster records
-        are deliberately not accepted by this method.
-        """
+    Reject empty, oversized, numeric-only, URL-like, and
+    already-recognized labels before collecting evidence.
+    """
 
         if not self._batch_id:
             return
 
         label = str(label or "").strip()
 
-        if not label:
+        if not label or len(label) > 80:
+            return
+
+        if not any(character.isalpha() for character in label):
+            return
+
+        if "://" in label or "@" in label:
             return
 
         normalized = self.normalize_label(label)
 
         if not normalized:
+            return
+
+        try:
+            if self.local_field_resolver(label):
+                return
+        except Exception:
+            # If we cannot verify the label, do not collect it.
             return
 
         observation = self._candidate_observations.get(normalized)
@@ -160,6 +175,8 @@ class RosterIntelligence:
             }
         else:
             observation["occurrence_count"] += 1
+
+
 
     def submit_unknown_candidates(self):
         """
