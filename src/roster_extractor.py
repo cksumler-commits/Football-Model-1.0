@@ -16,6 +16,12 @@ from urllib.parse import (
     urljoin,
 )
 
+from roster_intelligence import (
+    RosterIntelligence,
+    ServiceIntelligenceProvider,
+)
+
+
 from bs4 import BeautifulSoup
 
 from PySide6.QtCore import QThread, Signal
@@ -519,7 +525,13 @@ def source_field_type(label):
             return field
 
     return ""
-
+ROSTER_INTELLIGENCE = RosterIntelligence(
+    local_field_resolver=source_field_type,
+    hosted_provider=ServiceIntelligenceProvider(
+        base_url="http://127.0.0.1:8000",
+        timeout=2.0,
+    ),
+)
 
 def normalize_height(value):
     value = clean_text(value)
@@ -583,7 +595,9 @@ def store_source_field(player, label, value):
 
     raw_fields[label] = value
 
-    field = source_field_type(label)
+    interpretation = ROSTER_INTELLIGENCE.interpret_field(label)
+
+    field = interpretation.canonical_field
 
     if field:
         normalized_value = value
