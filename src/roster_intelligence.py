@@ -321,7 +321,7 @@ class RosterIntelligence:
             return None, "No sample value was supplied for contextual validation."
 
         patterns = {
-            "jersey_number": r"^\d{1,2}$",
+            "jersey_number": r"^#?\d{1,2}$",
             "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\x22|in)?|\d{2,3}\s*cm)$",
             "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
             "class_year": (
