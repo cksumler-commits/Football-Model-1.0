@@ -1052,7 +1052,7 @@ def correct_mapping(request: MappingCorrectionRequest):
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT id, source_label, normalized_label, context
+                SELECT id, source_label, normalized_label, context, candidate_id
                 FROM knowledge_observations
                 WHERE id = %s
                 FOR UPDATE
@@ -1075,7 +1075,7 @@ def correct_mapping(request: MappingCorrectionRequest):
             if concept is None:
                 raise HTTPException(status_code=404, detail="Active concept not found.")
 
-            observation_id, source_label, normalized_label, context = observation
+            observation_id, source_label, normalized_label, context, candidate_id = observation
 
             cursor.execute(
                 """
@@ -1175,6 +1175,45 @@ def correct_mapping(request: MappingCorrectionRequest):
                     }),
                 ),
             )
+
+            # A corrected observation resolves its linked alias candidate
+            # in the same transaction. The candidate is already scoped to
+            # this semantic context, so this does not create global knowledge.
+            if candidate_id is not None:
+                cursor.execute(
+                    """
+                    UPDATE knowledge_candidates
+                    SET status = 'approved', updated_at = NOW()
+                    WHERE id = %s
+                      AND candidate_type = 'alias'
+                      AND status = 'pending_review'
+                    RETURNING id
+                    """,
+                    (candidate_id,),
+                )
+                resolved_candidate = cursor.fetchone()
+                if resolved_candidate:
+                    cursor.execute(
+                        """
+                        INSERT INTO knowledge_decisions (
+                            candidate_id, decision_type, selected_concept_id,
+                            actor_type, reason, evidence_snapshot
+                        )
+                        VALUES (%s, 'alias_approved', %s, 'human', %s, %s::jsonb)
+                        """,
+                        (
+                            candidate_id,
+                            concept[0],
+                            request.reason,
+                            json.dumps({
+                                "source": "mapping_correction",
+                                "observation_id": observation_id,
+                                "normalized_label": normalized_label,
+                                "context": context,
+                                "knowledge_key": concept[1],
+                            }),
+                        ),
+                    )
 
     return {
         "result": "mapping_corrected",
