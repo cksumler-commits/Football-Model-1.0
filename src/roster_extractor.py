@@ -503,6 +503,29 @@ def normalize_source_label(value):
     return re.sub(r"[^a-z0-9]", "", value)
 
 
+# Broad occupational signals, not a dictionary of team-specific job titles.
+STAFF_TITLE_CUES = re.compile(
+    r"\\b(?:head|assistant|associate|director|analyst|coordinator|"
+    r"manager|operations|personnel|recruiting|recruitment|trainer|"
+    r"coach|graduate|quality control|strength|conditioning|scouting|"
+    r"video|equipment|player development|academic|administrative|"
+    r"sports medicine|athletic training|executive|chief|deputy|"
+    r"communications|engagement|compliance|support|services)\\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_staff_title(value):
+    value = clean_text(value)
+    if (
+        not value
+        or len(value) > 180
+        or re.search(r"@|https?://|www\\.", value, re.IGNORECASE)
+    ):
+        return False
+    return bool(STAFF_TITLE_CUES.search(value))
+
+
 
 def source_field_type(label):
     raw = clean_text(label).casefold().strip()
@@ -1212,10 +1235,17 @@ class TableExtractor:
                             )
                         )
 
-                        if StaffExtractor._role_from_text(sample_value):
+                        if looks_like_staff_title(sample_value):
                             staff_role_values += 1
 
-                    if staff_role_values:
+                    sample_count = max(
+                        1,
+                        min(
+                            5,
+                            len(rows[rows.index(header_row) + 1:]),
+                        ),
+                    )
+                    if staff_role_values >= max(1, (sample_count + 1) // 2):
                         continue
 
 
@@ -2388,9 +2418,27 @@ class StaffExtractor:
                         "stafftitle", "staffrole", "jobfunction", "department",
                     })
                 )
+                position_index = next(
+                    (
+                        index for index, value in enumerate(candidate_headers)
+                        if normalize_source_label(value) == "position"
+                    ),
+                    None,
+                )
+                staff_title_values = 0
+                if position_index is not None and not explicit_role_header:
+                    for sample_row in rows[rows.index(candidate) + 1:rows.index(candidate) + 6]:
+                        sample_cells = sample_row.find_all(
+                            ["td", "th"], recursive=False
+                        )
+                        if position_index < len(sample_cells) and looks_like_staff_title(
+                            sample_cells[position_index].get_text(" ", strip=True)
+                        ):
+                            staff_title_values += 1
+
                 has_role = explicit_role_header or (
                     staff_structure and "position" in normalized
-                )
+                ) or staff_title_values > 0
 
                 if has_name and has_role:
                     header_row = candidate
