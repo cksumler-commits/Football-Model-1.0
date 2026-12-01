@@ -271,6 +271,14 @@ def _sample_supports_field(knowledge_key, sample_values):
 
     valid = [
         bool(re.fullmatch(pattern, value, re.IGNORECASE))
+        and not (
+            knowledge_key == "position"
+            and re.search(
+                r"\\b(?:coach|analyst|director|assistant|trainer|coordinator|manager|operations)\\b",
+                value,
+                re.IGNORECASE,
+            )
+        )
         for value in values
     ]
     if all(valid):
