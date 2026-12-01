@@ -27,12 +27,12 @@ class RosterPageAnalyzer:
         "[class*='coach-name']", "h2", "h3", "h4",
     )
     STAFF_TERMS = re.compile(
-        r"\b(?:head coach|assistant coach|associate head coach|"
-        r"offensive coordinator|defensive coordinator|"
-        r"special teams coordinator|position coach|"
-        r"strength and conditioning|graduate assistant|"
-        r"football analyst|director of football operations|"
-        r"director of player personnel|coach)\b",
+        r"\b(?:head|assistant|associate|director|analyst|coordinator|"
+        r"manager|operations|personnel|recruiting|recruitment|trainer|"
+        r"coach|graduate|quality control|strength|conditioning|scouting|"
+        r"video|equipment|player development|academic|administrative|"
+        r"sports medicine|athletic training|executive|chief|deputy|"
+        r"communications|engagement|compliance|support|services)\b",
         re.IGNORECASE,
     )
 
@@ -49,6 +49,7 @@ class RosterPageAnalyzer:
         for table_index, table in enumerate(tables):
             rows = table.find_all("tr")
             headers = []
+            header_row_index = None
             for row in rows[:10]:
                 cells = row.find_all(["th", "td"], recursive=False)
                 candidate = [
@@ -58,6 +59,7 @@ class RosterPageAnalyzer:
                 normalized = {cls._normalize(value) for value in candidate}
                 if normalized.intersection(cls.TABLE_NAME_HEADERS):
                     headers = candidate
+                    header_row_index = rows.index(row)
                     break
 
             normalized = {cls._normalize(value) for value in headers}
@@ -87,8 +89,38 @@ class RosterPageAnalyzer:
             has_explicit_staff_header = bool(
                 normalized.intersection({
                     "title", "role", "jobtitle", "responsibility",
-                    "department", "staffrole", "jobfunction",
+                    "department", "staffrole", "jobfunction", "stafftitle",
                 })
+            )
+
+            position_index = next(
+                (
+                    index for index, value in enumerate(headers)
+                    if cls._normalize(value) == "position"
+                ),
+                None,
+            )
+            sample_start = (header_row_index or 0) + 1
+            sample_rows = rows[sample_start:sample_start + 5]
+            staff_title_count = 0
+            if position_index is not None and not has_explicit_staff_header:
+                for sample_row in sample_rows:
+                    cells = sample_row.find_all(
+                        ["th", "td"], recursive=False
+                    )
+                    if (
+                        position_index < len(cells)
+                        and cls.STAFF_TERMS.search(
+                            cells[position_index].get_text(" ", strip=True)
+                        )
+                    ):
+                        staff_title_count += 1
+            staff_title_threshold = max(
+                1, (len(sample_rows) + 1) // 2
+            )
+            has_staff_title_values = (
+                position_index is not None
+                and staff_title_count >= staff_title_threshold
             )
 
             # Explicit staff semantics take precedence over generic headers
@@ -96,7 +128,7 @@ class RosterPageAnalyzer:
             if has_explicit_staff_header or (
                 has_staff_structure
                 and normalized.intersection({"position", "title", "role"})
-            ):
+            ) or has_staff_title_values:
                 staff_tables += 1
                 evidence.append({
                     "type": "staff_table",
