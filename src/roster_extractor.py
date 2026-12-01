@@ -2411,14 +2411,20 @@ class StaffExtractor:
                 None,
             )
 
+            role_header_priority = (
+                "title", "jobtitle", "stafftitle", "staffrole",
+                "role", "jobfunction", "responsibility",
+                "department", "position",
+            )
+            normalized_table_headers = [
+                normalize_source_label(value)
+                for value in headers
+            ]
             role_index = next(
                 (
-                    index for index, value in enumerate(headers)
-                    if normalize_source_label(value) in {
-                        "title", "role", "position",
-                        "responsibility", "jobtitle", "stafftitle",
-                        "staffrole", "jobfunction", "department",
-                    }
+                    normalized_table_headers.index(header)
+                    for header in role_header_priority
+                    if header in normalized_table_headers
                 ),
                 None,
             )
