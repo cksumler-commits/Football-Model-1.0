@@ -2196,7 +2196,6 @@ class StaffExtractor:
         record = initialize_extracted_player(name)
         record["record_type"] = "staff"
         record["staff_role"] = role
-        record["position"] = role
 
         if name_element:
             anchor = (
