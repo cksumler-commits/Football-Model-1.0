@@ -23,11 +23,10 @@ from intelligence_service.app import (
 
 class ContextualKnowledgeWorkflowTests(unittest.TestCase):
     def test_rejection_is_context_specific_and_correction_is_learned(self):
-        token = uuid4().hex[:12]
-        label = f"STAR-{token}".upper()
+        label = "STAR"
         normalized = label.casefold()
-        roster_key = f"test_position_{token}"
-        role_key = f"test_role_{token}"
+        roster_key = "position"
+        role_key = "defensive_role"
 
         with get_intelligence_connection() as conn:
             with conn.cursor() as cursor:
