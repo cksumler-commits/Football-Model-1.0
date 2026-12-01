@@ -685,27 +685,29 @@ def store_source_field(
     raw_fields = player.setdefault("raw_fields", {})
     custom_fields = player.setdefault("custom_fields", {})
 
-    # Resolve the field BEFORE applying generic value rejection.
+    # Run every field through contextual interpretation, including known
+    # aliases. A familiar header is not enough if its observed value conflicts.
     field = source_field_type(label)
 
-    if not field:
-        if not allow_custom or not (
-            is_credible_roster_header(label)
-            or is_composite_roster_header(label)
-        ):
-            return False
+    if not field and not allow_custom:
+        return False
 
-        interpretation = ROSTER_INTELLIGENCE.interpret_field(
-            label,
-            sample_values=[value],
-            nearby_headers=nearby_headers,
-        )
+    if not field and not (
+        is_credible_roster_header(label)
+        or is_composite_roster_header(label)
+    ):
+        return False
 
-        field = getattr(
-            interpretation,
-            "canonical_field",
-            "",
-        )
+    interpretation = ROSTER_INTELLIGENCE.interpret_field(
+        label,
+        sample_values=[value],
+        nearby_headers=nearby_headers,
+    )
+
+    if getattr(interpretation, "status", "unrecognized") == "recognized":
+        field = getattr(interpretation, "canonical_field", "") or field
+    else:
+        field = ""
 
     if field:
         normalized_value = value
