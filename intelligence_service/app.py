@@ -95,6 +95,23 @@ class CandidateSubmissionRequest(BaseModel):
         le=10000,
     )
 
+    context: str = Field(default="college_roster", min_length=1, max_length=100)
+
+
+class ConceptProposalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    knowledge_key: str = Field(min_length=1, max_length=100)
+    display_name: str = Field(min_length=1, max_length=150)
+    category: str = Field(min_length=1, max_length=50)
+    description: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ConceptCandidateApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: int = Field(gt=0)
+
 
 class CandidateApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -106,11 +123,15 @@ class CandidateApprovalRequest(BaseModel):
         max_length=150,
     )
 
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
 
 class CandidateRejectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     candidate_id: int = Field(gt=0)
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
 
 # ============================================================
 # NORMALIZATION HELPERS
@@ -515,7 +536,7 @@ def submit_candidate(
                     'alias',
                     %s,
                     %s,
-                    'college_roster'
+                    %s
                 )
                 ON CONFLICT (
                     normalized_alias,
@@ -525,7 +546,7 @@ def submit_candidate(
                     updated_at = NOW()
                 RETURNING id, status
                 """,
-                (label, normalized),
+                (label, normalized, request.context),
             )
 
             candidate_id, candidate_status = (
@@ -589,7 +610,7 @@ def get_pending_candidates(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     """
-    Retrieve unreviewed alias candidates and their evidence.
+    Retrieve all unreviewed terminology and concept candidates.
     """
 
     with get_intelligence_connection() as conn:
@@ -603,6 +624,10 @@ def get_pending_candidates(
                     c.normalized_alias,
                     c.context,
                     c.candidate_type,
+                    c.proposed_knowledge_key,
+                    c.proposed_display_name,
+                    c.proposed_category,
+                    c.proposed_description,
                     c.status,
                     c.created_at,
                     c.updated_at,
@@ -631,7 +656,6 @@ def get_pending_candidates(
                 FROM knowledge_candidates c
 
                 WHERE c.status = 'pending_review'
-                  AND c.candidate_type = 'alias'
 
                 ORDER BY c.created_at ASC, c.id ASC
 
@@ -651,10 +675,14 @@ def get_pending_candidates(
             "normalized_alias": row[2],
             "context": row[3],
             "candidate_type": row[4],
-            "status": row[5],
-            "created_at": row[6],
-            "updated_at": row[7],
-            "evidence": row[8],
+            "proposed_knowledge_key": row[5],
+            "proposed_display_name": row[6],
+            "proposed_category": row[7],
+            "proposed_description": row[8],
+            "status": row[9],
+            "created_at": row[10],
+            "updated_at": row[11],
+            "evidence": row[12],
         })
 
     return {
@@ -974,6 +1002,31 @@ def approve_candidate(
 
             cursor.fetchone()
 
+            cursor.execute(
+                """
+                INSERT INTO knowledge_decisions (
+                    candidate_id,
+                    decision_type,
+                    selected_concept_id,
+                    actor_type,
+                    reason,
+                    evidence_snapshot
+                )
+                VALUES (%s, 'alias_approved', %s, 'human', %s, %s::jsonb)
+                """,
+                (
+                    candidate_id,
+                    concept_id,
+                    request.reason,
+                    __import__("json").dumps({
+                        "alias": proposed_alias,
+                        "normalized_alias": normalized_alias,
+                        "context": candidate_context,
+                        "knowledge_key": concept_key,
+                    }),
+                ),
+            )
+
     return {
         "result": "approved",
         "candidate_id": candidate_id,
@@ -1022,6 +1075,27 @@ def reject_candidate(
             )
 
             rejected = cursor.fetchone()
+
+            if rejected is not None:
+                cursor.execute(
+                    """
+                    INSERT INTO knowledge_decisions (
+                        candidate_id,
+                        decision_type,
+                        actor_type,
+                        reason,
+                        evidence_snapshot
+                    )
+                    VALUES (%s, 'candidate_rejected', 'human', %s, %s::jsonb)
+                    """,
+                    (
+                        rejected[0],
+                        request.reason,
+                        __import__("json").dumps({
+                            "proposed_alias": rejected[1],
+                        }),
+                    ),
+                )
 
             if rejected is None:
                 cursor.execute(
