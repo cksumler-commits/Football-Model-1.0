@@ -1256,6 +1256,15 @@ class TableExtractor:
                             header,
                             value,
                             allow_custom=True,
+                            nearby_headers=headers,
+                            surrounding_record=dict(zip(headers, values)),
+                            element_tag=getattr(row, "name", None),
+                            element_classes=list(row.get("class", []) or []),
+                            page_section=(
+                                table.get("id")
+                                or " ".join(table.get("class", []) or [])
+                                or None
+                            ),
                         )
 
                     # Use a link in the row only if the name cell
