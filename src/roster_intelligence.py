@@ -59,11 +59,13 @@ class ServiceIntelligenceProvider:
         sample_values=None,
         batch_id=None,
         source_url=None,
+        nearby_headers=None,
     ):
         payload = {
             "source_label": label,
             "context": "college_roster",
             "sample_values": list(sample_values or [])[:12],
+            "nearby_headers": list(nearby_headers or [])[:30],
             "batch_id": batch_id,
             "source_url": source_url,
             "structural_context": {
@@ -297,7 +299,12 @@ class RosterIntelligence:
         # Do not infer class year from a generic "year" header.
         return None
 
-    def interpret_field(self, label, sample_values=None):
+    def interpret_field(
+        self,
+        label,
+        sample_values=None,
+        nearby_headers=None,
+    ):
         label = str(label or "").strip()
 
         if not label:
@@ -326,9 +333,14 @@ class RosterIntelligence:
             self.normalize_label(value)
             for value in (sample_values or [])[:5]
         )
+        header_signature = tuple(
+            self.normalize_label(value)
+            for value in (nearby_headers or [])[:12]
+        )
         cache_key = (
             self.normalize_label(label),
             sample_signature,
+            header_signature,
         )
 
         if cache_key in self._cache:
@@ -377,6 +389,7 @@ class RosterIntelligence:
                     sample_values=sample_values,
                     batch_id=self._batch_id,
                     source_url=self._source_url,
+                    nearby_headers=nearby_headers,
                 )
 
                 status = response.get("status", "unrecognized")
