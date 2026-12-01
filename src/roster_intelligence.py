@@ -262,19 +262,6 @@ class RosterIntelligence:
                 # If we cannot verify the label, do not collect it.
                 return
 
-        related_interpretations = [
-            result
-            for key, result in self._cache.items()
-            if len(key) >= 2
-            and key[0] == context
-            and key[1] == normalized
-        ]
-        if related_interpretations and all(
-            result.status == "recognized"
-            for result in related_interpretations
-        ):
-            return
-
         observation_key = (context, normalized)
         observation = self._candidate_observations.get(observation_key)
 
