@@ -697,9 +697,15 @@ def submit_candidate(
                 SET candidate_id = %s
                 WHERE batch_id = %s
                   AND normalized_label = %s
+                  AND context = %s
                   AND candidate_id IS NULL
                 """,
-                (candidate_id, request.batch_id, normalized),
+                (
+                    candidate_id,
+                    request.batch_id,
+                    normalized,
+                    candidate_context,
+                ),
             )
 
     return {
