@@ -249,14 +249,19 @@ class RosterIntelligence:
         if not normalized:
             return
 
-        try:
-            if self.local_field_resolver(label):
-                return
-        except Exception:
-            # If we cannot verify the label, do not collect it.
-            return
-
         context = str(context or "college_roster").strip().casefold()
+
+        # A field recognized in player-roster context may still be unknown
+        # terminology in another semantic context (e.g. "Position" in a
+        # staff directory). Only apply the local resolver in its own context.
+        if context == "college_roster":
+            try:
+                if self.local_field_resolver(label):
+                    return
+            except Exception:
+                # If we cannot verify the label, do not collect it.
+                return
+
         observation_key = (context, normalized)
         observation = self._candidate_observations.get(observation_key)
 
