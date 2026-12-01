@@ -6,6 +6,7 @@ class RosterPageAnalyzer:
     TABLE_NAME_HEADERS = {
         "name", "player", "playername", "fullname",
         "athlete", "studentathlete", "rostername",
+        "staff", "staffmember", "employee", "person",
     }
     PLAYER_HEADERS = {
         "jerseynumber", "number", "jersey", "height", "ht",
