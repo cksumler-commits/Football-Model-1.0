@@ -53,6 +53,7 @@ from backup_manager import create_backup
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from player_management import PlayerManagementDialog
+from roster_intelligence_review import RosterIntelligenceReviewDialog
 
 
 
@@ -3395,6 +3396,19 @@ class FootballApp(QMainWindow):
         layout.addWidget(roster_management_title)
         layout.addWidget(roster_management_description)
         layout.addWidget(roster_management_button)
+
+        intelligence_review_button = QPushButton(
+            "Review Shared Roster Intelligence"
+        )
+        intelligence_review_button.setFixedWidth(260)
+        intelligence_review_button.setToolTip(
+            "Review terminology and concepts learned from roster sources."
+        )
+        intelligence_review_button.clicked.connect(
+            self.open_roster_intelligence_review
+        )
+        layout.addWidget(intelligence_review_button)
+
         self.player_management_button = QPushButton("Manage Players")
 
         self.player_management_button.clicked.connect(
@@ -3428,6 +3442,10 @@ class FootballApp(QMainWindow):
 
         dialog.exec()
 
+
+    def open_roster_intelligence_review(self):
+        dialog = RosterIntelligenceReviewDialog(parent=self)
+        dialog.exec()
 
     def open_player_management(self):
         dialog = PlayerManagementDialog(
