@@ -2426,8 +2426,9 @@ class StaffExtractor:
                     None,
                 )
                 staff_title_values = 0
+                sample_rows = rows[rows.index(candidate) + 1:rows.index(candidate) + 6]
                 if position_index is not None and not explicit_role_header:
-                    for sample_row in rows[rows.index(candidate) + 1:rows.index(candidate) + 6]:
+                    for sample_row in sample_rows:
                         sample_cells = sample_row.find_all(
                             ["td", "th"], recursive=False
                         )
@@ -2436,9 +2437,15 @@ class StaffExtractor:
                         ):
                             staff_title_values += 1
 
+                staff_title_threshold = max(
+                    1, (len(sample_rows) + 1) // 2
+                )
                 has_role = explicit_role_header or (
                     staff_structure and "position" in normalized
-                ) or staff_title_values > 0
+                ) or (
+                    position_index is not None
+                    and staff_title_values >= staff_title_threshold
+                )
 
                 if has_name and has_role:
                     header_row = candidate
