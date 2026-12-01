@@ -258,6 +258,82 @@ class RosterIntelligenceReviewDialog(QDialog):
                 "No pending terminology or concept candidates."
             )
 
+    @staticmethod
+    def _format_candidate_details(candidate):
+        candidate_type = candidate.get("candidate_type", "alias")
+        title = (
+            candidate.get("proposed_alias")
+            if candidate_type == "alias"
+            else candidate.get("proposed_display_name")
+        ) or candidate.get("proposed_knowledge_key") or "(unnamed)"
+        lines = [
+            f"Candidate: {title}",
+            f"Candidate ID: {candidate.get('candidate_id')}",
+            f"Type: {candidate_type}",
+            f"Semantic context: {candidate.get('context') or 'Global / unscoped'}",
+            f"Status: {candidate.get('status', 'pending_review')}",
+        ]
+
+        if candidate.get("proposed_knowledge_key"):
+            lines.append(
+                f"Proposed concept key: {candidate['proposed_knowledge_key']}"
+            )
+        if candidate.get("proposed_category"):
+            lines.append(
+                f"Proposed category: {candidate['proposed_category']}"
+            )
+        if candidate.get("proposed_description"):
+            lines.append(
+                f"Description: {candidate['proposed_description']}"
+            )
+
+        evidence = candidate.get("evidence") or []
+        lines.append(f"\nCANDIDATE EVIDENCE ({len(evidence)})")
+        for item in evidence:
+            lines.append(
+                f"- Domain: {item.get('source_domain') or 'unknown'} | "
+                f"Occurrences: {item.get('occurrence_count', 0)} | "
+                f"Batch: {item.get('batch_id', 'unknown')}"
+            )
+
+        observations = candidate.get("observations") or []
+        lines.append(f"\nSOURCE OBSERVATIONS ({len(observations)})")
+        for index, observation in enumerate(observations, start=1):
+            lines.extend([
+                f"\nObservation {index} (ID {observation.get('observation_id')})",
+                f"  Label: {observation.get('source_label')}",
+                f"  Context: {observation.get('context') or 'Global / unscoped'}",
+                f"  Interpretation: {observation.get('interpretation_status')}",
+                f"  Source URL: {observation.get('source_url') or 'Not supplied'}",
+                "  Sample values: "
+                + json.dumps(observation.get("sample_values") or [], ensure_ascii=False),
+                "  Nearby headers: "
+                + json.dumps(observation.get("nearby_headers") or [], ensure_ascii=False),
+                "  Surrounding record: "
+                + json.dumps(
+                    observation.get("surrounding_record") or {},
+                    ensure_ascii=False,
+                    default=str,
+                ),
+                "  Structural evidence: "
+                + json.dumps(
+                    observation.get("structural_context") or {},
+                    ensure_ascii=False,
+                    default=str,
+                ),
+                f"  Element: {observation.get('element_tag') or 'unknown'}",
+                "  Element classes: "
+                + json.dumps(observation.get("element_classes") or []),
+                f"  Page section: {observation.get('page_section') or 'unknown'}",
+            ])
+
+        if not observations:
+            lines.append(
+                "No source observations are attached yet. This may be a "
+                "manually proposed concept or an older candidate."
+            )
+        return "\n".join(lines)
+
     def _selected_candidate(self):
         row = self.candidate_table.currentRow()
         if row < 0 or row >= len(self.candidates):
@@ -283,8 +359,18 @@ class RosterIntelligenceReviewDialog(QDialog):
             self.observation_combo.addItem(label, index)
 
         self.evidence_view.setPlainText(
-            json.dumps(candidate, indent=2, ensure_ascii=False, default=str)
+            self._format_candidate_details(candidate)
         )
+
+        # Default to the candidate's currently proposed concept, never an
+        # arbitrary first item in the global concept list.
+        self.concept_combo.setCurrentIndex(-1)
+        proposed_key = candidate.get("proposed_knowledge_key")
+        if proposed_key:
+            for index, concept in enumerate(self.concepts):
+                if concept.get("knowledge_key") == proposed_key:
+                    self.concept_combo.setCurrentIndex(index)
+                    break
 
         is_alias = candidate.get("candidate_type") == "alias"
         has_observations = bool(self.current_observations)
