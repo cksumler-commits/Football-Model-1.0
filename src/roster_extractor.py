@@ -23,6 +23,7 @@ from roster_intelligence import (
 )
 
 from roster_page_intelligence import RosterPageAnalyzer
+from roster_intelligence_review import RosterIntelligenceReviewDialog
 
 
 from bs4 import BeautifulSoup
@@ -3953,12 +3954,18 @@ class RosterExtractorWindow(QMainWindow):
         self.clear_button = QPushButton("Clear Results")
         self.clear_button.clicked.connect(self.clear_results)
 
+        self.intelligence_review_button = QPushButton("Review Intelligence")
+        self.intelligence_review_button.clicked.connect(
+            self.open_intelligence_review
+        )
+
         actions.addWidget(self.save_button)
         actions.addWidget(self.json_button)
         actions.addWidget(self.csv_button)
         actions.addWidget(self.select_flagged_button)
         actions.addWidget(self.delete_selected_button)
         actions.addWidget(self.clear_button)
+        actions.addWidget(self.intelligence_review_button)
 
         layout.addLayout(actions)
         layout.addWidget(self.progress_bar)
@@ -3968,6 +3975,13 @@ class RosterExtractorWindow(QMainWindow):
 
         self.set_actions_enabled(False)
         self.refresh_library()
+
+    def open_intelligence_review(self):
+        dialog = RosterIntelligenceReviewDialog(
+            provider=ROSTER_INTELLIGENCE.hosted_provider,
+            parent=self,
+        )
+        dialog.exec()
 
     # --------------------------------------------------------
     # INDIVIDUAL EXTRACTION
