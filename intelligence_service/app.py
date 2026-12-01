@@ -305,6 +305,29 @@ def _contextual_match_evidence(
     normalized_key = (
         normalize_label(knowledge_key).replace(" ", "").replace("_", "")
     )
+
+    # Semantic contexts are not interchangeable. A global alias may be
+    # available in several contexts, but player-only concepts must never
+    # become staff titles merely because a text value happens to fit.
+    player_only_fields = {
+        "jerseynumber", "height", "weight", "classyear",
+        "hometown", "highschool", "previousschool",
+        "playerposition", "position",
+    }
+    staff_only_fields = {
+        "staffrole", "jobtitle", "coachtitle", "recruitingrole",
+    }
+    if context == "staff_directory" and normalized_key in player_only_fields:
+        return False, 0.0, (
+            "This concept describes player roster data and is not eligible "
+            "for automatic mapping in a staff-directory context."
+        )
+    if context == "college_roster" and normalized_key in staff_only_fields:
+        return False, 0.0, (
+            "This concept describes staff-directory data and is not eligible "
+            "for automatic mapping in a player-roster context."
+        )
+
     header_match = any(
         normalized_key in header.replace(" ", "").replace("_", "")
         or header.replace(" ", "").replace("_", "") in normalized_key
