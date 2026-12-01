@@ -299,6 +299,61 @@ class RosterIntelligence:
         # Do not infer class year from a generic "year" header.
         return None
 
+    @staticmethod
+    def _validate_local_field_value(field_name, sample_values):
+        """Check a known local field against the observed value before mapping."""
+        import re
+
+        values = [
+            str(value or "").strip()
+            for value in (sample_values or [])
+            if str(value or "").strip()
+        ]
+        if not values:
+            return None, "No sample value was supplied for contextual validation."
+
+        patterns = {
+            "jersey_number": r"^\\d{1,2}$",
+            "height": r"^(?:[4-7]\\s*[-'’]\\s*\\d{1,2}\\s*(?:\\\"|in)?|\\d{2,3}\\s*cm)$",
+            "weight": r"^\\d{2,3}(?:\\s*(?:lbs?|pounds?))?$",
+            "class_year": (
+                r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|"
+                r"sophomore|junior|senior|graduate|redshirt\\s*"
+                r"(?:freshman|sophomore|junior|senior)|r[- ]?(?:fr|so|jr|sr)\\.?)$"
+            ),
+            "name": r"^[A-Za-z][A-Za-z'. -]+\\s+[A-Za-z][A-Za-z'. -]+$",
+            "position": r"^[A-Za-z0-9+./ -]{1,16}$",
+        }
+
+        pattern = patterns.get(field_name)
+        if pattern is not None:
+            valid = [
+                bool(re.fullmatch(pattern, value, re.IGNORECASE))
+                for value in values
+            ]
+            if all(valid):
+                return True, "Observed values match the expected field shape."
+            if not any(valid):
+                return False, "Observed values conflict with the expected field shape."
+            return None, "Observed values are inconsistent."
+
+        # Descriptive roster fields should contain meaningful text rather
+        # than a bare number, URL, or contact detail.
+        if field_name in {
+            "hometown", "high_school", "previous_school", "experience"
+        }:
+            valid = [
+                any(character.isalpha() for character in value)
+                and not value.startswith(("http://", "https://", "www."))
+                and "@" not in value
+                for value in values
+            ]
+            if all(valid):
+                return True, "Observed values are plausible descriptive roster data."
+            return False, "Observed values do not look like descriptive roster data."
+
+        return None, "No safe local value-shape rule exists for this field."
+
     def interpret_field(
         self,
         label,
@@ -319,14 +374,27 @@ class RosterIntelligence:
         )
         if contextual:
             canonical_field, confidence, explanation = contextual
+            supported, validation_reason = self._validate_local_field_value(
+                canonical_field,
+                sample_values,
+            )
+            if supported is False or supported is None:
+                return FieldInterpretation(
+                    source_label=label,
+                    status="ambiguous",
+                    confidence=0.0,
+                    source="contextual_rules",
+                    knowledge_version="contextual-2",
+                    explanation=validation_reason,
+                )
             return FieldInterpretation(
                 source_label=label,
                 canonical_field=canonical_field,
                 status="recognized",
-                confidence=confidence,
+                confidence=min(confidence, 0.96),
                 source="contextual_rules",
-                knowledge_version="contextual-1",
-                explanation=explanation,
+                knowledge_version="contextual-2",
+                explanation=explanation + " " + validation_reason,
             )
 
         sample_signature = tuple(
@@ -364,19 +432,36 @@ class RosterIntelligence:
                 f"{type(error).__name__}: {error}"
             )
 
-        # Existing deterministic rules take priority.
+        # Existing deterministic aliases remain useful, but their values
+        # must still agree with the expected field shape.
         if canonical_field:
-            result = FieldInterpretation(
-                source_label=label,
-                canonical_field=canonical_field,
-                status="recognized",
-                confidence=1.0,
-                source="local_rules",
-                knowledge_version="local-1",
-                explanation=(
-                    "Matched an existing deterministic field alias."
-                ),
+            supported, validation_reason = self._validate_local_field_value(
+                canonical_field,
+                sample_values,
             )
+
+            if supported is True:
+                result = FieldInterpretation(
+                    source_label=label,
+                    canonical_field=canonical_field,
+                    status="recognized",
+                    confidence=0.96,
+                    source="local_rules_with_context",
+                    knowledge_version="local-2",
+                    explanation=(
+                        "Matched a deterministic field alias and validated "
+                        "its observed value. " + validation_reason
+                    ),
+                )
+            else:
+                result = FieldInterpretation(
+                    source_label=label,
+                    status="ambiguous",
+                    confidence=0.0,
+                    source="local_rules_with_context",
+                    knowledge_version="local-2",
+                    explanation=validation_reason,
+                )
 
             self._cache[cache_key] = result
             return result
