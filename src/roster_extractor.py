@@ -2258,7 +2258,7 @@ class StaffExtractor:
                         value for value in text_lines
                         if value != name
                         and len(value) <= 180
-                        and not cls._role_from_text(value)
+                        and looks_like_staff_title(value)
                         and not re.search(r"@|https?://", value, re.I)
                     ),
                     "",
