@@ -417,10 +417,23 @@ class RosterIntelligence:
             self.normalize_label(value)
             for value in (nearby_headers or [])[:12]
         )
+        structure_signature = (
+            self.normalize_label(element_tag or ""),
+            tuple(
+                self.normalize_label(value)
+                for value in (element_classes or [])[:12]
+            ),
+            self.normalize_label(page_section or ""),
+            tuple(sorted(
+                self.normalize_label(key)
+                for key in (surrounding_record or {}).keys()
+            )),
+        )
         cache_key = (
             self.normalize_label(label),
             sample_signature,
             header_signature,
+            structure_signature,
         )
 
         if cache_key in self._cache:
