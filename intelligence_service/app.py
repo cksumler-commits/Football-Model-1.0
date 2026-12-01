@@ -3,7 +3,7 @@ import re
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from intelligence_service.database import get_intelligence_connection
@@ -88,6 +88,22 @@ class CandidateSubmissionRequest(BaseModel):
         le=10000,
     )
 
+
+class CandidateApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: int = Field(gt=0)
+
+    knowledge_key: str = Field(
+        min_length=1,
+        max_length=150,
+    )
+
+
+class CandidateRejectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: int = Field(gt=0)
 
 # ============================================================
 # NORMALIZATION HELPERS
@@ -369,5 +385,487 @@ def submit_candidate(
         "explanation": (
             "Terminology and extraction evidence recorded. "
             "No trusted knowledge was changed."
+        ),
+    }
+
+
+# ============================================================
+# CANDIDATE REVIEW
+# ============================================================
+
+@app.get("/v1/candidates/pending")
+def get_pending_candidates(
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    """
+    Retrieve unreviewed alias candidates and their evidence.
+    """
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+
+            cursor.execute(
+                """
+                SELECT
+                    c.id,
+                    c.proposed_alias,
+                    c.normalized_alias,
+                    c.context,
+                    c.candidate_type,
+                    c.status,
+                    c.created_at,
+                    c.updated_at,
+
+                    COALESCE(
+                        (
+                            SELECT jsonb_agg(
+                                jsonb_build_object(
+                                    'source_domain',
+                                    e.source_domain,
+                                    'batch_id',
+                                    e.batch_id,
+                                    'occurrence_count',
+                                    e.occurrence_count,
+                                    'created_at',
+                                    e.created_at
+                                )
+                                ORDER BY e.created_at DESC
+                            )
+                            FROM knowledge_candidate_evidence e
+                            WHERE e.candidate_id = c.id
+                        ),
+                        '[]'::jsonb
+                    ) AS evidence
+
+                FROM knowledge_candidates c
+
+                WHERE c.status = 'pending_review'
+                  AND c.candidate_type = 'alias'
+
+                ORDER BY c.created_at ASC, c.id ASC
+
+                LIMIT %s
+                """,
+                (limit,),
+            )
+
+            rows = cursor.fetchall()
+
+    candidates = []
+
+    for row in rows:
+        candidates.append({
+            "candidate_id": row[0],
+            "proposed_alias": row[1],
+            "normalized_alias": row[2],
+            "context": row[3],
+            "candidate_type": row[4],
+            "status": row[5],
+            "created_at": row[6],
+            "updated_at": row[7],
+            "evidence": row[8],
+        })
+
+    return {
+        "result": "success",
+        "count": len(candidates),
+        "candidates": candidates,
+    }
+
+
+@app.get("/v1/concepts")
+def get_active_concepts():
+    """
+    Retrieve existing trusted concepts available for mapping.
+    """
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+
+            cursor.execute(
+                """
+                SELECT
+                    id,
+                    knowledge_key,
+                    display_name,
+                    category,
+                    description
+
+                FROM knowledge_concepts
+
+                WHERE status = 'active'
+
+                ORDER BY category, display_name
+                """
+            )
+
+            rows = cursor.fetchall()
+
+    return {
+        "result": "success",
+        "count": len(rows),
+        "concepts": [
+            {
+                "id": row[0],
+                "knowledge_key": row[1],
+                "display_name": row[2],
+                "category": row[3],
+                "description": row[4],
+            }
+            for row in rows
+        ],
+    }
+
+
+# ============================================================
+# CANDIDATE APPROVAL
+# ============================================================
+
+@app.post("/v1/candidates/approve")
+def approve_candidate(
+    request: CandidateApprovalRequest,
+):
+    """
+    Approve an alias candidate and connect it to an existing
+    active knowledge concept.
+
+    The candidate and alias changes occur in one transaction.
+    """
+
+    knowledge_key = request.knowledge_key.strip()
+
+    if not knowledge_key:
+        raise HTTPException(
+            status_code=422,
+            detail="A knowledge key is required.",
+        )
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+
+            # Lock the candidate so simultaneous reviews cannot
+            # approve or reject it at the same time.
+            cursor.execute(
+                """
+                SELECT
+                    id,
+                    proposed_alias,
+                    normalized_alias,
+                    context,
+                    candidate_type,
+                    status
+
+                FROM knowledge_candidates
+
+                WHERE id = %s
+
+                FOR UPDATE
+                """,
+                (request.candidate_id,),
+            )
+
+            candidate = cursor.fetchone()
+
+            if candidate is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Candidate not found.",
+                )
+
+            (
+                candidate_id,
+                proposed_alias,
+                normalized_alias,
+                candidate_context,
+                candidate_type,
+                candidate_status,
+            ) = candidate
+
+            if candidate_status != "pending_review":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "This candidate has already been reviewed. "
+                        f"Current status: {candidate_status}."
+                    ),
+                )
+
+            if candidate_type != "alias":
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "This endpoint only supports alias candidates."
+                    ),
+                )
+
+            # Verify that the selected concept exists and is active.
+            cursor.execute(
+                """
+                SELECT id, knowledge_key, display_name
+
+                FROM knowledge_concepts
+
+                WHERE knowledge_key = %s
+                  AND status = 'active'
+
+                FOR SHARE
+                """,
+                (knowledge_key,),
+            )
+
+            concept = cursor.fetchone()
+
+            if concept is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=(
+                        "The selected active knowledge concept "
+                        "does not exist."
+                    ),
+                )
+
+            concept_id, concept_key, concept_name = concept
+
+            # Serialize approvals for the same normalized alias
+            # and context. This protects against duplicate inserts
+            # even though the aliases table has no unique index.
+            lock_context = candidate_context or ""
+
+            cursor.execute(
+                """
+                SELECT pg_advisory_xact_lock(
+                    hashtext(%s),
+                    hashtext(%s)
+                )
+                """,
+                (normalized_alias, lock_context),
+            )
+
+            # Check both global aliases and aliases applicable
+            # to this candidate's specific context.
+            cursor.execute(
+                """
+                SELECT
+                    id,
+                    concept_id,
+                    context,
+                    status
+
+                FROM knowledge_aliases
+
+                WHERE normalized_alias = %s
+                  AND (
+                      context IS NULL
+                      OR context = %s
+                  )
+
+                ORDER BY
+                    CASE
+                        WHEN context = %s THEN 0
+                        ELSE 1
+                    END,
+                    id
+
+                FOR UPDATE
+                """,
+                (
+                    normalized_alias,
+                    candidate_context,
+                    candidate_context,
+                ),
+            )
+
+            existing_aliases = cursor.fetchall()
+
+            # Never silently redirect an existing alias to another
+            # concept. A human must resolve that conflict.
+            conflicting_aliases = [
+                alias
+                for alias in existing_aliases
+                if alias[1] != concept_id
+            ]
+
+            if conflicting_aliases:
+                conflict_details = [
+                    {
+                        "alias_id": alias[0],
+                        "existing_concept_id": alias[1],
+                        "context": alias[2],
+                        "status": alias[3],
+                    }
+                    for alias in conflicting_aliases
+                ]
+
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": (
+                            "This alias already points to another "
+                            "concept in an applicable context. "
+                            "No knowledge was changed."
+                        ),
+                        "conflicts": conflict_details,
+                    },
+                )
+
+            alias_id = None
+            alias_action = "already_registered"
+
+            if existing_aliases:
+                # An alias for the same concept already exists.
+                # Reactivate it if it was previously inactive or
+                # historical.
+                existing_alias = existing_aliases[0]
+
+                alias_id = existing_alias[0]
+
+                if existing_alias[3] != "active":
+                    cursor.execute(
+                        """
+                        UPDATE knowledge_aliases
+
+                        SET status = 'active'
+
+                        WHERE id = %s
+
+                        RETURNING id
+                        """,
+                        (alias_id,),
+                    )
+
+                    alias_id = cursor.fetchone()[0]
+                    alias_action = "reactivated"
+
+            else:
+                # No applicable alias exists. Create the trusted
+                # mapping only after explicit approval.
+                cursor.execute(
+                    """
+                    INSERT INTO knowledge_aliases (
+                        concept_id,
+                        alias,
+                        normalized_alias,
+                        context,
+                        status
+                    )
+
+                    VALUES (%s, %s, %s, %s, 'active')
+
+                    RETURNING id
+                    """,
+                    (
+                        concept_id,
+                        proposed_alias,
+                        normalized_alias,
+                        candidate_context,
+                    ),
+                )
+
+                alias_id = cursor.fetchone()[0]
+                alias_action = "created"
+
+            # Mark the candidate approved only after the alias
+            # operation has succeeded.
+            cursor.execute(
+                """
+                UPDATE knowledge_candidates
+
+                SET
+                    status = 'approved',
+                    updated_at = NOW()
+
+                WHERE id = %s
+
+                RETURNING id
+                """,
+                (candidate_id,),
+            )
+
+            cursor.fetchone()
+
+    return {
+        "result": "approved",
+        "candidate_id": candidate_id,
+        "alias_id": alias_id,
+        "alias": proposed_alias,
+        "knowledge_key": concept_key,
+        "concept_name": concept_name,
+        "context": candidate_context,
+        "alias_action": alias_action,
+        "explanation": (
+            "The candidate was approved and is now connected "
+            "to the selected active knowledge concept."
+        ),
+    }
+
+
+# ============================================================
+# CANDIDATE REJECTION
+# ============================================================
+
+@app.post("/v1/candidates/reject")
+def reject_candidate(
+    request: CandidateRejectionRequest,
+):
+    """
+    Reject a pending candidate without changing trusted knowledge.
+    """
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+
+            cursor.execute(
+                """
+                UPDATE knowledge_candidates
+
+                SET
+                    status = 'rejected',
+                    updated_at = NOW()
+
+                WHERE id = %s
+                  AND status = 'pending_review'
+
+                RETURNING id, proposed_alias
+                """,
+                (request.candidate_id,),
+            )
+
+            rejected = cursor.fetchone()
+
+            if rejected is None:
+                cursor.execute(
+                    """
+                    SELECT status
+
+                    FROM knowledge_candidates
+
+                    WHERE id = %s
+                    """,
+                    (request.candidate_id,),
+                )
+
+                existing = cursor.fetchone()
+
+                if existing is None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Candidate not found.",
+                    )
+
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "Only pending candidates can be rejected. "
+                        f"Current status: {existing[0]}."
+                    ),
+                )
+
+    return {
+        "result": "rejected",
+        "candidate_id": rejected[0],
+        "proposed_alias": rejected[1],
+        "explanation": (
+            "The candidate was rejected. No trusted alias "
+            "or concept was changed."
         ),
     }
