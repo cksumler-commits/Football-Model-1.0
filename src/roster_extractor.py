@@ -2122,9 +2122,6 @@ class StaffExtractor:
                 or "staff-directory"
             )
 
-        ROSTER_INTELLIGENCE.record_unknown_header(
-            label, context="staff_directory"
-        )
         ROSTER_INTELLIGENCE.interpret_field(
             label,
             sample_values=[role],
@@ -2139,6 +2136,9 @@ class StaffExtractor:
                 "source_kind": "staff_directory",
                 "role_evidence": "explicit_title_markup" if element else "staff_directory_table",
             },
+        )
+        ROSTER_INTELLIGENCE.record_unknown_header(
+            label, context="staff_directory"
         )
 
         # Keep the exact source wording regardless of whether the service
