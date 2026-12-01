@@ -39,19 +39,80 @@ class ServiceIntelligenceProvider:
 
         self.timeout = timeout
 
-    def _post_json(self, endpoint, payload):
+    def _request_json(self, method, endpoint, payload=None):
+        data = (
+            json.dumps(payload).encode("utf-8")
+            if payload is not None
+            else None
+        )
         request = Request(
             f"{self.base_url}{endpoint}",
-            data=json.dumps(payload).encode("utf-8"),
+            data=data,
             headers={
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
-            method="POST",
+            method=method,
         )
 
         with urlopen(request, timeout=self.timeout) as response:
             return json.loads(response.read().decode("utf-8"))
+
+    def _get_json(self, endpoint):
+        return self._request_json("GET", endpoint)
+
+    def _post_json(self, endpoint, payload):
+        return self._request_json("POST", endpoint, payload)
+
+    def get_pending_candidates(self, limit=200):
+        return self._get_json(
+            f"/v1/candidates/pending?limit={int(limit)}"
+        )
+
+    def get_active_concepts(self):
+        return self._get_json("/v1/concepts")
+
+    def approve_candidate(self, candidate_id, knowledge_key, reason=None):
+        return self._post_json("/v1/candidates/approve", {
+            "candidate_id": int(candidate_id),
+            "knowledge_key": knowledge_key,
+            "reason": reason,
+        })
+
+    def approve_concept_candidate(self, candidate_id):
+        return self._post_json("/v1/concepts/approve-candidate", {
+            "candidate_id": int(candidate_id),
+        })
+
+    def reject_candidate(self, candidate_id, reason=None):
+        return self._post_json("/v1/candidates/reject", {
+            "candidate_id": int(candidate_id),
+            "reason": reason,
+        })
+
+    def correct_mapping(self, observation_id, selected_concept_id, reason=None):
+        return self._post_json("/v1/mappings/correct", {
+            "observation_id": int(observation_id),
+            "selected_concept_id": int(selected_concept_id),
+            "reason": reason,
+        })
+
+    def reject_mapping(self, observation_id, selected_concept_id, reason=None):
+        return self._post_json("/v1/mappings/reject", {
+            "observation_id": int(observation_id),
+            "selected_concept_id": int(selected_concept_id),
+            "reason": reason,
+        })
+
+    def propose_concept(
+        self, knowledge_key, display_name, category, description=None
+    ):
+        return self._post_json("/v1/candidates/propose-concept", {
+            "knowledge_key": knowledge_key,
+            "display_name": display_name,
+            "category": category,
+            "description": description,
+        })
 
     def interpret_field(
         self,
@@ -64,10 +125,12 @@ class ServiceIntelligenceProvider:
         element_tag=None,
         element_classes=None,
         page_section=None,
+        context="college_roster",
+        structural_context=None,
     ):
         payload = {
             "source_label": label,
-            "context": "college_roster",
+            "context": context,
             "sample_values": list(sample_values or [])[:12],
             "nearby_headers": list(nearby_headers or [])[:30],
             "surrounding_record": dict(surrounding_record or {}),
@@ -76,10 +139,10 @@ class ServiceIntelligenceProvider:
             "page_section": page_section,
             "batch_id": batch_id,
             "source_url": source_url,
-            "structural_context": {
+            "structural_context": dict(structural_context or {
                 "record_type": "roster_record",
                 "source_kind": "college_roster_page",
-            },
+            }),
         }
 
         return self._post_json(
@@ -93,12 +156,14 @@ class ServiceIntelligenceProvider:
         batch_id,
         source_domain,
         occurrence_count,
+        context="college_roster",
     ):
         payload = {
             "source_label": label,
             "batch_id": str(batch_id),
             "source_domain": source_domain,
             "occurrence_count": occurrence_count,
+            "context": context,
         }
 
         return self._post_json(
@@ -156,7 +221,7 @@ class RosterIntelligence:
 
         return self._batch_id
 
-    def record_unknown_header(self, label):
+    def record_unknown_header(self, label, context="college_roster"):
         """
     Record an unknown label only when it has been identified
     as a potential roster column header.
@@ -191,11 +256,14 @@ class RosterIntelligence:
             # If we cannot verify the label, do not collect it.
             return
 
-        observation = self._candidate_observations.get(normalized)
+        context = str(context or "college_roster").strip().casefold()
+        observation_key = (context, normalized)
+        observation = self._candidate_observations.get(observation_key)
 
         if observation is None:
-            self._candidate_observations[normalized] = {
+            self._candidate_observations[observation_key] = {
                 "label": label,
+                "context": context,
                 "occurrence_count": 1,
             }
         else:
@@ -229,6 +297,7 @@ class RosterIntelligence:
                     batch_id=self._batch_id,
                     source_domain=self._source_domain,
                     occurrence_count=occurrence_count,
+                    context=observation.get("context", "college_roster"),
                 )
 
                 results.append({
@@ -380,8 +449,12 @@ class RosterIntelligence:
         element_tag=None,
         element_classes=None,
         page_section=None,
+        context="college_roster",
+        structural_context=None,
     ):
         label = str(label or "").strip()
+        context = str(context or "college_roster").strip().casefold()
+        structural_context = dict(structural_context or {})
 
         if not label:
             return FieldInterpretation(
@@ -389,9 +462,17 @@ class RosterIntelligence:
                 explanation="The source label is empty.",
             )
 
-        contextual = self._contextual_field_inference(
-            label,
-            sample_values=sample_values,
+        # Player roster aliases must not leak into staff-directory semantics.
+        # Staff titles are interpreted only against staff-context knowledge.
+        use_local_roster_rules = context == "college_roster"
+
+        contextual = (
+            self._contextual_field_inference(
+                label,
+                sample_values=sample_values,
+            )
+            if use_local_roster_rules
+            else None
         )
         if contextual:
             canonical_field, confidence, explanation = contextual
@@ -442,6 +523,7 @@ class RosterIntelligence:
             )[:20]),
         )
         cache_key = (
+            context,
             self.normalize_label(label),
             sample_signature,
             header_signature,
@@ -462,7 +544,11 @@ class RosterIntelligence:
         local_error = None
 
         try:
-            canonical_field = self.local_field_resolver(label)
+            canonical_field = (
+                self.local_field_resolver(label)
+                if use_local_roster_rules
+                else None
+            )
         except Exception as error:
             canonical_field = None
             local_error = (
@@ -516,6 +602,19 @@ class RosterIntelligence:
                     element_tag=element_tag,
                     element_classes=element_classes,
                     page_section=page_section,
+                    context=context,
+                    structural_context=structural_context or {
+                        "record_type": (
+                            "staff_record"
+                            if context == "staff_directory"
+                            else "roster_record"
+                        ),
+                        "source_kind": (
+                            "staff_directory"
+                            if context == "staff_directory"
+                            else "college_roster_page"
+                        ),
+                    },
                 )
 
                 status = response.get("status", "unrecognized")
