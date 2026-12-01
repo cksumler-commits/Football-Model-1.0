@@ -603,7 +603,7 @@ def is_credible_roster_header(label):
         "roster", "football", "menu", "search",
         "share", "print", "download", "watch",
         "listen", "directions", "copyright",
-        "privacy", "accessibility", "navigation",
+        "privacy", "accessibility", "navigation", "connect",
     }
 
     if normalized in blocked:
@@ -628,13 +628,16 @@ def is_credible_roster_header(label):
     return True
 
 
+
 def store_source_field(player, label, value, allow_custom=True):
     """
-    Preserve a legitimate roster field.
+    Preserve legitimate roster fields.
 
-    Known labels populate canonical fields.
-    Unknown but credible labels become custom mapping candidates.
-    Arbitrary text, IDs, URLs, and numeric keys are rejected.
+    Resolve the field before validating its value so recognized
+    numeric fields are not rejected as generic numeric data.
+
+    Unknown fields remain subject to strict validation and
+    intelligence interpretation.
     """
 
     label = clean_text(label).rstrip(":")
@@ -644,9 +647,6 @@ def store_source_field(player, label, value, allow_custom=True):
         return False
 
     if len(value) > 300:
-        return False
-
-    if re.fullmatch(r"[\W\d_]+", value):
         return False
 
     if value.casefold() in {
@@ -663,7 +663,7 @@ def store_source_field(player, label, value, allow_custom=True):
     raw_fields = player.setdefault("raw_fields", {})
     custom_fields = player.setdefault("custom_fields", {})
 
-    
+    # Resolve the field BEFORE applying generic value rejection.
     field = source_field_type(label)
 
     if not field:
@@ -671,25 +671,55 @@ def store_source_field(player, label, value, allow_custom=True):
             return False
 
         interpretation = ROSTER_INTELLIGENCE.interpret_field(label)
-        field = getattr(interpretation, "canonical_field", "")
 
+        field = getattr(
+            interpretation,
+            "canonical_field",
+            "",
+        )
 
     if field:
         normalized_value = value
 
-        if field == "height":
-            normalized_value = normalize_height(value)
-        elif field == "position":
-            normalized_value = normalize_position(value)
-        elif field == "jersey_number":
+        # Validate recognized numeric fields specifically.
+        if field == "jersey_number":
             normalized_value = value.lstrip("#").strip()
 
+            if not re.fullmatch(r"\d{1,2}", normalized_value):
+                return False
+
+        elif field == "weight":
+            normalized_value = re.sub(
+                r"\s*(lbs?|pounds?)$",
+                "",
+                value,
+                flags=re.IGNORECASE,
+            ).strip()
+
+            if not re.fullmatch(r"\d{2,3}", normalized_value):
+                return False
+
+        elif field == "height":
+            normalized_value = normalize_height(value)
+
+            if not re.fullmatch(
+                r"[4-7]'(?:[0-9]|1[01])\"",
+                normalized_value,
+            ):
+                return False
+
+        elif field == "position":
+            normalized_value = normalize_position(value)
+
+        # Numeric-only values are allowed for recognized fields.
+        # Unknown custom fields still reject numeric-only values.
         raw_fields[label] = value
 
         current = clean_text(player.get(field, ""))
 
         if not current:
             player[field] = normalized_value
+
         elif current.casefold() != normalized_value.casefold():
             conflicts = player.setdefault("source_conflicts", {})
             alternatives = conflicts.setdefault(field, [])
@@ -699,19 +729,18 @@ def store_source_field(player, label, value, allow_custom=True):
 
         return True
 
+    # Unknown fields must pass the generic content checks.
+    if re.fullmatch(r"[\W\d_]+", value):
+        return False
+
     if not allow_custom or not is_credible_roster_header(label):
         return False
 
-    # Keep the original source label. The mapping interface can
-    # decide what this field means later.
     raw_fields[label] = value
 
     existing = custom_fields.get(label)
 
     if existing is None:
-        # A record should not accumulate hundreds of unrelated
-        # custom fields. This is a safety limit after label checks,
-        # not a limit on recognized core fields.
         if len(custom_fields) >= 30:
             return False
 
@@ -730,6 +759,8 @@ def store_source_field(player, label, value, allow_custom=True):
             alternatives.append(value)
 
     return True
+
+
 
 
 def extract_labeled_pairs(element):
