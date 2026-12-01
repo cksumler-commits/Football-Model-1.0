@@ -493,11 +493,12 @@ def interpret_field(request: FieldInterpretationRequest):
                     SELECT id
                     FROM knowledge_candidates
                     WHERE normalized_alias = %s
-                      AND (context IS NULL OR context = %s)
-                    ORDER BY CASE WHEN context = %s THEN 0 ELSE 1 END, id
+                      AND context = %s
+                      AND candidate_type = 'alias'
+                    ORDER BY id DESC
                     LIMIT 1
                     """,
-                    (normalized, context, context),
+                    (normalized, context),
                 )
                 candidate_row = cursor.fetchone()
                 if candidate_row:
