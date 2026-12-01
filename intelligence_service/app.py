@@ -46,7 +46,11 @@ class FieldInterpretationRequest(BaseModel):
     source_url: Optional[str] = Field(default=None, max_length=2000)
     sample_values: list[str] = Field(default_factory=list, max_length=12)
     nearby_headers: list[str] = Field(default_factory=list, max_length=30)
+    surrounding_record: dict = Field(default_factory=dict)
     structural_context: dict = Field(default_factory=dict)
+    page_section: Optional[str] = Field(default=None, max_length=300)
+    element_tag: Optional[str] = Field(default=None, max_length=50)
+    element_classes: list[str] = Field(default_factory=list, max_length=30)
 
     client_version: Optional[str] = Field(
         default=None,
@@ -460,13 +464,17 @@ def interpret_field(request: FieldInterpretationRequest):
                     INSERT INTO knowledge_observations (
                         candidate_id, batch_id, source_label, normalized_label,
                         context, source_url, source_domain, extraction_method,
-                        nearby_headers, sample_values, structural_context,
+                        page_section, element_tag, element_classes,
+                        nearby_headers, sample_values, surrounding_record,
+                        structural_context,
                         proposed_concept_id, proposed_knowledge_key,
                         interpretation_status
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s, %s, 'roster_extractor',
-                        %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s
+                        %s, %s, %s,
+                        %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb,
+                        %s, %s, %s
                     )
                     RETURNING id
                     """,
@@ -478,8 +486,12 @@ def interpret_field(request: FieldInterpretationRequest):
                         context,
                         request.source_url,
                         source_domain,
+                        request.page_section,
+                        request.element_tag,
+                        request.element_classes,
                         json.dumps(request.nearby_headers),
                         json.dumps(request.sample_values),
+                        json.dumps(request.surrounding_record),
                         json.dumps(request.structural_context),
                         selected[0] if selected else None,
                         selected[1] if selected else None,
@@ -505,6 +517,10 @@ def interpret_field(request: FieldInterpretationRequest):
                                 "confidence": confidence,
                                 "nearby_headers": request.nearby_headers,
                                 "sample_values": request.sample_values,
+                                "surrounding_record": request.surrounding_record,
+                                "page_section": request.page_section,
+                                "element_tag": request.element_tag,
+                                "element_classes": request.element_classes,
                                 "structural_context": request.structural_context,
                             }),
                         ),
