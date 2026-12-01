@@ -655,6 +655,8 @@ def store_source_field(
     element_tag=None,
     element_classes=None,
     page_section=None,
+    context="college_roster",
+    structural_context=None,
 ):
     """
     Preserve legitimate roster fields.
@@ -710,6 +712,8 @@ def store_source_field(
         element_tag=element_tag,
         element_classes=element_classes,
         page_section=page_section,
+        context=context,
+        structural_context=structural_context,
     )
 
     if getattr(interpretation, "status", "unrecognized") == "recognized":
@@ -2028,6 +2032,91 @@ class StaffExtractor:
         return match.group(0) if match else ""
 
     @classmethod
+    def _explicit_role_from_container(cls, container):
+        """Read a role/title from explicit semantic markup, not a role dictionary."""
+        selectors = (
+            "[data-label*='title' i]",
+            "[data-label*='role' i]",
+            "[class*='job-title' i]",
+            "[class*='staff-title' i]",
+            "[class*='position' i]",
+            "[class*='role' i]",
+            "[class*='title' i]",
+        )
+        for selector in selectors:
+            try:
+                elements = container.select(selector)
+            except Exception:
+                elements = []
+
+            for element in elements:
+                value = clean_text(element.get_text(" ", strip=True))
+                label = clean_text(
+                    element.get("data-label")
+                    or " ".join(element.get("class", []) or [])
+                ).casefold()
+                if value and len(value) <= 180:
+                    # A semantic title node is evidence; the text is retained
+                    # verbatim even when its wording is unfamiliar.
+                    return value, label
+
+        for term in container.find_all("dt"):
+            label = clean_text(term.get_text(" ", strip=True)).casefold()
+            if re.search(r"\b(title|role|position|responsibility)\b", label):
+                value_node = term.find_next_sibling("dd")
+                value = (
+                    clean_text(value_node.get_text(" ", strip=True))
+                    if value_node else ""
+                )
+                if value and len(value) <= 180:
+                    return value, label
+
+        return "", ""
+
+    @classmethod
+    def _record_staff_role_evidence(
+        cls, record, role, label="Title", element=None, nearby_headers=None
+    ):
+        role = clean_text(role)
+        if not role:
+            return
+
+        classes = list(element.get("class", []) or []) if element else []
+        tag = element.name if element else None
+        section = None
+        if element:
+            section = (
+                element.get("data-section")
+                or element.get("id")
+                or "staff-directory"
+            )
+
+        ROSTER_INTELLIGENCE.record_unknown_header(
+            label, context="staff_directory"
+        )
+        ROSTER_INTELLIGENCE.interpret_field(
+            label,
+            sample_values=[role],
+            nearby_headers=nearby_headers or [label],
+            surrounding_record={"staff_role": role, "name": record.get("name", "")},
+            element_tag=tag,
+            element_classes=classes,
+            page_section=section,
+            context="staff_directory",
+            structural_context={
+                "record_type": "staff_record",
+                "source_kind": "staff_directory",
+                "role_evidence": "explicit_title_markup" if element else "staff_directory_table",
+            },
+        )
+
+        # Keep the exact source wording regardless of whether the service
+        # recognizes the field label or has a trusted role concept.
+        record["staff_role"] = role
+        record["position"] = role
+        record.setdefault("raw_fields", {})[label] = role
+
+    @classmethod
     def _name_from_container(cls, container):
         for selector in cls.NAME_SELECTORS:
             try:
@@ -2061,12 +2150,45 @@ class StaffExtractor:
             container.get_text(" ", strip=True)
         )
 
-        role = cls._role_from_text(text)
+        role, role_label = cls._explicit_role_from_container(container)
+        classes = " ".join(container.get("class", []) or [])
+        is_staff_container = bool(
+            re.search(r"staff|coach|directory", classes, re.IGNORECASE)
+        )
+
+        if not role and is_staff_container:
+            # On a structurally identified staff card, the remaining concise
+            # non-name line can be retained as an unfamiliar job title.
+            name_element, name = cls._name_from_container(container)
+            if name:
+                text_lines = [
+                    clean_text(value)
+                    for value in container.stripped_strings
+                    if clean_text(value)
+                ]
+                role = next(
+                    (
+                        value for value in text_lines
+                        if value != name
+                        and len(value) <= 180
+                        and not cls._role_from_text(value)
+                        and not re.search(r"@|https?://", value, re.I)
+                    ),
+                    "",
+                )
+                role_label = "staff-card-text"
+        else:
+            name_element, name = cls._name_from_container(container)
+
+        if not role:
+            role = cls._role_from_text(text)
+            role_label = "recognized-role-text" if role else ""
 
         if not role:
             return None
 
-        name_element, name = cls._name_from_container(container)
+        if not name:
+            name_element, name = cls._name_from_container(container)
 
         if not name:
             return None
@@ -2091,7 +2213,12 @@ class StaffExtractor:
             if link:
                 record["profile_url"] = link["href"]
 
-        record["raw_fields"]["Staff Role"] = role
+        cls._record_staff_role_evidence(
+            record,
+            role,
+            label=role_label or "Title",
+            element=container,
+        )
 
         finalize_extracted_player(record)
         return record
@@ -2240,16 +2367,26 @@ class StaffExtractor:
                     role_cell.get_text(" ", strip=True)
                 )
 
-                role = cls._role_from_text(role_text)
+                # The explicit staff-directory table header is stronger
+                # evidence than a fixed list of known job-title phrases.
+                role = role_text
 
-                if not PatternExtractor.is_likely_name(name) or not role:
+                if (
+                    not PatternExtractor.is_likely_name(name)
+                    or not role
+                    or len(role) > 180
+                ):
                     continue
 
                 record = initialize_extracted_player(name)
                 record["record_type"] = "staff"
-                record["staff_role"] = role
-                record["position"] = role
-                record["raw_fields"]["Staff Role"] = role
+                cls._record_staff_role_evidence(
+                    record,
+                    role,
+                    label=headers[role_index] or "Title",
+                    element=table,
+                    nearby_headers=headers,
+                )
 
                 if name_anchor and name_anchor.get("href"):
                     record["profile_url"] = name_anchor["href"]
