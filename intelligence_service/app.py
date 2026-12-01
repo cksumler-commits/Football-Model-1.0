@@ -257,7 +257,7 @@ def _sample_supports_field(knowledge_key, sample_values):
                 any(character.isalpha() for character in value)
                 and not value.startswith(("http://", "https://", "www."))
                 and "@" not in value
-                and not re.fullmatch(r"\\d+", value)
+                and not re.fullmatch(r"\d+", value)
                 for value in values
             ]
             if all(valid_text):
