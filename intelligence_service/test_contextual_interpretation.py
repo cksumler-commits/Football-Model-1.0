@@ -1,5 +1,10 @@
+import sys
 import unittest
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from roster_intelligence import RosterIntelligence
 from intelligence_service.app import (
     _contextual_match_evidence,
     _sample_supports_field,
@@ -53,6 +58,44 @@ class ContextualInterpretationTests(unittest.TestCase):
         )
         self.assertTrue(supported)
         self.assertGreaterEqual(confidence, 0.90)
+
+    def test_local_alias_is_checked_against_sample_value(self):
+        resolver = lambda label: (
+            "jersey_number"
+            if label.casefold() in {"number", "jersey"}
+            else None
+        )
+        intelligence = RosterIntelligence(resolver)
+
+        valid = intelligence.interpret_field(
+            "Number",
+            sample_values=["27"],
+        )
+        invalid = intelligence.interpret_field(
+            "Number",
+            sample_values=["QB"],
+        )
+
+        self.assertEqual(valid.status, "recognized")
+        self.assertEqual(valid.canonical_field, "jersey_number")
+        self.assertEqual(invalid.status, "ambiguous")
+        self.assertIsNone(invalid.canonical_field)
+
+    def test_cache_does_not_reuse_mapping_across_different_values(self):
+        resolver = lambda label: "jersey_number"
+        intelligence = RosterIntelligence(resolver)
+
+        first = intelligence.interpret_field(
+            "Number",
+            sample_values=["12"],
+        )
+        second = intelligence.interpret_field(
+            "Number",
+            sample_values=["WR"],
+        )
+
+        self.assertEqual(first.status, "recognized")
+        self.assertEqual(second.status, "ambiguous")
 
     def test_conflicting_sample_rejects_alias_match(self):
         supported, confidence, reason = _contextual_match_evidence(
