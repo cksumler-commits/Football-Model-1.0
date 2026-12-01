@@ -272,10 +272,12 @@ def _contextual_match_evidence(
         if str(value or "").strip()
         and normalize_label(value) != normalize_label(source_label)
     }
-    normalized_key = normalize_label(knowledge_key).replace(" ", "")
+    normalized_key = (
+        normalize_label(knowledge_key).replace(" ", "").replace("_", "")
+    )
     header_match = any(
-        normalized_key in header.replace(" ", "")
-        or header.replace(" ", "") in normalized_key
+        normalized_key in header.replace(" ", "").replace("_", "")
+        or header.replace(" ", "").replace("_", "") in normalized_key
         for header in headers
     )
 
