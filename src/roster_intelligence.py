@@ -340,8 +340,8 @@ class RosterIntelligence:
                 and not (
                     field_name == "position"
                     and re.search(
-                        r"\\b(?:coach|analyst|director|assistant|trainer|"
-                        r"coordinator|manager|operations)\\b",
+                        r"\b(?:coach|analyst|director|assistant|trainer|"
+                        r"coordinator|manager|operations)\b",
                         value,
                         re.IGNORECASE,
                     )
