@@ -274,7 +274,7 @@ def _sample_supports_field(knowledge_key, sample_values):
         and not (
             knowledge_key == "position"
             and re.search(
-                r"\\b(?:coach|analyst|director|assistant|trainer|coordinator|manager|operations)\\b",
+                r"\b(?:coach|analyst|director|assistant|trainer|coordinator|manager|operations)\b",
                 value,
                 re.IGNORECASE,
             )
