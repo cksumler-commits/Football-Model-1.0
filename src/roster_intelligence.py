@@ -322,7 +322,7 @@ class RosterIntelligence:
 
         patterns = {
             "jersey_number": r"^\d{1,2}$",
-            "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\\"|in)?|\d{2,3}\s*cm)$",
+            "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\x22|in)?|\d{2,3}\s*cm)$",
             "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
             "class_year": (
                 r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|"
