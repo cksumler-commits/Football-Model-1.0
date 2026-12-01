@@ -383,7 +383,7 @@ def interpret_field(request: FieldInterpretationRequest):
                       OR (
                           ka.context IS NULL
                           AND (
-                              %s IS NULL
+                              %s::text IS NULL
                               OR NOT EXISTS (
                                   SELECT 1
                                   FROM knowledge_aliases scoped_alias
