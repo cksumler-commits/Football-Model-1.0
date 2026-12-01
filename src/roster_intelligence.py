@@ -330,7 +330,7 @@ class RosterIntelligence:
                 r"(?:freshman|sophomore|junior|senior)|r[- ]?(?:fr|so|jr|sr)\.?)$"
             ),
             "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
-            "position": r"^[A-Za-z0-9+./ -]{1,16}$",
+            "position": r"^[A-Za-z0-9+./ -]{1,24}$",
         }
 
         pattern = patterns.get(field_name)
