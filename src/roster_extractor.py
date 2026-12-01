@@ -651,6 +651,10 @@ def store_source_field(
     value,
     allow_custom=True,
     nearby_headers=None,
+    surrounding_record=None,
+    element_tag=None,
+    element_classes=None,
+    page_section=None,
 ):
     """
     Preserve legitimate roster fields.
@@ -702,6 +706,10 @@ def store_source_field(
         label,
         sample_values=[value],
         nearby_headers=nearby_headers,
+        surrounding_record=surrounding_record,
+        element_tag=element_tag,
+        element_classes=element_classes,
+        page_section=page_section,
     )
 
     if getattr(interpretation, "status", "unrecognized") == "recognized":
@@ -923,6 +931,14 @@ def preserve_source_element(player, element):
             value,
             allow_custom=True,
             nearby_headers=list(pairs.keys()),
+            surrounding_record=pairs,
+            element_tag=getattr(element, "name", None),
+            element_classes=list(element.get("class", []) or []),
+            page_section=(
+                element.get("data-section")
+                or element.get("id")
+                or None
+            ),
         )
 
 
