@@ -351,7 +351,19 @@ def interpret_field(request: FieldInterpretationRequest):
                 WHERE ka.normalized_alias = %s
                   AND ka.status = 'active'
                   AND kc.status = 'active'
-                  AND (ka.context IS NULL OR ka.context = %s)
+                  AND (
+                      ka.context = %s
+                      OR (
+                          ka.context IS NULL
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM knowledge_aliases scoped_alias
+                              WHERE scoped_alias.normalized_alias = ka.normalized_alias
+                                AND scoped_alias.context = %s
+                                AND scoped_alias.status = 'active'
+                          )
+                      )
+                  )
                   AND NOT EXISTS (
                       SELECT 1
                       FROM knowledge_decisions kd
@@ -364,7 +376,7 @@ def interpret_field(request: FieldInterpretationRequest):
                   )
                 ORDER BY kc.display_name
                 """,
-                (normalized, context, context),
+                (normalized, context, context, context),
             )
             matches = cursor.fetchall()
             evaluated = []
@@ -923,6 +935,158 @@ class MappingRejectionRequest(BaseModel):
     observation_id: int = Field(gt=0)
     selected_concept_id: int = Field(gt=0)
     reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class MappingCorrectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    observation_id: int = Field(gt=0)
+    selected_concept_id: int = Field(gt=0)
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+@app.post("/v1/mappings/correct")
+def correct_mapping(request: MappingCorrectionRequest):
+    """Apply a human-corrected alias in the observation's semantic context."""
+    import json
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, source_label, normalized_label, context
+                FROM knowledge_observations
+                WHERE id = %s
+                FOR UPDATE
+                """,
+                (request.observation_id,),
+            )
+            observation = cursor.fetchone()
+            if observation is None:
+                raise HTTPException(status_code=404, detail="Observation not found.")
+
+            cursor.execute(
+                """
+                SELECT id, knowledge_key, display_name
+                FROM knowledge_concepts
+                WHERE id = %s AND status = 'active'
+                """,
+                (request.selected_concept_id,),
+            )
+            concept = cursor.fetchone()
+            if concept is None:
+                raise HTTPException(status_code=404, detail="Active concept not found.")
+
+            observation_id, source_label, normalized_label, context = observation
+
+            cursor.execute(
+                """
+                SELECT id, concept_id
+                FROM knowledge_aliases
+                WHERE normalized_alias = %s
+                  AND context IS NOT DISTINCT FROM %s
+                FOR UPDATE
+                """,
+                (normalized_label, context),
+            )
+            scoped_aliases = cursor.fetchall()
+
+            conflicting = [
+                row for row in scoped_aliases
+                if row[1] != request.selected_concept_id
+            ]
+            if conflicting:
+                cursor.execute(
+                    """
+                    UPDATE knowledge_aliases
+                    SET status = 'inactive'
+                    WHERE id = ANY(%s)
+                    """,
+                    ([row[0] for row in conflicting],),
+                )
+
+            matching = next(
+                (
+                    row for row in scoped_aliases
+                    if row[1] == request.selected_concept_id
+                ),
+                None,
+            )
+            if matching:
+                cursor.execute(
+                    """
+                    UPDATE knowledge_aliases
+                    SET status = 'active'
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (matching[0],),
+                )
+                alias_id = cursor.fetchone()[0]
+                action = "reactivated"
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO knowledge_aliases (
+                        concept_id, alias, normalized_alias, context, status
+                    )
+                    VALUES (%s, %s, %s, %s, 'active')
+                    RETURNING id
+                    """,
+                    (
+                        request.selected_concept_id,
+                        source_label,
+                        normalized_label,
+                        context,
+                    ),
+                )
+                alias_id = cursor.fetchone()[0]
+                action = "created"
+
+            cursor.execute(
+                """
+                UPDATE knowledge_observations
+                SET
+                    proposed_concept_id = %s,
+                    proposed_knowledge_key = %s,
+                    interpretation_status = 'manually_mapped'
+                WHERE id = %s
+                """,
+                (concept[0], concept[1], observation_id),
+            )
+            cursor.execute(
+                """
+                INSERT INTO knowledge_decisions (
+                    observation_id, decision_type, selected_concept_id,
+                    actor_type, reason, evidence_snapshot
+                )
+                VALUES (%s, 'mapping_corrected', %s, 'human', %s, %s::jsonb)
+                """,
+                (
+                    observation_id,
+                    concept[0],
+                    request.reason,
+                    json.dumps({
+                        "normalized_label": normalized_label,
+                        "context": context,
+                        "source_label": source_label,
+                        "previous_scoped_aliases": [
+                            {"alias_id": row[0], "concept_id": row[1]}
+                            for row in scoped_aliases
+                        ],
+                    }),
+                ),
+            )
+
+    return {
+        "result": "mapping_corrected",
+        "observation_id": observation_id,
+        "alias_id": alias_id,
+        "knowledge_key": concept[1],
+        "concept_name": concept[2],
+        "context": context,
+        "alias_action": action,
+    }
 
 
 @app.post("/v1/mappings/reject")
