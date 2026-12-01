@@ -352,9 +352,19 @@ def interpret_field(request: FieldInterpretationRequest):
                   AND ka.status = 'active'
                   AND kc.status = 'active'
                   AND (ka.context IS NULL OR ka.context = %s)
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM knowledge_decisions kd
+                      JOIN knowledge_observations rejected_observation
+                        ON rejected_observation.id = kd.observation_id
+                      WHERE kd.decision_type = 'mapping_rejected'
+                        AND rejected_observation.normalized_label = ka.normalized_alias
+                        AND COALESCE(rejected_observation.context, '') = COALESCE(%s, '')
+                        AND kd.selected_concept_id = kc.id
+                  )
                 ORDER BY kc.display_name
                 """,
-                (normalized, context),
+                (normalized, context, context),
             )
             matches = cursor.fetchall()
             evaluated = []
@@ -427,13 +437,13 @@ def interpret_field(request: FieldInterpretationRequest):
                     """
                     INSERT INTO knowledge_observations (
                         candidate_id, batch_id, source_label, normalized_label,
-                        source_url, source_domain, extraction_method,
+                        context, source_url, source_domain, extraction_method,
                         nearby_headers, sample_values, structural_context,
                         proposed_concept_id, proposed_knowledge_key,
                         interpretation_status
                     )
                     VALUES (
-                        %s, %s, %s, %s, %s, %s, 'roster_extractor',
+                        %s, %s, %s, %s, %s, %s, %s, 'roster_extractor',
                         %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s
                     )
                     RETURNING id
@@ -443,6 +453,7 @@ def interpret_field(request: FieldInterpretationRequest):
                         request.batch_id,
                         label,
                         normalized,
+                        context,
                         request.source_url,
                         source_domain,
                         json.dumps(request.nearby_headers),
@@ -733,6 +744,254 @@ def get_active_concepts():
             }
             for row in rows
         ],
+    }
+
+
+@app.post("/v1/candidates/propose-concept")
+def propose_concept(request: ConceptProposalRequest):
+    """Submit a proposed global concept for human review; do not trust it yet."""
+    import re
+
+    key = request.knowledge_key.strip().casefold()
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,99}", key):
+        raise HTTPException(
+            status_code=422,
+            detail="knowledge_key must be a lowercase snake_case identifier.",
+        )
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id
+                FROM knowledge_concepts
+                WHERE knowledge_key = %s
+                """,
+                (key,),
+            )
+            if cursor.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="That concept already exists. Submit an alias mapping instead.",
+                )
+
+            cursor.execute(
+                """
+                SELECT id, status
+                FROM knowledge_candidates
+                WHERE candidate_type = 'concept'
+                  AND proposed_knowledge_key = %s
+                ORDER BY id DESC
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (key,),
+            )
+            existing = cursor.fetchone()
+            if existing and existing[1] == "pending_review":
+                return {
+                    "result": "already_pending",
+                    "candidate_id": existing[0],
+                    "knowledge_key": key,
+                }
+
+            cursor.execute(
+                """
+                INSERT INTO knowledge_candidates (
+                    candidate_type,
+                    proposed_knowledge_key,
+                    proposed_display_name,
+                    proposed_category,
+                    proposed_description,
+                    status
+                )
+                VALUES ('concept', %s, %s, %s, %s, 'pending_review')
+                RETURNING id
+                """,
+                (
+                    key,
+                    request.display_name.strip(),
+                    request.category.strip(),
+                    request.description,
+                ),
+            )
+            candidate_id = cursor.fetchone()[0]
+
+    return {
+        "result": "submitted_for_review",
+        "candidate_id": candidate_id,
+        "knowledge_key": key,
+        "explanation": (
+            "The proposed concept is pending human approval and is not "
+            "available for automatic interpretation yet."
+        ),
+    }
+
+
+@app.post("/v1/concepts/approve-candidate")
+def approve_concept_candidate(request: ConceptCandidateApprovalRequest):
+    """Create a trusted global concept only after explicit human approval."""
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    id,
+                    proposed_knowledge_key,
+                    proposed_display_name,
+                    proposed_category,
+                    proposed_description,
+                    candidate_type,
+                    status
+                FROM knowledge_candidates
+                WHERE id = %s
+                FOR UPDATE
+                """,
+                (request.candidate_id,),
+            )
+            candidate = cursor.fetchone()
+            if candidate is None:
+                raise HTTPException(status_code=404, detail="Candidate not found.")
+
+            (
+                candidate_id, key, display_name, category,
+                description, candidate_type, candidate_status,
+            ) = candidate
+
+            if candidate_type != "concept":
+                raise HTTPException(
+                    status_code=400,
+                    detail="This candidate proposes an alias, not a new concept.",
+                )
+            if candidate_status != "pending_review":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Candidate is already {candidate_status}.",
+                )
+
+            cursor.execute(
+                """
+                INSERT INTO knowledge_concepts (
+                    knowledge_key, display_name, category, description
+                )
+                VALUES (%s, %s, %s, %s)
+                RETURNING id
+                """,
+                (key, display_name, category, description),
+            )
+            concept_id = cursor.fetchone()[0]
+
+            cursor.execute(
+                """
+                UPDATE knowledge_candidates
+                SET status = 'approved', updated_at = NOW()
+                WHERE id = %s
+                """,
+                (candidate_id,),
+            )
+            cursor.execute(
+                """
+                INSERT INTO knowledge_decisions (
+                    candidate_id, decision_type, selected_concept_id,
+                    actor_type, evidence_snapshot
+                )
+                VALUES (%s, 'concept_approved', %s, 'human', %s::jsonb)
+                """,
+                (
+                    candidate_id,
+                    concept_id,
+                    __import__("json").dumps({
+                        "knowledge_key": key,
+                        "display_name": display_name,
+                        "category": category,
+                    }),
+                ),
+            )
+
+    return {
+        "result": "concept_approved",
+        "candidate_id": candidate_id,
+        "concept_id": concept_id,
+        "knowledge_key": key,
+        "display_name": display_name,
+    }
+
+
+class MappingRejectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    observation_id: int = Field(gt=0)
+    selected_concept_id: int = Field(gt=0)
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+@app.post("/v1/mappings/reject")
+def reject_mapping(request: MappingRejectionRequest):
+    """Reject one label-to-concept relationship in one semantic context."""
+    import json
+
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, normalized_label, context
+                FROM knowledge_observations
+                WHERE id = %s
+                FOR UPDATE
+                """,
+                (request.observation_id,),
+            )
+            observation = cursor.fetchone()
+            if observation is None:
+                raise HTTPException(status_code=404, detail="Observation not found.")
+
+            cursor.execute(
+                """
+                SELECT id
+                FROM knowledge_concepts
+                WHERE id = %s AND status = 'active'
+                """,
+                (request.selected_concept_id,),
+            )
+            if cursor.fetchone() is None:
+                raise HTTPException(status_code=404, detail="Active concept not found.")
+
+            cursor.execute(
+                """
+                INSERT INTO knowledge_decisions (
+                    observation_id, decision_type, selected_concept_id,
+                    actor_type, reason, evidence_snapshot
+                )
+                VALUES (%s, 'mapping_rejected', %s, 'human', %s, %s::jsonb)
+                """,
+                (
+                    request.observation_id,
+                    request.selected_concept_id,
+                    request.reason,
+                    json.dumps({
+                        "normalized_label": observation[1],
+                        "context": observation[2],
+                    }),
+                ),
+            )
+            cursor.execute(
+                """
+                UPDATE knowledge_observations
+                SET interpretation_status = 'needs_review'
+                WHERE id = %s
+                """,
+                (request.observation_id,),
+            )
+
+    return {
+        "result": "mapping_rejected",
+        "observation_id": request.observation_id,
+        "selected_concept_id": request.selected_concept_id,
+        "context": observation[2],
+        "explanation": (
+            "Only this label-to-concept relationship in this semantic "
+            "context was rejected. Other concepts and contexts remain eligible."
+        ),
     }
 
 
