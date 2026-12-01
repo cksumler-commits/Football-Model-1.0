@@ -2150,11 +2150,38 @@ class StaffExtractor:
             container.get_text(" ", strip=True)
         )
 
-        role, role_label = cls._explicit_role_from_container(container)
         classes = " ".join(container.get("class", []) or [])
+        ancestor_classes = []
+        ancestor = container.parent
+        for _ in range(4):
+            if ancestor is None:
+                break
+            ancestor_classes.extend(ancestor.get("class", []) or [])
+            ancestor_classes.append(str(ancestor.get("id", "") or ""))
+            ancestor = ancestor.parent
+
+        structural_classes = " ".join([classes] + ancestor_classes)
         is_staff_container = bool(
-            re.search(r"staff|coach|directory", classes, re.IGNORECASE)
+            re.search(
+                r"staff|coach|personnel|directory",
+                structural_classes,
+                re.IGNORECASE,
+            )
         )
+        is_player_container = bool(
+            re.search(
+                r"sidearm-roster-player|roster-player|player-card",
+                classes,
+                re.IGNORECASE,
+            )
+        )
+
+        # A player card's "position" or a bio mentioning a coach is not
+        # evidence that the person represented by the card is staff.
+        if is_player_container and not is_staff_container:
+            return None
+
+        role, role_label = cls._explicit_role_from_container(container)
 
         if not role and is_staff_container:
             # On a structurally identified staff card, the remaining concise
@@ -2297,8 +2324,8 @@ class StaffExtractor:
 
                 has_name = bool(
                     normalized.intersection({
-                        "name", "staffname", "coach",
-                        "coachname", "fullname",
+                        "name", "staffname", "staff", "staffmember",
+                        "employee", "person", "coach", "coachname", "fullname",
                     })
                 )
 
@@ -2322,8 +2349,8 @@ class StaffExtractor:
                 (
                     index for index, value in enumerate(headers)
                     if normalize_source_label(value) in {
-                        "name", "staffname", "coach",
-                        "coachname", "fullname",
+                        "name", "staffname", "staff", "staffmember",
+                        "employee", "person", "coach", "coachname", "fullname",
                     }
                 ),
                 None,
