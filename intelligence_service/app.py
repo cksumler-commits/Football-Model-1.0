@@ -281,10 +281,7 @@ def _contextual_match_evidence(
 
     record_type = normalize_label(structural_context.get("record_type", ""))
     source_kind = normalize_label(structural_context.get("source_kind", ""))
-    roster_structure = (
-        record_type in {"rosterrecord", "player", "playercard", "athlete"}
-        or "roster" in source_kind
-    )
+    has_record_structure = bool(record_type or source_kind)
 
     value_match, value_explanation = _sample_supports_field(
         knowledge_key, sample_values
@@ -293,14 +290,12 @@ def _contextual_match_evidence(
     if value_match is False:
         return False, 0.0, value_explanation
 
-    if header_match and (roster_structure or context == "college_roster"):
+    if header_match and has_record_structure:
         return True, 0.96, (
             "The surrounding header and roster structure support this mapping."
         )
 
-    if value_match is True and (
-        roster_structure or context == "college_roster"
-    ):
+    if value_match is True and has_record_structure:
         return True, 0.90, value_explanation
 
     return None, 0.0, (
