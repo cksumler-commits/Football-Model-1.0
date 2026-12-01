@@ -103,20 +103,28 @@ def apply_migrations(*, dry_run: bool = False) -> list[str]:
 
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS schema_migrations (
-                    version VARCHAR(120) PRIMARY KEY,
-                    checksum CHAR(64) NOT NULL,
-                    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            if dry_run:
+                if not _table_exists(cursor, "schema_migrations"):
+                    recorded = {}
+                else:
+                    cursor.execute(
+                        "SELECT version, checksum FROM schema_migrations"
+                    )
+                    recorded = dict(cursor.fetchall())
+            else:
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS schema_migrations (
+                        version VARCHAR(120) PRIMARY KEY,
+                        checksum CHAR(64) NOT NULL,
+                        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
                 )
-                """
-            )
-
-            cursor.execute(
-                "SELECT version, checksum FROM schema_migrations"
-            )
-            recorded = dict(cursor.fetchall())
+                cursor.execute(
+                    "SELECT version, checksum FROM schema_migrations"
+                )
+                recorded = dict(cursor.fetchall())
 
             files = _migration_files()
 
