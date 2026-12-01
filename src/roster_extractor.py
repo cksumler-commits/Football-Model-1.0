@@ -505,12 +505,12 @@ def normalize_source_label(value):
 
 # Broad occupational signals, not a dictionary of team-specific job titles.
 STAFF_TITLE_CUES = re.compile(
-    r"\\b(?:head|assistant|associate|director|analyst|coordinator|"
+    r"\b(?:head|assistant|associate|director|analyst|coordinator|"
     r"manager|operations|personnel|recruiting|recruitment|trainer|"
     r"coach|graduate|quality control|strength|conditioning|scouting|"
     r"video|equipment|player development|academic|administrative|"
     r"sports medicine|athletic training|executive|chief|deputy|"
-    r"communications|engagement|compliance|support|services)\\b",
+    r"communications|engagement|compliance|support|services)\b",
     re.IGNORECASE,
 )
 
@@ -520,7 +520,7 @@ def looks_like_staff_title(value):
     if (
         not value
         or len(value) > 180
-        or re.search(r"@|https?://|www\\.", value, re.IGNORECASE)
+        or re.search(r"@|https?://|www\.", value, re.IGNORECASE)
     ):
         return False
     return bool(STAFF_TITLE_CUES.search(value))
