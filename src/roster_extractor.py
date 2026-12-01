@@ -22,6 +22,8 @@ from roster_intelligence import (
     ServiceIntelligenceProvider,
 )
 
+from roster_page_intelligence import RosterPageAnalyzer
+
 
 from bs4 import BeautifulSoup
 
@@ -570,6 +572,20 @@ ROSTER_INTELLIGENCE = RosterIntelligence(
 )    
 
 
+def is_composite_roster_header(label):
+    """Accept meaningful multi-concept headers as custom fields."""
+    label = clean_text(label)
+    if not label or len(label) > 64 or not re.search(r"[/|&+]", label):
+        return False
+    tokens = set(re.findall(r"[a-z]+", label.casefold()))
+    concepts = {
+        "hometown", "home", "city", "state", "location",
+        "previous", "prev", "school", "high", "college",
+        "experience", "class", "year",
+    }
+    return len(tokens.intersection(concepts)) >= 2
+
+
 def is_credible_roster_header(label):
     """
     Decide whether an unfamiliar source label is worth preserving
@@ -667,10 +683,16 @@ def store_source_field(player, label, value, allow_custom=True):
     field = source_field_type(label)
 
     if not field:
-        if not allow_custom or not is_credible_roster_header(label):
+        if not allow_custom or not (
+            is_credible_roster_header(label)
+            or is_composite_roster_header(label)
+        ):
             return False
 
-        interpretation = ROSTER_INTELLIGENCE.interpret_field(label)
+        interpretation = ROSTER_INTELLIGENCE.interpret_field(
+            label,
+            sample_values=[value],
+        )
 
         field = getattr(
             interpretation,
@@ -733,7 +755,10 @@ def store_source_field(player, label, value, allow_custom=True):
     if re.fullmatch(r"[\W\d_]+", value):
         return False
 
-    if not allow_custom or not is_credible_roster_header(label):
+    if not allow_custom or not (
+        is_credible_roster_header(label)
+        or is_composite_roster_header(label)
+    ):
         return False
 
     raw_fields[label] = value
@@ -878,6 +903,11 @@ def preserve_source_element(player, element):
     pairs = extract_labeled_pairs(element)
 
     for label, value in pairs.items():
+        if (
+            not source_field_type(label)
+            and not is_composite_roster_header(label)
+        ):
+            ROSTER_INTELLIGENCE.record_unknown_header(label)
         store_source_field(
             player,
             label,
@@ -1590,6 +1620,28 @@ class CardExtractor:
                 if value:
                     player[field] = value
                     player["raw_fields"][field] = value
+
+            # Staff directories sometimes reuse player-card markup.
+            # Leave staff-only cards to StaffExtractor.
+            staff_role = StaffExtractor._role_from_text(
+                player.get("position", "")
+            )
+            if not staff_role:
+                for role_node in card.find_all(True):
+                    classes = " ".join(role_node.get("class", []) or [])
+                    if re.search(r"(?:staff|coach|title|role)", classes, re.IGNORECASE):
+                        staff_role = StaffExtractor._role_from_text(
+                            role_node.get_text(" ", strip=True)
+                        )
+                        if staff_role:
+                            break
+
+            has_player_specific_evidence = any(
+                clean_text(player.get(field, ""))
+                for field in ("jersey_number", "height", "weight", "class_year")
+            )
+            if staff_role and not has_player_specific_evidence:
+                continue
 
             # Resolve the player's profile link.
             if name_element:
@@ -2782,8 +2834,22 @@ class RosterEngine:
     def collect_candidates(soup, page_url, page_index):
         candidates = []
         errors = []
+        page_structure = RosterPageAnalyzer.analyze(soup)
 
-        for method, extractor in RosterEngine.STRATEGIES:
+        # Prioritize strategies that match the detected layout, but
+        # retain all strategies for hybrid and previously unseen pages.
+        priority = {
+            name: index
+            for index, name in enumerate(
+                page_structure.get("recommended_strategy_order", [])
+            )
+        }
+        ordered_strategies = sorted(
+            RosterEngine.STRATEGIES,
+            key=lambda item: priority.get(item[0], len(priority)),
+        )
+
+        for method, extractor in ordered_strategies:
             try:
                 result = extractor(soup)
 
@@ -2802,6 +2868,7 @@ class RosterEngine:
                     candidate["method"] = method
                     candidate["candidate_id"] = None
                     candidate["page_index"] = page_index
+                    candidate["page_structure"] = page_structure
 
                     candidate_id = (
                         f"{page_index}:{len(candidates)}:{method}"
@@ -2817,6 +2884,7 @@ class RosterEngine:
                         player["_candidate_id"] = candidate_id
                         player["_candidate_method"] = method
                         player["_page_index"] = page_index
+                        player["page_structure"] = page_structure
 
                         profile = player.get("profile_url")
 

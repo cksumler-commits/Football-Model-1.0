@@ -228,13 +228,82 @@ class RosterIntelligence:
 
         return results
 
-    def interpret_field(self, label):
+    @staticmethod
+    def _contextual_field_inference(label, sample_values=None):
+        """Interpret labels from their semantics plus observed value evidence."""
+        import re
+
+        compact = "".join(
+            character for character in str(label or "").casefold()
+            if character.isalnum()
+        )
+        values = [
+            str(value or "").strip()
+            for value in (sample_values or [])
+            if str(value or "").strip()
+        ]
+
+        if compact in {
+            "numberjerseynumber", "jerseynumbernumber",
+            "jerseynum", "jerseyno",
+        } or ("jersey" in compact and "number" in compact):
+            return (
+                "jersey_number", 0.99,
+                "The header explicitly combines jersey and number terminology.",
+            )
+
+        class_pattern = (
+            r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|"
+            r"freshman|sophomore|junior|senior|graduate|"
+            r"redshirt\s*(?:freshman|sophomore|junior|senior)|"
+            r"r[- ]?(?:fr|so|jr|sr)\.?)$"
+        )
+        class_values = [
+            value for value in values
+            if re.fullmatch(
+                class_pattern,
+                value.casefold().replace(".", "").strip(),
+            )
+        ]
+
+        if compact in {"cl", "clclass", "classyr"} and class_values:
+            return (
+                "class_year", 0.96,
+                "The abbreviated class header is supported by academic classification values.",
+            )
+
+        if ("class" in compact or "academic" in compact) and class_values:
+            return (
+                "class_year", 0.98,
+                "The header describes academic class and its values match known classifications.",
+            )
+
+        # Do not infer class year from a generic "year" header.
+        return None
+
+    def interpret_field(self, label, sample_values=None):
         label = str(label or "").strip()
 
         if not label:
             return FieldInterpretation(
                 source_label=label,
                 explanation="The source label is empty.",
+            )
+
+        contextual = self._contextual_field_inference(
+            label,
+            sample_values=sample_values,
+        )
+        if contextual:
+            canonical_field, confidence, explanation = contextual
+            return FieldInterpretation(
+                source_label=label,
+                canonical_field=canonical_field,
+                status="recognized",
+                confidence=confidence,
+                source="contextual_rules",
+                knowledge_version="contextual-1",
+                explanation=explanation,
             )
 
         cache_key = self.normalize_label(label)
