@@ -355,12 +355,25 @@ def interpret_field(request: FieldInterpretationRequest):
                       ka.context = %s
                       OR (
                           ka.context IS NULL
-                          AND NOT EXISTS (
-                              SELECT 1
-                              FROM knowledge_aliases scoped_alias
-                              WHERE scoped_alias.normalized_alias = ka.normalized_alias
-                                AND scoped_alias.context = %s
-                                AND scoped_alias.status = 'active'
+                          AND (
+                              %s IS NULL
+                              OR NOT EXISTS (
+                                  SELECT 1
+                                  FROM knowledge_aliases scoped_alias
+                                  WHERE scoped_alias.normalized_alias = ka.normalized_alias
+                                    AND scoped_alias.context = %s
+                                    AND scoped_alias.status = 'active'
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM knowledge_decisions scoped_rejection
+                                        JOIN knowledge_observations scoped_observation
+                                          ON scoped_observation.id = scoped_rejection.observation_id
+                                        WHERE scoped_rejection.decision_type = 'mapping_rejected'
+                                          AND scoped_observation.normalized_label = scoped_alias.normalized_alias
+                                          AND COALESCE(scoped_observation.context, '') = COALESCE(%s, '')
+                                          AND scoped_rejection.selected_concept_id = scoped_alias.concept_id
+                                    )
+                              )
                           )
                       )
                   )
@@ -376,7 +389,7 @@ def interpret_field(request: FieldInterpretationRequest):
                   )
                 ORDER BY kc.display_name
                 """,
-                (normalized, context, context, context),
+                (normalized, context, context, context, context, context),
             )
             matches = cursor.fetchall()
             evaluated = []
