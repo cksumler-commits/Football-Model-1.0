@@ -561,6 +561,14 @@ def source_field_type(label):
 
     return ""
 
+ROSTER_INTELLIGENCE = RosterIntelligence(
+    local_field_resolver=source_field_type,
+    hosted_provider=ServiceIntelligenceProvider(
+        base_url="http://127.0.0.1:8000",
+        timeout=2.0,
+    ),
+)    
+
 
 def is_credible_roster_header(label):
     """
@@ -893,228 +901,7 @@ def initialize_extracted_player(name=""):
     return player
 
 
-def store_source_field(player, label, value):
-    """
-    Preserve every source label/value pair.
 
-    Known labels populate core fields.
-    Unknown labels become individual custom fields.
-    Every non-empty value remains represented in raw_fields.
-    """
-
-    label = clean_text(label)
-    value = clean_text(value)
-
-    if not label or not value:
-        return
-
-    raw_fields = player.setdefault("raw_fields", {})
-    custom_fields = player.setdefault("custom_fields", {})
-
-    raw_fields[label] = value
-
-    interpretation = ROSTER_INTELLIGENCE.interpret_field(label)
-
-    field = interpretation.canonical_field
-
-    if field:
-        normalized_value = value
-
-        if field == "height":
-            normalized_value = normalize_height(value)
-
-        elif field == "position":
-            normalized_value = normalize_position(value)
-
-        current = clean_text(player.get(field, ""))
-
-        if not current:
-            player[field] = normalized_value
-
-        elif current.casefold() != normalized_value.casefold():
-            conflicts = player.setdefault("source_conflicts", {})
-            alternatives = conflicts.setdefault(field, [])
-
-            if normalized_value not in alternatives:
-                alternatives.append(normalized_value)
-
-            # Keep the alternate label/value available for review.
-            custom_fields[f"Alternative {label}"] = value
-
-    else:
-        # Do not overwrite an existing value from another source.
-        if label not in custom_fields:
-            custom_fields[label] = value
-
-        elif clean_text(custom_fields[label]).casefold() != value.casefold():
-            alternatives = custom_fields.setdefault(
-                f"{label} (additional values)", []
-            )
-
-            if not isinstance(alternatives, list):
-                alternatives = [alternatives]
-                custom_fields[f"{label} (additional values)"] = alternatives
-
-            if value not in alternatives:
-                alternatives.append(value)
-
-
-def extract_labeled_pairs(element):
-    """
-    Extract label/value pairs from common roster markup.
-
-    Supports:
-      - table rows
-      - definition lists
-      - data-label attributes
-      - aria-label attributes
-      - class names containing label/value semantics
-      - visible text in 'Label: Value' format
-    """
-
-    pairs = {}
-
-    if element is None:
-        return pairs
-
-    # Table-style rows.
-    for row in element.find_all("tr"):
-        cells = row.find_all(["th", "td"], recursive=False)
-
-        if len(cells) >= 2:
-            label = clean_text(cells[0].get_text(" ", strip=True))
-            value = clean_text(
-                " ".join(
-                    cell.get_text(" ", strip=True)
-                    for cell in cells[1:]
-                )
-            )
-
-            is_numeric_label = bool(
-                re.fullmatch(r"#?\s*\d{1,3}", label)
-            )
-
-            is_player_name = (
-                bool(label)
-                and PatternExtractor.is_likely_name(label)
-            )
-
-            if (
-                label
-                and value
-                and not is_numeric_label
-                and not is_player_name
-            ):
-                pairs[label] = value
-
-    # Definition lists.
-    for dt in element.find_all("dt"):
-        dd = dt.find_next_sibling("dd")
-
-        if dd:
-            label = clean_text(dt.get_text(" ", strip=True))
-            value = clean_text(dd.get_text(" ", strip=True))
-
-            if label and value:
-                pairs[label] = value
-
-    # Explicit semantic attributes.
-    for node in element.find_all(True):
-        labels = [
-            node.get("data-label"),
-            node.get("aria-label"),
-            node.get("title"),
-        ]
-
-        for attribute in ("aria-label", "title"):
-            label = clean_text(node.get(attribute, ""))
-
-            if label:
-                add_pair(
-                    label,
-                    node.get_text(" ", strip=True),
-                )
-
-        for label in labels:
-            label = clean_text(label)
-
-            if not label:
-                continue
-
-            value = clean_text(node.get_text(" ", strip=True))
-
-            if value and value.casefold() != label.casefold():
-                pairs.setdefault(label, value)
-
-    # Label/value class conventions.
-    label_nodes = element.select(
-        "[class*='label'], [class*='Label'], "
-        "[class*='title'], [class*='Title']"
-    )
-
-    for label_node in label_nodes:
-        label = clean_text(label_node.get_text(" ", strip=True))
-
-        if not label or len(label) > 60:
-            continue
-
-        value = ""
-
-        sibling = label_node.find_next_sibling()
-
-        if sibling:
-            value = clean_text(sibling.get_text(" ", strip=True))
-
-        if not value and label_node.parent:
-            parent_text = clean_text(
-                label_node.parent.get_text(" ", strip=True)
-            )
-
-            if parent_text.startswith(label):
-                value = clean_text(parent_text[len(label):])
-
-        if value and value.casefold() != label.casefold():
-            pairs.setdefault(label.rstrip(":"), value)
-
-    # Plain text "Label: Value" pairs.
-    text = element.get_text("\n", strip=True)
-
-    for line in text.splitlines():
-        line = clean_text(line)
-
-        if ":" not in line:
-            continue
-
-        label, value = line.split(":", 1)
-        label = clean_text(label)
-        value = clean_text(value)
-
-        if (
-            label
-            and value
-            and len(label) <= 60
-            and len(value) <= 250
-        ):
-            pairs.setdefault(label, value)
-
-    return pairs
-
-
-def preserve_source_element(player, element):
-    if element is None:
-        return
-
-    text = clean_text(element.get_text(" ", strip=True))
-
-    if text:
-        player.setdefault("raw_fields", {})[
-            "Source Record Text"
-        ] = text
-
-    pairs = extract_labeled_pairs(element)
-
-    for label, value in pairs.items():
-        store_source_field(player, label, value)
 
 
 def finalize_extracted_player(player):
@@ -2013,6 +1800,28 @@ class StructuredDataExtractor:
                     )
 
                 finalize_extracted_player(record)
+
+                if record_type == "player":
+                    roster_evidence_fields = [
+                        "jersey_number",
+                        "position",
+                        "height",
+                        "weight",
+                        "class_year",
+                        "experience",
+                        "hometown",
+                        "high_school",
+                        "previous_school",
+                    ]
+
+                    has_roster_evidence = any(
+                        clean_text(record.get(field, ""))
+                        for field in roster_evidence_fields
+                    )
+
+                    if not has_roster_evidence:
+                        continue
+
                 records.append(record)
 
         return records
@@ -3956,13 +3765,14 @@ class RosterExtractorWindow(QMainWindow):
         self.library_table.setColumnCount(7)
 
         self.library_table.setHorizontalHeaderLabels([
-            "ID",
-            "School",
-            "Season",
-            "Players",
-            "Imported",
-            "Source",
-        ])
+    "ID",
+    "School",
+    "Season",
+    "Players",
+    "Staff",
+    "Imported",
+    "Source",
+])
 
         self.library_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
