@@ -1639,13 +1639,31 @@ class CardExtractor:
 
             player = initialize_extracted_player(name)
 
-            # Extract fields.
+            # Extract raw field observations first, then let the shared
+            # contextual interpreter decide which canonical fields they fit.
+            observed_fields = {}
             for field, keywords in cls.FIELD_KEYWORDS.items():
                 value = cls.find_field(card, keywords)
-
                 if value:
-                    player[field] = value
-                    player["raw_fields"][field] = value
+                    observed_fields[field] = value
+
+            nearby_field_labels = list(observed_fields.keys())
+            for field, value in observed_fields.items():
+                store_source_field(
+                    player,
+                    field,
+                    value,
+                    allow_custom=False,
+                    nearby_headers=nearby_field_labels,
+                    surrounding_record=observed_fields,
+                    element_tag=getattr(card, "name", None),
+                    element_classes=list(card.get("class", []) or []),
+                    page_section=(
+                        card.get("data-section")
+                        or card.get("id")
+                        or None
+                    ),
+                )
 
             # Staff directories sometimes reuse player-card markup.
             # Leave staff-only cards to StaffExtractor.
