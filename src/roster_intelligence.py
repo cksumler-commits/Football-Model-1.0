@@ -223,12 +223,12 @@ class RosterIntelligence:
 
     def record_unknown_header(self, label, context="college_roster"):
         """
-    Record an unknown label only when it has been identified
-    as a potential roster column header.
+        Record an unknown source label within its semantic context.
 
-    Reject empty, oversized, numeric-only, URL-like, and
-    already-recognized labels before collecting evidence.
-    """
+        Reject empty, oversized, numeric-only, and URL-like labels.
+        Known player-roster aliases remain eligible for review in other
+        contexts because their meanings are not automatically transferable.
+        """
 
         if not self._batch_id:
             return
