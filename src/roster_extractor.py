@@ -1101,7 +1101,35 @@ class TableExtractor:
                     "role",
                     "jobtitle",
                     "responsibility",
+                    "stafftitle",
+                    "staffrole",
+                    "jobfunction",
+                    "department",
                 }
+
+                table_identity_parts = [
+                    " ".join(table.get("class", []) or []),
+                    str(table.get("id", "") or ""),
+                    str(table.get("aria-label", "") or ""),
+                ]
+                ancestor = table.parent
+                for _ in range(4):
+                    if ancestor is None:
+                        break
+                    table_identity_parts.extend(
+                        ancestor.get("class", []) or []
+                    )
+                    table_identity_parts.append(
+                        str(ancestor.get("id", "") or "")
+                    )
+                    ancestor = ancestor.parent
+                staff_structure = bool(
+                    re.search(
+                        r"staff|coach|personnel|directory",
+                        " ".join(table_identity_parts),
+                        re.IGNORECASE,
+                    )
+                )
 
                 player_support_headers = {
                     "jerseynumber",
@@ -1119,13 +1147,15 @@ class TableExtractor:
                     "previousschool",
                 }
 
-                looks_like_staff_table = bool(
-                    normalized_headers.intersection(
-                        staff_role_headers
-                    )
-                ) and not bool(
-                    normalized_headers.intersection(
-                        player_support_headers
+                looks_like_staff_table = staff_structure or (
+                    bool(
+                        normalized_headers.intersection(
+                            staff_role_headers
+                        )
+                    ) and not bool(
+                        normalized_headers.intersection(
+                            player_support_headers
+                        )
                     )
                 )
 
