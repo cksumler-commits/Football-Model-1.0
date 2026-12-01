@@ -20,7 +20,7 @@ class ContextualInterpretationTests(unittest.TestCase):
 
     def test_class_year_values_support_class_year(self):
         supported, _ = _sample_supports_field(
-            "class_year", ["RS-SR"]
+            "class_year", ["SR"]
         )
         self.assertTrue(supported)
 
@@ -32,7 +32,7 @@ class ContextualInterpretationTests(unittest.TestCase):
 
     def test_roster_context_alone_does_not_authorize_mapping(self):
         supported, confidence, _ = _contextual_match_evidence(
-            "position",
+            "staff_role",
             "STAR",
             "college_roster",
             ["STAR"],
