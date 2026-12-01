@@ -337,6 +337,15 @@ class RosterIntelligence:
         if pattern is not None:
             valid = [
                 bool(re.fullmatch(pattern, value, re.IGNORECASE))
+                and not (
+                    field_name == "position"
+                    and re.search(
+                        r"\\b(?:coach|analyst|director|assistant|trainer|"
+                        r"coordinator|manager|operations)\\b",
+                        value,
+                        re.IGNORECASE,
+                    )
+                )
                 for value in values
             ]
             if all(valid):
@@ -425,9 +434,12 @@ class RosterIntelligence:
             ),
             self.normalize_label(page_section or ""),
             tuple(sorted(
-                self.normalize_label(key)
-                for key in (surrounding_record or {}).keys()
-            )),
+                (
+                    self.normalize_label(key),
+                    self.normalize_label(value),
+                )
+                for key, value in (surrounding_record or {}).items()
+            )[:20]),
         )
         cache_key = (
             self.normalize_label(label),
