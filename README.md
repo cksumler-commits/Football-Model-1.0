@@ -54,6 +54,20 @@ python -m uvicorn intelligence_service.app:app --reload
 
 API documentation is available at http://127.0.0.1:8000/docs while the service is running.
 
+### Desktop human review
+
+With the intelligence API running, open **Review Shared Roster Intelligence** from the desktop application's roster-management area. The same review dialog is also available from the roster extractor and the import/mapping dialogs.
+
+The review screen retrieves pending alias and concept candidates from the API. It displays the original source label, semantic context, sample values, nearby headers, surrounding record, source URL, and structural evidence. Reviewers can:
+
+- Approve an alias against an existing active concept.
+- Correct a specific observation to another active concept. The correction is saved only in that observation's semantic context.
+- Reject a specific label-to-concept relationship without rejecting the label everywhere.
+- Reject a pending candidate in its own context.
+- Propose a new global concept. A proposal remains untrusted until explicitly approved.
+
+The column destinations selected in a single import-mapping dialog are intentionally import-only. They do not silently become shared intelligence decisions.
+
 ### Human review endpoints
 
 - GET /v1/candidates/pending — pending alias and concept proposals with their source observations.
