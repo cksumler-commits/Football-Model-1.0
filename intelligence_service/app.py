@@ -280,11 +280,6 @@ def _contextual_match_evidence(
     ):
         return True, 0.90, value_explanation
 
-    if roster_structure and value_match is not False:
-        return True, 0.82, (
-            "The source is a roster record, but field-specific evidence is limited."
-        )
-
     return None, 0.0, (
         "The alias matched, but surrounding headers, values, and record "
         "structure do not establish the correct field."
