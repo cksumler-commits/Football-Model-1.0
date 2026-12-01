@@ -68,6 +68,9 @@ jobs:
       - name: Apply intelligence database migrations
         run: python -m intelligence_service.migrate
 
+      - name: Test contextual review and learning workflow
+        run: python -m unittest intelligence_service.test_service_workflow
+
       - name: Verify migration idempotence
         run: python -m intelligence_service.migrate
 
