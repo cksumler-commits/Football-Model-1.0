@@ -2359,12 +2359,37 @@ class StaffExtractor:
                     })
                 )
 
-                has_role = bool(
+                table_identity_parts = [
+                    " ".join(table.get("class", []) or []),
+                    str(table.get("id", "") or ""),
+                ]
+                ancestor = table.parent
+                for _ in range(4):
+                    if ancestor is None:
+                        break
+                    table_identity_parts.extend(
+                        ancestor.get("class", []) or []
+                    )
+                    table_identity_parts.append(
+                        str(ancestor.get("id", "") or "")
+                    )
+                    ancestor = ancestor.parent
+
+                staff_structure = bool(
+                    re.search(
+                        r"staff|coach|personnel|directory",
+                        " ".join(table_identity_parts),
+                        re.IGNORECASE,
+                    )
+                )
+                explicit_role_header = bool(
                     normalized.intersection({
-                        "title", "role", "position",
-                        "responsibility", "jobtitle", "stafftitle",
-                        "staffrole", "jobfunction", "department",
+                        "title", "role", "responsibility", "jobtitle",
+                        "stafftitle", "staffrole", "jobfunction", "department",
                     })
+                )
+                has_role = explicit_role_header or (
+                    staff_structure and "position" in normalized
                 )
 
                 if has_name and has_role:
