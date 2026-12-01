@@ -60,12 +60,20 @@ class ServiceIntelligenceProvider:
         batch_id=None,
         source_url=None,
         nearby_headers=None,
+        surrounding_record=None,
+        element_tag=None,
+        element_classes=None,
+        page_section=None,
     ):
         payload = {
             "source_label": label,
             "context": "college_roster",
             "sample_values": list(sample_values or [])[:12],
             "nearby_headers": list(nearby_headers or [])[:30],
+            "surrounding_record": dict(surrounding_record or {}),
+            "element_tag": element_tag,
+            "element_classes": list(element_classes or [])[:30],
+            "page_section": page_section,
             "batch_id": batch_id,
             "source_url": source_url,
             "structural_context": {
@@ -359,6 +367,10 @@ class RosterIntelligence:
         label,
         sample_values=None,
         nearby_headers=None,
+        surrounding_record=None,
+        element_tag=None,
+        element_classes=None,
+        page_section=None,
     ):
         label = str(label or "").strip()
 
@@ -475,6 +487,10 @@ class RosterIntelligence:
                     batch_id=self._batch_id,
                     source_url=self._source_url,
                     nearby_headers=nearby_headers,
+                    surrounding_record=surrounding_record,
+                    element_tag=element_tag,
+                    element_classes=element_classes,
+                    page_section=page_section,
                 )
 
                 status = response.get("status", "unrecognized")
