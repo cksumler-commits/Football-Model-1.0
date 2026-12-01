@@ -28,6 +28,7 @@ from roster_import_parser import (
     interpret_compound_roster_cells,
     extract_compound_components,
 )
+from roster_intelligence_review import RosterIntelligenceReviewDialog
 
 
 STANDARD_FIELDS = {
@@ -382,6 +383,10 @@ class RosterImportMappingDialog(QDialog):
         self.populate_mapping_table()
         self.rebuild_preview()
 
+    def open_intelligence_review(self):
+        dialog = RosterIntelligenceReviewDialog(parent=self)
+        dialog.exec()
+
     def build_ui(self):
         layout = QVBoxLayout(self)
 
@@ -392,10 +397,22 @@ class RosterImportMappingDialog(QDialog):
         instructions = QLabel(
             "Review the source columns, inspect their sample values, "
             "and select where each column should be stored. "
-            "Your original extracted data will remain unchanged."
+            "These choices apply to this import only; they do not teach "
+            "the shared intelligence service."
         )
         instructions.setWordWrap(True)
         layout.addWidget(instructions)
+
+        self.intelligence_review_button = QPushButton(
+            "Review Shared Intelligence Decisions"
+        )
+        self.intelligence_review_button.setToolTip(
+            "Open the separate workflow for reusable, context-scoped decisions."
+        )
+        self.intelligence_review_button.clicked.connect(
+            self.open_intelligence_review
+        )
+        layout.addWidget(self.intelligence_review_button)
 
         self.mapping_table = QTableWidget()
         self.mapping_table.setColumnCount(4)
