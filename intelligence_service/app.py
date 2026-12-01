@@ -249,6 +249,24 @@ def _sample_supports_field(knowledge_key, sample_values):
     }
     pattern = patterns.get(knowledge_key)
     if pattern is None:
+        if knowledge_key in {
+            "hometown", "high_school", "previous_school", "experience",
+            "staff_role", "job_title", "coach_title", "recruiting_role",
+        }:
+            valid_text = [
+                any(character.isalpha() for character in value)
+                and not value.startswith(("http://", "https://", "www."))
+                and "@" not in value
+                and not re.fullmatch(r"\\d+", value)
+                for value in values
+            ]
+            if all(valid_text):
+                return True, (
+                    "Sample values are plausible descriptive text for this field."
+                )
+            return False, (
+                "Sample values do not look like descriptive field values."
+            )
         return None, "This field has no safe value-only validation rule."
 
     valid = [
@@ -728,8 +746,12 @@ def get_pending_candidates(
                                     'context', o.context,
                                     'source_url', o.source_url,
                                     'source_domain', o.source_domain,
+                                    'page_section', o.page_section,
+                                    'element_tag', o.element_tag,
+                                    'element_classes', o.element_classes,
                                     'nearby_headers', o.nearby_headers,
                                     'sample_values', o.sample_values,
+                                    'surrounding_record', o.surrounding_record,
                                     'structural_context', o.structural_context,
                                     'proposed_knowledge_key', o.proposed_knowledge_key,
                                     'interpretation_status', o.interpretation_status,
