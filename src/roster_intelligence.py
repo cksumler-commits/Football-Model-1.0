@@ -313,15 +313,15 @@ class RosterIntelligence:
             return None, "No sample value was supplied for contextual validation."
 
         patterns = {
-            "jersey_number": r"^\\d{1,2}$",
-            "height": r"^(?:[4-7]\\s*[-'’]\\s*\\d{1,2}\\s*(?:\\\"|in)?|\\d{2,3}\\s*cm)$",
-            "weight": r"^\\d{2,3}(?:\\s*(?:lbs?|pounds?))?$",
+            "jersey_number": r"^\d{1,2}$",
+            "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\\"|in)?|\d{2,3}\s*cm)$",
+            "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
             "class_year": (
                 r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|"
-                r"sophomore|junior|senior|graduate|redshirt\\s*"
-                r"(?:freshman|sophomore|junior|senior)|r[- ]?(?:fr|so|jr|sr)\\.?)$"
+                r"sophomore|junior|senior|graduate|redshirt\s*"
+                r"(?:freshman|sophomore|junior|senior)|r[- ]?(?:fr|so|jr|sr)\.?)$"
             ),
-            "name": r"^[A-Za-z][A-Za-z'. -]+\\s+[A-Za-z][A-Za-z'. -]+$",
+            "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
             "position": r"^[A-Za-z0-9+./ -]{1,16}$",
         }
 
