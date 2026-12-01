@@ -64,12 +64,23 @@ class RosterPageAnalyzer:
             if not normalized.intersection(cls.TABLE_NAME_HEADERS):
                 continue
 
-            table_classes = " ".join(table.get("class", []) or [])
-            table_identity = " ".join([
-                table_classes,
+            table_identity_parts = [
+                " ".join(table.get("class", []) or ""),
                 str(table.get("id", "") or ""),
                 str(table.get("aria-label", "") or ""),
-            ]).casefold()
+            ]
+            ancestor = table.parent
+            for _ in range(4):
+                if ancestor is None:
+                    break
+                table_identity_parts.extend(
+                    ancestor.get("class", []) or []
+                )
+                table_identity_parts.append(
+                    str(ancestor.get("id", "") or "")
+                )
+                ancestor = ancestor.parent
+            table_identity = " ".join(table_identity_parts).casefold()
             has_staff_structure = bool(
                 re.search(r"staff|coach|personnel|directory", table_identity)
             )
