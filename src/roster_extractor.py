@@ -2114,7 +2114,6 @@ class StaffExtractor:
         # Keep the exact source wording regardless of whether the service
         # recognizes the field label or has a trusted role concept.
         record["staff_role"] = role
-        record["position"] = role
         record.setdefault("raw_fields", {})[label] = role
 
     @classmethod
