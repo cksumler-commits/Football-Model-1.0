@@ -112,6 +112,7 @@ jobs:
               "001_initial_schema.sql",
               "002_intelligence_learning_schema.sql",
               "003_upgrade_legacy_candidate_tables.sql",
+              "004_observation_context.sql",
           ]
           if versions != expected:
               raise SystemExit(
