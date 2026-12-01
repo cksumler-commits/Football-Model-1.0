@@ -925,11 +925,6 @@ def preserve_source_element(player, element):
     pairs = extract_labeled_pairs(element)
 
     for label, value in pairs.items():
-        if (
-            not source_field_type(label)
-            and not is_composite_roster_header(label)
-        ):
-            ROSTER_INTELLIGENCE.record_unknown_header(label)
         store_source_field(
             player,
             label,
@@ -945,6 +940,11 @@ def preserve_source_element(player, element):
                 or None
             ),
         )
+        if (
+            not source_field_type(label)
+            and not is_composite_roster_header(label)
+        ):
+            ROSTER_INTELLIGENCE.record_unknown_header(label)
 
 
 def normalize_height(value):
