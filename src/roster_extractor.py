@@ -2307,7 +2307,8 @@ class StaffExtractor:
                 has_role = bool(
                     normalized.intersection({
                         "title", "role", "position",
-                        "responsibility", "jobtitle",
+                        "responsibility", "jobtitle", "stafftitle",
+                        "staffrole", "jobfunction", "department",
                     })
                 )
 
@@ -2335,7 +2336,8 @@ class StaffExtractor:
                     index for index, value in enumerate(headers)
                     if normalize_source_label(value) in {
                         "title", "role", "position",
-                        "responsibility", "jobtitle",
+                        "responsibility", "jobtitle", "stafftitle",
+                        "staffrole", "jobfunction", "department",
                     }
                 ),
                 None,
