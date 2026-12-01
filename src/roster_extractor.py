@@ -645,7 +645,13 @@ def is_credible_roster_header(label):
 
 
 
-def store_source_field(player, label, value, allow_custom=True):
+def store_source_field(
+    player,
+    label,
+    value,
+    allow_custom=True,
+    nearby_headers=None,
+):
     """
     Preserve legitimate roster fields.
 
@@ -692,6 +698,7 @@ def store_source_field(player, label, value, allow_custom=True):
         interpretation = ROSTER_INTELLIGENCE.interpret_field(
             label,
             sample_values=[value],
+            nearby_headers=nearby_headers,
         )
 
         field = getattr(
@@ -913,6 +920,7 @@ def preserve_source_element(player, element):
             label,
             value,
             allow_custom=True,
+            nearby_headers=list(pairs.keys()),
         )
 
 
