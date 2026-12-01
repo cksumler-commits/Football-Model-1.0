@@ -2,6 +2,7 @@
 import re
 from typing import Literal, Optional
 from uuid import UUID
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,9 +38,15 @@ class FieldInterpretationRequest(BaseModel):
     )
 
     context: Optional[str] = Field(
-        default=None,
-        max_length=500,
+        default="college_roster",
+        max_length=100,
     )
+
+    batch_id: Optional[UUID] = None
+    source_url: Optional[str] = Field(default=None, max_length=2000)
+    sample_values: list[str] = Field(default_factory=list, max_length=12)
+    nearby_headers: list[str] = Field(default_factory=list, max_length=30)
+    structural_context: dict = Field(default_factory=dict)
 
     client_version: Optional[str] = Field(
         default=None,
@@ -195,15 +202,104 @@ def get_version():
 # FIELD INTERPRETATION
 # ============================================================
 
+def _sample_supports_field(knowledge_key, sample_values):
+    """Conservative value-shape checks; these are evidence, not definitions."""
+    import re
+
+    values = [
+        str(value or "").strip()
+        for value in sample_values
+        if str(value or "").strip()
+    ]
+    if not values:
+        return None, "No sample values were supplied."
+
+    patterns = {
+        "jersey_number": r"^\d{1,2}$",
+        "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\"|in)?|\d{2,3}\s*cm)$",
+        "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
+        "class_year": r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|sophomore|junior|senior|graduate|redshirt\s*(?:freshman|sophomore|junior|senior))$",
+        "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
+    }
+    pattern = patterns.get(knowledge_key)
+    if pattern is None:
+        return None, "This field has no safe value-only validation rule."
+
+    valid = [
+        bool(re.fullmatch(pattern, value, re.IGNORECASE))
+        for value in values
+    ]
+    if all(valid):
+        return True, "Sample values match the expected value shape."
+    if not any(valid):
+        return False, "Sample values conflict with the expected value shape."
+    return None, "Sample values are mixed; contextual review is required."
+
+
+def _contextual_match_evidence(
+    knowledge_key,
+    context,
+    nearby_headers,
+    sample_values,
+    structural_context,
+):
+    headers = {
+        normalize_label(value)
+        for value in nearby_headers
+        if str(value or "").strip()
+    }
+    normalized_key = normalize_label(knowledge_key).replace(" ", "")
+    header_match = any(
+        normalized_key in header.replace(" ", "")
+        or header.replace(" ", "") in normalized_key
+        for header in headers
+    )
+
+    record_type = normalize_label(structural_context.get("record_type", ""))
+    source_kind = normalize_label(structural_context.get("source_kind", ""))
+    roster_structure = (
+        record_type in {"rosterrecord", "player", "playercard", "athlete"}
+        or "roster" in source_kind
+    )
+
+    value_match, value_explanation = _sample_supports_field(
+        knowledge_key, sample_values
+    )
+
+    if value_match is False:
+        return False, 0.0, value_explanation
+
+    if header_match and (roster_structure or context == "college_roster"):
+        return True, 0.96, (
+            "The surrounding header and roster structure support this mapping."
+        )
+
+    if value_match is True and (
+        roster_structure or context == "college_roster"
+    ):
+        return True, 0.90, value_explanation
+
+    if roster_structure and value_match is not False:
+        return True, 0.82, (
+            "The source is a roster record, but field-specific evidence is limited."
+        )
+
+    return None, 0.0, (
+        "The alias matched, but surrounding headers, values, and record "
+        "structure do not establish the correct field."
+    )
+
+
 @app.post(
     "/v1/fields/interpret",
     response_model=FieldInterpretationResponse,
 )
-def interpret_field(
-    request: FieldInterpretationRequest,
-):
+def interpret_field(request: FieldInterpretationRequest):
+    import json
+
     label = str(request.source_label or "").strip()
     normalized = normalize_label(label)
+    context = normalize_label(request.context or "").replace(" ", "_") or None
 
     if not normalized:
         return FieldInterpretationResponse(
@@ -215,78 +311,174 @@ def interpret_field(
             explanation="The source label is empty.",
         )
 
+    selected = None
+    status = "unrecognized"
+    confidence = 0.0
+    explanation = "No matching active alias was found."
+    alternatives = []
+
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
-
             cursor.execute(
                 """
                 SELECT DISTINCT
+                    kc.id,
                     kc.knowledge_key,
-                    kc.display_name
+                    kc.display_name,
+                    kc.category,
+                    ka.context
                 FROM knowledge_aliases ka
-                JOIN knowledge_concepts kc
-                    ON kc.id = ka.concept_id
+                JOIN knowledge_concepts kc ON kc.id = ka.concept_id
                 WHERE ka.normalized_alias = %s
                   AND ka.status = 'active'
                   AND kc.status = 'active'
-                  AND (
-                      ka.context IS NULL
-                      OR ka.context = 'college_roster'
-                  )
+                  AND (ka.context IS NULL OR ka.context = %s)
                 ORDER BY kc.display_name
                 """,
-                (normalized,),
+                (normalized, context),
             )
-
             matches = cursor.fetchall()
+            evaluated = []
 
-    if not matches:
+            for match in matches:
+                supported, score, reason = _contextual_match_evidence(
+                    match[1],
+                    context,
+                    request.nearby_headers,
+                    request.sample_values,
+                    request.structural_context,
+                )
+                evaluated.append((match, supported, score, reason))
+
+            supported_matches = [
+                item for item in evaluated if item[1] is True
+            ]
+
+            if len(supported_matches) == 1:
+                selected, _, confidence, explanation = supported_matches[0]
+                status = "recognized"
+            elif len(supported_matches) > 1:
+                status = "ambiguous"
+                alternatives = [
+                    f"{item[0][2]} ({item[0][1]})"
+                    for item in supported_matches
+                ]
+                explanation = (
+                    "More than one concept is supported by the supplied "
+                    "context. No mapping was selected automatically."
+                )
+            elif evaluated:
+                status = "ambiguous"
+                alternatives = [
+                    f"{item[0][2]} ({item[0][1]})"
+                    for item in evaluated
+                ]
+                explanation = "; ".join(
+                    dict.fromkeys(item[3] for item in evaluated)
+                )
+
+            if request.batch_id is not None:
+                source_domain = (
+                    urlparse(request.source_url).hostname
+                    if request.source_url else None
+                )
+                candidate_id = None
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM knowledge_candidates
+                    WHERE normalized_alias = %s
+                      AND (context IS NULL OR context = %s)
+                    ORDER BY CASE WHEN context = %s THEN 0 ELSE 1 END, id
+                    LIMIT 1
+                    """,
+                    (normalized, context, context),
+                )
+                candidate_row = cursor.fetchone()
+                if candidate_row:
+                    candidate_id = candidate_row[0]
+
+                observation_status = (
+                    "auto_applied" if status == "recognized"
+                    else "needs_review" if status == "ambiguous"
+                    else "unmapped"
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO knowledge_observations (
+                        candidate_id, batch_id, source_label, normalized_label,
+                        source_url, source_domain, extraction_method,
+                        nearby_headers, sample_values, structural_context,
+                        proposed_concept_id, proposed_knowledge_key,
+                        interpretation_status
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, 'roster_extractor',
+                        %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s
+                    )
+                    RETURNING id
+                    """,
+                    (
+                        candidate_id,
+                        request.batch_id,
+                        label,
+                        normalized,
+                        request.source_url,
+                        source_domain,
+                        json.dumps(request.nearby_headers),
+                        json.dumps(request.sample_values),
+                        json.dumps(request.structural_context),
+                        selected[0] if selected else None,
+                        selected[1] if selected else None,
+                        observation_status,
+                    ),
+                )
+                observation_id = cursor.fetchone()[0]
+
+                if selected:
+                    cursor.execute(
+                        """
+                        INSERT INTO knowledge_evidence (
+                            observation_id, evidence_type,
+                            evidence_text, evidence_data
+                        )
+                        VALUES (%s, 'contextual_interpretation', %s, %s::jsonb)
+                        """,
+                        (
+                            observation_id,
+                            explanation,
+                            json.dumps({
+                                "context": context,
+                                "confidence": confidence,
+                                "nearby_headers": request.nearby_headers,
+                                "sample_values": request.sample_values,
+                                "structural_context": request.structural_context,
+                            }),
+                        ),
+                    )
+
+    if selected:
         return FieldInterpretationResponse(
             source_label=label,
-            status="unrecognized",
-            confidence=0.0,
-            source="database_registry",
+            canonical_field=selected[1],
+            status="recognized",
+            confidence=confidence,
+            source="contextual_database_registry",
             knowledge_version=KNOWLEDGE_VERSION,
-            explanation=(
-                "No matching active alias was found in the "
-                "college roster knowledge registry."
-            ),
+            explanation=explanation,
         )
-
-    if len(matches) > 1:
-        return FieldInterpretationResponse(
-            source_label=label,
-            status="ambiguous",
-            confidence=0.0,
-            source="database_registry",
-            knowledge_version=KNOWLEDGE_VERSION,
-            alternatives=[
-                f"{display_name} ({knowledge_key})"
-                for knowledge_key, display_name in matches
-            ],
-            explanation=(
-                "Multiple active concepts match this label. "
-                "The service will not choose one automatically."
-            ),
-        )
-
-    knowledge_key, display_name = matches[0]
 
     return FieldInterpretationResponse(
         source_label=label,
-        canonical_field=knowledge_key,
-        status="recognized",
-        confidence=1.0,
-        source="database_registry",
+        status=status,
+        confidence=0.0,
+        source="contextual_database_registry",
         knowledge_version=KNOWLEDGE_VERSION,
-        explanation=(
-            f"Matched the registered alias for {display_name} "
-            "in the college roster knowledge registry."
-        ),
+        alternatives=alternatives,
+        explanation=explanation,
     )
 
 
-# ============================================================
 # CANDIDATE SUBMISSION
 # ============================================================
 
