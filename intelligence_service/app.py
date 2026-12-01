@@ -240,7 +240,7 @@ def _sample_supports_field(knowledge_key, sample_values):
         return None, "No sample values were supplied."
 
     patterns = {
-        "jersey_number": r"^\d{1,2}$",
+        "jersey_number": r"^#?\d{1,2}$",
         "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\"|in)?|\d{2,3}\s*cm)$",
         "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
         "position": r"^[A-Za-z0-9+./ -]{1,16}$",
