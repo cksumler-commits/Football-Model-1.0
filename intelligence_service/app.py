@@ -551,6 +551,9 @@ def submit_candidate(
         )
 
     normalized = normalize_label(label)
+    candidate_context = (
+        normalize_label(request.context).replace(" ", "_")
+    )
 
     source_domain = normalize_source_domain(
         request.source_domain
@@ -582,7 +585,7 @@ def submit_candidate(
                     updated_at = NOW()
                 RETURNING id, status
                 """,
-                (label, normalized, request.context),
+                (label, normalized, candidate_context),
             )
 
             candidate_id, candidate_status = (
@@ -622,6 +625,20 @@ def submit_candidate(
             )
 
             evidence_id = cursor.fetchone()[0]
+
+            # Interpretations are recorded before the batch's unknown
+            # candidates are submitted. Link those observations now so a
+            # reviewer sees the actual source context for each proposal.
+            cursor.execute(
+                """
+                UPDATE knowledge_observations
+                SET candidate_id = %s
+                WHERE batch_id = %s
+                  AND normalized_label = %s
+                  AND candidate_id IS NULL
+                """,
+                (candidate_id, request.batch_id, normalized),
+            )
 
     return {
         "result": "recorded",
@@ -687,7 +704,31 @@ def get_pending_candidates(
                             WHERE e.candidate_id = c.id
                         ),
                         '[]'::jsonb
-                    ) AS evidence
+                    ) AS evidence,
+
+                    COALESCE(
+                        (
+                            SELECT jsonb_agg(
+                                jsonb_build_object(
+                                    'observation_id', o.id,
+                                    'source_label', o.source_label,
+                                    'context', o.context,
+                                    'source_url', o.source_url,
+                                    'source_domain', o.source_domain,
+                                    'nearby_headers', o.nearby_headers,
+                                    'sample_values', o.sample_values,
+                                    'structural_context', o.structural_context,
+                                    'proposed_knowledge_key', o.proposed_knowledge_key,
+                                    'interpretation_status', o.interpretation_status,
+                                    'observed_at', o.observed_at
+                                )
+                                ORDER BY o.observed_at DESC
+                            )
+                            FROM knowledge_observations o
+                            WHERE o.candidate_id = c.id
+                        ),
+                        '[]'::jsonb
+                    ) AS observations
 
                 FROM knowledge_candidates c
 
@@ -719,6 +760,7 @@ def get_pending_candidates(
             "created_at": row[10],
             "updated_at": row[11],
             "evidence": row[12],
+            "observations": row[13],
         })
 
     return {
