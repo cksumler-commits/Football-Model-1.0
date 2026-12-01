@@ -53,10 +53,23 @@ class ServiceIntelligenceProvider:
         with urlopen(request, timeout=self.timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
-    def interpret_field(self, label):
+    def interpret_field(
+        self,
+        label,
+        sample_values=None,
+        batch_id=None,
+        source_url=None,
+    ):
         payload = {
             "source_label": label,
-            "context": "College football roster field",
+            "context": "college_roster",
+            "sample_values": list(sample_values or [])[:12],
+            "batch_id": batch_id,
+            "source_url": source_url,
+            "structural_context": {
+                "record_type": "roster_record",
+                "source_kind": "college_roster_page",
+            },
         }
 
         return self._post_json(
@@ -101,6 +114,7 @@ class RosterIntelligence:
         # Candidate observations belong to one extraction batch.
         self._batch_id = None
         self._source_domain = None
+        self._source_url = None
         self._candidate_observations = {}
 
     @staticmethod
@@ -116,6 +130,7 @@ class RosterIntelligence:
         """
 
         self._batch_id = str(uuid4())
+        self._source_url = str(source_url or "").strip() or None
 
         parsed_url = urlparse(
             str(source_url or "").strip()
@@ -224,6 +239,7 @@ class RosterIntelligence:
         # Prevent accidental reuse of this batch.
         self._batch_id = None
         self._source_domain = None
+        self._source_url = None
         self._candidate_observations = {}
 
         return results
@@ -306,7 +322,14 @@ class RosterIntelligence:
                 explanation=explanation,
             )
 
-        cache_key = self.normalize_label(label)
+        sample_signature = tuple(
+            self.normalize_label(value)
+            for value in (sample_values or [])[:5]
+        )
+        cache_key = (
+            self.normalize_label(label),
+            sample_signature,
+        )
 
         if cache_key in self._cache:
             cached = self._cache[cache_key]
@@ -349,7 +372,12 @@ class RosterIntelligence:
         # Ask the intelligence service when local rules cannot decide.
         if self.hosted_provider is not None:
             try:
-                response = self.hosted_provider.interpret_field(label)
+                response = self.hosted_provider.interpret_field(
+                    label=label,
+                    sample_values=sample_values,
+                    batch_id=self._batch_id,
+                    source_url=self._source_url,
+                )
 
                 status = response.get("status", "unrecognized")
 
