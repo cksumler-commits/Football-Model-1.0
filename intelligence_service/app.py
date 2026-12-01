@@ -239,6 +239,7 @@ def _sample_supports_field(knowledge_key, sample_values):
 
 def _contextual_match_evidence(
     knowledge_key,
+    source_label,
     context,
     nearby_headers,
     sample_values,
@@ -248,6 +249,7 @@ def _contextual_match_evidence(
         normalize_label(value)
         for value in nearby_headers
         if str(value or "").strip()
+        and normalize_label(value) != normalize_label(source_label)
     }
     normalized_key = normalize_label(knowledge_key).replace(" ", "")
     header_match = any(
@@ -339,6 +341,7 @@ def interpret_field(request: FieldInterpretationRequest):
             for match in matches:
                 supported, score, reason = _contextual_match_evidence(
                     match[1],
+                    label,
                     context,
                     request.nearby_headers,
                     request.sample_values,
