@@ -2230,7 +2230,7 @@ class StaffExtractor:
         )
         is_player_container = bool(
             re.search(
-                r"sidearm-roster-player|roster-player|player-card",
+                r"sidearm-roster-player|roster-player|player-card|roster-item",
                 classes,
                 re.IGNORECASE,
             )
