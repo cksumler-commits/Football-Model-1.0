@@ -62,19 +62,42 @@ class RosterPageAnalyzer:
             normalized = {cls._normalize(value) for value in headers}
             if not normalized.intersection(cls.TABLE_NAME_HEADERS):
                 continue
-            if normalized.intersection(cls.PLAYER_HEADERS):
+
+            table_classes = " ".join(table.get("class", []) or [])
+            table_identity = " ".join([
+                table_classes,
+                str(table.get("id", "") or ""),
+                str(table.get("aria-label", "") or ""),
+            ]).casefold()
+            has_staff_structure = bool(
+                re.search(r"staff|coach|personnel|directory", table_identity)
+            )
+            has_explicit_staff_header = bool(
+                normalized.intersection({
+                    "title", "role", "jobtitle", "responsibility",
+                    "department", "staffrole", "jobfunction",
+                })
+            )
+
+            # Explicit staff semantics take precedence over generic headers
+            # such as "Position", which can mean different things by context.
+            if has_explicit_staff_header or (
+                has_staff_structure
+                and normalized.intersection({"position", "title", "role"})
+            ):
+                staff_tables += 1
+                evidence.append({
+                    "type": "staff_table",
+                    "index": table_index,
+                    "headers": headers,
+                    "staff_structure": has_staff_structure,
+                    "explicit_staff_header": has_explicit_staff_header,
+                })
+            elif normalized.intersection(cls.PLAYER_HEADERS):
                 roster_tables += 1
                 evidence.append({
                     "type": "roster_table", "index": table_index,
                     "headers": headers, "row_count": max(0, len(rows) - 1),
-                })
-            elif normalized.intersection(
-                {"title", "role", "jobtitle", "responsibility"}
-            ):
-                staff_tables += 1
-                evidence.append({
-                    "type": "staff_table", "index": table_index,
-                    "headers": headers,
                 })
 
         if roster_tables:
