@@ -601,6 +601,42 @@ def interpret_field(request: FieldInterpretationRequest):
 # CANDIDATE SUBMISSION
 # ============================================================
 
+def looks_like_person_name_label(label: str) -> bool:
+    """
+    Keep likely player/staff names out of the shared terminology registry
+    when malformed extraction submits a value as a field label.
+    """
+    tokens = re.findall(
+        r"[A-Za-z]+(?:['-][A-Za-z]+)*",
+        str(label or "").strip(),
+    )
+
+    if len(tokens) not in (2, 3):
+        return False
+
+    header_vocabulary = {
+        "player", "athlete", "name", "position", "pos", "height", "ht",
+        "weight", "wt", "class", "year", "hometown", "home", "city",
+        "state", "school", "previous", "prev", "experience", "jersey",
+        "number", "no", "major", "academic", "classification",
+        "eligibility", "redshirt", "transfer", "status", "high",
+        "college", "social", "media", "instagram", "twitter", "facebook",
+        "email", "phone", "awards", "honors", "bio", "conference",
+        "recruiting", "nil", "valuation", "gpa", "ncaa", "all-american",
+    }
+
+    if any(token.casefold() in header_vocabulary for token in tokens):
+        return False
+
+    title_case = all(
+        token[0].isupper() and token[1:].islower()
+        for token in tokens
+    )
+    upper_case = all(token.isupper() for token in tokens)
+
+    return title_case or upper_case
+
+
 @app.post("/v1/candidates/submit")
 def submit_candidate(
     request: CandidateSubmissionRequest,
@@ -612,6 +648,17 @@ def submit_candidate(
             status_code=422,
             detail="The source label cannot be empty.",
         )
+
+    if looks_like_person_name_label(label):
+        return {
+            "result": "ignored",
+            "reason": "source_label_looks_like_person_name",
+            "source_label": label,
+            "explanation": (
+                "The submitted label resembles an individual person's "
+                "name, so it was not added to shared terminology."
+            ),
+        }
 
     normalized = normalize_label(label)
     candidate_context = (
