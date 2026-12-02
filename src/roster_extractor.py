@@ -610,6 +610,41 @@ def is_composite_roster_header(label):
     return len(tokens.intersection(concepts)) >= 2
 
 
+def looks_like_person_name_label(label):
+    """
+    Reject likely personal names when an extracted value is mistaken for
+    a source-field label. This is intentionally conservative: recognized
+    roster vocabulary and acronym-led labels remain eligible.
+    """
+    label = clean_text(label)
+    tokens = re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", label)
+
+    if len(tokens) not in (2, 3):
+        return False
+
+    header_vocabulary = {
+        "player", "athlete", "name", "position", "pos", "height", "ht",
+        "weight", "wt", "class", "year", "hometown", "home", "city",
+        "state", "school", "previous", "prev", "experience", "jersey",
+        "number", "no", "major", "academic", "classification",
+        "eligibility", "redshirt", "transfer", "status", "high",
+        "college", "social", "media", "instagram", "twitter", "facebook",
+        "email", "phone", "awards", "honors", "bio", "conference",
+        "recruiting", "nil", "valuation", "gpa", "ncaa", "all-american",
+    }
+
+    if any(token.casefold() in header_vocabulary for token in tokens):
+        return False
+
+    title_case = all(
+        token[0].isupper() and token[1:].islower()
+        for token in tokens
+    )
+    upper_case = all(token.isupper() for token in tokens)
+
+    return title_case or upper_case
+
+
 def is_credible_roster_header(label):
     """
     Decide whether an unfamiliar source label is worth preserving
@@ -622,6 +657,9 @@ def is_credible_roster_header(label):
     label = clean_text(label)
 
     if not label or len(label) > 48:
+        return False
+
+    if looks_like_person_name_label(label):
         return False
 
     if label in {"#", "No.", "No"}:
