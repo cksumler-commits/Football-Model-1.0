@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from roster_import_parser import parse_roster_clipboard
+from roster_intelligence_review import RosterIntelligenceReviewDialog
 
 
 class EditableRosterTable(QTableWidget):
@@ -156,6 +157,10 @@ class RosterImportDialog(QDialog):
         self.build_ui()
         self.showMaximized()
 
+    def open_intelligence_review(self):
+        dialog = RosterIntelligenceReviewDialog(parent=self)
+        dialog.exec()
+
     # --------------------------------------------------
     # UI
     # --------------------------------------------------
@@ -185,6 +190,17 @@ class RosterImportDialog(QDialog):
         self.clear_button = QPushButton("Clear Preview")
         self.clear_button.clicked.connect(self.clear_preview)
         control_layout.addWidget(self.clear_button)
+
+        self.intelligence_review_button = QPushButton(
+            "Review Shared Intelligence"
+        )
+        self.intelligence_review_button.setToolTip(
+            "Review pending terminology and concepts shared across roster sources."
+        )
+        self.intelligence_review_button.clicked.connect(
+            self.open_intelligence_review
+        )
+        control_layout.addWidget(self.intelligence_review_button)
 
         control_layout.addStretch()
 

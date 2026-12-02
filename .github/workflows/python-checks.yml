@@ -1,0 +1,126 @@
+name: Python checks
+
+on:
+  push:
+    branches:
+      - feature/pdf-roster-import-integration
+  pull_request:
+    branches:
+      - feature/pdf-roster-import-integration
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: football_intelligence_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d football_intelligence_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      INTELLIGENCE_DB_NAME: football_intelligence_test
+      INTELLIGENCE_DB_USER: postgres
+      INTELLIGENCE_DB_PASSWORD: postgres
+      INTELLIGENCE_DB_HOST: localhost
+      INTELLIGENCE_DB_PORT: 5432
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install project check dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic
+
+      - name: Compile Python source
+        run: python -m compileall -q src intelligence_service
+
+      - name: Test contextual intelligence rules
+        run: python -m unittest intelligence_service.test_contextual_interpretation
+
+      - name: Smoke-test PDF reconstruction imports
+        env:
+          PYTHONPATH: src
+        run: |
+          python -c "import pymupdf; from roster_pdf_reconstruction import analyze_roster_pdf; from roster_pdf_reconstruction_pipeline import RosterReconstructionPipeline; print('PDF reconstruction imports passed')"
+          python src/roster_pdf_diagnostics.py --help
+
+      - name: Apply intelligence database migrations
+        run: python -m intelligence_service.migrate
+
+      - name: Test contextual review and learning workflow
+        run: python -m unittest intelligence_service.test_service_workflow
+
+      - name: Verify migration idempotence
+        run: python -m intelligence_service.migrate
+
+      - name: Verify intelligence schema
+        run: |
+          python - <<'PY'
+          from intelligence_service.database import get_intelligence_connection
+
+          required_tables = {
+              "schema_migrations",
+              "knowledge_concepts",
+              "knowledge_aliases",
+              "knowledge_candidates",
+              "knowledge_candidate_evidence",
+              "knowledge_observations",
+              "knowledge_evidence",
+              "knowledge_decisions",
+          }
+
+          with get_intelligence_connection() as conn:
+              with conn.cursor() as cursor:
+                  cursor.execute("""
+                      SELECT table_name
+                      FROM information_schema.tables
+                      WHERE table_schema = current_schema()
+                  """)
+                  actual = {row[0] for row in cursor.fetchall()}
+
+                  missing = required_tables - actual
+                  if missing:
+                      raise SystemExit(
+                          "Missing intelligence tables: "
+                          + ", ".join(sorted(missing))
+                      )
+
+                  cursor.execute(
+                      "SELECT version FROM schema_migrations ORDER BY version"
+                  )
+                  versions = [row[0] for row in cursor.fetchall()]
+
+          expected = [
+              "001_initial_schema.sql",
+              "002_intelligence_learning_schema.sql",
+              "003_upgrade_legacy_candidate_tables.sql",
+              "004_observation_context.sql",
+          ]
+          if versions != expected:
+              raise SystemExit(
+                  f"Unexpected migration history: {versions!r}"
+              )
+
+          print("Intelligence schema and migration history passed")
+          PY

@@ -1,0 +1,77 @@
+import unittest
+
+from bs4 import BeautifulSoup
+
+from roster_page_intelligence import RosterPageAnalyzer
+from roster_intelligence import RosterIntelligence
+from roster_extractor import CardExtractor, initialize_extracted_player, store_source_field
+
+
+class RosterPageAnalyzerTests(unittest.TestCase):
+    def test_detects_table_roster(self):
+        soup = BeautifulSoup(
+            """
+            <table><thead><tr><th>#</th><th>Name</th>
+            <th>Position</th><th>Height</th></tr></thead>
+            <tbody><tr><td>0</td><td>Jordan Smith</td>
+            <td>WR</td><td>6-1</td></tr></tbody></table>
+            """,
+            "html.parser",
+        )
+        result = RosterPageAnalyzer.analyze(soup)
+        self.assertIn("table", result["layouts"])
+        self.assertIn("HTML Table", result["recommended_strategy_order"])
+
+    def test_detects_card_roster_and_staff_cue(self):
+        soup = BeautifulSoup(
+            """
+            <div class="roster-player"><h3 class="player-name">Jordan Smith</h3>
+            <span>WR</span></div>
+            <div class="staff-card"><h3 class="staff-name">Taylor Jones</h3>
+            <span>Head Coach</span></div>
+            """,
+            "html.parser",
+        )
+        result = RosterPageAnalyzer.analyze(soup)
+        self.assertIn("cards", result["layouts"])
+        self.assertGreaterEqual(result["card_count"], 1)
+        self.assertGreaterEqual(result["staff_card_cues"], 1)
+
+    def test_cl_abbreviation_uses_class_value_evidence(self):
+        intelligence = RosterIntelligence(lambda label: "")
+        result = intelligence.interpret_field("Cl.", ["Sr."])
+        self.assertEqual(result.canonical_field, "class_year")
+        self.assertEqual(result.source, "contextual_rules")
+
+    def test_year_at_school_is_not_guessed_as_class_year(self):
+        intelligence = RosterIntelligence(lambda label: "")
+        result = intelligence.interpret_field("Year at UT", ["4th"])
+        self.assertNotEqual(result.canonical_field, "class_year")
+
+    def test_staff_card_is_not_emitted_as_player(self):
+        soup = BeautifulSoup(
+            """
+            <div class="sidearm-roster-player">
+              <h3 class="sidearm-roster-player-name">Taylor Jones</h3>
+              <span class="position">Head Coach</span>
+            </div>
+            """,
+            "html.parser",
+        )
+        self.assertEqual(CardExtractor.extract(soup), [])
+
+    def test_composite_header_is_preserved_as_custom_data(self):
+        player = initialize_extracted_player("Jordan Smith")
+        accepted = store_source_field(
+            player, "Hometown/Previous School",
+            "New Orleans, La. / Carver HS",
+        )
+        self.assertTrue(accepted)
+        self.assertEqual(
+            player["custom_fields"]["Hometown/Previous School"],
+            "New Orleans, La. / Carver HS",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
