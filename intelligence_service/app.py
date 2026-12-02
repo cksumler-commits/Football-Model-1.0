@@ -628,6 +628,28 @@ def looks_like_person_name_label(label: str) -> bool:
     if any(token.casefold() in header_vocabulary for token in tokens):
         return False
 
+    # Capitalization alone is not enough: legitimate custom headers such as
+    # "Athletic Training" are also title-cased. Require a common given-name
+    # signal before treating a short label as a likely person's name.
+    common_given_names = {
+        "aaron", "adam", "adrian", "aiden", "alex", "alexander", "andrew",
+        "anthony", "ashley", "austin", "benjamin", "blake", "brandon",
+        "brian", "caleb", "cameron", "carlos", "charles", "christian",
+        "christopher", "daniel", "david", "devin", "dominick", "dylan",
+        "elijah", "ethan", "evan", "gabriel", "gavin", "george", "isaiah",
+        "jack", "jackson", "jacob", "james", "jason", "jayden", "jeremiah",
+        "john", "jonathan", "jordan", "joseph", "joshua", "julian", "justin",
+        "kevin", "landon", "leo", "liam", "logan", "lucas", "luke", "marcus",
+        "mason", "matthew", "michael", "miles", "nathan", "noah", "oliver",
+        "owen", "parker", "patrick", "paul", "peter", "robert", "ryan",
+        "samuel", "sean", "sebastian", "thomas", "tyler", "william", "xavier",
+        "zachary", "amanda", "anna", "ashley", "brittany", "catherine",
+        "elizabeth", "emily", "jennifer", "jessica", "lauren", "maria",
+        "michelle", "nicole", "sarah", "stephanie",
+    }
+    if tokens[0].casefold() not in common_given_names:
+        return False
+
     title_case = all(
         token[0].isupper() and token[1:].islower()
         for token in tokens
