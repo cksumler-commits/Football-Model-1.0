@@ -630,7 +630,7 @@ def looks_like_person_name_label(label):
         "eligibility", "redshirt", "transfer", "status", "high",
         "college", "social", "media", "instagram", "twitter", "facebook",
         "email", "phone", "awards", "honors", "bio", "conference",
-        "recruiting", "nil", "valuation", "gpa", "ncaa", "all-american",
+        "recruiting", "nil", "valuation", "gpa", "ncaa", "all", "american", "first", "second", "third", "team", "big", "ten", "twelve", "power", "five", "red", "zone", "bowl", "division", "championship",
     }
 
     if any(token.casefold() in header_vocabulary for token in tokens):
