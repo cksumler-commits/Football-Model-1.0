@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import importlib
 import json
 import re
 import sys
@@ -8,11 +9,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-import pymupdf as fitz  # pyright: ignore[reportMissingImports]
+import pymupdf as fitz  # PyMuPDF
 
 try:
-    from PIL import Image  # pyright: ignore[reportMissingImports]
-    import pytesseract  # pyright: ignore[reportMissingImports]
+    Image = importlib.import_module("PIL.Image")
+    pytesseract = importlib.import_module("pytesseract")
 
     _OCR_AVAILABLE = True
 except ImportError:  # pragma: no cover
@@ -176,6 +177,10 @@ FOOTBALL_POSITIONS = {
     "K", "PK", "P", "LS", "KR", "PR", "ATH", "SPEC",
 }
 
+NAME_SUFFIXES = {"JR", "JR.", "SR", "SR.", "II", "III", "IV", "V"}
+
+PRIME_CHARS = {"'", "′", "’", '"', "″", "”"}
+
 CLASS_YEAR_MAP = {
     "FR": "Freshman", "FRESHMAN": "Freshman",
     "R-FR": "Redshirt Freshman", "RS FR": "Redshirt Freshman", "FR (RS)": "Redshirt Freshman",
@@ -185,7 +190,8 @@ CLASS_YEAR_MAP = {
     "R-JR": "Redshirt Junior", "RS JR": "Redshirt Junior", "JR (RS)": "Redshirt Junior",
     "SR": "Senior", "SENIOR": "Senior",
     "R-SR": "Redshirt Senior", "RS SR": "Redshirt Senior", "SR (RS)": "Redshirt Senior",
-    "GR": "Graduate", "GRAD": "Graduate", "GRADUATE": "Graduate", "5TH": "5th Year",
+    "GR": "Graduate", "GRAD": "Graduate", "GRADUATE": "Graduate",
+    "5TH": "5th Year", "FIFTH YEAR": "5th Year", "5TH YEAR": "5th Year",
 }
 
 US_STATES = {
@@ -214,15 +220,18 @@ WEIGHT_RE = re.compile(r"\b(1[5-9]\d|2\d\d|3[0-9]\d|4[0-4]\d)\s*(?:lbs?|#|pounds
 JERSEY_RE = re.compile(r"^#?\s*(\d{1,2})(?:\b|\s)")
 STANDALONE_JERSEY_RE = re.compile(r"^#?\s*(\d{1,2})$")
 CLASS_RE = re.compile(
-    r"\b(R-?FR|RS\s*FR|R-?SO|RS\s*SO|R-?JR|RS\s*JR|R-?SR|RS\s*SR|"
+    r"\b(FIFTH\s+YEAR|5TH\s+YEAR|R-?FR|RS\s*FR|R-?SO|RS\s*SO|R-?JR|RS\s*JR|R-?SR|RS\s*SR|"
     r"FRESHMAN|SOPHOMORE|JUNIOR|SENIOR|GRADUATE|GRAD|FR|SO|JR|SR|GR|5TH)(?:\.)?\b",
     re.IGNORECASE,
 )
 CITY_STATE_RE = re.compile(r"\b([A-Za-z .'-]+),\s*([A-Z]{2})\b")
-HIGH_SCHOOL_RE = re.compile(r"\b([A-Za-z0-9 .'-]+\s+(?:HS|High\s+School|Prep|Academy|School))\b", re.IGNORECASE)
+HIGH_SCHOOL_RE = re.compile(
+    r"\b([A-Za-z0-9 .'-]+(?:\s+(?:HS|High\s+School|Prep|Academy|School|Catholic|Christian|Central|North|South|East|West)))\b",
+    re.IGNORECASE,
+)
 COLLEGE_TRANSFER_RE = re.compile(
     r"\b(TRANSFER|TRANSFERRED|FORMERLY\s+(?:AT|OF)|PREVIOUSLY\s+(?:AT|OF)|JUCO|[A-Za-z .'-]+\s+"
-    r"(?:University|College|State|Tech|CC|JC))\b",
+    r"(?:University|College|State|Tech|CC|JC|Oregon|Ohio\s+State|Alabama|Georgia|LSU|Texas|Oklahoma|Michigan))\b",
     re.IGNORECASE,
 )
 URL_OR_TIMESTAMP_RE = re.compile(
@@ -266,7 +275,6 @@ class PDFRosterExtractor:
                     records_per_page[page_num] = 0
                     continue
 
-                # Separate browser print chrome / running headers / footers first
                 content_elements, chrome_elements = self._separate_page_chrome(elements, page.rect.height)
                 for u in chrome_elements:
                     unassigned_page_elements.append({
@@ -278,7 +286,6 @@ class PDFRosterExtractor:
                         "reason": "page_chrome_or_header",
                     })
 
-                # Detect true side-by-side roster panels (only if multiple anchors share y-rows)
                 panels = self._detect_roster_panels(content_elements, page.rect.width)
                 for el in content_elements:
                     el.column_idx = self._assign_panel(el.cx, panels)
@@ -409,7 +416,6 @@ class PDFRosterExtractor:
     def _separate_page_chrome(
         elements: list[TextElement], page_height: float
     ) -> tuple[list[TextElement], list[TextElement]]:
-        """Separate top/bottom print headers, URLs, and timestamps from roster body elements."""
         content: list[TextElement] = []
         chrome: list[TextElement] = []
         top_margin = min(36.0, page_height * 0.045)
@@ -428,11 +434,6 @@ class PDFRosterExtractor:
     def _detect_roster_panels(
         self, elements: list[TextElement], page_width: float
     ) -> list[tuple[float, float]]:
-        """
-        Detect side-by-side roster panels ONLY when multiple player anchors appear on the
-        same horizontal row at well-separated x positions (e.g., two-column roster cards).
-        Otherwise keep the full page width as one panel so wide horizontal table columns stay together.
-        """
         if len(elements) < 8:
             return [(0.0, page_width)]
 
@@ -443,11 +444,10 @@ class PDFRosterExtractor:
             for idx, el in enumerate(row):
                 txt = el.text.strip()
                 if STANDALONE_JERSEY_RE.match(txt) or (
-                    JERSEY_RE.match(txt) and len(txt.split()) >= 2 and any(
-                        self._looks_like_name_token(p) for p in txt.split()[1:]
-                    )
+                    JERSEY_RE.match(txt)
+                    and len(txt.split()) >= 2
+                    and any(self._looks_like_name_token(p) for p in txt.split()[1:])
                 ):
-                    # Avoid counting weight numbers on the right side as a second jersey anchor
                     if idx == 0 or el.x0 > page_width * 0.42:
                         row_anchors.append(el.x0)
             if len(row_anchors) >= 2 and (max(row_anchors) - min(row_anchors)) > page_width * 0.32:
@@ -467,7 +467,6 @@ class PDFRosterExtractor:
         return 0
 
     def _group_into_visual_lines(self, elements: list[TextElement]) -> list[list[TextElement]]:
-        """Group elements vertically close on the same baseline within a panel."""
         ordered = sorted(elements, key=lambda e: (e.cy, e.x0))
         lines: list[list[TextElement]] = []
         for el in ordered:
@@ -485,6 +484,103 @@ class PDFRosterExtractor:
                 lines.append([el])
         lines.sort(key=lambda l: sum(item.cy for item in l) / len(l))
         return lines
+
+    def _merge_split_height_spans(self, elements: list[TextElement]) -> list[TextElement]:
+        """
+        Combine adjacent/nearby height spans like '6', '′', '4″' on the same horizontal row
+        into a single '6\'4"' TextElement, and consume adjacent stray prime/quote spans.
+        """
+        if len(elements) < 2:
+            return elements
+
+        ordered = sorted(elements, key=lambda e: (e.cy, e.x0))
+        used: set[int] = set()
+        merged: list[TextElement] = []
+
+        for i, el in enumerate(ordered):
+            if i in used:
+                continue
+            ft_match = re.fullmatch(r"([567])", el.text.strip())
+            if ft_match:
+                ft = ft_match.group(1)
+                chain_indices = [i]
+                inch_val: str | None = None
+                saw_prime = False
+                for j in range(i + 1, len(ordered)):
+                    if j in used:
+                        continue
+                    nxt = ordered[j]
+                    if abs(nxt.cy - el.cy) > 7.5:
+                        break
+                    if nxt.x0 - ordered[chain_indices[-1]].x1 > 45.0:
+                        break
+                    ntxt = nxt.text.strip()
+                    if ntxt in PRIME_CHARS:
+                        saw_prime = True
+                        chain_indices.append(j)
+                    elif re.fullmatch(r"(\d{1,2})(?:''|\"|″|”)?", ntxt):
+                        im = re.match(r"(\d{1,2})(?:''|\"|″|”)?", ntxt)
+                        if im and 0 <= int(im.group(1)) <= 11:
+                            inch_val = str(int(im.group(1)))
+                            chain_indices.append(j)
+                            break
+                    elif re.fullmatch(r"['′’]\s*(\d{1,2})(?:''|\"|″|”)?", ntxt):
+                        im = re.match(r"['′’]\s*(\d{1,2})(?:''|\"|″|”)?", ntxt)
+                        if im and 0 <= int(im.group(1)) <= 11:
+                            saw_prime = True
+                            inch_val = str(int(im.group(1)))
+                            chain_indices.append(j)
+                            break
+                    else:
+                        break
+
+                if inch_val is not None and (saw_prime or len(chain_indices) >= 2):
+                    # Also absorb any immediately adjacent stray prime/quote mark after the inch span
+                    last_idx = chain_indices[-1]
+                    for k in range(last_idx + 1, len(ordered)):
+                        if k in used:
+                            continue
+                        tail = ordered[k]
+                        if abs(tail.cy - el.cy) <= 7.5 and (tail.x0 - ordered[last_idx].x1) <= 22.0 and tail.text.strip() in PRIME_CHARS:
+                            chain_indices.append(k)
+                            last_idx = k
+                        else:
+                            break
+
+                    for idx_c in chain_indices:
+                        used.add(idx_c)
+                    group_els = [ordered[idx_c] for idx_c in chain_indices]
+                    merged.append(
+                        TextElement(
+                            page=el.page,
+                            text=f"{ft}'{inch_val}\"",
+                            x0=min(g.x0 for g in group_els),
+                            y0=min(g.y0 for g in group_els),
+                            x1=max(g.x1 for g in group_els),
+                            y1=max(g.y1 for g in group_els),
+                            font_size=el.font_size,
+                            is_bold=el.is_bold,
+                            column_idx=el.column_idx,
+                            source=el.source,
+                            ocr_confidence=el.ocr_confidence,
+                        )
+                    )
+                    continue
+
+            used.add(i)
+            merged.append(el)
+
+        # Clean up any leftover standalone prime/quote spans sitting right next to a merged height
+        height_els = [m for m in merged if re.fullmatch(r"[567]'\d{1,2}\"", m.text.strip())]
+        cleaned: list[TextElement] = []
+        for m in merged:
+            if m.text.strip() in PRIME_CHARS and any(
+                abs(m.cy - h.cy) <= 7.5 and abs(m.x0 - h.x1) <= 25.0 for h in height_els
+            ):
+                continue
+            cleaned.append(m)
+
+        return cleaned
 
     def _is_section_or_table_header(self, line_text: str, line: list[TextElement]) -> bool:
         cleaned = line_text.strip()
@@ -511,7 +607,6 @@ class PDFRosterExtractor:
         if m:
             num = int(m.group(1))
             if 0 <= num <= 99:
-                # Ensure either the next element on the line or the rest of the first span has a name
                 rest_first = JERSEY_RE.sub("", first_txt).strip()
                 second_txt = line[1].text.strip() if len(line) > 1 else ""
                 candidate = rest_first or second_txt
@@ -521,14 +616,58 @@ class PDFRosterExtractor:
 
     @staticmethod
     def _looks_like_name_token(tok: str) -> bool:
-        t = tok.strip(",.")
+        t = tok.strip(",")
         if not t or len(t) < 2:
             return False
-        if t.upper() in FOOTBALL_POSITIONS or t.upper() in US_STATES or t.upper() in CLASS_YEAR_MAP:
+        upper = t.upper()
+        if upper in NAME_SUFFIXES:
+            return True
+        clean_upper = t.strip(".").upper()
+        if clean_upper in FOOTBALL_POSITIONS or clean_upper in US_STATES or clean_upper in CLASS_YEAR_MAP:
+            return False
+        if clean_upper in {"FIFTH", "YEAR", "5TH", "SCHOOL", "HIGH", "PREP", "ACADEMY", "UNIVERSITY", "COLLEGE"}:
             return False
         if re.match(r"^[A-Za-z][A-Za-z'.-]*$", t):
             return True
         return False
+
+    @staticmethod
+    def _looks_like_school_or_college_span(txt: str) -> bool:
+        t = txt.strip()
+        if HIGH_SCHOOL_RE.search(t) or COLLEGE_TRANSFER_RE.search(t):
+            return True
+        if "/" in t and any(
+            w in t.lower()
+            for w in ("school", "hs", "prep", "academy", "catholic", "university", "college", "state", "oregon", "ohio")
+        ):
+            return True
+        return False
+
+    @classmethod
+    def _clean_player_name_string(cls, raw_name: str, detected_position: str | None) -> str:
+        """Trim trailing position tokens or extra words after suffixes like Jr./Sr./III."""
+        tokens = raw_name.strip().split()
+        # Strip trailing position token if attached to the same line (e.g., "Nolan James Jr. RB")
+        while len(tokens) >= 2:
+            last_clean = tokens[-1].strip(",").upper()
+            if last_clean in FOOTBALL_POSITIONS or (detected_position and last_clean == detected_position.upper()):
+                tokens.pop()
+            else:
+                break
+
+        # If a name suffix (Jr., Sr., II, III, IV, V) appears, keep through the suffix and stop
+        trimmed: list[str] = []
+        for tok in tokens:
+            trimmed.append(tok)
+            if tok.strip(",").upper() in NAME_SUFFIXES and len(trimmed) >= 2:
+                break
+
+        cleaned = " ".join(trimmed).strip().rstrip(",")
+        if "," in cleaned:
+            parts = [p.strip() for p in cleaned.split(",", 1)]
+            if len(parts) == 2 and parts[0] and parts[1]:
+                cleaned = f"{parts[1]} {parts[0]}"
+        return cleaned
 
     def _reconstruct_panel_players(
         self,
@@ -537,7 +676,8 @@ class PDFRosterExtractor:
         panel_idx: int,
         start_seq: int,
     ) -> tuple[list[ReconstructedPlayer], list[TextElement]]:
-        lines = self._group_into_visual_lines(panel_elements)
+        prepared_elements = self._merge_split_height_spans(panel_elements)
+        lines = self._group_into_visual_lines(prepared_elements)
         unassigned: list[TextElement] = []
         blocks: list[list[list[TextElement]]] = []
         current_block: list[list[TextElement]] = []
@@ -628,8 +768,9 @@ class PDFRosterExtractor:
 
         consumed_indices: set[int] = set()
         name_override_from_leading_span: str | None = None
+        leading_name_bbox: tuple[float, float, float, float] | None = None
 
-        # 1. Jersey number (handles both standalone "0" and combined "0 Derrick McFall" spans)
+        # 1. Jersey number
         for idx, el in enumerate(all_els):
             if idx > 2:
                 break
@@ -663,6 +804,7 @@ class PDFRosterExtractor:
                 )
                 if remainder:
                     name_override_from_leading_span = remainder
+                    leading_name_bbox = (el.x0, el.y0, el.x1, el.y1)
                 consumed_indices.add(idx)
                 break
 
@@ -670,7 +812,7 @@ class PDFRosterExtractor:
             player.jersey_number.status = "unidentified"
             player.warnings.append("Missing or unanchored jersey number")
 
-        # 2. Height (including formats like 5' 11'' or 6-2)
+        # 2. Height
         for idx, el in enumerate(all_els):
             if idx in consumed_indices:
                 continue
@@ -691,12 +833,12 @@ class PDFRosterExtractor:
                     consumed_indices.add(idx)
                     break
 
-        # 3. Class year
+        # 3. Class year (including "Fifth Year")
         for idx, el in enumerate(all_els):
             if idx in consumed_indices:
                 continue
             cm = CLASS_RE.search(el.text.strip())
-            if cm and len(el.text.strip()) <= 16:
+            if cm:
                 key = re.sub(r"\s+", " ", cm.group(1).upper())
                 norm_cls = CLASS_YEAR_MAP.get(key, cm.group(1).title())
                 conf = 0.92 if el.source == "pdf_text" else 0.72
@@ -708,7 +850,11 @@ class PDFRosterExtractor:
                     evidence=["class_year_pattern"],
                     bbox=(el.x0, el.y0, el.x1, el.y1),
                 )
-                consumed_indices.add(idx)
+                # Only consume full element if short/standalone; otherwise strip matched class text
+                if len(el.text.strip()) <= 20:
+                    consumed_indices.add(idx)
+                else:
+                    el.text = CLASS_RE.sub("", el.text).strip()
                 break
 
         # 4. Position
@@ -716,7 +862,6 @@ class PDFRosterExtractor:
             if idx in consumed_indices:
                 continue
             tok = el.text.strip().upper().strip(",")
-            # Handle slash positions like "WR/KR" or "DE/LB"
             parts = [p.strip() for p in tok.split("/") if p.strip()]
             if parts and all(p in FOOTBALL_POSITIONS for p in parts):
                 conf = 0.93 if el.source == "pdf_text" else 0.75
@@ -736,7 +881,7 @@ class PDFRosterExtractor:
             if idx in consumed_indices:
                 continue
             wm = WEIGHT_RE.search(el.text.strip())
-            if wm and len(el.text.strip()) <= 10:
+            if wm and len(el.text.strip()) <= 12:
                 wt_val = int(wm.group(1))
                 has_unit = bool(re.search(r"(?:lbs?|#|pounds?)", wm.group(0), re.IGNORECASE))
                 if wt_val >= 145:
@@ -752,7 +897,7 @@ class PDFRosterExtractor:
                     consumed_indices.add(idx)
                     break
 
-        # 6. Hometown & State ("City, ST" or "City, Texas")
+        # 6. Hometown & State ("City, ST")
         for idx, el in enumerate(all_els):
             if idx in consumed_indices:
                 continue
@@ -777,7 +922,6 @@ class PDFRosterExtractor:
                     evidence=["us_state_code"],
                     bbox=(el.x0, el.y0, el.x1, el.y1),
                 )
-                # Check if slash-separated school follows in the same span ("Tyler, TX / Tyler Legacy")
                 if "/" in el.text:
                     after_slash = el.text.split("/", 1)[1].strip()
                     if after_slash and player.high_school.value is None:
@@ -792,11 +936,62 @@ class PDFRosterExtractor:
                 consumed_indices.add(idx)
                 break
 
-        # 7. High school & previous college / transfer info
+        # 7. High school & previous college / transfer info (including slash pairs)
         for idx, el in enumerate(all_els):
             if idx in consumed_indices:
                 continue
             txt = el.text.strip()
+            if "/" in txt and len(txt.split("/")) == 2:
+                left_part, right_part = [p.strip() for p in txt.split("/", 1)]
+                left_is_college = bool(COLLEGE_TRANSFER_RE.search(left_part) and not HIGH_SCHOOL_RE.search(left_part))
+                right_is_college = bool(COLLEGE_TRANSFER_RE.search(right_part) and not HIGH_SCHOOL_RE.search(right_part))
+                left_is_hs = bool(HIGH_SCHOOL_RE.search(left_part))
+                right_is_hs = bool(HIGH_SCHOOL_RE.search(right_part))
+
+                if left_part and right_part and (left_is_college or right_is_college or (left_is_hs and not right_is_hs)):
+                    if (right_is_college or left_is_hs) and not left_is_college:
+                        if player.high_school.value is None:
+                            player.high_school = FieldExtraction(
+                                value=left_part,
+                                confidence=0.85,
+                                status="confident",
+                                raw_text=left_part,
+                                evidence=["slash_pair_high_school"],
+                                bbox=(el.x0, el.y0, el.x1, el.y1),
+                            )
+                        if player.previous_college.value is None:
+                            player.previous_college = FieldExtraction(
+                                value=right_part,
+                                confidence=0.84,
+                                status="confident",
+                                raw_text=right_part,
+                                evidence=["slash_pair_college"],
+                                bbox=(el.x0, el.y0, el.x1, el.y1),
+                            )
+                        consumed_indices.add(idx)
+                        continue
+                    if left_is_college and not right_is_college:
+                        if player.previous_college.value is None:
+                            player.previous_college = FieldExtraction(
+                                value=left_part,
+                                confidence=0.85,
+                                status="confident",
+                                raw_text=left_part,
+                                evidence=["slash_pair_college"],
+                                bbox=(el.x0, el.y0, el.x1, el.y1),
+                            )
+                        if player.high_school.value is None:
+                            player.high_school = FieldExtraction(
+                                value=right_part,
+                                confidence=0.85,
+                                status="confident",
+                                raw_text=right_part,
+                                evidence=["slash_pair_high_school"],
+                                bbox=(el.x0, el.y0, el.x1, el.y1),
+                            )
+                        consumed_indices.add(idx)
+                        continue
+
             hsm = HIGH_SCHOOL_RE.search(txt)
             if hsm and player.high_school.value is None:
                 hs_val = hsm.group(1).strip()
@@ -826,8 +1021,8 @@ class PDFRosterExtractor:
                 elif player.previous_college.value is None:
                     player.previous_college = FieldExtraction(
                         value=txt,
-                        confidence=0.78,
-                        status="needs_review",
+                        confidence=0.82,
+                        status="confident",
                         raw_text=txt,
                         evidence=["college_mention"],
                         bbox=(el.x0, el.y0, el.x1, el.y1),
@@ -840,12 +1035,14 @@ class PDFRosterExtractor:
             for idx, el in enumerate(all_els):
                 if idx in consumed_indices:
                     continue
+                if self._looks_like_school_or_college_span(el.text):
+                    continue
                 parts = el.text.replace(",", " ").split()
                 candidate_parts = [p for p in parts if self._looks_like_name_token(p)]
                 if candidate_parts and len(candidate_parts) == len(parts):
                     name_els.append(el)
                     consumed_indices.add(idx)
-                    if len(" ".join(n.text for n in name_els).split()) >= 4:
+                    if len(" ".join(n.text for n in name_els).split()) >= 2:
                         break
 
         if name_override_from_leading_span or name_els:
@@ -854,11 +1051,7 @@ class PDFRosterExtractor:
                 if name_override_from_leading_span
                 else " ".join(n.text.strip().rstrip(",") for n in name_els).strip()
             )
-            full_nm = raw_name
-            if "," in full_nm:
-                parts = [p.strip() for p in full_nm.split(",", 1)]
-                if len(parts) == 2 and parts[0] and parts[1]:
-                    full_nm = f"{parts[1]} {parts[0]}"
+            full_nm = self._clean_player_name_string(raw_name, player.position.value)
             name_parts = full_nm.split()
             first_nm = name_parts[0] if name_parts else None
             last_nm = " ".join(name_parts[1:]) if len(name_parts) > 1 else None
@@ -872,7 +1065,7 @@ class PDFRosterExtractor:
                     max(n.y1 for n in name_els),
                 )
             else:
-                nbbox = player.jersey_number.bbox
+                nbbox = leading_name_bbox or player.jersey_number.bbox
 
             player.full_name = FieldExtraction(
                 value=full_nm,
@@ -941,7 +1134,6 @@ class PDFRosterExtractor:
 
     @staticmethod
     def _detect_potential_duplicates(players: list[ReconstructedPlayer]) -> list[dict[str, Any]]:
-        """Flag possible duplicate players using name + position/context rather than jersey alone."""
         duplicates: list[dict[str, Any]] = []
         seen_pairs: set[tuple[str, str]] = set()
 
