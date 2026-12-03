@@ -411,101 +411,148 @@ def interpret_field(request: FieldInterpretationRequest):
 
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT DISTINCT
-                    kc.id,
-                    kc.knowledge_key,
-                    kc.display_name,
-                    kc.category,
-                    ka.context
-                FROM knowledge_aliases ka
-                JOIN knowledge_concepts kc ON kc.id = ka.concept_id
-                WHERE ka.normalized_alias = %s
-                  AND ka.status = 'active'
-                  AND kc.status = 'active'
-                  AND (
-                      ka.context = %s
-                      OR (
-                          ka.context IS NULL
-                          AND (
-                              %s::text IS NULL
-                              OR NOT EXISTS (
-                                  SELECT 1
-                                  FROM knowledge_aliases scoped_alias
-                                  WHERE scoped_alias.normalized_alias = ka.normalized_alias
-                                    AND scoped_alias.context = %s
-                                    AND scoped_alias.status = 'active'
-                                    AND NOT EXISTS (
-                                        SELECT 1
-                                        FROM knowledge_decisions scoped_rejection
-                                        JOIN knowledge_observations scoped_observation
-                                          ON scoped_observation.id = scoped_rejection.observation_id
-                                        WHERE scoped_rejection.decision_type = 'mapping_rejected'
-                                          AND scoped_observation.normalized_label = scoped_alias.normalized_alias
-                                          AND COALESCE(scoped_observation.context, '') = COALESCE(%s, '')
-                                          AND scoped_rejection.selected_concept_id = scoped_alias.concept_id
-                                    )
+            source_domain = (
+                normalize_source_domain(urlparse(request.source_url).hostname)
+                if request.source_url and urlparse(request.source_url).hostname
+                else None
+            )
+            website_mapping_found = False
+            if source_domain:
+                cursor.execute(
+                    """
+                    SELECT kc.id, kc.knowledge_key, kc.display_name,
+                           kc.category, w.context
+                    FROM website_field_mappings w
+                    JOIN knowledge_concepts kc ON kc.id = w.concept_id
+                    WHERE w.source_domain = %s
+                      AND w.normalized_label = %s
+                      AND w.context = %s
+                      AND w.status = 'active'
+                      AND kc.status = 'active'
+                    LIMIT 1
+                    """,
+                    (source_domain, normalized, context or "college_roster"),
+                )
+                website_match = cursor.fetchone()
+                if website_match:
+                    website_mapping_found = True
+                    supported, score, reason = _contextual_match_evidence(
+                        website_match[1], label, context,
+                        request.nearby_headers, request.sample_values,
+                        request.structural_context,
+                    )
+                    if supported is True:
+                        selected = website_match
+                        confidence = score
+                        status = "recognized"
+                        explanation = (
+                            "Applied the approved website-specific mapping. "
+                            + reason
+                        )
+                    else:
+                        status = "ambiguous"
+                        explanation = (
+                            "A website-specific mapping exists but the current "
+                            "value/context does not validate it. Global mappings "
+                            "were not used as a fallback. " + reason
+                        )
+
+            if not website_mapping_found:
+                cursor.execute(
+                    """
+                    SELECT DISTINCT
+                        kc.id,
+                        kc.knowledge_key,
+                        kc.display_name,
+                        kc.category,
+                        ka.context
+                    FROM knowledge_aliases ka
+                    JOIN knowledge_concepts kc ON kc.id = ka.concept_id
+                    WHERE ka.normalized_alias = %s
+                      AND ka.status = 'active'
+                      AND kc.status = 'active'
+                      AND (
+                          ka.context = %s
+                          OR (
+                              ka.context IS NULL
+                              AND (
+                                  %s::text IS NULL
+                                  OR NOT EXISTS (
+                                      SELECT 1
+                                      FROM knowledge_aliases scoped_alias
+                                      WHERE scoped_alias.normalized_alias = ka.normalized_alias
+                                        AND scoped_alias.context = %s
+                                        AND scoped_alias.status = 'active'
+                                        AND NOT EXISTS (
+                                            SELECT 1
+                                            FROM knowledge_decisions scoped_rejection
+                                            JOIN knowledge_observations scoped_observation
+                                              ON scoped_observation.id = scoped_rejection.observation_id
+                                            WHERE scoped_rejection.decision_type = 'mapping_rejected'
+                                              AND scoped_observation.normalized_label = scoped_alias.normalized_alias
+                                              AND COALESCE(scoped_observation.context, '') = COALESCE(%s, '')
+                                              AND scoped_rejection.selected_concept_id = scoped_alias.concept_id
+                                        )
+                                  )
                               )
                           )
                       )
-                  )
-                  AND NOT EXISTS (
-                      SELECT 1
-                      FROM knowledge_decisions kd
-                      JOIN knowledge_observations rejected_observation
-                        ON rejected_observation.id = kd.observation_id
-                      WHERE kd.decision_type = 'mapping_rejected'
-                        AND rejected_observation.normalized_label = ka.normalized_alias
-                        AND COALESCE(rejected_observation.context, '') = COALESCE(%s, '')
-                        AND kd.selected_concept_id = kc.id
-                  )
-                ORDER BY kc.display_name
-                """,
-                (normalized, context, context, context, context, context),
-            )
-            matches = cursor.fetchall()
-            evaluated = []
-
-            for match in matches:
-                supported, score, reason = _contextual_match_evidence(
-                    match[1],
-                    label,
-                    context,
-                    request.nearby_headers,
-                    request.sample_values,
-                    request.structural_context,
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM knowledge_decisions kd
+                          JOIN knowledge_observations rejected_observation
+                            ON rejected_observation.id = kd.observation_id
+                          WHERE kd.decision_type = 'mapping_rejected'
+                            AND rejected_observation.normalized_label = ka.normalized_alias
+                            AND COALESCE(rejected_observation.context, '') = COALESCE(%s, '')
+                            AND kd.selected_concept_id = kc.id
+                      )
+                    ORDER BY kc.display_name
+                    """,
+                    (normalized, context, context, context, context, context),
                 )
-                evaluated.append((match, supported, score, reason))
-
-            supported_matches = [
-                item for item in evaluated if item[1] is True
-            ]
-
-            if len(supported_matches) == 1:
-                selected, _, confidence, explanation = supported_matches[0]
-                status = "recognized"
-            elif len(supported_matches) > 1:
-                status = "ambiguous"
-                alternatives = [
-                    f"{item[0][2]} ({item[0][1]})"
-                    for item in supported_matches
+                matches = cursor.fetchall()
+                evaluated = []
+    
+                for match in matches:
+                    supported, score, reason = _contextual_match_evidence(
+                        match[1],
+                        label,
+                        context,
+                        request.nearby_headers,
+                        request.sample_values,
+                        request.structural_context,
+                    )
+                    evaluated.append((match, supported, score, reason))
+    
+                supported_matches = [
+                    item for item in evaluated if item[1] is True
                 ]
-                explanation = (
-                    "More than one concept is supported by the supplied "
-                    "context. No mapping was selected automatically."
-                )
-            elif evaluated:
-                status = "ambiguous"
-                alternatives = [
-                    f"{item[0][2]} ({item[0][1]})"
-                    for item in evaluated
-                ]
-                explanation = "; ".join(
-                    dict.fromkeys(item[3] for item in evaluated)
-                )
-
-            if request.batch_id is not None:
+    
+                if len(supported_matches) == 1:
+                    selected, _, confidence, explanation = supported_matches[0]
+                    status = "recognized"
+                elif len(supported_matches) > 1:
+                    status = "ambiguous"
+                    alternatives = [
+                        f"{item[0][2]} ({item[0][1]})"
+                        for item in supported_matches
+                    ]
+                    explanation = (
+                        "More than one concept is supported by the supplied "
+                        "context. No mapping was selected automatically."
+                    )
+                elif evaluated:
+                    status = "ambiguous"
+                    alternatives = [
+                        f"{item[0][2]} ({item[0][1]})"
+                        for item in evaluated
+                    ]
+                    explanation = "; ".join(
+                        dict.fromkeys(item[3] for item in evaluated)
+                    )
+    
+                if request.batch_id is not None:
                 source_domain = (
                     urlparse(request.source_url).hostname
                     if request.source_url else None
