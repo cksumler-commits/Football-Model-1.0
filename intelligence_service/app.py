@@ -274,7 +274,7 @@ def _sample_supports_field(knowledge_key, sample_values):
         "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
         "first_name": r"^[A-Za-z][A-Za-z'. -]*$",
         "last_name": r"^[A-Za-z][A-Za-z'. -]*$",
-        "social_links": r"(?:https?://\\S+|www\\.\\S+|@[A-Za-z0-9_.-]+)",
+        "social_links": r"(?:https?://\S+|www\.\S+|@[A-Za-z0-9_.-]+)",
     }
     pattern = patterns.get(knowledge_key)
     if pattern is None:
