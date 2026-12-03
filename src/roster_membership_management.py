@@ -1056,7 +1056,15 @@ class RosterMembershipManagementDialog(QDialog):
         for player in outcome["players"]:
             record = dict(player)
             record["full_name"] = str(
-                player.get("name") or player.get("full_name") or ""
+                player.get("name")
+                or player.get("full_name")
+                or " ".join(
+                    part for part in (
+                        player.get("first_name"),
+                        player.get("last_name"),
+                    )
+                    if part
+                )
             ).strip()
             record["classification"] = (
                 player.get("class_year")
@@ -1323,6 +1331,7 @@ class RosterMembershipManagementDialog(QDialog):
                         counts["ambiguous"] += 1
                         continue
 
+                    is_new_player = not player_matches
                     if player_matches:
                         player_id = player_matches[0][0]
                     else:
@@ -1425,6 +1434,14 @@ class RosterMembershipManagementDialog(QDialog):
                         counts["already_present"] += 1
 
                     retained_fields = {}
+                    if is_new_player:
+                        retained_fields[f"{source_type.title()} Import Status"] = (
+                            "New player record created and added to this roster"
+                        )
+                    elif is_new_membership:
+                        retained_fields[f"{source_type.title()} Import Status"] = (
+                            "Existing player added to this roster"
+                        )
 
                     for label, value in (record.get("source_values") or {}).items():
                         if value is not None and str(value).strip():
