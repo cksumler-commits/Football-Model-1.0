@@ -187,6 +187,13 @@ class RosterImportDialog(QDialog):
         self.clear_button.clicked.connect(self.clear_preview)
         control_layout.addWidget(self.clear_button)
 
+        self.source_evidence_button = QPushButton("Review Source Evidence")
+        self.source_evidence_button.setEnabled(False)
+        self.source_evidence_button.clicked.connect(
+            self.open_source_evidence_review
+        )
+        control_layout.addWidget(self.source_evidence_button)
+
         control_layout.addStretch()
 
         self.import_button = QPushButton("Continue to Roster")
@@ -419,6 +426,14 @@ class RosterImportDialog(QDialog):
         self.update_summary()
         self.update_parsing_details()
         self.import_button.setEnabled(bool(self.records))
+        self.source_evidence_button.setEnabled(
+            bool(self.records) and any(
+                record.get("source_evidence")
+                or record.get("central_evidence_ids")
+                for record in self.records
+                if isinstance(record, dict)
+            )
+        )
 
     def flag_duplicate_names(self):
         """Flag repeated names without merging or removing source records."""
@@ -459,6 +474,34 @@ class RosterImportDialog(QDialog):
                 custom_fields = record.setdefault("custom_fields", {})
                 custom_fields["Import Review: Duplicate Status"] = record["duplicate_status"]
                 custom_fields["Import Review: Duplicate Reason"] = reason
+
+    def open_source_evidence_review(self):
+        """Review evidence belonging only to the current website import batch."""
+        if not self.records:
+            return
+
+        try:
+            from roster_extractor import ROSTER_INTELLIGENCE
+            from roster_evidence_review import RosterEvidenceReviewDialog
+
+            dialog = RosterEvidenceReviewDialog(
+                records=self.records,
+                provider=ROSTER_INTELLIGENCE.hosted_provider,
+                parent=self,
+            )
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                # Keep accepted/rejected/mapped decisions when the preview
+                # is subsequently read by the roster persistence workflow.
+                self.base_records = deepcopy(self.records)
+                self.populate_player_table()
+                self.update_summary()
+                self.update_parsing_details()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Source Evidence Review Failed",
+                f"{type(error).__name__}: {error}",
+            )
 
     def get_import_records(self):
         """Return the current mapped and manually corrected preview records."""
@@ -1633,6 +1676,7 @@ class RosterImportDialog(QDialog):
         self.player_table_columns = []
         self.source_metadata = {}
         self.import_button.setEnabled(False)
+        self.source_evidence_button.setEnabled(False)
 
         self.player_table.setRowCount(0)
         self.player_table.setColumnCount(0)
