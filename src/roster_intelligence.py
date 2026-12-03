@@ -64,9 +64,10 @@ class ServiceIntelligenceProvider:
     def _post_json(self, endpoint, payload):
         return self._request_json("POST", endpoint, payload)
 
-    def get_pending_candidates(self, limit=200):
+    def get_pending_candidates(self, limit=200, status="pending_review"):
+        from urllib.parse import quote
         return self._get_json(
-            f"/v1/candidates/pending?limit={int(limit)}"
+            f"/v1/candidates/pending?limit={int(limit)}&status={quote(str(status))}"
         )
 
     def get_active_concepts(self):
