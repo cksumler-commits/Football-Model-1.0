@@ -23,7 +23,6 @@ from roster_intelligence import (
 )
 
 from roster_page_intelligence import RosterPageAnalyzer
-from roster_evidence_review import RosterEvidenceReviewDialog
 
 
 from bs4 import BeautifulSoup
@@ -4515,18 +4514,12 @@ class RosterExtractorWindow(QMainWindow):
         self.clear_button = QPushButton("Clear Results")
         self.clear_button.clicked.connect(self.clear_results)
 
-        self.evidence_review_button = QPushButton("Review Source Evidence")
-        self.evidence_review_button.clicked.connect(
-            self.open_evidence_review
-        )
-
         actions.addWidget(self.save_button)
         actions.addWidget(self.json_button)
         actions.addWidget(self.csv_button)
         actions.addWidget(self.select_flagged_button)
         actions.addWidget(self.delete_selected_button)
         actions.addWidget(self.clear_button)
-        actions.addWidget(self.evidence_review_button)
 
         layout.addLayout(actions)
         layout.addWidget(self.progress_bar)
@@ -4536,25 +4529,6 @@ class RosterExtractorWindow(QMainWindow):
 
         self.set_actions_enabled(False)
         self.refresh_library()
-
-    def open_evidence_review(self):
-        if not self.current_players:
-            QMessageBox.information(
-                self, "No Extraction Evidence",
-                "Run a website roster extraction before opening source evidence review."
-            )
-            return
-        dialog = RosterEvidenceReviewDialog(
-            records=self.current_players,
-            provider=ROSTER_INTELLIGENCE.hosted_provider,
-            parent=self,
-        )
-        result = dialog.exec()
-        if result == QDialog.DialogCode.Accepted:
-            # The evidence dialog mutates current_players in place. Rebuild
-            # the editable table so stale cells cannot overwrite those
-            # changes when read_results() runs during save/export.
-            self.display_players(self.current_players)
 
     # --------------------------------------------------------
     # INDIVIDUAL EXTRACTION
