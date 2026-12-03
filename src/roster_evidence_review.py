@@ -37,6 +37,7 @@ class RosterEvidenceReviewDialog(QDialog):
 
     CATEGORIES = [
         ("Pending Review", {"unresolved"}),
+        ("Mapped", {"mapped"}),
         ("Rejected", {"rejected"}),
         ("Ignored", {"ignored"}),
         ("Accepted", {"accepted"}),
@@ -202,7 +203,20 @@ class RosterEvidenceReviewDialog(QDialog):
         for title, statuses in self.CATEGORIES:
             rows = []
             for record_index, event_index, event, record in all_events:
-                if event.get("status") not in statuses:
+                decision_list = record.get("evidence_decisions") or []
+                decision = next((
+                    item.get("decision_type", "")
+                    for item in reversed(decision_list)
+                    if item.get("record_index") == record_index
+                    and item.get("event_index") == event_index
+                ), "")
+                effective_status = {
+                    "map": "mapped",
+                    "ignore": "ignored",
+                    "reject": "rejected",
+                    "retry": "unresolved",
+                }.get(decision, event.get("status"))
+                if effective_status not in statuses:
                     continue
                 if selected_stage != "All issue types" and event.get("stage") != selected_stage:
                     continue
@@ -214,13 +228,6 @@ class RosterEvidenceReviewDialog(QDialog):
                 )
                 if selected_domain != "All websites" and domain != selected_domain:
                     continue
-                decision_list = record.get("evidence_decisions") or []
-                decision = next((
-                    item.get("decision_type", "")
-                    for item in reversed(decision_list)
-                    if item.get("record_index") == record_index
-                    and item.get("event_index") == event_index
-                ), "")
                 searchable = " ".join([
                     str(record.get("name") or ""),
                     str(domain),
