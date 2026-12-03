@@ -71,7 +71,7 @@ class RosterIntelligenceReviewDialog(QDialog):
         explanation = QLabel(
             "Review proposed terminology and concepts. Source labels and values "
             "remain preserved; only approved decisions become trusted knowledge. "
-            "Mappings are scoped to semantic context, not to a school or team."
+            "Global aliases are scoped by semantic context; website/page rules are managed separately and take precedence."
         )
         explanation.setWordWrap(True)
         root.addWidget(explanation)
