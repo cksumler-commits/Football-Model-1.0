@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QMessageBox,
     QFileDialog,
+    QDialog,
     QComboBox,
     QHeaderView,
     QProgressBar,
