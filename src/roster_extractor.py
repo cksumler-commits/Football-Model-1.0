@@ -177,11 +177,16 @@ def normalize_header(value):
 
 
 def empty_player():
-
-    return {
-        field: ""
-        for field in PLAYER_FIELDS
-    }
+    player = {field: "" for field in PLAYER_FIELDS}
+    player.update({
+        "raw_fields": {},
+        "custom_fields": {},
+        "source_evidence": [],
+        "rejected_fields": [],
+        "source_conflicts": {},
+        "warnings": [],
+    })
+    return player
 
 
 def split_name(name):
@@ -729,77 +734,79 @@ def is_credible_roster_header(label):
 
 
 
-def store_source_field(
-    player,
-    label,
-    value,
-    allow_custom=True,
-    nearby_headers=None,
-    surrounding_record=None,
-    element_tag=None,
-    element_classes=None,
-    page_section=None,
-    context="college_roster",
-    structural_context=None,
+def record_source_evidence(
+    player, label, value, *, stage, status, reason="",
+    proposed_field=None, interpretation=None,
 ):
-    """
-    Preserve legitimate roster fields.
+    """Append immutable source evidence for every field decision."""
+    source_url = str(player.get("retrieved_url") or player.get("source_url") or "")
+    parsed = urlparse(source_url)
+    event = {
+        "source_label": str(label or ""),
+        "source_value": str(value or ""),
+        "source_url": source_url,
+        "source_domain": (parsed.hostname or "").lower().rstrip("."),
+        "batch_id": getattr(ROSTER_INTELLIGENCE, "_batch_id", None),
+        "stage": stage,
+        "status": status,
+        "reason": str(reason or ""),
+        "proposed_field": proposed_field,
+        "interpretation_status": getattr(interpretation, "status", None),
+        "interpretation_source": getattr(interpretation, "source", None),
+        "interpretation_explanation": getattr(interpretation, "explanation", None),
+        "record_type": player.get("record_type", "player"),
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+    }
+    player.setdefault("source_evidence", []).append(event)
+    if status in {"rejected", "unresolved", "ignored"}:
+        player.setdefault("rejected_fields", []).append(dict(event))
+    return event
 
-    Resolve the field before validating its value so recognized
-    numeric fields are not rejected as generic numeric data.
 
-    Unknown fields remain subject to strict validation and
-    intelligence interpretation.
-    """
-
+def store_source_field(
+    player, label, value, allow_custom=True, nearby_headers=None,
+    surrounding_record=None, element_tag=None, element_classes=None,
+    page_section=None, context="college_roster", structural_context=None,
+):
+    """Interpret a source field while preserving its exact original evidence."""
+    original_label, original_value = str(label or ""), str(value or "")
     label = clean_text(label).rstrip(":")
     value = clean_text(value)
 
+    def reject(status, reason, stage="source_field_validation", field=None, interpretation=None):
+        record_source_evidence(
+            player, original_label, original_value, stage=stage,
+            status=status, reason=reason, proposed_field=field,
+            interpretation=interpretation,
+        )
+        return False
+
     if not label or not value:
-        return False
-
+        return reject("ignored", "empty_source_label_or_value")
     if len(value) > 300:
-        return False
-
-    if value.casefold() in {
-        "n/a", "na", "none", "null", "unknown",
-    }:
-        return False
-
+        return reject("rejected", "value_exceeds_300_characters")
+    if value.casefold() in {"n/a", "na", "none", "null", "unknown"}:
+        return reject("ignored", "source_value_is_empty_placeholder")
     if value.startswith(("http://", "https://", "www.")):
-        return False
-
+        return reject("ignored", "value_is_url_not_roster_attribute")
     if "@" in value and re.search(r"\S+@\S+", value):
-        return False
+        return reject("ignored", "value_is_email_address")
 
     raw_fields = player.setdefault("raw_fields", {})
     custom_fields = player.setdefault("custom_fields", {})
-
-    # Run every field through contextual interpretation, including known
-    # aliases. A familiar header is not enough if its observed value conflicts.
     field = source_field_type(label)
 
     if not field and not allow_custom:
-        return False
-
-    if not field and not (
-        is_credible_roster_header(label)
-        or is_composite_roster_header(label)
-    ):
-        return False
+        return reject("unresolved", "custom_fields_not_allowed_for_this_extraction_path")
+    if not field and not (is_credible_roster_header(label) or is_composite_roster_header(label)):
+        return reject("rejected", "source_label_not_credible_roster_header")
 
     interpretation = ROSTER_INTELLIGENCE.interpret_field(
-        label,
-        sample_values=[value],
-        nearby_headers=nearby_headers,
-        surrounding_record=surrounding_record,
-        element_tag=element_tag,
-        element_classes=element_classes,
-        page_section=page_section,
-        context=context,
-        structural_context=structural_context,
+        label, sample_values=[value], nearby_headers=nearby_headers,
+        surrounding_record=surrounding_record, element_tag=element_tag,
+        element_classes=element_classes, page_section=page_section,
+        context=context, structural_context=structural_context,
     )
-
     if getattr(interpretation, "status", "unrecognized") == "recognized":
         field = getattr(interpretation, "canonical_field", "") or field
     else:
@@ -807,90 +814,71 @@ def store_source_field(
 
     if field:
         normalized_value = value
-
-        # Validate recognized numeric fields specifically.
         if field == "jersey_number":
             normalized_value = value.lstrip("#").strip()
-
             if not re.fullmatch(r"\d{1,2}", normalized_value):
-                return False
-
+                return reject("rejected", "invalid_jersey_number_format", "canonical_field_validation", field, interpretation)
         elif field == "weight":
-            normalized_value = re.sub(
-                r"\s*(lbs?|pounds?)$",
-                "",
-                value,
-                flags=re.IGNORECASE,
-            ).strip()
-
+            normalized_value = re.sub(r"\s*(lbs?|pounds?)$", "", value, flags=re.IGNORECASE).strip()
             if not re.fullmatch(r"\d{2,3}", normalized_value):
-                return False
-
+                return reject("rejected", "invalid_weight_format", "canonical_field_validation", field, interpretation)
         elif field == "height":
             normalized_value = normalize_height(value)
-
-            if not re.fullmatch(
-                r"[4-7]'(?:[0-9]|1[01])\"",
-                normalized_value,
-            ):
-                return False
-
+            if not re.fullmatch(r"[4-7]'(?:[0-9]|1[01])\"", normalized_value):
+                return reject("rejected", "invalid_height_format_after_normalization", "canonical_field_validation", field, interpretation)
+        elif field == "class_year":
+            normalized_value = clean_text(value).replace(".", "").strip()
+            aliases = {
+                "fr": "Freshman", "so": "Sophomore", "jr": "Junior",
+                "sr": "Senior", "gr": "Graduate", "rfr": "Redshirt Freshman",
+                "rso": "Redshirt Sophomore", "rjr": "Redshirt Junior",
+                "rsr": "Redshirt Senior",
+            }
+            normalized_value = aliases.get(normalized_value.casefold(), normalized_value)
         elif field == "position":
             normalized_value = normalize_position(value)
 
-        # Numeric-only values are allowed for recognized fields.
-        # Unknown custom fields still reject numeric-only values.
-        raw_fields[label] = value
-
+        raw_fields[label] = original_value
         current = clean_text(player.get(field, ""))
-
         if not current:
             player[field] = normalized_value
-
         elif current.casefold() != normalized_value.casefold():
-            conflicts = player.setdefault("source_conflicts", {})
-            alternatives = conflicts.setdefault(field, [])
-
+            alternatives = player.setdefault("source_conflicts", {}).setdefault(field, [])
             if normalized_value not in alternatives:
                 alternatives.append(normalized_value)
-
+        record_source_evidence(
+            player, original_label, original_value, stage="canonical_field_mapping",
+            status="accepted", reason="mapped_and_validated",
+            proposed_field=field, interpretation=interpretation,
+        )
         return True
 
-    # Unknown fields must pass the generic content checks.
     if re.fullmatch(r"[\W\d_]+", value):
-        return False
-
-    if not allow_custom or not (
-        is_credible_roster_header(label)
-        or is_composite_roster_header(label)
-    ):
-        return False
-
-    raw_fields[label] = value
+        return reject("rejected", "unknown_field_value_is_numeric_or_punctuation_only", "custom_field_validation", interpretation=interpretation)
+    if not allow_custom or not (is_credible_roster_header(label) or is_composite_roster_header(label)):
+        return reject("unresolved", "no_canonical_mapping_or_custom_field_not_permitted", "custom_field_validation", interpretation=interpretation)
 
     existing = custom_fields.get(label)
+    if existing is None and len(custom_fields) >= 30:
+        return reject("rejected", "per_record_custom_field_limit_reached", "custom_field_validation", interpretation=interpretation)
 
+    raw_fields[label] = original_value
     if existing is None:
-        if len(custom_fields) >= 30:
-            return False
-
         custom_fields[label] = value
-
     elif clean_text(existing).casefold() != value.casefold():
-        alternatives = custom_fields.setdefault(
-            f"{label} (additional values)", []
-        )
-
+        alternatives = custom_fields.setdefault(f"{label} (additional values)", [])
         if not isinstance(alternatives, list):
             alternatives = [alternatives]
             custom_fields[f"{label} (additional values)"] = alternatives
-
         if value not in alternatives:
             alternatives.append(value)
 
+    record_source_evidence(
+        player, original_label, original_value, stage="custom_field_capture",
+        status="unresolved", reason="preserved_as_custom_field_pending_mapping",
+        interpretation=interpretation,
+    )
     return True
-
-
 
 
 def extract_labeled_pairs(element):
@@ -3497,6 +3485,8 @@ class RosterDatabase:
         "extraction_methods",
         "source_candidates",
         "source_conflicts",
+        "source_evidence",
+        "rejected_fields",
     }
 
     JSON_DEFAULTS = {
@@ -3508,6 +3498,8 @@ class RosterDatabase:
         "extraction_methods": [],
         "source_candidates": [],
         "source_conflicts": {},
+        "source_evidence": [],
+        "rejected_fields": [],
     }
 
     RECORD_COLUMNS = [
@@ -3541,6 +3533,8 @@ class RosterDatabase:
         "extraction_methods",
         "source_candidates",
         "source_conflicts",
+        "source_evidence",
+        "rejected_fields",
         "duplicate_status",
         "duplicate_group",
         "duplicate_reason",
@@ -3616,6 +3610,8 @@ class RosterDatabase:
             extraction_methods TEXT,
             source_candidates TEXT,
             source_conflicts TEXT,
+            source_evidence TEXT,
+            rejected_fields TEXT,
             duplicate_status TEXT,
             duplicate_group TEXT,
             duplicate_reason TEXT,
@@ -3655,6 +3651,8 @@ class RosterDatabase:
                 "extraction_methods": "TEXT",
                 "source_candidates": "TEXT",
                 "source_conflicts": "TEXT",
+                "source_evidence": "TEXT",
+                "rejected_fields": "TEXT",
                 "duplicate_status": "TEXT",
                 "duplicate_group": "TEXT",
                 "duplicate_reason": "TEXT",
@@ -3907,6 +3905,8 @@ class RosterExporter:
             "extraction_methods",
             "source_candidates",
             "source_conflicts",
+            "source_evidence",
+            "rejected_fields",
         ]
 
         for field in extra_fields:
@@ -3935,6 +3935,8 @@ class RosterExporter:
                     "extraction_methods",
                     "source_candidates",
                     "source_conflicts",
+                    "source_evidence",
+                    "rejected_fields",
                 ):
                     value = row.get(field)
 
