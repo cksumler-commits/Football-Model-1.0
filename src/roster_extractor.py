@@ -755,7 +755,7 @@ def is_credible_roster_header(label):
 
 def record_source_evidence(
     player, label, value, *, stage, status, reason="",
-    proposed_field=None, interpretation=None,
+    proposed_field=None, interpretation=None, context="college_roster",
 ):
     """Append immutable source evidence for every field decision."""
     source_url = str(player.get("retrieved_url") or player.get("source_url") or "")
@@ -776,6 +776,7 @@ def record_source_evidence(
         "interpretation_source": getattr(interpretation, "source", None),
         "interpretation_explanation": getattr(interpretation, "explanation", None),
         "record_type": player.get("record_type", "player"),
+        "context": context,
         "captured_at": datetime.now(timezone.utc).isoformat(),
     }
     player.setdefault("source_evidence", []).append(event)
@@ -799,6 +800,7 @@ def store_source_field(
             player, original_label, original_value, stage=stage,
             status=status, reason=reason, proposed_field=field,
             interpretation=interpretation,
+            context=context,
         )
         return False
 
@@ -874,6 +876,7 @@ def store_source_field(
             player, original_label, original_value, stage="canonical_field_mapping",
             status="accepted", reason="mapped_and_validated",
             proposed_field=field, interpretation=interpretation,
+            context=context,
         )
         return True
 
@@ -900,6 +903,7 @@ def store_source_field(
         player, original_label, original_value, stage="custom_field_capture",
         status="unresolved", reason="preserved_as_custom_field_pending_mapping",
         interpretation=interpretation,
+        context=context,
     )
     return True
 
@@ -1884,6 +1888,7 @@ class CardExtractor:
                     stage="record_classification", status="accepted",
                     reason="staff_profile_path_or_explicit_staff_role",
                     proposed_field="record_type",
+                    context="staff_directory",
                 )
                 # Re-interpret a staff card's title/position using staff
                 # semantics so a domain-specific Position -> Staff Role rule
