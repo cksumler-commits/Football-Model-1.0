@@ -29,6 +29,34 @@ class ContextualInterpretationTests(unittest.TestCase):
         )
         self.assertTrue(supported)
 
+    def test_double_apostrophe_roster_height_is_valid(self):
+        supported, _ = _sample_supports_field(
+            "height", ["6' 4''"]
+        )
+        self.assertTrue(supported)
+
+    def test_fifth_year_classification_is_valid(self):
+        supported, _ = _sample_supports_field(
+            "class_year", ["5th"]
+        )
+        self.assertTrue(supported)
+
+        supported, _ = _sample_supports_field(
+            "class_year", ["5th year"]
+        )
+        self.assertTrue(supported)
+
+    def test_first_and_last_name_destinations_validate_independently(self):
+        supported, _ = _sample_supports_field(
+            "first_name", ["Jordan"]
+        )
+        self.assertTrue(supported)
+
+        supported, _ = _sample_supports_field(
+            "last_name", ["Smith"]
+        )
+        self.assertTrue(supported)
+
     def test_unusual_position_values_are_not_discarded(self):
         supported, _ = _sample_supports_field(
             "position", ["STAR"]
