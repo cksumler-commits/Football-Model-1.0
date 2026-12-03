@@ -399,6 +399,13 @@ class RosterImportDialog(QDialog):
             "import_readiness": "needs_review",
             "has_ambiguities": False,
             "has_custom_columns": True,
+            "required_field_status": {
+                field: any(
+                    str(record.get(field) or "").strip()
+                    for record in (records or [])
+                )
+                for field in ("jersey_number", "full_name", "position")
+            },
         }
         self.base_records = deepcopy(records or [])
         self.records = deepcopy(self.base_records)
