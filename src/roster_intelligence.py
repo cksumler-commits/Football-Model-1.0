@@ -73,6 +73,23 @@ class ServiceIntelligenceProvider:
     def get_active_concepts(self):
         return self._get_json("/v1/concepts")
 
+    def get_website_mappings(self, source_domain, context="college_roster"):
+        from urllib.parse import urlencode
+        query = urlencode({"source_domain": source_domain, "context": context})
+        return self._get_json(f"/v1/website-mappings?{query}")
+
+    def save_website_mapping(
+        self, source_domain, source_label, knowledge_key,
+        source_path=None, context="college_roster",
+    ):
+        return self._post_json("/v1/website-mappings", {
+            "source_domain": source_domain,
+            "source_path": source_path,
+            "source_label": source_label,
+            "knowledge_key": knowledge_key,
+            "context": context,
+        })
+
     def approve_candidate(self, candidate_id, knowledge_key, reason=None):
         return self._post_json("/v1/candidates/approve", {
             "candidate_id": int(candidate_id),
