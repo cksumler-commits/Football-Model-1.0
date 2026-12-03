@@ -3491,6 +3491,14 @@ class RosterEngine:
                     "One or more extraction strategies reported errors."
                 )
 
+        evidence_result = ROSTER_INTELLIGENCE.submit_import_evidence(players)
+        if evidence_result.get("status") == "failed":
+            for player in players:
+                player.setdefault("warnings", []).append(
+                    "Central evidence sync failed; local source evidence remains available. "
+                    + evidence_result.get("error", "")
+                )
+
         ROSTER_INTELLIGENCE.submit_unknown_candidates()
 
         return PlayerValidator.validate(players)
