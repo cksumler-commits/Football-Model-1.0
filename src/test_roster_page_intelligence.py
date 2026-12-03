@@ -48,6 +48,48 @@ class RosterPageAnalyzerTests(unittest.TestCase):
         result = intelligence.interpret_field("Year at UT", ["4th"])
         self.assertNotEqual(result.canonical_field, "class_year")
 
+    def test_new_extraction_batch_rechecks_saved_website_mappings(self):
+        class ChangingProvider:
+            def __init__(self):
+                self.calls = 0
+
+            def interpret_field(self, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return {
+                        "status": "unrecognized",
+                        "canonical_field": None,
+                        "confidence": 0.0,
+                        "source": "intelligence_service",
+                        "knowledge_version": "test",
+                        "alternatives": [],
+                        "explanation": "No mapping existed during the first upload.",
+                    }
+                return {
+                    "status": "recognized",
+                    "canonical_field": "hometown",
+                    "confidence": 0.99,
+                    "source": "website_mapping",
+                    "knowledge_version": "test",
+                    "alternatives": [],
+                    "explanation": "Applied the saved website mapping.",
+                }
+
+        provider = ChangingProvider()
+        intelligence = RosterIntelligence(lambda label: "", hosted_provider=provider)
+
+        intelligence.begin_extraction_batch("https://example.edu/sports/football/roster")
+        first = intelligence.interpret_field("From", ["Baton Rouge, La."])
+        self.assertEqual(first.status, "unrecognized")
+
+        # Simulate the user saving a website mapping between uploads.
+        intelligence.begin_extraction_batch("https://example.edu/sports/football/roster")
+        second = intelligence.interpret_field("From", ["Baton Rouge, La."])
+
+        self.assertEqual(second.status, "recognized")
+        self.assertEqual(second.canonical_field, "hometown")
+        self.assertEqual(provider.calls, 2)
+
     def test_staff_card_is_not_emitted_as_player(self):
         soup = BeautifulSoup(
             """
