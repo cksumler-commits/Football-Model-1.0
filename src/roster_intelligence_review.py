@@ -886,11 +886,11 @@ class ImportEvidenceHistoryDialog(QDialog):
         filters.addWidget(refresh)
         root.addLayout(filters)
 
-        self.table = QTableWidget(0, 11)
+        self.table = QTableWidget(0, 12)
         self.table.setHorizontalHeaderLabels([
-            "Event ID", "Website", "Batch", "Record Type", "Source Label",
-            "Original Value", "Stage", "Outcome", "Reason", "Latest Decision",
-            "Mapped Field",
+            "Event ID", "Website", "Batch", "Record Type", "Context",
+            "Source Label", "Original Value", "Stage", "Outcome", "Reason",
+            "Latest Decision", "Mapped Field",
         ])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
@@ -915,7 +915,7 @@ class ImportEvidenceHistoryDialog(QDialog):
             ("Map Selected", "map"),
             ("Ignore Selected", "ignore"),
             ("Reject Selected", "reject"),
-            ("Retry Selected", "retry"),
+            ("Flag for Retry", "retry"),
         ]:
             button = QPushButton(label)
             button.clicked.connect(
@@ -965,6 +965,7 @@ class ImportEvidenceHistoryDialog(QDialog):
                 event.get("source_domain", ""),
                 event.get("batch_id", ""),
                 event.get("record_type", ""),
+                event.get("context", ""),
                 event.get("source_label", ""),
                 event.get("source_value", ""),
                 event.get("stage", ""),
@@ -994,15 +995,17 @@ class ImportEvidenceHistoryDialog(QDialog):
         scope = self.scope_combo.currentData() if decision_type == "map" else "import"
         domains = {event.get("source_domain") for event in selected}
         labels = {str(event.get("source_label") or "").casefold() for event in selected}
-        record_types = {event.get("record_type") for event in selected}
+        contexts = {event.get("context") or (
+            "staff_directory" if event.get("record_type") == "staff" else "college_roster"
+        ) for event in selected}
         if decision_type == "map" and len(labels) != 1:
             QMessageBox.warning(self, "Select One Source Label", "Bulk mapping requires one source label at a time.")
             return
         if decision_type == "map" and scope in {"website", "page"} and (len(domains) != 1 or None in domains):
             QMessageBox.warning(self, "Select One Website", "Website-level mapping requires one source domain.")
             return
-        if decision_type == "map" and len(record_types) > 1:
-            QMessageBox.warning(self, "Mixed Record Types", "Do not bulk-map player and staff records together.")
+        if decision_type == "map" and len(contexts) > 1:
+            QMessageBox.warning(self, "Mixed Semantic Contexts", "Do not bulk-map player-roster and staff-directory evidence together.")
             return
         source_path = None
         if decision_type == "map" and scope == "page":
@@ -1011,7 +1014,7 @@ class ImportEvidenceHistoryDialog(QDialog):
                 QMessageBox.warning(self, "Select One Page", "Page-specific mapping requires one source path.")
                 return
             source_path = next(iter(paths))
-        context = "staff_directory" if record_types == {"staff"} else "college_roster"
+        context = next(iter(contexts)) if len(contexts) == 1 else "college_roster"
         try:
             result = self.provider.decide_import_evidence(
                 [event["event_id"] for event in selected],
