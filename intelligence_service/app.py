@@ -564,11 +564,7 @@ def interpret_field(request: FieldInterpretationRequest):
                         dict.fromkeys(item[3] for item in evaluated)
                     )
     
-                if request.batch_id is not None:
-                source_domain = (
-                    urlparse(request.source_url).hostname
-                    if request.source_url else None
-                )
+            if request.batch_id is not None:
                 candidate_id = None
                 cursor.execute(
                     """
