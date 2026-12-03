@@ -201,11 +201,20 @@ class ServiceIntelligenceProvider:
         )
 
     def submit_import_evidence(self, batch_id, source_url, events):
-        return self._post_json("/v1/imports/evidence", {
-            "batch_id": str(batch_id),
-            "source_url": source_url,
-            "events": list(events or [])[:5000],
-        })
+        events = list(events or [])
+        event_ids = []
+        for offset in range(0, len(events), 5000):
+            response = self._post_json("/v1/imports/evidence", {
+                "batch_id": str(batch_id),
+                "source_url": source_url,
+                "events": events[offset:offset + 5000],
+            })
+            event_ids.extend(response.get("event_ids") or [])
+        return {
+            "result": "recorded",
+            "count": len(event_ids),
+            "event_ids": event_ids,
+        }
 
     def submit_candidate(
         self,
