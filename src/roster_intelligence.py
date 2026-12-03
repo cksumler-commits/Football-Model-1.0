@@ -462,7 +462,8 @@ class RosterIntelligence:
         # Descriptive roster fields should contain meaningful text rather
         # than a bare number, URL, or contact detail.
         if field_name in {
-            "hometown", "high_school", "previous_school", "experience"
+            "hometown", "high_school", "previous_school", "experience",
+            "major", "transfer_status", "social_links", "staff_role"
         }:
             valid = [
                 any(character.isalpha() for character in value)
