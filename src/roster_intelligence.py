@@ -150,6 +150,13 @@ class ServiceIntelligenceProvider:
             payload,
         )
 
+    def submit_import_evidence(self, batch_id, source_url, events):
+        return self._post_json("/v1/imports/evidence", {
+            "batch_id": str(batch_id),
+            "source_url": source_url,
+            "events": list(events or [])[:5000],
+        })
+
     def submit_candidate(
         self,
         label,
@@ -275,6 +282,29 @@ class RosterIntelligence:
             observation["occurrence_count"] += 1
 
 
+
+    def submit_import_evidence(self, records):
+        """Send this extraction batch's immutable field evidence to the service."""
+        if not self._batch_id or self.hosted_provider is None:
+            return {"status": "not_submitted", "count": 0}
+        events = []
+        for record in records or []:
+            events.extend(record.get("source_evidence") or [])
+        if not events:
+            return {"status": "empty", "count": 0}
+        try:
+            result = self.hosted_provider.submit_import_evidence(
+                batch_id=self._batch_id,
+                source_url=self._source_url,
+                events=events,
+            )
+            return {"status": "submitted", "count": result.get("count", 0)}
+        except Exception as error:
+            return {
+                "status": "failed",
+                "count": len(events),
+                "error": f"{type(error).__name__}: {error}",
+            }
 
     def submit_unknown_candidates(self):
         """
