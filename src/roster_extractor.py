@@ -95,6 +95,8 @@ PLAYER_FIELDS = [
 
 DISPLAY_FIELDS = [
     "name",
+    "first_name",
+    "last_name",
     "record_type",
     "staff_role",
     "jersey_number",
