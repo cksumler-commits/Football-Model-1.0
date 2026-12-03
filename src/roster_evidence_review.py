@@ -241,6 +241,7 @@ class RosterEvidenceReviewDialog(QDialog):
             "decision_type": decision_type,
             "selected_field": field,
             "scope": self.scope_combo.currentData() if decision_type == "map" else "import",
+            "context": "staff_directory" if record.get("record_type") == "staff" else "college_roster",
             "reason": "Human decision from website evidence review",
         })
 
@@ -251,6 +252,17 @@ class RosterEvidenceReviewDialog(QDialog):
             QMessageBox.warning(self, "Select Items and Destination", "Select source items and a destination field.")
             return
         scope = self.scope_combo.currentData() or "import"
+        record_types = {
+            "staff" if record.get("record_type") == "staff" else "player"
+            for _, _, _, record, _, _ in rows
+        }
+        if len(record_types) > 1:
+            QMessageBox.warning(
+                self, "Mixed Record Types",
+                "Bulk mapping cannot mix player and staff records because their semantic contexts differ."
+            )
+            return
+        mapping_context = "staff_directory" if record_types == {"staff"} else "college_roster"
         central_ids = [
             record.get("central_evidence_ids", {}).get(str(event_index))
             for _record_index, event_index, _event, record, _domain, _decision in rows
@@ -286,6 +298,7 @@ class RosterEvidenceReviewDialog(QDialog):
                     self.provider.decide_import_evidence(
                         central_ids, "map", selected_field=field,
                         scope=scope, source_path=source_path,
+                        context=mapping_context,
                         reason="Approved website-specific source field mapping",
                     )
                 else:
@@ -294,7 +307,7 @@ class RosterEvidenceReviewDialog(QDialog):
                         source_label=rows[0][2].get("source_label", ""),
                         source_path=source_path,
                         knowledge_key=field,
-                        context="college_roster",
+                        context=mapping_context,
                     )
             except Exception as error:
                 QMessageBox.critical(
@@ -307,6 +320,7 @@ class RosterEvidenceReviewDialog(QDialog):
                 self.provider.decide_import_evidence(
                     central_ids, "map", selected_field=field,
                     scope="import",
+                    context=mapping_context,
                     reason="Approved for this extraction batch",
                 )
             except Exception as error:
