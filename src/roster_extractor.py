@@ -810,14 +810,14 @@ def store_source_field(
         return reject("rejected", "value_exceeds_300_characters")
     if value.casefold() in {"n/a", "na", "none", "null", "unknown"}:
         return reject("ignored", "source_value_is_empty_placeholder")
-    if value.startswith(("http://", "https://", "www.")):
-        return reject("ignored", "value_is_url_not_roster_attribute")
-    if "@" in value and re.search(r"\S+@\S+", value):
-        return reject("ignored", "value_is_email_address")
-
     raw_fields = player.setdefault("raw_fields", {})
     custom_fields = player.setdefault("custom_fields", {})
     field = source_field_type(label)
+
+    if value.startswith(("http://", "https://", "www.")) and field != "social_links":
+        return reject("ignored", "value_is_url_not_roster_attribute")
+    if "@" in value and re.search(r"\S+@\S+", value):
+        return reject("ignored", "value_is_email_address")
 
     if not field and not allow_custom:
         return reject("unresolved", "custom_fields_not_allowed_for_this_extraction_path")
