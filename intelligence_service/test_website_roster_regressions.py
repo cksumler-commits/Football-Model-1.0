@@ -158,6 +158,38 @@ class WebsiteRosterRegressionTests(unittest.TestCase):
             )
         )
 
+    def test_no_profile_merge_recognizes_view_variants_of_same_page(self):
+        candidates = [
+            {
+                "method": "HTML Table",
+                "candidate_id": "0:0:HTML Table",
+                "page_index": 0,
+                "players": [{
+                    "name": "Jordan Smith",
+                    "jersey_number": "12",
+                    "record_type": "player",
+                    "_source_page_key": extractor.RosterEngine._source_page_key(
+                        "https://example.edu/roster?season=2026&view=table"
+                    ),
+                }],
+            },
+            {
+                "method": "Roster Cards",
+                "candidate_id": "1:0:Roster Cards",
+                "page_index": 1,
+                "players": [{
+                    "name": "Jordan Smith",
+                    "jersey_number": "12",
+                    "record_type": "player",
+                    "_source_page_key": extractor.RosterEngine._source_page_key(
+                        "https://example.edu/roster?season=2026&view=card"
+                    ),
+                }],
+            },
+        ]
+        merged = extractor.RosterEngine.merge_candidates(candidates)
+        self.assertEqual(len(merged), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
