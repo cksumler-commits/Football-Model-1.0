@@ -361,6 +361,13 @@ class RosterEvidenceReviewDialog(QDialog):
                 record["last_name"] = parts[-1] if len(parts) > 1 else ""
             else:
                 record[field] = value
+            # The normalized destination becomes the working field, while the
+            # exact source value remains in raw_fields/source_evidence.
+            custom_fields = record.get("custom_fields") or {}
+            source_label = event.get("source_label")
+            if source_label in custom_fields:
+                custom_fields.pop(source_label, None)
+                record["custom_fields"] = custom_fields
             self._record_decision(record, record_index, event_index, event, "map", field)
             mapped += 1
         self.refresh_tables()
