@@ -3188,6 +3188,8 @@ class RosterEngine:
             "raw_source_row",
             "extraction_methods",
             "source_candidates",
+            "source_evidence",
+            "rejected_fields",
         ):
             target = primary.setdefault(list_field, [])
 
