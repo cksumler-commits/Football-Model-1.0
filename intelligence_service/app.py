@@ -276,6 +276,7 @@ def _sample_supports_field(knowledge_key, sample_values):
         if knowledge_key in {
             "hometown", "high_school", "previous_school", "experience",
             "staff_role", "job_title", "coach_title", "recruiting_role",
+            "major", "transfer_status", "social_links",
         }:
             valid_text = [
                 any(character.isalpha() for character in value)
