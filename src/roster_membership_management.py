@@ -1,8 +1,9 @@
 
+import json
 import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QEventLoop
 from PySide6.QtWidgets import (
     QFileDialog,
     QDialog,
@@ -18,10 +19,14 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QMessageBox,
+    QInputDialog,
+    QProgressDialog,
 )
 
 
 from roster_pdf_reconstruction import analyze_roster_pdf
+from roster_import_dialog import RosterImportDialog
+from roster_extractor import RosterEngine, ExtractionWorker
 from roster_import_mapping import (
     RosterImportMappingDialog,
     build_pdf_mapping_result,
@@ -375,6 +380,16 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_pdf_roster
         )
 
+        self.import_clipboard_button = QPushButton("Import Clipboard")
+        self.import_clipboard_button.clicked.connect(
+            self.import_clipboard_roster
+        )
+
+        self.import_website_button = QPushButton("Import Website")
+        self.import_website_button.clicked.connect(
+            self.import_website_roster
+        )
+
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(
             self.refresh_memberships
@@ -387,6 +402,8 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.save_button)
         button_layout.addWidget(self.archive_button)
         button_layout.addWidget(self.import_pdf_button)
+        button_layout.addWidget(self.import_clipboard_button)
+        button_layout.addWidget(self.import_website_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -1007,13 +1024,25 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_pdf_button.setText("Import PDF Roster")
 
     def _save_pdf_roster_records(self, records, pdf_path):
-        """
-        Save mapped PDF records to the selected roster in one transaction.
+        """Keep the existing PDF import path on the shared persistence routine."""
+        return self._save_import_roster_records(
+            records,
+            source_type="pdf",
+            source_reference=str(pdf_path),
+        )
 
-        Core identity and roster fields use the existing players and
-        roster_memberships tables. Generic source columns, custom fields,
-        fields not represented by the current roster schema, and
-        reconstruction evidence are retained in a companion table.
+    def _save_import_roster_records(
+        self,
+        records,
+        source_type,
+        source_reference=None,
+    ):
+        """
+        Save mapped source records to the selected roster in one transaction.
+
+        Player identity and roster membership use the existing PostgreSQL
+        tables. Imported source evidence is retained separately and never
+        overwrites an existing coach-maintained membership.
         """
         counts = {
             "imported": 0,
@@ -1033,6 +1062,8 @@ class RosterMembershipManagementDialog(QDialog):
                         field_name TEXT NOT NULL,
                         field_value TEXT NOT NULL,
                         source_pdf TEXT,
+                        source_type TEXT,
+                        source_reference TEXT,
                         source_record_id TEXT,
                         source_page INTEGER,
                         source_confidence TEXT,
@@ -1042,6 +1073,14 @@ class RosterMembershipManagementDialog(QDialog):
                     )
                     """
                 )
+                cur.execute("""
+                    ALTER TABLE roster_membership_import_fields
+                    ADD COLUMN IF NOT EXISTS source_type TEXT
+                """)
+                cur.execute("""
+                    ALTER TABLE roster_membership_import_fields
+                    ADD COLUMN IF NOT EXISTS source_reference TEXT
+                """)
 
                 for record in records:
                     full_name = str(record.get("full_name") or "").strip()
@@ -1118,7 +1157,7 @@ class RosterMembershipManagementDialog(QDialog):
                     jersey_number = str(
                         record.get("jersey_number") or ""
                     ).strip().lstrip("#").strip() or None
-                    height_inches = self._parse_pdf_height(
+                    height_inches = self._parse_pdf_height_inches(
                         record.get("height")
                     )
                     weight_lbs = self._parse_pdf_weight(
@@ -1175,7 +1214,7 @@ class RosterMembershipManagementDialog(QDialog):
 
                     for label, value in (record.get("source_values") or {}).items():
                         if value is not None and str(value).strip():
-                            retained_fields[f"PDF Source: {label}"] = str(value)
+                            retained_fields[f"{source_type.title()} Source: {label}"] = str(value)
 
                     for label, value in (record.get("custom_fields") or {}).items():
                         if value is not None and str(value).strip():
@@ -1221,11 +1260,13 @@ class RosterMembershipManagementDialog(QDialog):
                                 source_confidence,
                                 source_confidence_score
                             )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                             ON CONFLICT (membership_id, field_name)
                             DO UPDATE SET
                                 field_value = EXCLUDED.field_value,
                                 source_pdf = EXCLUDED.source_pdf,
+                                source_type = EXCLUDED.source_type,
+                                source_reference = EXCLUDED.source_reference,
                                 source_record_id = EXCLUDED.source_record_id,
                                 source_page = EXCLUDED.source_page,
                                 source_confidence = EXCLUDED.source_confidence,
@@ -1237,7 +1278,9 @@ class RosterMembershipManagementDialog(QDialog):
                                 membership_id,
                                 field_name,
                                 field_value,
-                                str(pdf_path),
+                                str(source_reference) if source_type == "pdf" and source_reference else None,
+                                source_type,
+                                str(record.get("source_url") or source_reference or "") or None,
                                 source_record_id,
                                 source_page,
                                 confidence,
