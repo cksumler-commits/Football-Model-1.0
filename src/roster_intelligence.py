@@ -73,6 +73,18 @@ class ServiceIntelligenceProvider:
     def get_active_concepts(self):
         return self._get_json("/v1/concepts")
 
+    def decide_import_evidence(
+        self, event_ids, decision_type, selected_field=None,
+        scope="import", reason=None,
+    ):
+        return self._post_json("/v1/imports/evidence/decisions", {
+            "event_ids": [int(value) for value in event_ids],
+            "decision_type": decision_type,
+            "selected_field": selected_field,
+            "scope": scope,
+            "reason": reason,
+        })
+
     def get_website_mappings(self, source_domain, context="college_roster"):
         from urllib.parse import urlencode
         query = urlencode({"source_domain": source_domain, "context": context})
@@ -306,8 +318,11 @@ class RosterIntelligence:
         if not self._batch_id or self.hosted_provider is None:
             return {"status": "not_submitted", "count": 0}
         events = []
-        for record in records or []:
-            events.extend(record.get("source_evidence") or [])
+        event_locations = []
+        for record_index, record in enumerate(records or []):
+            for event_index, event in enumerate(record.get("source_evidence") or []):
+                events.append(event)
+                event_locations.append((record_index, event_index))
         if not events:
             return {"status": "empty", "count": 0}
         try:
@@ -316,6 +331,11 @@ class RosterIntelligence:
                 source_url=self._source_url,
                 events=events,
             )
+            event_ids = result.get("event_ids") or []
+            for (record_index, event_index), event_id in zip(event_locations, event_ids):
+                records[record_index].setdefault("central_evidence_ids", {})[
+                    str(event_index)
+                ] = event_id
             return {"status": "submitted", "count": result.get("count", 0)}
         except Exception as error:
             return {
