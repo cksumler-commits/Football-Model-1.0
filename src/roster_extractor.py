@@ -883,9 +883,8 @@ def store_source_field(
         return reject("unresolved", "no_canonical_mapping_or_custom_field_not_permitted", "custom_field_validation", interpretation=interpretation)
 
     existing = custom_fields.get(label)
-    if existing is None and len(custom_fields) >= 30:
-        return reject("rejected", "per_record_custom_field_limit_reached", "custom_field_validation", interpretation=interpretation)
-
+    # Do not silently discard otherwise valid source fields because a record
+    # happened to expose more than an arbitrary fixed number of attributes.
     raw_fields[label] = original_value
     if existing is None:
         custom_fields[label] = value
