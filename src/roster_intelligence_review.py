@@ -372,6 +372,12 @@ class RosterIntelligenceReviewDialog(QDialog):
             self.current_observations = []
             self.observation_combo.clear()
             self.evidence_view.setPlainText("No pending items match these filters.")
+            for button in (
+                self.approve_button, self.correct_button,
+                self.reject_mapping_button, self.reject_candidate_button,
+                self.bulk_approve_button, self.bulk_reject_button,
+            ):
+                button.setEnabled(False)
 
     def _selected_candidates(self):
         rows = sorted({index.row() for index in self.candidate_table.selectionModel().selectedRows()})
