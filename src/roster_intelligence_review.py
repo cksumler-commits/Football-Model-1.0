@@ -870,6 +870,9 @@ class ImportEvidenceHistoryDialog(QDialog):
         self.domain_input = QLineEdit()
         self.domain_input.setPlaceholderText("Website domain (optional)")
         filters.addWidget(self.domain_input)
+        self.batch_input = QLineEdit()
+        self.batch_input.setPlaceholderText("Batch UUID (optional)")
+        filters.addWidget(self.batch_input)
         self.status_filter = QComboBox()
         self.status_filter.addItem("All outcomes", "")
         for value in ("rejected", "unresolved", "ignored", "accepted"):
