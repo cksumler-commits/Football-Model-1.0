@@ -853,7 +853,7 @@ def store_source_field(
             normalized_value = clean_text(value).replace(".", "").strip()
             aliases = {
                 "fr": "Freshman", "so": "Sophomore", "jr": "Junior",
-                "sr": "Senior", "gr": "Graduate", "5th": "Fifth Year",
+                "sr": "Senior", "gr": "Graduate", "5th": "Fifth Year", "5th year": "Fifth Year",
                 "rfr": "Redshirt Freshman",
                 "rso": "Redshirt Sophomore", "rjr": "Redshirt Junior",
                 "rsr": "Redshirt Senior",
