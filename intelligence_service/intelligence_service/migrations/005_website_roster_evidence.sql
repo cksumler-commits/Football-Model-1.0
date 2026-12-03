@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS roster_import_events (
     source_domain VARCHAR(255),
     source_url TEXT,
     record_type VARCHAR(30),
+    context VARCHAR(100) NOT NULL DEFAULT 'college_roster',
     source_label TEXT NOT NULL,
     source_value TEXT,
     stage VARCHAR(80) NOT NULL,
