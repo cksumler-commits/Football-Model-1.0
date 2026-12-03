@@ -3288,7 +3288,7 @@ class RosterEngine:
             parsed.params,
             urlencode(sorted(query.items()), doseq=True),
             "",
-        )).rstrip("/").casefold()
+        )).rstrip("/")
 
     @staticmethod
     def _no_profile_identity_key(player):
