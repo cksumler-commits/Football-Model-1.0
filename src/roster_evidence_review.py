@@ -23,6 +23,15 @@ def clean_text(value):
     return re.sub(r"\s+", " ", str(value).replace("\xa0", " ")).strip()
 
 
+def source_hostname(value):
+    """Return a hostname even when legacy evidence stores a full URL in source_domain."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw if "://" in raw else f"//{raw}")
+    return (parsed.hostname or "").lower().rstrip(".")
+
+
 class RosterEvidenceReviewDialog(QDialog):
     """Batch-scoped source evidence review; source observations are never overwritten."""
 
@@ -130,11 +139,11 @@ class RosterEvidenceReviewDialog(QDialog):
     def refresh_tables(self):
         all_events = self._all_events()
         domains = sorted({
-            event.get("source_domain")
-            or (urlparse(event.get("source_url") or "").hostname or "")
+            source_hostname(event.get("source_domain"))
+            or source_hostname(event.get("source_url"))
             for _, _, event, _ in all_events
             if event.get("source_domain") or event.get("source_url")
-        })
+        } - {""})
         selected_domain = self.domain_filter.currentText()
         self.domain_filter.blockSignals(True)
         self.domain_filter.clear()
@@ -167,8 +176,9 @@ class RosterEvidenceReviewDialog(QDialog):
                     continue
                 if selected_stage != "All issue types" and event.get("stage") != selected_stage:
                     continue
-                domain = event.get("source_domain") or (
-                    urlparse(event.get("source_url") or "").hostname or ""
+                domain = (
+                    source_hostname(event.get("source_domain"))
+                    or source_hostname(event.get("source_url"))
                 )
                 if selected_domain != "All websites" and domain != selected_domain:
                     continue
@@ -225,6 +235,10 @@ class RosterEvidenceReviewDialog(QDialog):
         return rows
 
     def _update_action_state(self, *_args):
+        # Qt may emit signals while _build_ui is still constructing controls.
+        required = ("map_button", "ignore_button", "reject_button", "field_combo")
+        if not all(hasattr(self, name) for name in required):
+            return
         selected = self._active_rows() if hasattr(self, "tables") and self.tabs.count() else []
         self.map_button.setEnabled(bool(selected) and bool(self.field_combo.currentData()))
         self.ignore_button.setEnabled(bool(selected))
