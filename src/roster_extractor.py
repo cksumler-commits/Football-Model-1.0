@@ -128,7 +128,7 @@ HEADER_ALIASES = {
         "weight", "wt"
     },
     "class_year": {
-        "class", "year", "academicclass",
+        "class", "year", "yr", "academicclass",
         "classyear", "eligibility", "academicyear"
     },
     "experience": {
@@ -566,7 +566,7 @@ def source_field_type(label):
             "playerweight", "wt", "playerwt",
         },
         "class_year": {
-            "academicstanding", "eligibilityyear",
+            "yr", "academicstanding", "eligibilityyear",
             "rosterclass", "studentclass", "academicclass",
             "yearincollege", "collegiateyear",
         },
@@ -740,6 +740,8 @@ def record_source_evidence(
 ):
     """Append immutable source evidence for every field decision."""
     source_url = str(player.get("retrieved_url") or player.get("source_url") or "")
+    if not source_url:
+        source_url = str(getattr(ROSTER_INTELLIGENCE, "_source_url", "") or "")
     parsed = urlparse(source_url)
     event = {
         "source_label": str(label or ""),
