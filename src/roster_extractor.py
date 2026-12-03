@@ -883,7 +883,7 @@ def store_source_field(
     return True
 
 
-def extract_labeled_pairs(element):
+def extract_labeled_pairs(element, evidence_player=None):
     """
     Extract local label/value pairs from an individual record.
 
@@ -901,13 +901,24 @@ def extract_labeled_pairs(element):
         value = clean_text(value)
 
         if (
-            label
-            and value
-            and len(label) <= 48
-            and len(value) <= 300
+            label and value and len(label) <= 48 and len(value) <= 300
             and is_credible_roster_header(label)
         ):
             pairs.setdefault(label, value)
+        elif evidence_player is not None and (label or value):
+            reason = (
+                "source_label_looks_like_person_name"
+                if looks_like_person_name_label(label)
+                else "source_label_not_credible_roster_header"
+                if label and not is_credible_roster_header(label)
+                else "label_or_value_exceeds_extraction_limit"
+            )
+            record_source_evidence(
+                evidence_player, label, value,
+                stage="labeled_pair_extraction",
+                status="ignored" if reason == "source_label_looks_like_person_name" else "rejected",
+                reason=reason,
+            )
 
     # Definition lists: <dt>Height</dt><dd>6-2</dd>
     for dt in element.find_all("dt"):
@@ -995,7 +1006,7 @@ def preserve_source_element(player, element):
         pass
 
 
-    pairs = extract_labeled_pairs(element)
+    pairs = extract_labeled_pairs(element, evidence_player=player)
 
     for label, value in pairs.items():
         store_source_field(
