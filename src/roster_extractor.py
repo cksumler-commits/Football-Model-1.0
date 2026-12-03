@@ -1789,8 +1789,36 @@ class CardExtractor:
                     ),
                 )
 
+            # Resolve the profile link before classifying the card. Some
+            # schools expose personnel through roster-card markup and /staff/
+            # profile URLs, so card CSS alone is not a reliable player signal.
+            if name_element:
+                anchor = (
+                    name_element
+                    if name_element.name == "a"
+                    else name_element.find("a", href=True)
+                )
+                if anchor and anchor.get("href"):
+                    player["profile_url"] = urljoin(
+                        getattr(soup, "base_url", "") or "",
+                        anchor["href"],
+                    )
+
+            if not player.get("profile_url"):
+                anchor = card.find("a", href=True)
+                if anchor:
+                    player["profile_url"] = anchor["href"]
+
+            profile_path = urlparse(
+                urljoin("https://placeholder.invalid/", player.get("profile_url", ""))
+            ).path.casefold()
+            staff_profile_path = bool(
+                re.search(r"/(?:staff|coaches|personnel)(?:/|$)", profile_path)
+            )
+
             # Staff directories sometimes reuse player-card markup.
-            # Leave staff-only cards to StaffExtractor.
+            # URL semantics and explicit title evidence outrank generic card
+            # layout; retain the original role text even when unfamiliar.
             staff_role = StaffExtractor._role_from_text(
                 player.get("position", "")
             )
@@ -1804,29 +1832,30 @@ class CardExtractor:
                         if staff_role:
                             break
 
+            if not staff_role:
+                role, _role_label = StaffExtractor._explicit_role_from_container(card)
+                if role and looks_like_staff_title(role):
+                    staff_role = role
+
             has_player_specific_evidence = any(
                 clean_text(player.get(field, ""))
                 for field in ("jersey_number", "height", "weight", "class_year")
             )
-            if staff_role and not has_player_specific_evidence:
-                continue
-
-            # Resolve the player's profile link.
-            if name_element:
-                anchor = (
-                    name_element
-                    if name_element.name == "a"
-                    else name_element.find("a", href=True)
+            if staff_profile_path or (staff_role and not has_player_specific_evidence):
+                player["record_type"] = "staff"
+                if staff_role:
+                    player["staff_role"] = staff_role
+                elif clean_text(player.get("position", "")) and looks_like_staff_title(player.get("position", "")):
+                    player["staff_role"] = clean_text(player.get("position", ""))
+                else:
+                    role, _role_label = StaffExtractor._explicit_role_from_container(card)
+                    player["staff_role"] = role or "Staff"
+                record_source_evidence(
+                    player, "Profile URL", player.get("profile_url", ""),
+                    stage="record_classification", status="accepted",
+                    reason="staff_profile_path_or_explicit_staff_role",
+                    proposed_field="record_type",
                 )
-
-                if anchor and anchor.get("href"):
-                    player["profile_url"] = anchor["href"]
-
-            if not player.get("profile_url"):
-                anchor = card.find("a", href=True)
-
-                if anchor:
-                    player["profile_url"] = anchor["href"]
 
             # Preserve source evidence.
             preserve_source_element(player, card)
@@ -1836,14 +1865,10 @@ class CardExtractor:
             finalize_extracted_player(player)
 
             # Do not accept empty or obviously incomplete cards.
-            if not any(
+            if player.get("record_type") != "staff" and not any(
                 clean_text(player.get(field, ""))
                 for field in (
-                    "jersey_number",
-                    "position",
-                    "height",
-                    "weight",
-                    "class_year",
+                    "jersey_number", "position", "height", "weight", "class_year",
                 )
             ):
                 continue
