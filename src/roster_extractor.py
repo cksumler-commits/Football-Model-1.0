@@ -2988,72 +2988,84 @@ class PlayerValidator:
         player_records = []
         staff_records = []
 
+        def normalize_warnings(raw):
+            if raw is None:
+                return []
+            if isinstance(raw, str):
+                text = raw.strip()
+                if not text:
+                    return []
+                try:
+                    decoded = json.loads(text)
+                    if isinstance(decoded, list):
+                        raw = decoded
+                    else:
+                        raw = [text]
+                except (json.JSONDecodeError, TypeError):
+                    raw = text.split(";")
+            if not isinstance(raw, (list, tuple, set)):
+                raw = [raw]
+
+            normalized = []
+            pending = list(raw)
+            while pending:
+                item = pending.pop(0)
+                if isinstance(item, (list, tuple, set)):
+                    pending[0:0] = list(item)
+                    continue
+                text = clean_text(item)
+                if not text:
+                    continue
+                if text.startswith("[") and text.endswith("]"):
+                    try:
+                        decoded = json.loads(text)
+                        if isinstance(decoded, list):
+                            pending[0:0] = decoded
+                            continue
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+                normalized.append(text)
+            return list(dict.fromkeys(normalized))
+
         for record in records:
             finalize_extracted_player(record)
-
+            warnings = normalize_warnings(record.get("warnings"))
             record_type = clean_text(
                 record.get("record_type", "player")
             ).casefold()
 
             if record_type == "staff":
-                record["warnings"] = [
-                    warning
-                    for warning in (record.get("warnings") or [])
+                warnings = [
+                    warning for warning in warnings
                     if warning not in {
-                    "Missing player name",
-                    "Missing position",
-                    "Missing jersey number",
-                    "Missing class year",
+                        "Missing player name", "Missing position",
+                        "Missing jersey number", "Missing class year",
                     }
                 ]
-
                 if not record.get("name"):
-                    record["warnings"].append("Missing staff name")
-
+                    warnings.append("Missing staff name")
                 if not record.get("staff_role"):
-                    record["warnings"].append(
-                        "Staff role not identified"
-                    )
-
+                    warnings.append("Staff role not identified")
+                record["warnings"] = list(dict.fromkeys(warnings))
                 staff_records.append(record)
                 continue
 
             record["record_type"] = "player"
-
-            warnings = record.get("warnings") or []
-
-            if isinstance(warnings, str):
-                warnings = [
-                    item.strip()
-                    for item in warnings.split(";")
-                    if item.strip()
-                ]
-
             warnings = [
-                warning
-                for warning in warnings
+                warning for warning in warnings
                 if warning not in {
-                "Missing player name",
-                "Missing position",
-                "Missing jersey number",
-                "Missing class year",
+                    "Missing player name", "Missing position",
+                    "Missing jersey number", "Missing class year",
                 }
             ]
-
             if not record.get("name"):
                 warnings.append("Missing player name")
-
             if not record.get("position"):
                 warnings.append("Missing position")
-
-        # Missing jersey number, class year, etc. are review
-        # warnings, not reasons to reject a player record.
             if not record.get("jersey_number"):
                 warnings.append("Missing jersey number")
-
             if not record.get("class_year"):
                 warnings.append("Missing class year")
-
             record["warnings"] = list(dict.fromkeys(warnings))
             player_records.append(record)
 
@@ -4629,7 +4641,9 @@ class RosterExtractorWindow(QMainWindow):
                         player.get("custom_fields") or {}
                     ).get(field, "")
 
-                if isinstance(value, (list, dict)):
+                if field == "warnings" and isinstance(value, list):
+                    value = "; ".join(str(item) for item in value)
+                elif isinstance(value, (list, dict)):
                     value = json.dumps(
                         value,
                         ensure_ascii=False,
@@ -4667,11 +4681,18 @@ class RosterExtractorWindow(QMainWindow):
 
                 if field in DISPLAY_FIELDS:
                     if field == "warnings":
-                        value = [
-                            warning.strip()
-                            for warning in value.split(";")
-                            if warning.strip()
-                        ]
+                        try:
+                            decoded = json.loads(value)
+                            if isinstance(decoded, list):
+                                value = decoded
+                            else:
+                                value = [str(decoded)]
+                        except (json.JSONDecodeError, TypeError):
+                            value = [
+                                warning.strip()
+                                for warning in value.split(";")
+                                if warning.strip()
+                            ]
 
                     player[field] = value
 
