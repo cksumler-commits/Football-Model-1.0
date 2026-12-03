@@ -77,6 +77,11 @@ class RosterEvidenceReviewDialog(QDialog):
         self.stage_filter.addItem("All issue types")
         self.stage_filter.currentIndexChanged.connect(self.refresh_tables)
         filters.addWidget(self.stage_filter)
+
+        self.label_filter = QComboBox()
+        self.label_filter.addItem("All source labels", "")
+        self.label_filter.currentIndexChanged.connect(self.refresh_tables)
+        filters.addWidget(self.label_filter)
         root.addLayout(filters)
 
         self.tabs = QTabWidget()
@@ -97,6 +102,13 @@ class RosterEvidenceReviewDialog(QDialog):
         root.addWidget(self.tabs, 1)
 
         actions = QHBoxLayout()
+        select_label_button = QPushButton("Select All Label Matches")
+        select_label_button.setToolTip(
+            "Select every visible observation with the chosen source label."
+        )
+        select_label_button.clicked.connect(self.select_all_label_matches)
+        actions.addWidget(select_label_button)
+
         self.field_combo = QComboBox()
         self.field_combo.addItem("Select destination field…", "")
         self.field_combo.currentIndexChanged.connect(self._update_action_state)
@@ -166,15 +178,35 @@ class RosterEvidenceReviewDialog(QDialog):
             self.stage_filter.setCurrentText(selected_stage)
         self.stage_filter.blockSignals(False)
 
+        labels = sorted({
+            clean_text(event.get("source_label"))
+            for _, _, event, _ in all_events
+            if clean_text(event.get("source_label"))
+        }, key=str.casefold)
+        selected_label = self.label_filter.currentData()
+        self.label_filter.blockSignals(True)
+        self.label_filter.clear()
+        self.label_filter.addItem("All source labels", "")
+        for label in labels:
+            self.label_filter.addItem(label, label)
+        if selected_label:
+            index = self.label_filter.findData(selected_label)
+            if index >= 0:
+                self.label_filter.setCurrentIndex(index)
+        self.label_filter.blockSignals(False)
+
         query = self.search_input.text().strip().casefold()
         selected_domain = self.domain_filter.currentText()
         selected_stage = self.stage_filter.currentText()
+        selected_label = self.label_filter.currentData()
         for title, statuses in self.CATEGORIES:
             rows = []
             for record_index, event_index, event, record in all_events:
                 if event.get("status") not in statuses:
                     continue
                 if selected_stage != "All issue types" and event.get("stage") != selected_stage:
+                    continue
+                if selected_label and clean_text(event.get("source_label")).casefold() != clean_text(selected_label).casefold():
                     continue
                 domain = (
                     source_hostname(event.get("source_domain"))
@@ -223,6 +255,18 @@ class RosterEvidenceReviewDialog(QDialog):
                     item.setData(Qt.ItemDataRole.UserRole, (record_index, event_index))
                     table.setItem(row_index, column, item)
             table.resizeColumnsToContents()
+        self._update_action_state()
+
+    def select_all_label_matches(self):
+        if not self.label_filter.currentData():
+            QMessageBox.information(
+                self, "Choose a Source Label",
+                "Choose a specific source label before selecting all matching observations."
+            )
+            return
+        title = self.tabs.tabText(self.tabs.currentIndex())
+        table = self.tables[title]
+        table.selectAll()
         self._update_action_state()
 
     def _active_rows(self):
