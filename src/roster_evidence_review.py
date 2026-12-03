@@ -80,6 +80,7 @@ class RosterEvidenceReviewDialog(QDialog):
             ])
             table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
             table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+            table.itemSelectionChanged.connect(self._update_action_state)
             table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
             table.horizontalHeader().setStretchLastSection(True)
             self.tables[title] = table
