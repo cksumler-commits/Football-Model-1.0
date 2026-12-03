@@ -941,6 +941,7 @@ class ImportEvidenceHistoryDialog(QDialog):
                 source_domain=self.domain_input.text().strip() or None,
                 status=self.status_filter.currentData() or None,
                 stage=self.stage_filter.currentData() or None,
+                batch_id=self.batch_input.text().strip() or None,
                 search=self.search_input.text().strip() or None,
                 limit=2000,
             )
