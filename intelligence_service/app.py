@@ -2011,7 +2011,9 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
-                "SELECT id, source_domain, source_label, batch_id, source_url FROM roster_import_events WHERE id = ANY(%s)",
+                "SELECT id, source_domain, source_label, batch_id, source_url,
+                       source_value, record_type, context
+                FROM roster_import_events WHERE id = ANY(%s)",
                 (request.event_ids,),
             )
             events = cursor.fetchall()
@@ -2032,6 +2034,28 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                 concept = cursor.fetchone()
                 if not concept:
                     raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
+                for event in events:
+                    supported, _score, support_reason = _contextual_match_evidence(
+                        request.selected_field,
+                        event[2],
+                        request.context,
+                        [],
+                        [event[5]] if event[5] is not None else [],
+                        {
+                            "record_type": event[6] or (
+                                "staff_directory" if request.context == "staff_directory" else "roster_record"
+                            ),
+                            "source_kind": request.context,
+                        },
+                    )
+                    if supported is False:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=(
+                                f"Bulk mapping rejected for source label '{event[2]}': "
+                                + support_reason
+                            ),
+                        )
                 cursor.execute(
                     """
                     INSERT INTO website_field_mappings (
