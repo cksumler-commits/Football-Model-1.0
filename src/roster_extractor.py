@@ -3275,6 +3275,22 @@ class RosterEngine:
         return profile.split("#", 1)[0].rstrip("/").casefold()
 
     @staticmethod
+    def _source_page_key(url):
+        """Normalize presentation variants while retaining real page identity."""
+        parsed = urlparse(clean_text(url))
+        query = parse_qs(parsed.query)
+        query.pop("view", None)
+
+        return urlunparse((
+            parsed.scheme.casefold(),
+            parsed.netloc.casefold(),
+            parsed.path.rstrip("/") or "/",
+            parsed.params,
+            urlencode(sorted(query.items()), doseq=True),
+            "",
+        )).rstrip("/").casefold()
+
+    @staticmethod
     def _no_profile_identity_key(player):
         """
         Conservative fallback identity for cross-strategy observations.
@@ -3415,8 +3431,15 @@ class RosterEngine:
 
                 # Without a profile URL, only merge an exact name + jersey
                 # match from another strategy on the same source page.
-                if match_index is None and identity and page_index is not None:
-                    identity_key = f"{page_index}|{identity}"
+                identity_scope = (
+                    incoming.get("_source_page_key")
+                    or f"page-index:{page_index}"
+                    if page_index is not None
+                    else incoming.get("_source_page_key", "")
+                )
+
+                if match_index is None and identity and identity_scope:
+                    identity_key = f"{identity_scope}|{identity}"
                     for existing_index in identity_index.get(identity_key, []):
                         existing = records[existing_index]
 
@@ -3432,8 +3455,8 @@ class RosterEngine:
                     if profile:
                         profile_index.setdefault(profile, []).append(record_index)
 
-                    if identity and page_index is not None:
-                        identity_key = f"{page_index}|{identity}"
+                    if identity and identity_scope:
+                        identity_key = f"{identity_scope}|{identity}"
                         identity_index.setdefault(identity_key, []).append(
                             record_index
                         )
@@ -3499,6 +3522,9 @@ class RosterEngine:
                         player["_candidate_id"] = candidate_id
                         player["_candidate_method"] = method
                         player["_page_index"] = page_index
+                        player["_source_page_key"] = (
+                            RosterEngine._source_page_key(page_url)
+                        )
                         player["page_structure"] = page_structure
 
                         profile = player.get("profile_url")
