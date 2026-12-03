@@ -414,10 +414,48 @@ class RosterImportDialog(QDialog):
         self.mapping_controls = {}
         self.cell_edits = {}
         self.populate_mapping_table()
+        self.flag_duplicate_names()
         self.populate_player_table()
         self.update_summary()
         self.update_parsing_details()
         self.import_button.setEnabled(bool(self.records))
+
+    def flag_duplicate_names(self):
+        """Flag repeated names without merging or removing source records."""
+        for record in self.records:
+            custom_fields = record.setdefault("custom_fields", {})
+            custom_fields.pop("Import Review: Duplicate Status", None)
+            custom_fields.pop("Import Review: Duplicate Reason", None)
+            record.pop("duplicate_status", None)
+            record.pop("duplicate_reason", None)
+
+        name_counts = {}
+        for record in self.records:
+            name = re.sub(
+                r"\\s+",
+                " ",
+                str(record.get("full_name") or "").strip(),
+            ).casefold()
+            if name:
+                name_counts[name] = name_counts.get(name, 0) + 1
+
+        for record in self.records:
+            name = re.sub(
+                r"\\s+",
+                " ",
+                str(record.get("full_name") or "").strip(),
+            ).casefold()
+            if name_counts.get(name, 0) > 1:
+                reason = (
+                    f"The name '{record.get('full_name', '')}' appears "
+                    f"{name_counts[name]} times in this import. "
+                    "Review these records; none will be imported automatically."
+                )
+                record["duplicate_status"] = "Repeated name — review required"
+                record["duplicate_reason"] = reason
+                custom_fields = record.setdefault("custom_fields", {})
+                custom_fields["Import Review: Duplicate Status"] = record["duplicate_status"]
+                custom_fields["Import Review: Duplicate Reason"] = reason
 
     def get_import_records(self):
         """Return the current mapped and manually corrected preview records."""
@@ -1252,6 +1290,7 @@ class RosterImportDialog(QDialog):
 
         # Manual cell corrections always apply after column mappings.
         self.apply_cell_edits()
+        self.flag_duplicate_names()
 
         self.populate_player_table()
         self.update_summary()
@@ -1540,6 +1579,10 @@ class RosterImportDialog(QDialog):
         if metadata.get("failure_count"):
             details.append(
                 f"Website retrieval failures: {metadata['failure_count']}"
+            )
+        if metadata.get("staff_records_excluded"):
+            details.append(
+                f"Staff records excluded from player import: {metadata['staff_records_excluded']}"
             )
 
         warning_count = sum(
