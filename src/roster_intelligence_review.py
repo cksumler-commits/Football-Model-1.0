@@ -61,6 +61,13 @@ class RosterIntelligenceReviewDialog(QDialog):
         self.search_input.textChanged.connect(self.apply_filters)
         toolbar.addWidget(self.search_input, 2)
 
+        self.status_filter = QComboBox()
+        self.status_filter.addItem("Pending review", "pending_review")
+        self.status_filter.addItem("Rejected", "rejected")
+        self.status_filter.addItem("All statuses", "all")
+        self.status_filter.currentIndexChanged.connect(self.refresh_data)
+        toolbar.addWidget(self.status_filter)
+
         self.type_filter = QComboBox()
         self.type_filter.addItems(["All types", "Aliases", "Concepts"])
         self.type_filter.currentIndexChanged.connect(self.apply_filters)
@@ -219,7 +226,10 @@ class RosterIntelligenceReviewDialog(QDialog):
         self.refresh_button.setEnabled(False)
         self.connection_label.setText("Loading…")
         try:
-            pending = self.provider.get_pending_candidates(limit=500)
+            pending = self.provider.get_pending_candidates(
+                limit=500,
+                status=self.status_filter.currentData() or "pending_review",
+            )
             concepts = self.provider.get_active_concepts()
             self.all_candidates = pending.get("candidates", []) or []
             self.candidates = list(self.all_candidates)
