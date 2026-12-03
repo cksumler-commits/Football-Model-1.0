@@ -270,7 +270,7 @@ def _sample_supports_field(knowledge_key, sample_values):
         "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\"|in|'{1,2})?|\d{2,3}\s*cm)$",
         "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
         "position": r"^[A-Za-z0-9+./ -]{1,24}$",
-        "class_year": r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|sophomore|junior|senior|graduate|5th|fifth\s*year|redshirt\s*(?:freshman|sophomore|junior|senior))$",
+        "class_year": r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|sophomore|junior|senior|graduate|5th(?:\s*year)?|fifth\s*year|redshirt\s*(?:freshman|sophomore|junior|senior))$",
         "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
         "first_name": r"^[A-Za-z][A-Za-z'. -]*$",
         "last_name": r"^[A-Za-z][A-Za-z'. -]*$",
