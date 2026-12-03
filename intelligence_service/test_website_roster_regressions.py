@@ -135,6 +135,29 @@ class WebsiteRosterRegressionTests(unittest.TestCase):
         merged = extractor.RosterEngine.merge_candidates(candidates)
         self.assertEqual(len(merged), 3)
 
+    def test_browser_fallback_requires_evidence_of_partial_http_yield(self):
+        page = {
+            "page_structure": {
+                "evidence": [
+                    {"type": "card_collection", "card_count": 20},
+                ],
+            },
+        }
+        partial = [{"players": [{"name": f"Player {i}"} for i in range(8)]}]
+        complete_enough = [{"players": [{"name": f"Player {i}"} for i in range(12)]}]
+        self.assertTrue(
+            extractor.RosterEngine.needs_browser_fallback(page, partial)
+        )
+        self.assertFalse(
+            extractor.RosterEngine.needs_browser_fallback(page, complete_enough)
+        )
+        self.assertFalse(
+            extractor.RosterEngine.needs_browser_fallback(
+                {"page_structure": {"evidence": [{"type": "card_collection", "card_count": 3}]}},
+                [{"players": [{"name": "One"}]}],
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
