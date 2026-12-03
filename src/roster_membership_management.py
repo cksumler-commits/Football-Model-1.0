@@ -420,6 +420,9 @@ class RosterMembershipManagementDialog(QDialog):
 
             self.player_selector.clear()
             self.player_selector.addItem("Select a player...", None)
+
+            display_rows = []
+            display_counts = {}
             for (
                 player_id, full_name, first_name, middle_name,
                 last_name, suffix, preferred_name,
@@ -428,6 +431,13 @@ class RosterMembershipManagementDialog(QDialog):
                     full_name, first_name, middle_name, last_name,
                     suffix, preferred_name,
                 )
+                display_rows.append((player_id, display_name))
+                key = display_name.casefold()
+                display_counts[key] = display_counts.get(key, 0) + 1
+
+            for player_id, display_name in display_rows:
+                if display_counts[display_name.casefold()] > 1:
+                    display_name = f"{display_name} (Player ID: {player_id})"
                 self.player_selector.addItem(display_name, player_id)
 
         # Select a specific player when requested
