@@ -337,7 +337,7 @@ class RosterImportDialog(QDialog):
 
         self.details_label = QLabel("Waiting for clipboard data.")
         self.details_label.setWordWrap(True)
-        self.details_label.setMaximumHeight(65)
+        self.details_label.setMaximumHeight(150)
         self.details_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
