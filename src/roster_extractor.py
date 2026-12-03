@@ -207,21 +207,17 @@ def empty_player():
 
 
 def split_name(name):
-
     name = clean_text(name)
+
+    if not name:
+        return "", ""
 
     parts = name.split()
 
     if len(parts) < 2:
         return name, ""
 
-    # Split only on the first whitespace so compound surnames and suffixes
-    # such as Jr. or III remain together in the last-name field.
-    return (
-        parts[0],
-        " ".join(parts[1:])
-    )
-
+    return parts[0], " ".join(parts[1:])
 
 
 def normalize_position(position):
