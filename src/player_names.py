@@ -76,8 +76,8 @@ def find_exact_player_duplicates(cursor, organization_id, identity, exclude_play
     for field in fields:
         clauses.append(
             "LOWER(REGEXP_REPLACE(BTRIM(COALESCE(" + field +
-            ", '')), '\\s+', ' ', 'g')) = "
-            "LOWER(REGEXP_REPLACE(BTRIM(COALESCE(%s, '')), '\\s+', ' ', 'g'))"
+            ", '')), '[[:space:]]+', ' ', 'g')) = "
+            "LOWER(REGEXP_REPLACE(BTRIM(COALESCE(%s, '')), '[[:space:]]+', ' ', 'g'))"
         )
         params.append(identity.get(field))
     if exclude_player_id is not None:
