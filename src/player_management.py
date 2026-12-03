@@ -52,9 +52,9 @@ class PlayerManagementDialog(QDialog):
         search_layout.addWidget(self.show_archived_checkbox)
         main_layout.addLayout(search_layout)
 
-        self.player_table = QTableWidget(0, 3)
+        self.player_table = QTableWidget(0, 4)
         self.player_table.setHorizontalHeaderLabels(
-            ["Roster Display Name", "Legal Full Name", "Status"]
+            ["Player ID", "Roster Display Name", "Legal Full Name", "Status"]
         )
         self.player_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -170,7 +170,9 @@ class PlayerManagementDialog(QDialog):
                 status = "Archived" if archived_at is not None else "Active"
                 row = self.player_table.rowCount()
                 self.player_table.insertRow(row)
-                for column, value in enumerate((display_name, full_name, status)):
+                for column, value in enumerate(
+                    (str(player_id), display_name, full_name, status)
+                ):
                     item = QTableWidgetItem(str(value or ""))
                     if column == 0:
                         item.setData(Qt.ItemDataRole.UserRole, player_id)
@@ -334,7 +336,7 @@ class PlayerManagementDialog(QDialog):
         selected_row = self.player_table.currentRow()
         if selected_row < 0:
             return
-        status_item = self.player_table.item(selected_row, 2)
+        status_item = self.player_table.item(selected_row, 3)
         if status_item is None:
             return
         is_archived = status_item.text() == "Archived"
