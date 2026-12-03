@@ -249,7 +249,13 @@ class RosterEvidenceReviewDialog(QDialog):
         if not rows or not field:
             QMessageBox.warning(self, "Select Items and Destination", "Select source items and a destination field.")
             return
-        if self.scope_combo.currentData() == "website":
+        scope = self.scope_combo.currentData() or "import"
+        central_ids = [
+            record.get("central_evidence_ids", {}).get(str(event_index))
+            for _record_index, event_index, _event, record, _domain, _decision in rows
+        ]
+        central_ids = [int(value) for value in central_ids if value]
+        if scope == "website":
             domains = {domain for _, _, _, _, domain, _ in rows}
             labels = {clean_text(event.get("source_label")).casefold() for _, _, event, _, _, _ in rows}
             if len(domains) != 1 or len(labels) != 1 or not next(iter(domains), ""):
@@ -263,19 +269,38 @@ class RosterEvidenceReviewDialog(QDialog):
                 QMessageBox.warning(self, "Intelligence Service Unavailable", "Website mappings require the intelligence service.")
                 return
             try:
-                self.provider.save_website_mapping(
-                    source_domain=next(iter(domains)),
-                    source_label=rows[0][2].get("source_label", ""),
-                    source_path=urlparse(rows[0][2].get("source_url") or "").path or None,
-                    knowledge_key=field,
-                    context="college_roster",
-                )
+                if central_ids:
+                    self.provider.decide_import_evidence(
+                        central_ids, "map", selected_field=field,
+                        scope="website",
+                        reason="Approved website-specific source field mapping",
+                    )
+                else:
+                    self.provider.save_website_mapping(
+                        source_domain=next(iter(domains)),
+                        source_label=rows[0][2].get("source_label", ""),
+                        source_path=urlparse(rows[0][2].get("source_url") or "").path or None,
+                        knowledge_key=field,
+                        context="college_roster",
+                    )
             except Exception as error:
                 QMessageBox.critical(
                     self, "Website Mapping Could Not Be Saved",
-                    f"{type(error).__name__}: {error}\n\nThe local records were not changed."
+                    f"{type(error).__name__}: {error}\\n\\nThe local records were not changed."
                 )
                 return
+        elif central_ids and self.provider is not None:
+            try:
+                self.provider.decide_import_evidence(
+                    central_ids, "map", selected_field=field,
+                    scope="import",
+                    reason="Approved for this extraction batch",
+                )
+            except Exception as error:
+                QMessageBox.warning(
+                    self, "Central Decision Sync Failed",
+                    f"{type(error).__name__}: {error}\\n\\nThe local mapping will still be applied."
+                )
         mapped = 0
         for record_index, event_index, event, record, _domain, _decision in rows:
             value = self._normalize_value(field, event.get("source_value") or "")
@@ -297,6 +322,22 @@ class RosterEvidenceReviewDialog(QDialog):
         rows = self._active_rows()
         if not rows:
             return
+        central_ids = [
+            record.get("central_evidence_ids", {}).get(str(event_index))
+            for _record_index, event_index, _event, record, _domain, _decision in rows
+        ]
+        central_ids = [int(value) for value in central_ids if value]
+        if central_ids and self.provider is not None:
+            try:
+                self.provider.decide_import_evidence(
+                    central_ids, decision_type, scope="import",
+                    reason="Bulk decision from website evidence review",
+                )
+            except Exception as error:
+                QMessageBox.warning(
+                    self, "Central Decision Sync Failed",
+                    f"{type(error).__name__}: {error}\\n\\nLocal decisions will still be recorded."
+                )
         for record_index, event_index, event, record, _domain, _decision in rows:
             self._record_decision(record, record_index, event_index, event, decision_type)
         self.refresh_tables()
