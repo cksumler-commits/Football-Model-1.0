@@ -869,6 +869,7 @@ def submit_candidate(
 @app.get("/v1/candidates/pending")
 def get_pending_candidates(
     limit: int = Query(default=100, ge=1, le=500),
+    status: Literal["pending_review", "rejected", "all"] = Query(default="pending_review"),
 ):
     """
     Retrieve all unreviewed terminology and concept candidates.
@@ -944,13 +945,13 @@ def get_pending_candidates(
 
                 FROM knowledge_candidates c
 
-                WHERE c.status = 'pending_review'
+                WHERE (%s = 'all' OR c.status = %s)
 
                 ORDER BY c.created_at ASC, c.id ASC
 
                 LIMIT %s
                 """,
-                (limit,),
+                (status, status, limit),
             )
 
             rows = cursor.fetchall()
