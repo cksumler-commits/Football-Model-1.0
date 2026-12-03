@@ -1357,7 +1357,7 @@ class RosterMembershipManagementDialog(QDialog):
                         counts["missing_name"] += 1
                         continue
 
-                    duplicate_key = re.sub(r"\\s+", " ", full_name).casefold()
+                    duplicate_key = re.sub(r"\s+", " ", full_name).casefold()
                     if duplicate_name_counts.get(duplicate_key, 0) > 1:
                         counts["ambiguous"] += 1
                         continue
