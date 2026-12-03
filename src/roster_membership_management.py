@@ -27,90 +27,107 @@ from roster_import_mapping import (
     build_pdf_mapping_result,
 )
 
+from player_names import (
+    build_full_name,
+    clean_name_part,
+    confirm_exact_duplicate,
+    find_exact_player_duplicates,
+    format_player_name,
+)
+
 
 class NewRosterPlayerDialog(QDialog):
 
     def __init__(self, organization_id, get_connection, parent=None):
         super().__init__(parent)
-
         self.organization_id = organization_id
         self.get_connection = get_connection
         self.player_id = None
-
         self.setWindowTitle("Create New Player")
-        self.resize(400, 220)
+        self.resize(520, 360)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
-
         self.full_name_input = QLineEdit()
         self.first_name_input = QLineEdit()
+        self.middle_name_input = QLineEdit()
         self.last_name_input = QLineEdit()
-
-        form.addRow("Full Name:", self.full_name_input)
+        self.suffix_input = QLineEdit()
+        self.preferred_name_input = QLineEdit()
+        self.full_name_input.setPlaceholderText(
+            "Legal full name (required; can be built from components)"
+        )
+        form.addRow("Legal Full Name:", self.full_name_input)
         form.addRow("First Name:", self.first_name_input)
+        form.addRow("Middle Name / Initial:", self.middle_name_input)
         form.addRow("Last Name:", self.last_name_input)
-
+        form.addRow("Suffix:", self.suffix_input)
+        form.addRow("Preferred Name:", self.preferred_name_input)
         layout.addLayout(form)
 
-        button_layout = QHBoxLayout()
-
+        buttons = QHBoxLayout()
         save_button = QPushButton("Create Player")
         save_button.clicked.connect(self.create_player)
-
         cancel_button = QPushButton("Cancel")
         cancel_button.clicked.connect(self.reject)
-
-        button_layout.addWidget(save_button)
-        button_layout.addWidget(cancel_button)
-
-        layout.addLayout(button_layout)
+        buttons.addWidget(save_button)
+        buttons.addWidget(cancel_button)
+        layout.addLayout(buttons)
 
     def create_player(self):
-
-        full_name = self.full_name_input.text().strip()
-        first_name = self.first_name_input.text().strip() or None
-        last_name = self.last_name_input.text().strip() or None
-
+        first_name = clean_name_part(self.first_name_input.text())
+        middle_name = clean_name_part(self.middle_name_input.text())
+        last_name = clean_name_part(self.last_name_input.text())
+        suffix = clean_name_part(self.suffix_input.text())
+        preferred_name = clean_name_part(self.preferred_name_input.text())
+        full_name = clean_name_part(self.full_name_input.text())
+        if not full_name:
+            full_name = build_full_name(
+                first_name, middle_name, last_name, suffix
+            )
         if not full_name:
             QMessageBox.warning(
-                self,
-                "Name Required",
-                "Enter the player's full name.",
+                self, "Name Required",
+                "Enter the player's legal full name or provide name components.",
             )
             return
 
+        identity = {
+            "full_name": full_name,
+            "first_name": first_name,
+            "middle_name": middle_name,
+            "last_name": last_name,
+            "suffix": suffix,
+            "preferred_name": preferred_name,
+        }
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
+                    duplicates = find_exact_player_duplicates(
+                        cur, self.organization_id, identity
+                    )
+                    if not confirm_exact_duplicate(self, duplicates):
+                        return
                     cur.execute(
                         """
                         INSERT INTO players (
-                            organization_id,
-                            full_name,
-                            first_name,
-                            last_name
+                            organization_id, full_name, first_name,
+                            middle_name, last_name, suffix, preferred_name
                         )
-                        VALUES (%s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                         RETURNING id
                         """,
                         (
-                            self.organization_id,
-                            full_name,
-                            first_name,
-                            last_name,
+                            self.organization_id, full_name, first_name,
+                            middle_name, last_name, suffix, preferred_name,
                         ),
                     )
-
                     self.player_id = cur.fetchone()[0]
-
             self.accept()
-
         except Exception as error:
             QMessageBox.critical(
-                self,
-                "Player Creation Error",
-                f"Could not create player:\n\n{error}",
+                self, "Player Creation Error",
+                f"Could not create player:\\n\\n{error}",
             )
 
 
@@ -389,31 +406,29 @@ class RosterMembershipManagementDialog(QDialog):
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                    """
-                    SELECT id, full_name
-                    FROM players
-                    WHERE organization_id = %s
-                      AND archived_at IS NULL
-                    ORDER BY full_name
-                    """,
+                        """
+                        SELECT id, full_name, first_name, middle_name,
+                               last_name, suffix, preferred_name
+                        FROM players
+                        WHERE organization_id = %s
+                          AND archived_at IS NULL
+                        ORDER BY LOWER(COALESCE(preferred_name, full_name)), id
+                        """,
                         (self.organization_id,),
                     )
-
                     players = cur.fetchall()
 
             self.player_selector.clear()
-
-        # Placeholder: require intentional selection
-            self.player_selector.addItem(
-                "Select a player...",
-                None,
-            )
-
-            for player_id, full_name in players:
-                self.player_selector.addItem(
-                    full_name,
-                    player_id,
+            self.player_selector.addItem("Select a player...", None)
+            for (
+                player_id, full_name, first_name, middle_name,
+                last_name, suffix, preferred_name,
+            ) in players:
+                display_name = format_player_name(
+                    full_name, first_name, middle_name, last_name,
+                    suffix, preferred_name,
                 )
+                self.player_selector.addItem(display_name, player_id)
 
         # Select a specific player when requested
             if select_player_id is not None:
@@ -481,6 +496,11 @@ class RosterMembershipManagementDialog(QDialog):
                             rm.player_id,
                             rm.jersey_number,
                             p.full_name,
+                            p.first_name,
+                            p.middle_name,
+                            p.last_name,
+                            p.suffix,
+                            p.preferred_name,
                             rm.height_inches,
                             rm.weight_lbs,
                             rm.classification,
@@ -507,17 +527,18 @@ class RosterMembershipManagementDialog(QDialog):
                         query += """
                             AND (
                                 p.full_name ILIKE %s
+                                OR p.first_name ILIKE %s
+                                OR p.middle_name ILIKE %s
+                                OR p.last_name ILIKE %s
+                                OR p.suffix ILIKE %s
+                                OR p.preferred_name ILIKE %s
                                 OR rm.jersey_number ILIKE %s
                                 OR rm.classification ILIKE %s
                             )
                         """
 
                         pattern = f"%{search_text}%"
-                        parameters.extend([
-                            pattern,
-                            pattern,
-                            pattern,
-                        ])
+                        parameters.extend([pattern] * 8)
 
                     query += """
                         ORDER BY
@@ -526,6 +547,8 @@ class RosterMembershipManagementDialog(QDialog):
                                 THEN CAST(rm.jersey_number AS INTEGER)
                                 ELSE NULL
                             END NULLS LAST,
+                            LOWER(COALESCE(p.preferred_name, p.full_name)),
+                            p.last_name,
                             p.full_name
                     """
 
@@ -541,6 +564,11 @@ class RosterMembershipManagementDialog(QDialog):
                     player_id,
                     jersey_number,
                     full_name,
+                    first_name,
+                    middle_name,
+                    last_name,
+                    suffix,
+                    preferred_name,
                     height_inches,
                     weight_lbs,
                     classification,
@@ -564,9 +592,13 @@ class RosterMembershipManagementDialog(QDialog):
                     else "Active"
                 )
 
+                display_name = format_player_name(
+                    full_name, first_name, middle_name, last_name,
+                    suffix, preferred_name,
+                )
                 values = [
                     jersey_number or "",
-                    full_name,
+                    display_name,
                     height_text,
                     str(weight_lbs) if weight_lbs else "",
                     classification or "",
