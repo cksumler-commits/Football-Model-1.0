@@ -503,6 +503,7 @@ class RosterIntelligence:
             "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
             "first_name": r"^[A-Za-z][A-Za-z'. -]*$",
             "last_name": r"^[A-Za-z][A-Za-z'. -]*$",
+            "experience": r"^(?:\\d+(?:\\.\\d+)?(?:\\s*(?:years?|seasons?))?|[A-Za-z][A-Za-z0-9 .+/-]*)$",
             "position": r"^[A-Za-z0-9+./ -]{1,24}$",
         }
 
