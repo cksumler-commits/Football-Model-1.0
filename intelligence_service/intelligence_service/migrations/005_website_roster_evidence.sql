@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS roster_import_decisions (
     reason TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT valid_roster_import_decision_scope
-        CHECK (scope IN ('import', 'website', 'global'))
+        CHECK (scope IN ('import', 'website', 'page', 'global'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_roster_import_decisions_event
