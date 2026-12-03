@@ -3591,6 +3591,7 @@ class RosterEngine:
         def process_page(page, page_index):
             # Keep page-scoped mappings tied to the page currently being parsed.
             ROSTER_INTELLIGENCE.update_source_url(page["final_url"])
+            page["page_structure"] = RosterPageAnalyzer.analyze(page["soup"])
             candidates, page_errors = RosterEngine.collect_candidates(
                 page["soup"],
                 page["final_url"],
