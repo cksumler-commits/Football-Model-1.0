@@ -1361,65 +1361,68 @@ class RosterMembershipManagementDialog(QDialog):
                             player_id,
                         ),
                     )
-                    if cur.fetchone() is not None:
+                    existing_membership = cur.fetchone()
+                    is_new_membership = existing_membership is None
+
+                    if is_new_membership:
+                        jersey_number = str(
+                            record.get("jersey_number") or ""
+                        ).strip().lstrip("#").strip() or None
+                        height_inches = self._parse_pdf_height_inches(
+                            record.get("height")
+                        )
+                        weight_lbs = self._parse_pdf_weight(
+                            record.get("weight")
+                        )
+                        classification = str(
+                            record.get("classification") or ""
+                        ).strip() or None
+                        major = str(record.get("major") or "").strip() or None
+                        hometown = str(record.get("hometown") or "").strip() or None
+                        high_school = str(record.get("high_school") or "").strip() or None
+                        previous_school = str(
+                            record.get("previous_school") or ""
+                        ).strip() or None
+
+                        cur.execute(
+                            """
+                            INSERT INTO roster_memberships (
+                                organization_id,
+                                roster_id,
+                                player_id,
+                                jersey_number,
+                                height_inches,
+                                weight_lbs,
+                                classification,
+                                major,
+                                hometown,
+                                high_school,
+                                previous_school
+                            )
+                            VALUES (
+                                %s, %s, %s, %s, %s, %s,
+                                %s, %s, %s, %s, %s
+                            )
+                            RETURNING id
+                            """,
+                            (
+                                self.organization_id,
+                                self.roster_id,
+                                player_id,
+                                jersey_number,
+                                height_inches,
+                                weight_lbs,
+                                classification,
+                                major,
+                                hometown,
+                                high_school,
+                                previous_school,
+                            ),
+                        )
+                        membership_id = cur.fetchone()[0]
+                    else:
+                        membership_id = existing_membership[0]
                         counts["already_present"] += 1
-                        continue
-
-                    jersey_number = str(
-                        record.get("jersey_number") or ""
-                    ).strip().lstrip("#").strip() or None
-                    height_inches = self._parse_pdf_height_inches(
-                        record.get("height")
-                    )
-                    weight_lbs = self._parse_pdf_weight(
-                        record.get("weight")
-                    )
-                    classification = str(
-                        record.get("classification") or ""
-                    ).strip() or None
-                    major = str(record.get("major") or "").strip() or None
-                    hometown = str(record.get("hometown") or "").strip() or None
-                    high_school = str(record.get("high_school") or "").strip() or None
-                    previous_school = str(
-                        record.get("previous_school") or ""
-                    ).strip() or None
-
-                    cur.execute(
-                        """
-                        INSERT INTO roster_memberships (
-                            organization_id,
-                            roster_id,
-                            player_id,
-                            jersey_number,
-                            height_inches,
-                            weight_lbs,
-                            classification,
-                            major,
-                            hometown,
-                            high_school,
-                            previous_school
-                        )
-                        VALUES (
-                            %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s
-                        )
-                        RETURNING id
-                        """,
-                        (
-                            self.organization_id,
-                            self.roster_id,
-                            player_id,
-                            jersey_number,
-                            height_inches,
-                            weight_lbs,
-                            classification,
-                            major,
-                            hometown,
-                            high_school,
-                            previous_school,
-                        ),
-                    )
-                    membership_id = cur.fetchone()[0]
 
                     retained_fields = {}
 
@@ -1429,7 +1432,7 @@ class RosterMembershipManagementDialog(QDialog):
 
                     for label, value in (record.get("custom_fields") or {}).items():
                         if value is not None and str(value).strip():
-                            retained_fields[str(label)] = str(value)
+                            retained_fields[f"{source_type.title()} Custom: {label}"] = str(value)
 
                     for field_name in (
                         "position",
@@ -1439,15 +1442,15 @@ class RosterMembershipManagementDialog(QDialog):
                     ):
                         value = record.get(field_name)
                         if value is not None and str(value).strip():
-                            retained_fields[field_name] = str(value)
+                            retained_fields[f"{source_type.title()} {field_name}"] = str(value)
 
                     raw_height = str(record.get("height") or "").strip()
                     if raw_height and height_inches is None:
-                        retained_fields["Unparsed Height"] = raw_height
+                        retained_fields[f"{source_type.title()} Unparsed Height"] = raw_height
 
                     raw_weight = str(record.get("weight") or "").strip()
                     if raw_weight and weight_lbs is None:
-                        retained_fields["Unparsed Weight"] = raw_weight
+                        retained_fields[f"{source_type.title()} Unparsed Weight"] = raw_weight
 
                     source_record_id = str(
                         record.get("source_record_id") or ""
@@ -1501,7 +1504,8 @@ class RosterMembershipManagementDialog(QDialog):
                             ),
                         )
 
-                    counts["imported"] += 1
+                    if is_new_membership:
+                        counts["imported"] += 1
 
         return counts
 
