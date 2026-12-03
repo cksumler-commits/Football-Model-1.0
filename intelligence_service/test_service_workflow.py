@@ -64,16 +64,24 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
 
                 staff_key = "staff_role"
                 cursor.execute(
-                    """
-                    INSERT INTO knowledge_concepts (
-                        knowledge_key, display_name, category
-                    )
-                    VALUES (%s, 'Test Staff Role', 'roster_field')
-                    RETURNING id
-                    """,
+                    "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s",
                     (staff_key,),
                 )
-                staff_role_id = cursor.fetchone()[0]
+                staff_role_row = cursor.fetchone()
+                if staff_role_row:
+                    staff_role_id = staff_role_row[0]
+                else:
+                    cursor.execute(
+                        """
+                        INSERT INTO knowledge_concepts (
+                            knowledge_key, display_name, category
+                        )
+                        VALUES (%s, 'Test Staff Role', 'personnel')
+                        RETURNING id
+                        """,
+                        (staff_key,),
+                    )
+                    staff_role_id = cursor.fetchone()[0]
 
                 cursor.execute(
                     """
