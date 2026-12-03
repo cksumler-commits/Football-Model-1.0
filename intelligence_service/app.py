@@ -1963,18 +1963,23 @@ def get_roster_import_evidence(
         conditions.append("batch_id = %s")
         params.append(batch_id)
     if search:
-        conditions.append("(source_label ILIKE %s OR source_value ILIKE %s OR COALESCE(reason, '') ILIKE %s)")
+        conditions.append("(roster_import_events.source_label ILIKE %s OR roster_import_events.source_value ILIKE %s OR COALESCE(roster_import_events.reason, '') ILIKE %s)")
         params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
     where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 f"""
-                SELECT id, batch_id, source_domain, source_url, record_type, context,
-                       source_label, source_value, stage, status, reason,
-                       proposed_field, interpretation_status,
-                       interpretation_source, interpretation_explanation,
-                       evidence, created_at,
+                SELECT roster_import_events.id, roster_import_events.batch_id,
+                       roster_import_events.source_domain, roster_import_events.source_url,
+                       roster_import_events.record_type, roster_import_events.context,
+                       roster_import_events.source_label, roster_import_events.source_value,
+                       roster_import_events.stage, roster_import_events.status,
+                       roster_import_events.reason, roster_import_events.proposed_field,
+                       roster_import_events.interpretation_status,
+                       roster_import_events.interpretation_source,
+                       roster_import_events.interpretation_explanation,
+                       roster_import_events.evidence, roster_import_events.created_at,
                        latest_decision.decision_type,
                        latest_decision.selected_field,
                        latest_decision.scope,
@@ -1988,7 +1993,7 @@ def get_roster_import_evidence(
                     LIMIT 1
                 ) AS latest_decision ON TRUE
                 {where_sql}
-                ORDER BY created_at DESC, id DESC
+                ORDER BY roster_import_events.created_at DESC, roster_import_events.id DESC
                 LIMIT %s
                 """,
                 tuple(params + [limit]),
@@ -2043,7 +2048,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         event[2],
                         request.context,
                         [],
-                        [event[5]] if event[5] is not None else [],
+                        [],
                         {
                             "record_type": event[6] or (
                                 "staff_directory" if request.context == "staff_directory" else "roster_record"
