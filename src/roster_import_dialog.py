@@ -1,4 +1,5 @@
 
+import json
 import sys
 import traceback
 from copy import deepcopy
@@ -492,6 +493,23 @@ class RosterImportDialog(QDialog):
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 # Keep accepted/rejected/mapped decisions when the preview
                 # is subsequently read by the roster persistence workflow.
+                for record in self.records:
+                    custom_fields = record.setdefault("custom_fields", {})
+                    for key in (
+                        "source_evidence",
+                        "evidence_decisions",
+                        "central_evidence_ids",
+                        "rejected_fields",
+                    ):
+                        value = record.get(key)
+                        if value:
+                            custom_fields[
+                                f"Source {key.replace('_', ' ').title()}"
+                            ] = json.dumps(
+                                value,
+                                ensure_ascii=False,
+                                sort_keys=True,
+                            )
                 self.base_records = deepcopy(self.records)
                 self.populate_player_table()
                 self.update_summary()
