@@ -4,6 +4,7 @@
 CREATE TABLE IF NOT EXISTS website_field_mappings (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_domain VARCHAR(255) NOT NULL,
+    source_path TEXT,
     source_label VARCHAR(150) NOT NULL,
     normalized_label VARCHAR(150) NOT NULL,
     context VARCHAR(100) NOT NULL DEFAULT 'college_roster',
@@ -13,12 +14,15 @@ CREATE TABLE IF NOT EXISTS website_field_mappings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT valid_website_mapping_status
         CHECK (status IN ('active', 'inactive')),
-    CONSTRAINT uq_website_field_mapping
-        UNIQUE (source_domain, normalized_label, context)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_website_field_mapping
+    ON website_field_mappings (
+        source_domain, (COALESCE(source_path, '')), normalized_label, context
+    );
+
 CREATE INDEX IF NOT EXISTS idx_website_field_mappings_lookup
-    ON website_field_mappings(source_domain, normalized_label, context, status);
+    ON website_field_mappings(source_domain, source_path, normalized_label, context, status);
 
 CREATE TABLE IF NOT EXISTS roster_import_events (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
