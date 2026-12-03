@@ -4,7 +4,6 @@ Imported names are not parsed here. Structured identity fields are populated
 only when explicitly supplied or confirmed by a user.
 """
 import re
-from PySide6.QtWidgets import QMessageBox
 
 
 def clean_name_part(value):
