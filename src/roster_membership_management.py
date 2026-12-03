@@ -1355,6 +1355,12 @@ class RosterMembershipManagementDialog(QDialog):
 
                 for record in records:
                     full_name = str(record.get("full_name") or "").strip()
+                    duplicate_key = re.sub(r"\\s+", " ", full_name).casefold()
+                    if duplicate_name_counts.get(duplicate_key, 0) <= 1:
+                        custom_fields = record.get("custom_fields")
+                        if isinstance(custom_fields, dict):
+                            custom_fields.pop("Import Review: Duplicate Status", None)
+                            custom_fields.pop("Import Review: Duplicate Reason", None)
                     if not full_name:
                         counts["missing_name"] += 1
                         continue
