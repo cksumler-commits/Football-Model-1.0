@@ -527,11 +527,20 @@ class RosterIntelligence:
                 return False, "Observed values conflict with the expected field shape."
             return None, "Observed values are inconsistent."
 
+        if field_name == "social_links":
+            valid = [
+                bool(re.fullmatch(r"(?:https?://\\S+|www\\.\\S+|@[A-Za-z0-9_.-]+)", value))
+                for value in values
+            ]
+            if all(valid):
+                return True, "Observed values look like social profile links."
+            return False, "Observed values do not look like social profile links."
+
         # Descriptive roster fields should contain meaningful text rather
         # than a bare number, URL, or contact detail.
         if field_name in {
             "hometown", "high_school", "previous_school", "experience",
-            "major", "transfer_status", "social_links", "staff_role"
+            "major", "transfer_status", "staff_role"
         }:
             valid = [
                 any(character.isalpha() for character in value)
