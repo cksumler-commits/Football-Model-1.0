@@ -2128,6 +2128,11 @@ class StructuredDataExtractor:
                         key,
                         scalar,
                         allow_custom=True,
+                        context=(
+                            "staff_directory"
+                            if record_type == "staff"
+                            else "college_roster"
+                        ),
                     )
 
                 if profile:
