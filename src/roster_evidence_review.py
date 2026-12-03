@@ -284,6 +284,16 @@ class RosterEvidenceReviewDialog(QDialog):
             )
             return
         mapping_context = "staff_directory" if record_types == {"staff"} else "college_roster"
+        selected_labels = {
+            clean_text(event.get("source_label")).casefold()
+            for _, _, event, _, _, _ in rows
+        }
+        if len(selected_labels) != 1:
+            QMessageBox.warning(
+                self, "Select One Source Field",
+                "Bulk mapping applies one correction to one source label at a time. Filter/select matching labels first."
+            )
+            return
         central_ids = [
             record.get("central_evidence_ids", {}).get(str(event_index))
             for _record_index, event_index, _event, record, _domain, _decision in rows
