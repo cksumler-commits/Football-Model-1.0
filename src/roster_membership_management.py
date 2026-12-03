@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
 
 from roster_pdf_reconstruction import analyze_roster_pdf
 from roster_import_dialog import RosterImportDialog
-from roster_extractor import RosterEngine, ExtractionWorker
 from roster_import_mapping import (
     RosterImportMappingDialog,
     build_pdf_mapping_result,
@@ -995,6 +994,9 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
     def import_website_roster(self):
+        # Load the web extraction stack only when the user chooses this path.
+        from roster_extractor import ExtractionWorker
+
         url, accepted = QInputDialog.getText(
             self,
             "Import Website Roster",
