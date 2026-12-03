@@ -196,6 +196,7 @@ def empty_player():
         "source_evidence": [],
         "rejected_fields": [],
         "evidence_decisions": [],
+        "central_evidence_ids": {},
         "source_conflicts": {},
         "warnings": [],
     })
@@ -3552,6 +3553,7 @@ class RosterDatabase:
         "source_evidence",
         "rejected_fields",
         "evidence_decisions",
+        "central_evidence_ids",
     }
 
     JSON_DEFAULTS = {
@@ -3566,6 +3568,7 @@ class RosterDatabase:
         "source_evidence": [],
         "rejected_fields": [],
         "evidence_decisions": [],
+        "central_evidence_ids": {},
     }
 
     RECORD_COLUMNS = [
@@ -3605,6 +3608,7 @@ class RosterDatabase:
         "source_evidence",
         "rejected_fields",
         "evidence_decisions",
+        "central_evidence_ids",
         "duplicate_status",
         "duplicate_group",
         "duplicate_reason",
@@ -3686,6 +3690,7 @@ class RosterDatabase:
             source_evidence TEXT,
             rejected_fields TEXT,
             evidence_decisions TEXT,
+            central_evidence_ids TEXT,
             duplicate_status TEXT,
             duplicate_group TEXT,
             duplicate_reason TEXT,
@@ -3731,6 +3736,7 @@ class RosterDatabase:
                 "source_evidence": "TEXT",
                 "rejected_fields": "TEXT",
                 "evidence_decisions": "TEXT",
+                "central_evidence_ids": "TEXT",
                 "duplicate_status": "TEXT",
                 "duplicate_group": "TEXT",
                 "duplicate_reason": "TEXT",
@@ -3986,6 +3992,7 @@ class RosterExporter:
             "source_evidence",
             "rejected_fields",
             "evidence_decisions",
+            "central_evidence_ids",
         ]
 
         for field in extra_fields:
@@ -4017,6 +4024,7 @@ class RosterExporter:
                     "source_evidence",
                     "rejected_fields",
                     "evidence_decisions",
+                    "central_evidence_ids",
                 ):
                     value = row.get(field)
 
