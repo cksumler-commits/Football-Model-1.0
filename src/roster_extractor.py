@@ -135,7 +135,7 @@ HEADER_ALIASES = {
         "weight", "wt"
     },
     "class_year": {
-        "class", "year", "yr", "academicclass",
+        "class", "year", "yr", "classification", "academicclass",
         "classyear", "eligibility", "academicyear"
     },
     "experience": {
@@ -370,8 +370,8 @@ def complete_player(player):
 
     first, last = split_name(player["name"])
 
-    player["first_name"] = first
-    player["last_name"] = last
+    player["first_name"] = clean_text(player.get("first_name")) or first
+    player["last_name"] = clean_text(player.get("last_name")) or last
 
     player["jersey_number"] = clean_text(
         player["jersey_number"]
