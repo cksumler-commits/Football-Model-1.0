@@ -1886,6 +1886,23 @@ class CardExtractor:
                     reason="staff_profile_path_or_explicit_staff_role",
                     proposed_field="record_type",
                 )
+                # Re-interpret a staff card's title/position using staff
+                # semantics so a domain-specific Position -> Staff Role rule
+                # can be learned and reused without contaminating player rules.
+                for source_label, source_value in list((player.get("raw_fields") or {}).items()):
+                    if (
+                        normalize_source_label(source_label) in {"position", "title", "role", "jobtitle", "stafftitle"}
+                        and looks_like_staff_title(source_value)
+                    ):
+                        store_source_field(
+                            player, source_label, source_value,
+                            allow_custom=True,
+                            context="staff_directory",
+                            structural_context={
+                                "record_type": "staff_record",
+                                "source_kind": "staff_directory",
+                            },
+                        )
 
             # Preserve source evidence.
             preserve_source_element(player, card)
