@@ -529,7 +529,7 @@ STAFF_TITLE_CUES = re.compile(
     r"coach|graduate|quality control|strength|conditioning|scouting|"
     r"video|equipment|player development|academic|administrative|"
     r"sports medicine|athletic training|executive|chief|deputy|"
-    r"communications|engagement|compliance|support|services)\b",
+    r"communications|engagement|compliance|support|services|physician|doctor|medical)\b",
     re.IGNORECASE,
 )
 
