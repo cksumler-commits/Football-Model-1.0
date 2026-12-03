@@ -24,20 +24,6 @@ from PySide6.QtWidgets import (
 from roster_intelligence import ServiceIntelligenceProvider
 
 
-    def open_website_mappings(self):
-        dialog = WebsiteMappingsDialog(
-            provider=self.provider,
-            domains=[
-                domain
-                for candidate in self.all_candidates
-                for evidence in (candidate.get("evidence") or [])
-                for domain in [evidence.get("source_domain")]
-                if domain
-            ],
-            parent=self,
-        )
-        dialog.exec()
-
 class RosterIntelligenceReviewDialog(QDialog):
     """Review shared terminology candidates without duplicating API logic."""
 
@@ -53,6 +39,20 @@ class RosterIntelligenceReviewDialog(QDialog):
         self.resize(1250, 820)
         self._build_ui()
         self.refresh_data()
+
+    def open_website_mappings(self):
+        dialog = WebsiteMappingsDialog(
+            provider=self.provider,
+            domains=[
+                domain
+                for candidate in self.all_candidates
+                for evidence in (candidate.get("evidence") or [])
+                for domain in [evidence.get("source_domain")]
+                if domain
+            ],
+            parent=self,
+        )
+        dialog.exec()
 
     def _build_ui(self):
         root = QVBoxLayout(self)
