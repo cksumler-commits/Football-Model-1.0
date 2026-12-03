@@ -148,7 +148,8 @@ class RosterImportDecisionRequest(BaseModel):
     event_ids: list[int] = Field(min_length=1, max_length=500)
     decision_type: Literal["map", "ignore", "reject", "retry"] 
     selected_field: Optional[str] = Field(default=None, max_length=100)
-    scope: Literal["import", "website", "global"] = "import"
+    scope: Literal["import", "website", "page", "global"] = "import"
+    source_path: Optional[str] = Field(default=None, max_length=1000)
     reason: Optional[str] = Field(default=None, max_length=1000)
 
 
@@ -2004,7 +2005,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
             events = cursor.fetchall()
             if len(events) != len(set(request.event_ids)):
                 raise HTTPException(status_code=404, detail="One or more evidence event IDs were not found.")
-            if request.scope == "website" and request.decision_type == "map":
+            if request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
                 labels = {normalize_label(row[2]) for row in events}
                 if len(domains) != 1 or None in domains or len(labels) != 1:
@@ -2031,7 +2032,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     """,
                     (
                         next(iter(domains)),
-                        (urlparse(events[0][4]).path if events[0][4] else None),
+                        (request.source_path if request.scope == "page" else None),
                         events[0][2], next(iter(labels)), concept[0],
                     ),
                 )
