@@ -9,7 +9,18 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
 )
 
-from roster_extractor import PLAYER_FIELDS, clean_text
+PLAYER_FIELDS = [
+    "name", "first_name", "last_name", "jersey_number", "position",
+    "height", "weight", "class_year", "experience", "hometown",
+    "high_school", "previous_school", "major", "transfer_status",
+    "social_links",
+]
+
+
+def clean_text(value):
+    if value is None:
+        return ""
+    return re.sub(r"\\s+", " ", str(value).replace("\\xa0", " ")).strip()
 
 
 class RosterEvidenceReviewDialog(QDialog):
