@@ -877,6 +877,11 @@ class ImportEvidenceHistoryDialog(QDialog):
         self.domain_input = QLineEdit()
         self.domain_input.setPlaceholderText("Website domain (optional)")
         filters.addWidget(self.domain_input)
+        self.label_filter = QComboBox()
+        self.label_filter.addItem("All source labels", "")
+        self.label_filter.setMinimumWidth(150)
+        self.label_filter.currentIndexChanged.connect(self.refresh_events)
+        filters.addWidget(self.label_filter)
         self.batch_input = QLineEdit()
         self.batch_input.setPlaceholderText("Batch UUID (optional)")
         filters.addWidget(self.batch_input)
@@ -909,6 +914,13 @@ class ImportEvidenceHistoryDialog(QDialog):
         root.addWidget(self.table, 1)
 
         actions = QHBoxLayout()
+        select_label_button = QPushButton("Select All Label Matches")
+        select_label_button.setToolTip(
+            "Select every visible evidence row matching the chosen source label."
+        )
+        select_label_button.clicked.connect(self.select_all_label_matches)
+        actions.addWidget(select_label_button)
+
         self.field_combo = QComboBox()
         self.field_combo.addItem("Select destination…", "")
         for field in self.FIELD_OPTIONS:
@@ -916,9 +928,8 @@ class ImportEvidenceHistoryDialog(QDialog):
         actions.addWidget(self.field_combo)
 
         self.scope_combo = QComboBox()
-        self.scope_combo.addItem("This batch only", "import")
-        self.scope_combo.addItem("This website/domain", "website")
-        self.scope_combo.addItem("This page only", "page")
+        self.scope_combo.addItem("Save for this website/domain", "website")
+        self.scope_combo.addItem("Save for this page only", "page")
         actions.addWidget(self.scope_combo)
 
         for label, decision in [
@@ -957,10 +968,45 @@ class ImportEvidenceHistoryDialog(QDialog):
             return
         all_events = result.get("events", []) or []
         stages = sorted({event.get("stage") for event in all_events if event.get("stage")})
+        labels = sorted({
+            str(event.get("source_label") or "").strip()
+            for event in all_events
+            if str(event.get("source_label") or "").strip()
+        }, key=str.casefold)
         current_stage = self.stage_filter.currentData()
+        current_label = self.label_filter.currentData()
+        self.stage_filter.blockSignals(True)
+        self.stage_filter.clear()
+        self.stage_filter.addItem("All stages", "")
+        for stage in stages:
+            self.stage_filter.addItem(stage, stage)
+        if current_stage:
+            index = self.stage_filter.findData(current_stage)
+            if index >= 0:
+                self.stage_filter.setCurrentIndex(index)
+        self.stage_filter.blockSignals(False)
+
+        self.label_filter.blockSignals(True)
+        self.label_filter.clear()
+        self.label_filter.addItem("All source labels", "")
+        for label in labels:
+            self.label_filter.addItem(label, label)
+        if current_label:
+            index = self.label_filter.findData(current_label)
+            if index >= 0:
+                self.label_filter.setCurrentIndex(index)
+        self.label_filter.blockSignals(False)
+
+        selected_stage = self.stage_filter.currentData()
+        selected_label = self.label_filter.currentData()
         self.events = [
             event for event in all_events
-            if not current_stage or event.get("stage") == current_stage
+            if (not selected_stage or event.get("stage") == selected_stage)
+            and (
+                not selected_label
+                or str(event.get("source_label") or "").strip().casefold()
+                    == str(selected_label).strip().casefold()
+            )
         ]
         self.stage_filter.blockSignals(True)
         self.stage_filter.clear()
@@ -993,7 +1039,23 @@ class ImportEvidenceHistoryDialog(QDialog):
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(str(value or "")))
         self.table.resizeColumnsToContents()
-        self.status_label.setText(f"{len(self.events)} central evidence events loaded.")
+        self.status_label.setText(
+            f"{len(self.events)} central evidence events loaded"
+            + (f" for source label '{selected_label}'." if selected_label else ".")
+        )
+
+    def select_all_label_matches(self):
+        if not self.label_filter.currentData():
+            QMessageBox.information(
+                self, "Choose a Source Label",
+                "Choose a specific source label before selecting all matching observations."
+            )
+            return
+        self.table.selectAll()
+        self.status_label.setText(
+            f"Selected all {len(self.events)} visible observations for "
+            f"'{self.label_filter.currentData()}'."
+        )
 
     def _selected_events(self):
         indexes = sorted({item.row() for item in self.table.selectionModel().selectedRows()})
@@ -1044,10 +1106,20 @@ class ImportEvidenceHistoryDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(self, "Decision Failed", f"{type(error).__name__}: {error}")
             return
-        QMessageBox.information(
-            self, "Decision Recorded",
-            f"Recorded {result.get('decision_count', len(selected))} {decision_type} decisions."
-        )
+        if decision_type == "map":
+            destination = selected_field.replace("_", " ").title()
+            QMessageBox.information(
+                self, "Reusable Mapping Saved",
+                f"Saved a {scope}-scoped mapping for {len(selected)} evidence observations "
+                f"to {destination}. This history action does not rewrite a roster that "
+                "was already extracted. The mapping will be considered on a subsequent "
+                "website extraction."
+            )
+        else:
+            QMessageBox.information(
+                self, "Decision Recorded",
+                f"Recorded {result.get('decision_count', len(selected))} {decision_type} decisions."
+            )
         self.refresh_events()
 
 
