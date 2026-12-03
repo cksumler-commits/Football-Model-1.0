@@ -62,6 +62,19 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
                 )
                 role_id = cursor.fetchone()[0]
 
+                staff_key = "staff_role"
+                cursor.execute(
+                    """
+                    INSERT INTO knowledge_concepts (
+                        knowledge_key, display_name, category
+                    )
+                    VALUES (%s, 'Test Staff Role', 'roster_field')
+                    RETURNING id
+                    """,
+                    (staff_key,),
+                )
+                staff_role_id = cursor.fetchone()[0]
+
                 cursor.execute(
                     """
                     INSERT INTO knowledge_aliases (
@@ -137,7 +150,7 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
         approve_candidate(
             CandidateApprovalRequest(
                 candidate_id=candidate["candidate_id"],
-                knowledge_key=roster_key,
+                knowledge_key=staff_key,
                 reason="Test: this label has a different meaning in this context.",
             )
         )
@@ -147,8 +160,8 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
                 source_label=label,
                 context="staff_directory",
                 batch_id=uuid4(),
-                sample_values=["CB"],
-                nearby_headers=["Position", "Name"],
+                sample_values=["Head Coach"],
+                nearby_headers=["Staff Role", "Name"],
                 structural_context={
                     "record_type": "staff_directory",
                     "source_kind": "staff_directory_page",
