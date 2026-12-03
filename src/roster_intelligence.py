@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPError, Request, urlopen
 from uuid import uuid4
 
 
@@ -55,8 +55,22 @@ class ServiceIntelligenceProvider:
             method=method,
         )
 
-        with urlopen(request, timeout=self.timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            # Preserve FastAPI's validation detail so the review UI can show
+            # the actual reason for a rejected mapping instead of only
+            # "HTTP Error 422".
+            try:
+                body = error.read().decode("utf-8", errors="replace")
+                payload = json.loads(body) if body else {}
+                detail = payload.get("detail", body or error.reason)
+            except Exception:
+                detail = error.reason
+            raise RuntimeError(
+                f"Intelligence API returned HTTP {error.code}: {detail}"
+            ) from error
 
     def _get_json(self, endpoint):
         return self._request_json("GET", endpoint)
