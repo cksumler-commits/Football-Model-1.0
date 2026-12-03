@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
 )
 
 from roster_import_parser import parse_roster_clipboard
-from roster_intelligence_review import RosterIntelligenceReviewDialog
 
 
 class EditableRosterTable(QTableWidget):
@@ -153,13 +152,10 @@ class RosterImportDialog(QDialog):
 
         # Maps visible preview columns to their underlying record fields.
         self.player_table_columns = []
+        self.source_metadata = {}
 
         self.build_ui()
         self.showMaximized()
-
-    def open_intelligence_review(self):
-        dialog = RosterIntelligenceReviewDialog(parent=self)
-        dialog.exec()
 
     # --------------------------------------------------
     # UI
@@ -191,20 +187,14 @@ class RosterImportDialog(QDialog):
         self.clear_button.clicked.connect(self.clear_preview)
         control_layout.addWidget(self.clear_button)
 
-        self.intelligence_review_button = QPushButton(
-            "Review Shared Intelligence"
-        )
-        self.intelligence_review_button.setToolTip(
-            "Review pending terminology and concepts shared across roster sources."
-        )
-        self.intelligence_review_button.clicked.connect(
-            self.open_intelligence_review
-        )
-        control_layout.addWidget(self.intelligence_review_button)
-
         control_layout.addStretch()
 
-        self.close_button = QPushButton("Close")
+        self.import_button = QPushButton("Continue to Roster")
+        self.import_button.setEnabled(False)
+        self.import_button.clicked.connect(self.accept)
+        control_layout.addWidget(self.import_button)
+
+        self.close_button = QPushButton("Cancel")
         self.close_button.clicked.connect(self.reject)
         control_layout.addWidget(self.close_button)
 
@@ -376,6 +366,7 @@ class RosterImportDialog(QDialog):
             self.apply_column_mapping_overrides()
             self.update_summary()
             self.update_parsing_details()
+            self.import_button.setEnabled(bool(self.records))
 
         except Exception as error:
             traceback.print_exc()
@@ -389,6 +380,35 @@ class RosterImportDialog(QDialog):
         finally:
             self.load_clipboard_button.setEnabled(True)
             self.load_clipboard_button.setText("Read Clipboard")
+
+    def load_records(self, records, source_metadata=None):
+        """Load already-extracted website records into the shared preview."""
+        self.source_metadata = dict(source_metadata or {})
+        self.import_result = {
+            "source": self.source_metadata.get("source", "Website"),
+            "pipeline_type": self.source_metadata.get("pipeline_type", "Website extraction"),
+            "records": deepcopy(records or []),
+            "table_rows": [],
+            "header_result": {"headers": []},
+            "column_mapping": {},
+            "import_readiness": "needs_review",
+            "has_ambiguities": False,
+            "has_custom_columns": True,
+        }
+        self.base_records = deepcopy(records or [])
+        self.records = deepcopy(self.base_records)
+        self.column_mapping_overrides = {}
+        self.mapping_controls = {}
+        self.cell_edits = {}
+        self.populate_mapping_table()
+        self.populate_player_table()
+        self.update_summary()
+        self.update_parsing_details()
+        self.import_button.setEnabled(bool(self.records))
+
+    def get_import_records(self):
+        """Return the current mapped and manually corrected preview records."""
+        return deepcopy(self.records)
 
     # --------------------------------------------------
     # Column Discovery Helpers
@@ -1515,6 +1535,8 @@ class RosterImportDialog(QDialog):
         self.mapping_controls = {}
         self.cell_edits = {}
         self.player_table_columns = []
+        self.source_metadata = {}
+        self.import_button.setEnabled(False)
 
         self.player_table.setRowCount(0)
         self.player_table.setColumnCount(0)
