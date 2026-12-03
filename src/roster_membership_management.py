@@ -1372,17 +1372,17 @@ class RosterMembershipManagementDialog(QDialog):
                     )
                     existing_membership = cur.fetchone()
                     is_new_membership = existing_membership is None
+                    height_inches = self._parse_pdf_height_inches(
+                        record.get("height")
+                    )
+                    weight_lbs = self._parse_pdf_weight(
+                        record.get("weight")
+                    )
 
                     if is_new_membership:
                         jersey_number = str(
                             record.get("jersey_number") or ""
                         ).strip().lstrip("#").strip() or None
-                        height_inches = self._parse_pdf_height_inches(
-                            record.get("height")
-                        )
-                        weight_lbs = self._parse_pdf_weight(
-                            record.get("weight")
-                        )
                         classification = str(
                             record.get("classification") or ""
                         ).strip() or None
