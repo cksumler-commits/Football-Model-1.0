@@ -93,7 +93,8 @@ class RosterEvidenceReviewDialog(QDialog):
 
         self.scope_combo = QComboBox()
         self.scope_combo.addItem("This import only", "import")
-        self.scope_combo.addItem("This website/domain", "website")
+        self.scope_combo.addItem("This website/domain (all pages)", "website")
+        self.scope_combo.addItem("This page only", "page")
         actions.addWidget(self.scope_combo)
 
         self.map_button = QPushButton("Map Selected Items")
@@ -255,10 +256,15 @@ class RosterEvidenceReviewDialog(QDialog):
             for _record_index, event_index, _event, record, _domain, _decision in rows
         ]
         central_ids = [int(value) for value in central_ids if value]
-        if scope == "website":
+        if scope in {"website", "page"}:
             domains = {domain for _, _, _, _, domain, _ in rows}
             labels = {clean_text(event.get("source_label")).casefold() for _, _, event, _, _, _ in rows}
+            paths = {
+                urlparse(event.get("source_url") or "").path
+                for _, _, event, _, _, _ in rows
+            }
             if len(domains) != 1 or len(labels) != 1 or not next(iter(domains), ""):
+
                 QMessageBox.warning(
                     self, "Bulk Website Mapping Requires One Source",
                     "Website-level bulk mapping requires one website and one source label. "
@@ -269,17 +275,24 @@ class RosterEvidenceReviewDialog(QDialog):
                 QMessageBox.warning(self, "Intelligence Service Unavailable", "Website mappings require the intelligence service.")
                 return
             try:
+                if scope == "page" and len(paths) != 1:
+                    QMessageBox.warning(
+                        self, "Select One Page",
+                        "Page-specific bulk mapping requires all selected observations to come from the same page path."
+                    )
+                    return
+                source_path = next(iter(paths)) if scope == "page" else None
                 if central_ids:
                     self.provider.decide_import_evidence(
                         central_ids, "map", selected_field=field,
-                        scope="website",
+                        scope=scope, source_path=source_path,
                         reason="Approved website-specific source field mapping",
                     )
                 else:
                     self.provider.save_website_mapping(
                         source_domain=next(iter(domains)),
                         source_label=rows[0][2].get("source_label", ""),
-                        source_path=urlparse(rows[0][2].get("source_url") or "").path or None,
+                        source_path=source_path,
                         knowledge_key=field,
                         context="college_roster",
                     )
