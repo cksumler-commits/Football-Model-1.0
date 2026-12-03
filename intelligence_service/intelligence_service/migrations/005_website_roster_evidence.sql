@@ -47,3 +47,18 @@ CREATE INDEX IF NOT EXISTS idx_roster_import_events_domain_status
     ON roster_import_events(source_domain, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_roster_import_events_label
     ON roster_import_events(source_label);
+
+CREATE TABLE IF NOT EXISTS roster_import_decisions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id BIGINT NOT NULL REFERENCES roster_import_events(id),
+    decision_type VARCHAR(40) NOT NULL,
+    selected_field VARCHAR(100),
+    scope VARCHAR(20) NOT NULL DEFAULT 'import',
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_roster_import_decision_scope
+        CHECK (scope IN ('import', 'website', 'global'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_roster_import_decisions_event
+    ON roster_import_decisions(event_id, created_at DESC);
