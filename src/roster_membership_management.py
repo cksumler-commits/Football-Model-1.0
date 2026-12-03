@@ -998,7 +998,7 @@ class RosterMembershipManagementDialog(QDialog):
 
         progress = QProgressDialog(
             "Extracting roster from website...",
-            None,
+            "",
             0,
             0,
             self,
@@ -1220,6 +1220,8 @@ class RosterMembershipManagementDialog(QDialog):
                 (
                     f"New roster memberships: {result['imported']}\\n"
                     f"Already on roster: {result['already_present']}\\n"
+                    f"New player records created: {result['new_players']}\\n"
+                    f"Existing players added to roster: {result['existing_players_added']}\\n"
                     f"Ambiguous existing player matches: {result['ambiguous']}\\n"
                     f"Skipped (missing name): {result['missing_name']}\\n\\n"
                     "Original PDF column values and extraction evidence "
@@ -1268,6 +1270,8 @@ class RosterMembershipManagementDialog(QDialog):
             "already_present": 0,
             "ambiguous": 0,
             "missing_name": 0,
+            "new_players": 0,
+            "existing_players_added": 0,
         }
 
         with self.get_connection() as conn:
@@ -1354,6 +1358,7 @@ class RosterMembershipManagementDialog(QDialog):
                             ),
                         )
                         player_id = cur.fetchone()[0]
+                        counts["new_players"] += 1
 
                     cur.execute(
                         """
@@ -1380,6 +1385,8 @@ class RosterMembershipManagementDialog(QDialog):
                     )
 
                     if is_new_membership:
+                        if not is_new_player:
+                            counts["existing_players_added"] += 1
                         jersey_number = str(
                             record.get("jersey_number") or ""
                         ).strip().lstrip("#").strip() or None
