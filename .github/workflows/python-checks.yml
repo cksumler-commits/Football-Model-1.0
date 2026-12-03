@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feature/pdf-roster-import-integration
+      - feature/website-roster-intelligence
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
+      - feature/website-roster-intelligence
   workflow_dispatch:
 
 permissions:
@@ -37,6 +39,7 @@ jobs:
       INTELLIGENCE_DB_PASSWORD: postgres
       INTELLIGENCE_DB_HOST: localhost
       INTELLIGENCE_DB_PORT: 5432
+      QT_QPA_PLATFORM: offscreen
 
     steps:
       - name: Check out repository
@@ -50,13 +53,18 @@ jobs:
       - name: Install project check dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic
+          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic requests beautifulsoup4 PySide6
 
       - name: Compile Python source
         run: python -m compileall -q src intelligence_service
 
       - name: Test contextual intelligence rules
         run: python -m unittest intelligence_service.test_contextual_interpretation
+
+      - name: Test website roster extraction regressions
+        env:
+          PYTHONPATH: src
+        run: python -m unittest intelligence_service.test_website_roster_regressions
 
       - name: Smoke-test PDF reconstruction imports
         env:
@@ -88,6 +96,9 @@ jobs:
               "knowledge_observations",
               "knowledge_evidence",
               "knowledge_decisions",
+              "website_field_mappings",
+              "roster_import_events",
+              "roster_import_decisions",
           }
 
           with get_intelligence_connection() as conn:
@@ -116,6 +127,8 @@ jobs:
               "002_intelligence_learning_schema.sql",
               "003_upgrade_legacy_candidate_tables.sql",
               "004_observation_context.sql",
+              "005_website_roster_evidence.sql",
+              "006_organization_custom_roster_mappings.sql",
           ]
           if versions != expected:
               raise SystemExit(
