@@ -866,15 +866,17 @@ def store_source_field(
 
         raw_fields[label] = original_value
         current = clean_text(player.get(field, ""))
+        conflict = bool(current and current.casefold() != normalized_value.casefold())
         if not current:
             player[field] = normalized_value
-        elif current.casefold() != normalized_value.casefold():
+        elif conflict:
             alternatives = player.setdefault("source_conflicts", {}).setdefault(field, [])
             if normalized_value not in alternatives:
                 alternatives.append(normalized_value)
         record_source_evidence(
             player, original_label, original_value, stage="canonical_field_mapping",
-            status="accepted", reason="mapped_and_validated",
+            status="unresolved" if conflict else "accepted",
+            reason="mapped_value_conflicts_with_existing_source" if conflict else "mapped_and_validated",
             proposed_field=field, interpretation=interpretation,
             context=context,
         )
