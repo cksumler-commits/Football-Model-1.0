@@ -31,6 +31,7 @@ class RosterIntelligenceReviewDialog(QDialog):
         super().__init__(parent)
         self.provider = provider or ServiceIntelligenceProvider()
         self.candidates = []
+        self.all_candidates = []
         self.concepts = []
         self.current_observations = []
 
@@ -55,6 +56,21 @@ class RosterIntelligenceReviewDialog(QDialog):
         root.addWidget(explanation)
 
         toolbar = QHBoxLayout()
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Filter by alias, context, website, or sample value…")
+        self.search_input.textChanged.connect(self.apply_filters)
+        toolbar.addWidget(self.search_input, 2)
+
+        self.type_filter = QComboBox()
+        self.type_filter.addItems(["All types", "Aliases", "Concepts"])
+        self.type_filter.currentIndexChanged.connect(self.apply_filters)
+        toolbar.addWidget(self.type_filter)
+
+        self.domain_filter = QComboBox()
+        self.domain_filter.addItem("All websites")
+        self.domain_filter.currentIndexChanged.connect(self.apply_filters)
+        toolbar.addWidget(self.domain_filter)
+
         self.refresh_button = QPushButton("Refresh Pending Items")
         self.refresh_button.clicked.connect(self.refresh_data)
         toolbar.addWidget(self.refresh_button)
@@ -73,7 +89,7 @@ class RosterIntelligenceReviewDialog(QDialog):
             QTableWidget.SelectionBehavior.SelectRows
         )
         self.candidate_table.setSelectionMode(
-            QTableWidget.SelectionMode.SingleSelection
+            QTableWidget.SelectionMode.ExtendedSelection
         )
         self.candidate_table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
@@ -129,6 +145,12 @@ class RosterIntelligenceReviewDialog(QDialog):
         )
         self.reject_candidate_button.clicked.connect(self.reject_selected_candidate)
         actions.addWidget(self.reject_candidate_button)
+        self.bulk_approve_button = QPushButton("Approve Selected with Concept")
+        self.bulk_approve_button.clicked.connect(self.bulk_approve_selected)
+        actions.addWidget(self.bulk_approve_button)
+        self.bulk_reject_button = QPushButton("Reject Selected")
+        self.bulk_reject_button.clicked.connect(self.bulk_reject_selected)
+        actions.addWidget(self.bulk_reject_button)
         detail_layout.addLayout(actions)
 
         splitter.addWidget(detail_panel)
@@ -199,7 +221,8 @@ class RosterIntelligenceReviewDialog(QDialog):
         try:
             pending = self.provider.get_pending_candidates(limit=500)
             concepts = self.provider.get_active_concepts()
-            self.candidates = pending.get("candidates", []) or []
+            self.all_candidates = pending.get("candidates", []) or []
+            self.candidates = list(self.all_candidates)
             self.concepts = concepts.get("concepts", []) or []
         except Exception as error:
             self.connection_label.setText("Service unavailable")
@@ -212,27 +235,22 @@ class RosterIntelligenceReviewDialog(QDialog):
             self.refresh_button.setEnabled(True)
             return
 
-        self.candidate_table.blockSignals(True)
-        self.candidate_table.setRowCount(len(self.candidates))
-        for row, candidate in enumerate(self.candidates):
-            candidate_type = candidate.get("candidate_type", "alias")
-            label = (
-                candidate.get("proposed_alias")
-                if candidate_type == "alias"
-                else candidate.get("proposed_display_name")
-            ) or candidate.get("proposed_knowledge_key") or "(unnamed)"
-            context = candidate.get("context") or "Global / unscoped"
-            values = [
-                str(candidate.get("candidate_id", "")),
-                candidate_type,
-                str(label),
-                str(context),
-            ]
-            for column, value in enumerate(values):
-                self.candidate_table.setItem(
-                    row, column, QTableWidgetItem(value)
-                )
-        self.candidate_table.blockSignals(False)
+        domains = sorted({
+            domain
+            for candidate in self.all_candidates
+            for evidence in (candidate.get("evidence") or [])
+            for domain in [evidence.get("source_domain")]
+            if domain
+        })
+        selected_domain = self.domain_filter.currentText()
+        self.domain_filter.blockSignals(True)
+        self.domain_filter.clear()
+        self.domain_filter.addItem("All websites")
+        self.domain_filter.addItems(domains)
+        if selected_domain in domains or selected_domain == "All websites":
+            self.domain_filter.setCurrentText(selected_domain)
+        self.domain_filter.blockSignals(False)
+        self.apply_filters()
 
         self.concept_combo.clear()
         for concept in self.concepts:
@@ -257,6 +275,139 @@ class RosterIntelligenceReviewDialog(QDialog):
             self.evidence_view.setPlainText(
                 "No pending terminology or concept candidates."
             )
+
+    def apply_filters(self):
+        query = self.search_input.text().strip().casefold()
+        selected_type = self.type_filter.currentText()
+        selected_domain = self.domain_filter.currentText()
+        filtered = []
+        for candidate in self.all_candidates:
+            candidate_type = candidate.get("candidate_type", "alias")
+            if selected_type == "Aliases" and candidate_type != "alias":
+                continue
+            if selected_type == "Concepts" and candidate_type != "concept":
+                continue
+            domains = {
+                evidence.get("source_domain")
+                for evidence in (candidate.get("evidence") or [])
+                if evidence.get("source_domain")
+            }
+            if selected_domain != "All websites" and selected_domain not in domains:
+                continue
+            searchable = " ".join([
+                str(candidate.get("proposed_alias") or ""),
+                str(candidate.get("proposed_display_name") or ""),
+                str(candidate.get("proposed_knowledge_key") or ""),
+                str(candidate.get("context") or ""),
+                " ".join(str(value) for evidence in (candidate.get("evidence") or []) for value in [evidence.get("source_domain"), evidence.get("batch_id")]),
+                " ".join(str(value) for observation in (candidate.get("observations") or []) for value in (observation.get("sample_values") or [])),
+            ]).casefold()
+            if query and query not in searchable:
+                continue
+            filtered.append(candidate)
+        self.candidates = filtered
+        self.candidate_table.blockSignals(True)
+        self.candidate_table.setRowCount(len(filtered))
+        for row, candidate in enumerate(filtered):
+            candidate_type = candidate.get("candidate_type", "alias")
+            label = (
+                candidate.get("proposed_alias")
+                if candidate_type == "alias"
+                else candidate.get("proposed_display_name")
+            ) or candidate.get("proposed_knowledge_key") or "(unnamed)"
+            context = candidate.get("context") or "Global / unscoped"
+            values = [
+                str(candidate.get("candidate_id", "")),
+                candidate_type,
+                str(label),
+                str(context),
+            ]
+            for column, value in enumerate(values):
+                self.candidate_table.setItem(row, column, QTableWidgetItem(value))
+        self.candidate_table.blockSignals(False)
+        self.connection_label.setText(
+            f"{len(filtered)} shown · {len(self.all_candidates)} pending · "
+            f"{len(self.concepts)} active concepts"
+        )
+        if filtered:
+            self.candidate_table.selectRow(0)
+        else:
+            self.current_observations = []
+            self.observation_combo.clear()
+            self.evidence_view.setPlainText("No pending items match these filters.")
+
+    def _selected_candidates(self):
+        rows = sorted({index.row() for index in self.candidate_table.selectionModel().selectedRows()})
+        return [self.candidates[row] for row in rows if 0 <= row < len(self.candidates)]
+
+    def bulk_approve_selected(self):
+        selected = self._selected_candidates()
+        concept = self._selected_concept()
+        if not selected:
+            QMessageBox.information(self, "Nothing Selected", "Select one or more pending candidates.")
+            return
+        if not concept:
+            QMessageBox.warning(self, "Select a Concept", "Choose the destination concept first.")
+            return
+        aliases = [item for item in selected if item.get("candidate_type", "alias") == "alias"]
+        if len(aliases) != len(selected):
+            QMessageBox.warning(
+                self, "Mixed Candidate Types",
+                "Bulk alias approval only applies to alias candidates. Filter to Aliases or select only aliases."
+            )
+            return
+        answer = QMessageBox.question(
+            self, "Bulk Approve",
+            f"Map {len(aliases)} selected aliases to '{concept.get('display_name')}' in their existing contexts?"
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        completed = 0
+        failures = []
+        for candidate in aliases:
+            try:
+                self.provider.approve_candidate(
+                    candidate["candidate_id"], concept["knowledge_key"],
+                    self.reason_input.text().strip() or None,
+                )
+                completed += 1
+            except Exception as error:
+                failures.append(f"{candidate.get('proposed_alias')}: {error}")
+        QMessageBox.information(
+            self, "Bulk Approval Results",
+            f"Approved: {completed} of {len(aliases)}"
+            + (("\n\nFailures:\n" + "\n".join(failures[:10])) if failures else "")
+        )
+        self.refresh_data()
+
+    def bulk_reject_selected(self):
+        selected = self._selected_candidates()
+        if not selected:
+            QMessageBox.information(self, "Nothing Selected", "Select one or more pending candidates.")
+            return
+        answer = QMessageBox.question(
+            self, "Bulk Reject",
+            f"Reject {len(selected)} selected candidates? Their source observations remain preserved."
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        completed = 0
+        failures = []
+        for candidate in selected:
+            try:
+                self.provider.reject_candidate(
+                    candidate["candidate_id"],
+                    self.reason_input.text().strip() or None,
+                )
+                completed += 1
+            except Exception as error:
+                failures.append(f"{candidate.get('candidate_id')}: {error}")
+        QMessageBox.information(
+            self, "Bulk Rejection Results",
+            f"Rejected: {completed} of {len(selected)}"
+            + (("\n\nFailures:\n" + "\n".join(failures[:10])) if failures else "")
+        )
+        self.refresh_data()
 
     @staticmethod
     def _format_candidate_details(candidate):
