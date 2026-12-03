@@ -214,9 +214,11 @@ def split_name(name):
     if len(parts) < 2:
         return name, ""
 
+    # Split only on the first whitespace so compound surnames and suffixes
+    # such as Jr. or III remain together in the last-name field.
     return (
-        " ".join(parts[:-1]),
-        parts[-1]
+        parts[0],
+        " ".join(parts[1:])
     )
 
 
