@@ -63,6 +63,11 @@ class RosterEvidenceReviewDialog(QDialog):
         self.domain_filter.addItem("All websites")
         self.domain_filter.currentIndexChanged.connect(self.refresh_tables)
         filters.addWidget(self.domain_filter)
+
+        self.stage_filter = QComboBox()
+        self.stage_filter.addItem("All issue types")
+        self.stage_filter.currentIndexChanged.connect(self.refresh_tables)
+        filters.addWidget(self.stage_filter)
         root.addLayout(filters)
 
         self.tabs = QTabWidget()
@@ -138,12 +143,28 @@ class RosterEvidenceReviewDialog(QDialog):
             self.domain_filter.setCurrentText(selected_domain)
         self.domain_filter.blockSignals(False)
 
+        stages = sorted({
+            str(event.get("stage") or "unknown")
+            for _, _, event, _ in all_events
+        })
+        selected_stage = self.stage_filter.currentText()
+        self.stage_filter.blockSignals(True)
+        self.stage_filter.clear()
+        self.stage_filter.addItem("All issue types")
+        self.stage_filter.addItems(stages)
+        if selected_stage in stages or selected_stage == "All issue types":
+            self.stage_filter.setCurrentText(selected_stage)
+        self.stage_filter.blockSignals(False)
+
         query = self.search_input.text().strip().casefold()
         selected_domain = self.domain_filter.currentText()
+        selected_stage = self.stage_filter.currentText()
         for title, statuses in self.CATEGORIES:
             rows = []
             for record_index, event_index, event, record in all_events:
                 if event.get("status") not in statuses:
+                    continue
+                if selected_stage != "All issue types" and event.get("stage") != selected_stage:
                     continue
                 domain = event.get("source_domain") or (
                     urlparse(event.get("source_url") or "").hostname or ""
