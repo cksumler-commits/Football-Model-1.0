@@ -910,6 +910,203 @@ class RosterMembershipManagementDialog(QDialog):
 
         return " ".join(parts[:-1]), parts[-1]
 
+    def _confirm_and_save_import(self, records, source_type, source_reference=None):
+        """Confirm and persist one preview through the shared roster importer."""
+        normalized = []
+        for source_record in records or []:
+            record = dict(source_record)
+            full_name = str(
+                record.get("full_name") or record.get("name") or ""
+            ).strip()
+            if full_name:
+                record["full_name"] = full_name
+                normalized.append(record)
+
+        if not normalized:
+            QMessageBox.warning(
+                self,
+                "Player Names Required",
+                "No records with a player name are ready to import. "
+                "No database records were changed.",
+            )
+            return
+
+        answer = QMessageBox.question(
+            self,
+            f"Confirm {source_type.title()} Roster Import",
+            (
+                f"Import {len(normalized)} named player candidate(s) into "
+                f"the {self.team_name} {self.season} roster?\n\n"
+                "Existing roster memberships will not be overwritten. "
+                "Unmapped source values and source evidence will be retained."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            result = self._save_import_roster_records(
+                normalized,
+                source_type=source_type,
+                source_reference=source_reference,
+            )
+            self.refresh_memberships()
+            QMessageBox.information(
+                self,
+                f"{source_type.title()} Import Complete",
+                (
+                    f"New roster memberships: {result['imported']}\n"
+                    f"Already on roster: {result['already_present']}\n"
+                    f"Ambiguous existing player matches: {result['ambiguous']}\n"
+                    f"Skipped (missing name): {result['missing_name']}\n\n"
+                    "Existing roster data was not overwritten."
+                ),
+            )
+            self.status_label.setText(
+                f"{source_type.title()} import complete: "
+                f"{result['imported']} new memberships."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                f"{source_type.title()} Import Failed",
+                f"{type(error).__name__}: {error}\n\n"
+                "The database transaction was rolled back.",
+            )
+
+    def import_clipboard_roster(self):
+        dialog = RosterImportDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._confirm_and_save_import(
+            dialog.get_import_records(),
+            source_type="clipboard",
+            source_reference="Clipboard",
+        )
+
+    def import_website_roster(self):
+        url, accepted = QInputDialog.getText(
+            self,
+            "Import Website Roster",
+            "Paste the team's roster URL:",
+        )
+        url = str(url or "").strip()
+        if not accepted or not url:
+            return
+
+        progress = QProgressDialog(
+            "Extracting roster from website...",
+            None,
+            0,
+            0,
+            self,
+        )
+        progress.setWindowTitle("Website Roster Import")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setCancelButton(None)
+        progress.show()
+
+        loop = QEventLoop(self)
+        outcome = {"players": [], "failures": [], "error": None}
+        worker = ExtractionWorker([{
+            "url": url,
+            "school": self.team_name,
+            "season": str(self.season),
+        }])
+
+        def extraction_completed(players, failures):
+            outcome["players"] = players
+            outcome["failures"] = failures
+            loop.quit()
+
+        def extraction_failed(message):
+            outcome["error"] = message
+            loop.quit()
+
+        worker.completed.connect(extraction_completed)
+        worker.failed.connect(extraction_failed)
+        worker.start()
+        loop.exec()
+        worker.wait()
+        progress.close()
+
+        if outcome["error"]:
+            QMessageBox.critical(
+                self,
+                "Website Extraction Failed",
+                outcome["error"],
+            )
+            return
+
+        if not outcome["players"]:
+            details = "\n".join(
+                f"{item.get('url', 'Source')}: {item.get('error', 'No records')}"
+                for item in outcome["failures"]
+            )
+            QMessageBox.warning(
+                self,
+                "No Website Players Found",
+                details or "The website extractor did not return any player records.",
+            )
+            return
+
+        preview_records = []
+        for player in outcome["players"]:
+            record = dict(player)
+            record["full_name"] = str(
+                player.get("name") or player.get("full_name") or ""
+            ).strip()
+            record["classification"] = (
+                player.get("class_year")
+                or player.get("classification")
+                or ""
+            )
+            source_values = {}
+            for label, value in (player.get("raw_fields") or {}).items():
+                if value is not None and str(value).strip():
+                    source_values[str(label)] = str(value)
+            for label in (
+                "source_title",
+                "retrieved_url",
+                "retrieval_method",
+                "extraction_method",
+            ):
+                value = player.get(label)
+                if value:
+                    source_values[label] = str(value)
+            record["source_values"] = source_values
+            custom_fields = dict(player.get("custom_fields") or {})
+            for key in ("warnings", "source_conflicts", "rejected_fields"):
+                value = player.get(key)
+                if value:
+                    custom_fields[f"Source {key.replace('_', ' ').title()}"] = str(value)
+            record["custom_fields"] = custom_fields
+            record["source_record_id"] = (
+                player.get("profile_url") or player.get("source_record_id")
+            )
+            preview_records.append(record)
+
+        dialog = RosterImportDialog(self)
+        dialog.load_records(
+            preview_records,
+            source_metadata={
+                "source": "Website",
+                "pipeline_type": "RosterEngine website extraction",
+                "source_url": url,
+                "failure_count": len(outcome["failures"]),
+            },
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        self._confirm_and_save_import(
+            dialog.get_import_records(),
+            source_type="website",
+            source_reference=url,
+        )
+
     def import_pdf_roster(self):
         pdf_path, _ = QFileDialog.getOpenFileName(
             self,
