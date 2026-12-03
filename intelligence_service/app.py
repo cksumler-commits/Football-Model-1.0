@@ -1995,7 +1995,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
-                "SELECT id, source_domain, source_label, batch_id FROM roster_import_events WHERE id = ANY(%s)",
+                "SELECT id, source_domain, source_label, batch_id, source_url FROM roster_import_events WHERE id = ANY(%s)",
                 (request.event_ids,),
             )
             events = cursor.fetchall()
@@ -2019,14 +2019,14 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                 cursor.execute(
                     """
                     INSERT INTO website_field_mappings (
-                        source_domain, source_label, normalized_label, context, concept_id
+                        source_domain, source_path, source_label, normalized_label, context, concept_id
                     )
-                    VALUES (%s, %s, %s, 'college_roster', %s)
-                    ON CONFLICT (source_domain, normalized_label, context)
+                    VALUES (%s, %s, %s, %s, 'college_roster', %s)
+                    ON CONFLICT (source_domain, (COALESCE(source_path, '')), normalized_label, context)
                     DO UPDATE SET concept_id = EXCLUDED.concept_id,
                                   status = 'active', updated_at = NOW()
                     """,
-                    (next(iter(domains)), events[0][2], next(iter(labels)), concept[0]),
+                    (\n                        next(iter(domains)),\n                        (urlparse(events[0][4]).path if events[0][4] else None),\n                        events[0][2], next(iter(labels)), concept[0],\n                    ),
                 )
             for event_id in request.event_ids:
                 cursor.execute(
