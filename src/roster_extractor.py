@@ -3230,6 +3230,39 @@ class RosterEngine:
         )
 
     @staticmethod
+    def needs_browser_fallback(page, candidates):
+        """
+        Identify a likely partial HTTP render using independent page
+        structure counts. The threshold is relative to the page's own
+        repeated roster structures, not a school-specific roster size.
+        """
+        structure = page.get("page_structure") or {}
+        expected_counts = []
+
+        for evidence in structure.get("evidence", []):
+            if evidence.get("type") == "card_collection":
+                expected_counts.append(
+                    int(evidence.get("card_count", 0) or 0)
+                )
+            elif evidence.get("type") == "roster_table":
+                expected_counts.append(
+                    int(evidence.get("row_count", 0) or 0)
+                )
+
+        expected = max(expected_counts, default=0)
+        if expected < 4:
+            return False
+
+        actual = max(
+            (len(candidate.get("players", [])) for candidate in candidates),
+            default=0,
+        )
+
+        # Retry only when extraction recovered less than half of the
+        # repeated player structures visible in the HTTP response.
+        return actual * 2 < expected
+
+    @staticmethod
     def _profile_key(player):
         profile = clean_text(
             player.get("profile_url")
@@ -3574,32 +3607,80 @@ class RosterEngine:
         for index, page in enumerate(page_results):
             process_page(page, index)
 
-        # Browser fallback when normal retrieval finds no candidates.
+        # Browser fallback when HTTP extraction is empty or appears
+        # materially incomplete relative to repeated roster structures.
         if not all_candidates:
-            for candidate_url in variants:
-                try:
-                    soup, final_url, retrieval_method = (
-                        WebsiteRetriever.retrieve_browser(candidate_url)
-                    )
+            browser_targets = [
+                (None, candidate_url)
+                for candidate_url in variants
+            ]
+        else:
+            browser_targets = []
 
-                    page = {
-                        "soup": soup,
-                        "final_url": final_url,
-                        "retrieval_method": retrieval_method,
-                    }
+            for page_index, page in enumerate(page_results):
+                page_candidates = [
+                    candidate
+                    for candidate in all_candidates
+                    if candidate.get("page_index") == page_index
+                ]
 
+                if RosterEngine.needs_browser_fallback(
+                    page,
+                    page_candidates,
+                ):
+                    browser_targets.append((
+                        page_index,
+                        page.get("final_url") or variants[0],
+                    ))
+
+        for target_page_index, candidate_url in browser_targets:
+            try:
+                soup, final_url, retrieval_method = (
+                    WebsiteRetriever.retrieve_browser(candidate_url)
+                )
+
+                browser_page = {
+                    "soup": soup,
+                    "final_url": final_url,
+                    "retrieval_method": retrieval_method,
+                }
+
+                if target_page_index is None:
                     page_index = len(page_results)
-                    page_results.append(page)
-                    process_page(page, page_index)
-
+                    page_results.append(browser_page)
+                    process_page(browser_page, page_index)
                     if all_candidates:
                         break
+                    continue
 
-                except Exception as error:
-                    errors.append(
-                        f"Browser fallback {candidate_url}: "
-                        f"{type(error).__name__}: {error}"
-                    )
+                # Replace the HTTP observations for this same page only
+                # when the browser produces candidates. This prevents
+                # duplicate records from the two retrieval modes.
+                previous_page = page_results[target_page_index]
+                previous_candidates = [
+                    candidate
+                    for candidate in all_candidates
+                    if candidate.get("page_index") == target_page_index
+                ]
+                all_candidates = [
+                    candidate
+                    for candidate in all_candidates
+                    if candidate.get("page_index") != target_page_index
+                ]
+                page_results[target_page_index] = browser_page
+
+                before_count = len(all_candidates)
+                process_page(browser_page, target_page_index)
+
+                if len(all_candidates) == before_count:
+                    all_candidates.extend(previous_candidates)
+                    page_results[target_page_index] = previous_page
+
+            except Exception as error:
+                errors.append(
+                    f"Browser fallback {candidate_url}: "
+                    f"{type(error).__name__}: {error}"
+                )
 
         if not all_candidates:
             details = []
