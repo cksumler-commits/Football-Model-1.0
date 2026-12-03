@@ -66,3 +66,25 @@ CREATE TABLE IF NOT EXISTS roster_import_decisions (
 
 CREATE INDEX IF NOT EXISTS idx_roster_import_decisions_event
     ON roster_import_decisions(event_id, created_at DESC);
+
+-- Ensure every standard website roster destination has a canonical concept.
+INSERT INTO knowledge_concepts (knowledge_key, display_name, category, description)
+VALUES
+    ('name', 'Player Name', 'roster', 'Full player name as displayed by the source.'),
+    ('first_name', 'First Name', 'roster', 'Player first or given name.'),
+    ('last_name', 'Last Name', 'roster', 'Player last or family name.'),
+    ('jersey_number', 'Jersey Number', 'roster', 'Player uniform number.'),
+    ('position', 'Position', 'roster', 'Player football position.'),
+    ('height', 'Height', 'roster', 'Player listed height.'),
+    ('weight', 'Weight', 'roster', 'Player listed weight.'),
+    ('class_year', 'Class Year', 'roster', 'Academic or eligibility classification.'),
+    ('experience', 'Experience', 'roster', 'College or playing experience.'),
+    ('hometown', 'Hometown', 'roster', 'Player hometown.'),
+    ('high_school', 'High School', 'roster', 'Player high school or prep school.'),
+    ('previous_school', 'Previous School', 'roster', 'Prior college or school.'),
+    ('major', 'Major', 'roster', 'Player academic major.'),
+    ('transfer_status', 'Transfer Status', 'roster', 'Player transfer classification or status.'),
+    ('social_links', 'Social Links', 'roster', 'Player social media links.'),
+    ('staff_role', 'Staff Role', 'personnel', 'Staff job title or team role.'),
+    ('record_type', 'Record Type', 'personnel', 'Whether the record is a player or staff member.')
+ON CONFLICT (knowledge_key) DO NOTHING;
