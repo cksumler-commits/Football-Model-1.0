@@ -940,7 +940,7 @@ class ImportEvidenceHistoryDialog(QDialog):
             result = self.provider.get_import_evidence(
                 source_domain=self.domain_input.text().strip() or None,
                 status=self.status_filter.currentData() or None,
-                stage=self.stage_filter.currentData() or None,
+                stage=None,
                 batch_id=self.batch_input.text().strip() or None,
                 search=self.search_input.text().strip() or None,
                 limit=2000,
@@ -948,9 +948,13 @@ class ImportEvidenceHistoryDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(self, "Evidence History Unavailable", f"{type(error).__name__}: {error}")
             return
-        self.events = result.get("events", []) or []
-        stages = sorted({event.get("stage") for event in self.events if event.get("stage")})
+        all_events = result.get("events", []) or []
+        stages = sorted({event.get("stage") for event in all_events if event.get("stage")})
         current_stage = self.stage_filter.currentData()
+        self.events = [
+            event for event in all_events
+            if not current_stage or event.get("stage") == current_stage
+        ]
         self.stage_filter.blockSignals(True)
         self.stage_filter.clear()
         self.stage_filter.addItem("All stages", "")
