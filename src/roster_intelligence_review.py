@@ -356,6 +356,9 @@ class RosterIntelligenceReviewDialog(QDialog):
         if not selected:
             QMessageBox.information(self, "Nothing Selected", "Select one or more pending candidates.")
             return
+        if any(item.get("status") != "pending_review" for item in selected):
+            QMessageBox.warning(self, "Selection Includes Reviewed Items", "Bulk approval is only available for pending candidates.")
+            return
         if not concept:
             QMessageBox.warning(self, "Select a Concept", "Choose the destination concept first.")
             return
@@ -394,6 +397,9 @@ class RosterIntelligenceReviewDialog(QDialog):
         selected = self._selected_candidates()
         if not selected:
             QMessageBox.information(self, "Nothing Selected", "Select one or more pending candidates.")
+            return
+        if any(item.get("status") != "pending_review" for item in selected):
+            QMessageBox.warning(self, "Selection Includes Reviewed Items", "Bulk rejection is only available for pending candidates.")
             return
         answer = QMessageBox.question(
             self, "Bulk Reject",
@@ -533,19 +539,24 @@ class RosterIntelligenceReviewDialog(QDialog):
                     self.concept_combo.setCurrentIndex(index)
                     break
 
+        is_pending = candidate.get("status") == "pending_review"
         is_alias = candidate.get("candidate_type") == "alias"
         has_observations = bool(self.current_observations)
         self.approve_button.setEnabled(
-            (is_alias and self.concept_combo.count() > 0)
-            or not is_alias
+            is_pending and (
+                (is_alias and self.concept_combo.count() > 0)
+                or not is_alias
+            )
         )
         self.correct_button.setEnabled(
-            is_alias and has_observations and self.concept_combo.count() > 0
+            is_pending and is_alias and has_observations and self.concept_combo.count() > 0
         )
         self.reject_mapping_button.setEnabled(
-            is_alias and has_observations and self.concept_combo.count() > 0
+            is_pending and is_alias and has_observations and self.concept_combo.count() > 0
         )
-        self.reject_candidate_button.setEnabled(True)
+        self.reject_candidate_button.setEnabled(is_pending)
+        self.bulk_approve_button.setEnabled(is_pending)
+        self.bulk_reject_button.setEnabled(is_pending)
 
     def _selected_observation(self):
         index = self.observation_combo.currentData()
