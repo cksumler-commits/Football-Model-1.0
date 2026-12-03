@@ -515,7 +515,7 @@ class RosterIntelligence:
             "height": r"^(?:[4-7]\s*[-'’]\s*\d{1,2}\s*(?:\x22|in|'{1,2})?|\d{2,3}\s*cm)$",
             "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
             "class_year": (
-                r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|"
+                r"^(?:fr\.?|so\.?|jr\.?|sr\.?|gr\.?|rfr|rso|rjr|rsr|freshman|"
                 r"sophomore|junior|senior|graduate|5th(?:\s*year)?|fifth\s*year|redshirt\s*"
                 r"(?:freshman|sophomore|junior|senior)|r[- ]?(?:fr|so|jr|sr)\.?)$"
             ),
