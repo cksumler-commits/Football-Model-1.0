@@ -156,6 +156,7 @@ class WebsiteFieldMappingRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_domain: str = Field(min_length=1, max_length=255)
     source_label: str = Field(min_length=1, max_length=150)
+    source_path: Optional[str] = Field(default=None, max_length=1000)
     context: str = Field(default="college_roster", min_length=1, max_length=100)
     knowledge_key: str = Field(min_length=1, max_length=100)
 
@@ -427,11 +428,17 @@ def interpret_field(request: FieldInterpretationRequest):
                     WHERE w.source_domain = %s
                       AND w.normalized_label = %s
                       AND w.context = %s
+                      AND (w.source_path = %s OR w.source_path IS NULL)
                       AND w.status = 'active'
                       AND kc.status = 'active'
+                    ORDER BY CASE WHEN w.source_path = %s THEN 0 ELSE 1 END
                     LIMIT 1
                     """,
-                    (source_domain, normalized, context or "college_roster"),
+                    (
+                        source_domain, normalized, context or "college_roster",
+                        urlparse(request.source_url).path if request.source_url else "",
+                        urlparse(request.source_url).path if request.source_url else "",
+                    ),
                 )
                 website_match = cursor.fetchone()
                 if website_match:
@@ -2043,7 +2050,7 @@ def get_website_field_mappings(
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT w.id, w.source_domain, w.source_label, w.normalized_label,
+                SELECT w.id, w.source_domain, w.source_path, w.source_label, w.normalized_label,
                        w.context, kc.knowledge_key, kc.display_name,
                        w.status, w.updated_at
                 FROM website_field_mappings w
@@ -2055,7 +2062,7 @@ def get_website_field_mappings(
             )
             rows = cursor.fetchall()
     keys = [
-        "mapping_id", "source_domain", "source_label", "normalized_label",
+        "mapping_id", "source_domain", "source_path", "source_label", "normalized_label",
         "context", "knowledge_key", "display_name", "status", "updated_at",
     ]
     return {"count": len(rows), "mappings": [dict(zip(keys, row)) for row in rows]}
@@ -2078,16 +2085,16 @@ def create_website_field_mapping(request: WebsiteFieldMappingRequest):
             cursor.execute(
                 """
                 INSERT INTO website_field_mappings (
-                    source_domain, source_label, normalized_label, context, concept_id
+                    source_domain, source_path, source_label, normalized_label, context, concept_id
                 )
-                VALUES (%s, %s, %s, %s, %s)
-                ON CONFLICT (source_domain, normalized_label, context)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (source_domain, (COALESCE(source_path, '')), normalized_label, context)
                 DO UPDATE SET source_label = EXCLUDED.source_label,
                               concept_id = EXCLUDED.concept_id,
                               status = 'active', updated_at = NOW()
                 RETURNING id
                 """,
-                (domain, request.source_label.strip(), normalized, context, concept[0]),
+                (domain, request.source_path, request.source_label.strip(), normalized, context, concept[0]),
             )
             mapping_id = cursor.fetchone()[0]
     return {"result": "saved", "mapping_id": mapping_id, "source_domain": domain}
