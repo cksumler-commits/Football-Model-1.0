@@ -4724,8 +4724,8 @@ class RosterExtractorWindow(QMainWindow):
                 player.get("name", "")
             )
 
-            player["first_name"] = first
-            player["last_name"] = last
+            player["first_name"] = clean_text(player.get("first_name")) or first
+            player["last_name"] = clean_text(player.get("last_name")) or last
 
             records.append(player)
 
