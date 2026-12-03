@@ -444,7 +444,7 @@ class RosterImportDialog(QDialog):
 
         for record in self.records:
             name = re.sub(
-                r"\\s+",
+                r"\s+",
                 " ",
                 str(record.get("full_name") or "").strip(),
             ).casefold()
