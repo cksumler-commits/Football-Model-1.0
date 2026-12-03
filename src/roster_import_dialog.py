@@ -350,6 +350,7 @@ class RosterImportDialog(QDialog):
     def load_clipboard(self):
         self.load_clipboard_button.setEnabled(False)
         self.load_clipboard_button.setText("Reading Clipboard...")
+        self.clear_preview()
 
         try:
             result = parse_roster_clipboard()
