@@ -900,6 +900,13 @@ class ImportEvidenceHistoryDialog(QDialog):
         refresh.clicked.connect(self.refresh_events)
         filters.addWidget(refresh)
         root.addLayout(filters)
+        explanation = QLabel(
+            "This screen manages central evidence and reusable website/page rules. "
+            "It does not rewrite a roster that has already been extracted. "
+            "To change the active roster preview, use Source Evidence Review in that extraction."
+        )
+        explanation.setWordWrap(True)
+        root.addWidget(explanation)
 
         self.table = QTableWidget(0, 13)
         self.table.setHorizontalHeaderLabels([
