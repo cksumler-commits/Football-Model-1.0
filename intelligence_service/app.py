@@ -2026,7 +2026,11 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     DO UPDATE SET concept_id = EXCLUDED.concept_id,
                                   status = 'active', updated_at = NOW()
                     """,
-                    (\n                        next(iter(domains)),\n                        (urlparse(events[0][4]).path if events[0][4] else None),\n                        events[0][2], next(iter(labels)), concept[0],\n                    ),
+                    (
+                        next(iter(domains)),
+                        (urlparse(events[0][4]).path if events[0][4] else None),
+                        events[0][2], next(iter(labels)), concept[0],
+                    ),
                 )
             for event_id in request.event_ids:
                 cursor.execute(
