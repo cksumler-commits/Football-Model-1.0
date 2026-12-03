@@ -169,7 +169,7 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
             )
         )
         self.assertEqual(staff_result.status, "recognized")
-        self.assertEqual(staff_result.canonical_field, roster_key)
+        self.assertEqual(staff_result.canonical_field, staff_key)
 
         # Correct the original roster observation to another concept.
         correct_mapping(
