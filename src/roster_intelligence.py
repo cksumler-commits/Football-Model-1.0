@@ -75,13 +75,14 @@ class ServiceIntelligenceProvider:
 
     def decide_import_evidence(
         self, event_ids, decision_type, selected_field=None,
-        scope="import", reason=None,
+        scope="import", source_path=None, reason=None,
     ):
         return self._post_json("/v1/imports/evidence/decisions", {
             "event_ids": [int(value) for value in event_ids],
             "decision_type": decision_type,
             "selected_field": selected_field,
             "scope": scope,
+            "source_path": source_path,
             "reason": reason,
         })
 
