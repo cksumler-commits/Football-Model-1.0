@@ -3172,15 +3172,28 @@ class RosterEngine:
 
     @staticmethod
     def build_url_variants(url):
+        """
+        Try common roster presentation modes without discarding the
+        caller's original URL or its existing query parameters.
+        """
         variants = [url]
-
         parsed = urlparse(url)
-        query = parse_qs(parsed.query)
+        original_query = parse_qs(parsed.query)
+        current_view = (
+            original_query.get("view", [""])[0].casefold()
+        )
 
-        if query.get("view", [""])[0].lower() != "table":
-            query["view"] = ["table"]
+        for view in ("table", "list", "card"):
+            if view == current_view:
+                continue
 
-            table_url = urlunparse((
+            query = {
+                key: list(values)
+                for key, values in original_query.items()
+            }
+            query["view"] = [view]
+
+            variant_url = urlunparse((
                 parsed.scheme,
                 parsed.netloc,
                 parsed.path,
@@ -3189,8 +3202,8 @@ class RosterEngine:
                 parsed.fragment,
             ))
 
-            if table_url not in variants:
-                variants.append(table_url)
+            if variant_url not in variants:
+                variants.append(variant_url)
 
         return variants
 
@@ -3227,6 +3240,26 @@ class RosterEngine:
             return ""
 
         return profile.split("#", 1)[0].rstrip("/").casefold()
+
+    @staticmethod
+    def _no_profile_identity_key(player):
+        """
+        Conservative fallback identity for cross-strategy observations.
+
+        A name alone or jersey number alone is not sufficient. Both must
+        be present, and callers must also confirm the same source page.
+        """
+        name = clean_text(player.get("name")).casefold()
+        name_key = re.sub(r"[^a-z0-9]", "", name)
+        jersey = clean_text(player.get("jersey_number")).lstrip("#").casefold()
+        record_type = clean_text(
+            player.get("record_type", "player")
+        ).casefold() or "player"
+
+        if not name_key or not jersey:
+            return ""
+
+        return f"{record_type}|{name_key}|{jersey}"
 
     @staticmethod
     def _merge_observation(primary, secondary):
@@ -3304,13 +3337,16 @@ class RosterEngine:
 
         records = []
         profile_index = {}
+        identity_index = {}
 
         for candidate in candidates:
             method = candidate.get("method", "Unknown")
             candidate_id = candidate.get("candidate_id")
+            page_index = candidate.get("page_index")
 
             for incoming in candidate.get("players", []):
                 incoming = dict(incoming)
+                incoming.setdefault("_page_index", page_index)
 
                 incoming.setdefault("extraction_methods", [])
                 if method not in incoming["extraction_methods"]:
@@ -3327,6 +3363,7 @@ class RosterEngine:
                     incoming["source_candidates"].append(source_description)
 
                 profile = RosterEngine._profile_key(incoming)
+                identity = RosterEngine._no_profile_identity_key(incoming)
 
                 match_index = None
 
@@ -3334,13 +3371,22 @@ class RosterEngine:
                     for existing_index in profile_index.get(profile, []):
                         existing = records[existing_index]
 
-
                         if (
                             clean_text(existing.get("record_type", "player")).casefold()
-                                != clean_text(incoming.get("record_type", "player")).casefold()
-                            ):
+                            != clean_text(incoming.get("record_type", "player")).casefold()
+                        ):
                             continue
 
+                        if existing.get("_candidate_id") != candidate_id:
+                            match_index = existing_index
+                            break
+
+                # Without a profile URL, only merge an exact name + jersey
+                # match from another strategy on the same source page.
+                if match_index is None and identity and page_index is not None:
+                    identity_key = f"{page_index}|{identity}"
+                    for existing_index in identity_index.get(identity_key, []):
+                        existing = records[existing_index]
 
                         if existing.get("_candidate_id") != candidate_id:
                             match_index = existing_index
@@ -3349,10 +3395,15 @@ class RosterEngine:
                 if match_index is None:
                     incoming["_candidate_id"] = candidate_id
                     records.append(incoming)
+                    record_index = len(records) - 1
 
                     if profile:
-                        profile_index.setdefault(profile, []).append(
-                            len(records) - 1
+                        profile_index.setdefault(profile, []).append(record_index)
+
+                    if identity and page_index is not None:
+                        identity_key = f"{page_index}|{identity}"
+                        identity_index.setdefault(identity_key, []).append(
+                            record_index
                         )
                 else:
                     RosterEngine._merge_observation(
