@@ -1078,10 +1078,24 @@ class RosterMembershipManagementDialog(QDialog):
                     source_values[label] = str(value)
             record["source_values"] = source_values
             custom_fields = dict(player.get("custom_fields") or {})
-            for key in ("warnings", "source_conflicts", "rejected_fields"):
+            for label, value in (player.get("raw_fields") or {}).items():
+                if value is not None and str(value).strip():
+                    custom_fields[f"Source: {label}"] = str(value)
+            for key in (
+                "warnings",
+                "source_conflicts",
+                "rejected_fields",
+                "source_evidence",
+                "evidence_decisions",
+                "central_evidence_ids",
+            ):
                 value = player.get(key)
                 if value:
-                    custom_fields[f"Source {key.replace('_', ' ').title()}"] = str(value)
+                    custom_fields[f"Source {key.replace('_', ' ').title()}"] = (
+                        json.dumps(value, ensure_ascii=False, sort_keys=True)
+                        if isinstance(value, (dict, list))
+                        else str(value)
+                    )
             record["custom_fields"] = custom_fields
             record["source_record_id"] = (
                 player.get("profile_url") or player.get("source_record_id")
