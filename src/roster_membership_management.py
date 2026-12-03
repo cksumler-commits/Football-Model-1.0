@@ -1452,6 +1452,8 @@ class RosterMembershipManagementDialog(QDialog):
                                 field_name,
                                 field_value,
                                 source_pdf,
+                                source_type,
+                                source_reference,
                                 source_record_id,
                                 source_page,
                                 source_confidence,
