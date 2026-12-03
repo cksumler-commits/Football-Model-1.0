@@ -86,6 +86,9 @@ PLAYER_FIELDS = [
     "hometown",
     "high_school",
     "previous_school",
+    "major",
+    "transfer_status",
+    "social_links",
 ]
 
 
@@ -102,6 +105,9 @@ DISPLAY_FIELDS = [
     "hometown",
     "high_school",
     "previous_school",
+    "major",
+    "transfer_status",
+    "social_links",
     "school",
     "season",
     "warnings",
@@ -146,6 +152,11 @@ HEADER_ALIASES = {
         "previousschool", "prevschool",
         "lastschool", "collegetransfer"
     },
+    "first_name": {"firstname", "first"},
+    "last_name": {"lastname", "last"},
+    "major": {"major", "academicmajor", "fieldofstudy"},
+    "transfer_status": {"transferstatus", "transfer", "transferclassification"},
+    "social_links": {"sociallinks", "socialmedia", "socialprofiles"},
 }
 
 
@@ -550,6 +561,11 @@ def source_field_type(label):
             "studentathlete", "athletename", "playername",
             "fullname", "rostername",
         },
+        "first_name": {"firstname", "first"},
+        "last_name": {"lastname", "last"},
+        "major": {"academicmajor", "fieldofstudy"},
+        "transfer_status": {"transferstatus", "transfer", "transferclassification"},
+        "social_links": {"sociallinks", "socialmedia", "socialprofiles"},
         "jersey_number": {
             "uniform", "uniformno", "uniformnumber",
             "squadnumber", "playernumber", "jerseyno",
@@ -828,6 +844,8 @@ def store_source_field(
             normalized_value = normalize_height(value)
             if not re.fullmatch(r"[4-7]'(?:[0-9]|1[01])\"", normalized_value):
                 return reject("rejected", "invalid_height_format_after_normalization", "canonical_field_validation", field, interpretation)
+        elif field in {"first_name", "last_name"}:
+            normalized_value = clean_text(value)
         elif field == "class_year":
             normalized_value = clean_text(value).replace(".", "").strip()
             aliases = {
