@@ -150,6 +150,7 @@ class RosterImportDecisionRequest(BaseModel):
     selected_field: Optional[str] = Field(default=None, max_length=100)
     scope: Literal["import", "website", "page", "global"] = "import"
     source_path: Optional[str] = Field(default=None, max_length=1000)
+    context: str = Field(default="college_roster", min_length=1, max_length=100)
     reason: Optional[str] = Field(default=None, max_length=1000)
 
 
@@ -2025,7 +2026,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     INSERT INTO website_field_mappings (
                         source_domain, source_path, source_label, normalized_label, context, concept_id
                     )
-                    VALUES (%s, %s, %s, %s, 'college_roster', %s)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (source_domain, (COALESCE(source_path, '')), normalized_label, context)
                     DO UPDATE SET concept_id = EXCLUDED.concept_id,
                                   status = 'active', updated_at = NOW()
@@ -2033,7 +2034,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     (
                         next(iter(domains)),
                         (request.source_path if request.scope == "page" else None),
-                        events[0][2], next(iter(labels)), concept[0],
+                        events[0][2], next(iter(labels)), request.context, concept[0],
                     ),
                 )
             for event_id in request.event_ids:
