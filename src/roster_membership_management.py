@@ -920,9 +920,13 @@ class RosterMembershipManagementDialog(QDialog):
             ).strip()
             if full_name:
                 record["full_name"] = full_name
-                normalized.append(record)
+            normalized.append(record)
 
-        if not normalized:
+        named_count = sum(
+            bool(str(record.get("full_name") or "").strip())
+            for record in normalized
+        )
+        if named_count == 0:
             QMessageBox.warning(
                 self,
                 "Player Names Required",
@@ -931,6 +935,7 @@ class RosterMembershipManagementDialog(QDialog):
             )
             return
 
+        missing_count = len(normalized) - named_count
         answer = QMessageBox.question(
             self,
             f"Confirm {source_type.title()} Roster Import",
@@ -1336,7 +1341,7 @@ class RosterMembershipManagementDialog(QDialog):
                 duplicate_name_counts = {}
                 for candidate in records:
                     candidate_name = re.sub(
-                        r"\\s+",
+                        r"\s+",
                         " ",
                         str(candidate.get("full_name") or "").strip(),
                     ).casefold()
