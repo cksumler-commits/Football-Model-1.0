@@ -1799,10 +1799,7 @@ class CardExtractor:
                     else name_element.find("a", href=True)
                 )
                 if anchor and anchor.get("href"):
-                    player["profile_url"] = urljoin(
-                        getattr(soup, "base_url", "") or "",
-                        anchor["href"],
-                    )
+                    player["profile_url"] = anchor["href"]
 
             if not player.get("profile_url"):
                 anchor = card.find("a", href=True)
@@ -1810,7 +1807,7 @@ class CardExtractor:
                     player["profile_url"] = anchor["href"]
 
             profile_path = urlparse(
-                urljoin("https://placeholder.invalid/", player.get("profile_url", ""))
+                player.get("profile_url", "")
             ).path.casefold()
             staff_profile_path = bool(
                 re.search(r"/(?:staff|coaches|personnel)(?:/|$)", profile_path)
