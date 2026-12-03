@@ -912,7 +912,7 @@ def store_source_field(
     return True
 
 
-def extract_labeled_pairs(element, evidence_player=None):
+def extract_labeled_pairs(element, evidence_player=None, context="college_roster"):
     """
     Extract local label/value pairs from an individual record.
 
@@ -947,6 +947,7 @@ def extract_labeled_pairs(element, evidence_player=None):
                 stage="labeled_pair_extraction",
                 status="ignored" if reason == "source_label_looks_like_person_name" else "rejected",
                 reason=reason,
+                context=context,
             )
 
     # Definition lists: <dt>Height</dt><dd>6-2</dd>
@@ -1035,7 +1036,14 @@ def preserve_source_element(player, element):
         pass
 
 
-    pairs = extract_labeled_pairs(element, evidence_player=player)
+    context = (
+        "staff_directory"
+        if clean_text(player.get("record_type", "")).casefold() == "staff"
+        else "college_roster"
+    )
+    pairs = extract_labeled_pairs(
+        element, evidence_player=player, context=context
+    )
 
     for label, value in pairs.items():
         store_source_field(
@@ -1052,12 +1060,13 @@ def preserve_source_element(player, element):
                 or element.get("id")
                 or None
             ),
+            context=context,
         )
         if (
             not source_field_type(label)
             and not is_composite_roster_header(label)
         ):
-            ROSTER_INTELLIGENCE.record_unknown_header(label)
+            ROSTER_INTELLIGENCE.record_unknown_header(label, context=context)
 
 
 def normalize_height(value):
