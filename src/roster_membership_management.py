@@ -1458,7 +1458,12 @@ class RosterMembershipManagementDialog(QDialog):
 
                     for label, value in (record.get("custom_fields") or {}).items():
                         if value is not None and str(value).strip():
-                            retained_fields[f"{source_type.title()} Custom: {label}"] = str(value)
+                            field_key = (
+                                str(label)
+                                if source_type == "pdf"
+                                else f"{source_type.title()} Custom: {label}"
+                            )
+                            retained_fields[field_key] = str(value)
 
                     for field_name in (
                         "position",
@@ -1468,15 +1473,30 @@ class RosterMembershipManagementDialog(QDialog):
                     ):
                         value = record.get(field_name)
                         if value is not None and str(value).strip():
-                            retained_fields[f"{source_type.title()} {field_name}"] = str(value)
+                            field_key = (
+                                field_name
+                                if source_type == "pdf"
+                                else f"{source_type.title()} {field_name}"
+                            )
+                            retained_fields[field_key] = str(value)
 
                     raw_height = str(record.get("height") or "").strip()
                     if raw_height and height_inches is None:
-                        retained_fields[f"{source_type.title()} Unparsed Height"] = raw_height
+                        field_key = (
+                            "Unparsed Height"
+                            if source_type == "pdf"
+                            else f"{source_type.title()} Unparsed Height"
+                        )
+                        retained_fields[field_key] = raw_height
 
                     raw_weight = str(record.get("weight") or "").strip()
                     if raw_weight and weight_lbs is None:
-                        retained_fields[f"{source_type.title()} Unparsed Weight"] = raw_weight
+                        field_key = (
+                            "Unparsed Weight"
+                            if source_type == "pdf"
+                            else f"{source_type.title()} Unparsed Weight"
+                        )
+                        retained_fields[field_key] = raw_weight
 
                     source_record_id = str(
                         record.get("source_record_id") or ""
