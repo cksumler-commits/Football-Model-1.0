@@ -959,6 +959,8 @@ class RosterMembershipManagementDialog(QDialog):
                 (
                     f"New roster memberships: {result['imported']}\n"
                     f"Already on roster: {result['already_present']}\n"
+                    f"New player records created: {result['new_players']}\n"
+                    f"Existing players added to roster: {result['existing_players_added']}\n"
                     f"Ambiguous existing player matches: {result['ambiguous']}\n"
                     f"Skipped (missing name): {result['missing_name']}\n\n"
                     "Existing roster data was not overwritten."
