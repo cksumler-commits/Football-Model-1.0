@@ -28,7 +28,11 @@ class ServiceIntelligenceProvider:
         self,
         base_url=None,
         timeout=2.0,
+        organization_id=None,
     ):
+        self.organization_id = (
+            str(organization_id) if organization_id is not None else None
+        )
         self.base_url = (
             base_url
             or os.getenv(
@@ -108,6 +112,7 @@ class ServiceIntelligenceProvider:
     def decide_import_evidence(
         self, event_ids, decision_type, selected_field=None,
         scope="import", source_path=None, context="college_roster", reason=None,
+        custom_field_name=None,
     ):
         return self._post_json("/v1/imports/evidence/decisions", {
             "event_ids": [int(value) for value in event_ids],
@@ -117,23 +122,49 @@ class ServiceIntelligenceProvider:
             "source_path": source_path,
             "context": context,
             "reason": reason,
+            "custom_field_name": custom_field_name,
+            "organization_id": self.organization_id,
         })
 
     def get_website_mappings(self, source_domain, context="college_roster"):
         from urllib.parse import urlencode
-        query = urlencode({"source_domain": source_domain, "context": context})
+        query = urlencode({
+            "source_domain": source_domain,
+            "context": context,
+            "organization_id": self.organization_id or "",
+        })
         return self._get_json(f"/v1/website-mappings?{query}")
 
     def save_website_mapping(
-        self, source_domain, source_label, knowledge_key,
+        self, source_domain, source_label, knowledge_key=None,
         source_path=None, context="college_roster",
+        custom_field_name=None, organization_id=None,
     ):
         return self._post_json("/v1/website-mappings", {
             "source_domain": source_domain,
             "source_path": source_path,
             "source_label": source_label,
             "knowledge_key": knowledge_key,
+            "custom_field_name": custom_field_name,
+            "organization_id": (
+                str(organization_id) if organization_id is not None
+                else self.organization_id
+            ),
             "context": context,
+        })
+
+    def resolve_website_mapping(
+        self, source_url, source_label, context="college_roster",
+        organization_id=None,
+    ):
+        return self._post_json("/v1/website-mappings/resolve", {
+            "source_url": source_url,
+            "source_label": source_label,
+            "context": context,
+            "organization_id": (
+                str(organization_id) if organization_id is not None
+                else self.organization_id
+            ),
         })
 
     def approve_candidate(self, candidate_id, knowledge_key, reason=None):
@@ -203,6 +234,7 @@ class ServiceIntelligenceProvider:
             "page_section": page_section,
             "batch_id": batch_id,
             "source_url": source_url,
+            "organization_id": self.organization_id,
             "structural_context": dict(structural_context or {
                 "record_type": "roster_record",
                 "source_kind": "college_roster_page",
@@ -265,6 +297,7 @@ class RosterIntelligence:
         self.hosted_provider = hosted_provider
 
         self._cache = {}
+        self._website_mapping_cache = {}
 
         # Candidate observations belong to one extraction batch.
         self._batch_id = None
@@ -288,6 +321,7 @@ class RosterIntelligence:
         # A mapping may be saved between uploads, so never carry cached
         # service interpretations into a new extraction batch.
         self._cache.clear()
+        self._website_mapping_cache.clear()
 
         self._batch_id = str(uuid4())
         self._source_url = str(source_url or "").strip() or None
@@ -305,6 +339,20 @@ class RosterIntelligence:
         self._candidate_observations = {}
 
         return self._batch_id
+
+    def update_source_url(self, source_url):
+        """Use the final redirected roster URL for subsequent mapping lookups."""
+        source_url = str(source_url or "").strip()
+        if not source_url:
+            return
+        self._source_url = source_url
+        self._website_mapping_cache.clear()
+        parsed_url = urlparse(source_url)
+        self._source_domain = (
+            parsed_url.hostname.lower().rstrip(".")
+            if parsed_url.hostname
+            else None
+        )
 
     def record_unknown_header(self, label, context="college_roster"):
         """
@@ -595,6 +643,50 @@ class RosterIntelligence:
                 source_label=label,
                 explanation="The source label is empty.",
             )
+
+        # A human-approved website/page mapping is authoritative and must
+        # run before deterministic aliases or automatic interpretation.
+        if self.hosted_provider is not None and self._source_url:
+            try:
+                mapping_key = (
+                    self._source_url,
+                    self.normalize_label(label),
+                    context,
+                    getattr(self.hosted_provider, "organization_id", None),
+                )
+                if mapping_key not in self._website_mapping_cache:
+                    self._website_mapping_cache[mapping_key] = (
+                        self.hosted_provider.resolve_website_mapping(
+                            source_url=self._source_url,
+                            source_label=label,
+                            context=context,
+                            organization_id=getattr(self.hosted_provider, "organization_id", None),
+                        )
+                    )
+                website_mapping = self._website_mapping_cache[mapping_key]
+                if website_mapping.get("mapped"):
+                    custom_name = website_mapping.get("custom_field_name")
+                    canonical = (
+                        f"custom_field:{custom_name}"
+                        if custom_name
+                        else website_mapping.get("knowledge_key")
+                    )
+                    if canonical:
+                        return FieldInterpretation(
+                            source_label=label,
+                            canonical_field=canonical,
+                            status="recognized",
+                            confidence=1.0,
+                            source="website_field_mapping",
+                            knowledge_version="website-mappings-1",
+                            explanation=(
+                                "Applied the saved website-specific mapping. "
+                                "The approved manual mapping takes precedence over automatic field inference."
+                            ),
+                        )
+            except Exception:
+                # A mapping lookup outage must not prevent ordinary extraction.
+                pass
 
         # Player roster aliases must not leak into staff-directory semantics.
         # Staff titles are interpreted only against staff-context knowledge.

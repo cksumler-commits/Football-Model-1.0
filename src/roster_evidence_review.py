@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QInputDialog,
     QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
 )
 
@@ -118,6 +118,8 @@ class RosterEvidenceReviewDialog(QDialog):
             self.field_combo.addItem(field.replace("_", " ").title(), field)
         self.field_combo.addItem("Staff Role", "staff_role")
         self.field_combo.addItem("Record Type", "record_type")
+        self.field_combo.addItem("Create Custom Field…", "__create_custom__")
+        self.field_combo.currentIndexChanged.connect(self._handle_destination_selection)
         actions.addWidget(self.field_combo)
 
         self.scope_combo = QComboBox()
@@ -286,6 +288,35 @@ class RosterEvidenceReviewDialog(QDialog):
                 rows.append(self.rows_by_category[title][selected.row()])
         return rows
 
+    def _handle_destination_selection(self, *_args):
+        if not hasattr(self, "field_combo"):
+            return
+        if self.field_combo.currentData() != "__create_custom__":
+            self._update_action_state()
+            return
+        name, accepted = QInputDialog.getText(
+            self, "Create Custom Roster Field", "Custom field name:"
+        )
+        name = clean_text(name)
+        if not accepted or not name:
+            self.field_combo.setCurrentIndex(0)
+            return
+        if len(name) > 80:
+            QMessageBox.warning(self, "Field Name Too Long", "Custom field names must be 80 characters or fewer.")
+            self.field_combo.setCurrentIndex(0)
+            return
+        existing = self.field_combo.findData(f"custom_field:{name}")
+        if existing >= 0:
+            self.field_combo.setCurrentIndex(existing)
+            return
+        self.field_combo.insertItem(
+            self.field_combo.count() - 1,
+            f"Custom: {name}",
+            f"custom_field:{name}",
+        )
+        self.field_combo.setCurrentIndex(self.field_combo.count() - 2)
+        self._update_action_state()
+
     def _update_action_state(self, *_args):
         # Qt may emit signals while _build_ui is still constructing controls.
         required = ("map_button", "ignore_button", "reject_button", "field_combo")
@@ -337,10 +368,16 @@ class RosterEvidenceReviewDialog(QDialog):
 
     def map_selected(self):
         rows = self._active_rows()
-        field = self.field_combo.currentData()
-        if not rows or not field:
+        destination = self.field_combo.currentData()
+        if not rows or not destination or destination == "__create_custom__":
             QMessageBox.warning(self, "Select Items and Destination", "Select source items and a destination field.")
             return
+        custom_field_name = (
+            destination.split(":", 1)[1]
+            if str(destination).startswith("custom_field:")
+            else None
+        )
+        field = destination
         scope = self.scope_combo.currentData() or "import"
         record_types = {
             "staff" if record.get("record_type") == "staff" else "player"
@@ -421,6 +458,7 @@ class RosterEvidenceReviewDialog(QDialog):
                 if central_ids:
                     self.provider.decide_import_evidence(
                         central_ids, "map", selected_field=field,
+                        custom_field_name=custom_field_name,
                         scope=scope, source_path=source_path,
                         context=mapping_context,
                         reason="Approved website-specific source field mapping",
@@ -430,7 +468,8 @@ class RosterEvidenceReviewDialog(QDialog):
                         source_domain=next(iter(domains)),
                         source_label=rows[0][2].get("source_label", ""),
                         source_path=source_path,
-                        knowledge_key=field,
+                        knowledge_key=None if custom_field_name else field,
+                        custom_field_name=custom_field_name,
                         context=mapping_context,
                     )
             except Exception as error:
@@ -443,6 +482,7 @@ class RosterEvidenceReviewDialog(QDialog):
             try:
                 self.provider.decide_import_evidence(
                     central_ids, "map", selected_field=field,
+                    custom_field_name=custom_field_name,
                     scope="import",
                     context=mapping_context,
                     reason="Approved for this extraction batch",
@@ -454,21 +494,25 @@ class RosterEvidenceReviewDialog(QDialog):
                 )
         mapped = 0
         for (record_index, event_index, event, record, _domain, _decision), value in zip(rows, normalized_values):
-            if field == "name":
+            if custom_field_name:
+                record.setdefault("custom_fields", {})[custom_field_name] = value
+            elif field == "name":
                 record["name"] = value
                 parts = value.split()
                 record["first_name"] = " ".join(parts[:-1]) if len(parts) > 1 else value
                 record["last_name"] = parts[-1] if len(parts) > 1 else ""
             else:
                 record[field] = value
-            # The normalized destination becomes the working field, while the
-            # exact source value remains in raw_fields/source_evidence.
-            custom_fields = record.get("custom_fields") or {}
-            source_label = event.get("source_label")
-            if source_label in custom_fields:
+            # Keep original evidence/raw_fields intact; only remove the
+            # unresolved display copy when it is distinct from the destination.
+            custom_fields = record.setdefault("custom_fields", {})
+            source_label = clean_text(event.get("source_label"))
+            if source_label in custom_fields and source_label.casefold() != clean_text(custom_field_name).casefold():
                 custom_fields.pop(source_label, None)
-                record["custom_fields"] = custom_fields
-            self._record_decision(record, record_index, event_index, event, "map", field)
+            self._record_decision(
+                record, record_index, event_index, event, "map",
+                f"custom_field:{custom_field_name}" if custom_field_name else field,
+            )
             mapped += 1
         self.refresh_tables()
         QMessageBox.information(self, "Mapping Applied", f"Mapped {mapped} selected source observations to {field.replace('_', ' ').title()}.")

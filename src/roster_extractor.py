@@ -613,11 +613,19 @@ def source_field_type(label):
 
     return ""
 
+try:
+    from session_store import load_session
+    _roster_session = load_session() or {}
+    ROSTER_ORGANIZATION_ID = _roster_session.get("organization_id")
+except Exception:
+    ROSTER_ORGANIZATION_ID = None
+
 ROSTER_INTELLIGENCE = RosterIntelligence(
     local_field_resolver=source_field_type,
     hosted_provider=ServiceIntelligenceProvider(
         base_url="http://127.0.0.1:8000",
         timeout=2.0,
+        organization_id=ROSTER_ORGANIZATION_ID,
     ),
 )    
 
@@ -838,6 +846,39 @@ def store_source_field(
         field = ""
 
     if field:
+        # Website-approved custom destinations are stored in custom_fields,
+        # not as undeclared top-level player attributes.
+        if field.startswith("custom_field:"):
+            custom_name = clean_text(field.split(":", 1)[1])
+            if not custom_name:
+                return reject(
+                    "rejected", "saved_custom_field_mapping_has_no_destination_name",
+                    "custom_field_mapping", interpretation=interpretation,
+                )
+            raw_fields[label] = original_value
+            existing = custom_fields.get(custom_name)
+            if existing is None or not clean_text(existing):
+                custom_fields[custom_name] = value
+            elif clean_text(existing).casefold() != value.casefold():
+                alternatives = custom_fields.setdefault(
+                    f"{custom_name} (additional values)", []
+                )
+                if not isinstance(alternatives, list):
+                    alternatives = [alternatives]
+                    custom_fields[f"{custom_name} (additional values)"] = alternatives
+                if value not in alternatives:
+                    alternatives.append(value)
+            record_source_evidence(
+                player, original_label, original_value,
+                stage="website_custom_field_mapping",
+                status="accepted",
+                reason="applied_saved_website_custom_field_mapping",
+                proposed_field=custom_name,
+                interpretation=interpretation,
+                context=context,
+            )
+            return True
+
         normalized_value = value
         if field == "jersey_number":
             normalized_value = value.lstrip("#").strip()
@@ -3417,6 +3458,17 @@ class RosterEngine:
 
         if not original_url.startswith(("http://", "https://")):
             original_url = "https://" + original_url
+        try:
+            from session_store import load_session
+            active_session = load_session() or {}
+            ROSTER_INTELLIGENCE.hosted_provider.organization_id = (
+                str(active_session.get("organization_id"))
+                if active_session.get("organization_id") is not None
+                else None
+            )
+        except Exception:
+            pass
+
         ROSTER_INTELLIGENCE.begin_extraction_batch(original_url)
 
         page_results = []
@@ -3447,6 +3499,11 @@ class RosterEngine:
                     f"{candidate_url}: "
                     f"{type(error).__name__}: {error}"
                 )
+
+        if page_results:
+            # Mapping lookup must use the same final host that is recorded
+            # with source evidence when the source redirects.
+            ROSTER_INTELLIGENCE.update_source_url(page_results[0]["final_url"])
 
         def process_page(page, page_index):
             candidates, page_errors = RosterEngine.collect_candidates(
@@ -4347,7 +4404,12 @@ class RosterExtractorWindow(QMainWindow):
             provider=ROSTER_INTELLIGENCE.hosted_provider,
             parent=self,
         )
-        dialog.exec()
+        result = dialog.exec()
+        if result == QDialog.DialogCode.Accepted:
+            # The evidence dialog mutates current_players in place. Rebuild
+            # the editable table so stale cells cannot overwrite those
+            # changes when read_results() runs during save/export.
+            self.display_players(self.current_players)
 
     # --------------------------------------------------------
     # INDIVIDUAL EXTRACTION

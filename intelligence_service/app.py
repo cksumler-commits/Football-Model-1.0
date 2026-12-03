@@ -44,6 +44,7 @@ class FieldInterpretationRequest(BaseModel):
 
     batch_id: Optional[UUID] = None
     source_url: Optional[str] = Field(default=None, max_length=2000)
+    organization_id: Optional[str] = Field(default=None, max_length=128)
     sample_values: list[str] = Field(default_factory=list, max_length=12)
     nearby_headers: list[str] = Field(default_factory=list, max_length=30)
     surrounding_record: dict = Field(default_factory=dict)
@@ -152,6 +153,16 @@ class RosterImportDecisionRequest(BaseModel):
     source_path: Optional[str] = Field(default=None, max_length=1000)
     context: str = Field(default="college_roster", min_length=1, max_length=100)
     reason: Optional[str] = Field(default=None, max_length=1000)
+    custom_field_name: Optional[str] = Field(default=None, max_length=80)
+    organization_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class WebsiteMappingResolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_url: str = Field(min_length=1, max_length=2000)
+    source_label: str = Field(min_length=1, max_length=150)
+    context: str = Field(default="college_roster", min_length=1, max_length=100)
+    organization_id: Optional[str] = Field(default=None, max_length=128)
 
 
 class WebsiteFieldMappingRequest(BaseModel):
@@ -160,7 +171,9 @@ class WebsiteFieldMappingRequest(BaseModel):
     source_label: str = Field(min_length=1, max_length=150)
     source_path: Optional[str] = Field(default=None, max_length=1000)
     context: str = Field(default="college_roster", min_length=1, max_length=100)
-    knowledge_key: str = Field(min_length=1, max_length=100)
+    knowledge_key: Optional[str] = Field(default=None, max_length=100)
+    custom_field_name: Optional[str] = Field(default=None, max_length=80)
+    organization_id: Optional[str] = Field(default=None, max_length=128)
 
 
 # ============================================================
@@ -436,15 +449,20 @@ def interpret_field(request: FieldInterpretationRequest):
                       AND w.normalized_label = %s
                       AND w.context = %s
                       AND (w.source_path = %s OR w.source_path IS NULL)
+                      AND (w.organization_id = %s OR w.organization_id IS NULL)
                       AND w.status = 'active'
                       AND kc.status = 'active'
-                    ORDER BY CASE WHEN w.source_path = %s THEN 0 ELSE 1 END
+                    ORDER BY
+                        CASE WHEN w.source_path = %s THEN 0 ELSE 1 END,
+                        CASE WHEN w.organization_id = %s THEN 0 ELSE 1 END
                     LIMIT 1
                     """,
                     (
                         source_domain, normalized, context or "college_roster",
                         urlparse(request.source_url).path if request.source_url else "",
+                        request.organization_id,
                         urlparse(request.source_url).path if request.source_url else "",
+                        request.organization_id,
                     ),
                 )
                 website_match = cursor.fetchone()
@@ -2035,49 +2053,51 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         status_code=422,
                         detail="Website-level bulk mapping requires one source domain and one normalized source label.",
                     )
-                cursor.execute(
-                    "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
-                    (request.selected_field,),
-                )
-                concept = cursor.fetchone()
-                if not concept:
-                    raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
-                for event in events:
-                    supported, _score, support_reason = _contextual_match_evidence(
-                        request.selected_field,
-                        event[2],
-                        request.context,
-                        [],
-                        [],
-                        {
-                            "record_type": event[6] or (
-                                "staff_directory" if request.context == "staff_directory" else "roster_record"
-                            ),
-                            "source_kind": request.context,
-                        },
+                custom_name = (
+                    request.custom_field_name
+                    or (
+                        request.selected_field.split(":", 1)[1]
+                        if str(request.selected_field).startswith("custom_field:")
+                        else None
                     )
-                    if supported is False:
+                )
+                concept_id = None
+                if custom_name:
+                    if not request.organization_id:
                         raise HTTPException(
                             status_code=422,
-                            detail=(
-                                f"Bulk mapping rejected for source label '{event[2]}': "
-                                + support_reason
-                            ),
+                            detail="Organization context is required to save a custom roster field mapping.",
                         )
+                else:
+                    cursor.execute(
+                        "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
+                        (request.selected_field,),
+                    )
+                    concept = cursor.fetchone()
+                    if not concept:
+                        raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
+                    concept_id = concept[0]
                 cursor.execute(
                     """
                     INSERT INTO website_field_mappings (
-                        source_domain, source_path, source_label, normalized_label, context, concept_id
+                        source_domain, source_path, source_label, normalized_label,
+                        context, concept_id, custom_field_name, organization_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (source_domain, (COALESCE(source_path, '')), normalized_label, context)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (
+                        source_domain, (COALESCE(source_path, '')),
+                        normalized_label, context, (COALESCE(organization_id, ''))
+                    )
                     DO UPDATE SET concept_id = EXCLUDED.concept_id,
+                                  custom_field_name = EXCLUDED.custom_field_name,
+                                  source_label = EXCLUDED.source_label,
                                   status = 'active', updated_at = NOW()
                     """,
                     (
                         next(iter(domains)),
                         (request.source_path if request.scope == "page" else None),
-                        events[0][2], next(iter(labels)), request.context, concept[0],
+                        events[0][2], next(iter(labels)), request.context,
+                        concept_id, custom_name, request.organization_id,
                     ),
                 )
             for event_id in request.event_ids:
@@ -2092,10 +2112,62 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
     return {"result": "recorded", "decision_count": len(request.event_ids)}
 
 
+@app.post("/v1/website-mappings/resolve")
+def resolve_website_field_mapping(request: WebsiteMappingResolveRequest):
+    parsed = urlparse(request.source_url)
+    if not parsed.hostname:
+        raise HTTPException(status_code=422, detail="source_url must contain a valid hostname.")
+    domain = normalize_source_domain(parsed.hostname)
+    normalized = normalize_label(request.source_label)
+    context = normalize_label(request.context).replace(" ", "_")
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT w.knowledge_key, w.custom_field_name
+                FROM (
+                    SELECT m.*, kc.knowledge_key
+                    FROM website_field_mappings m
+                    LEFT JOIN knowledge_concepts kc ON kc.id = m.concept_id
+                    WHERE m.source_domain = %s
+                      AND m.normalized_label = %s
+                      AND m.context = %s
+                      AND (m.source_path = %s OR m.source_path IS NULL)
+                      AND (m.organization_id = %s OR m.organization_id IS NULL)
+                      AND m.status = 'active'
+                ) AS w
+                ORDER BY
+                    CASE WHEN w.source_path = %s THEN 0 ELSE 1 END,
+                    CASE WHEN w.organization_id = %s THEN 0 ELSE 1 END,
+                    w.updated_at DESC
+                LIMIT 1
+                """,
+                (
+                    domain, normalized, context, parsed.path or "",
+                    request.organization_id, parsed.path or "",
+                    request.organization_id,
+                ),
+            )
+            row = cursor.fetchone()
+    if not row:
+        return {"mapped": False}
+    knowledge_key, custom_field_name = row
+    if not knowledge_key and not custom_field_name:
+        return {"mapped": False}
+    return {
+        "mapped": True,
+        "knowledge_key": knowledge_key,
+        "custom_field_name": custom_field_name,
+        "source_domain": domain,
+        "source_path": parsed.path or None,
+    }
+
+
 @app.get("/v1/website-mappings")
 def get_website_field_mappings(
     source_domain: str = Query(min_length=1, max_length=255),
     context: str = Query(default="college_roster", max_length=100),
+    organization_id: Optional[str] = Query(default=None, max_length=128),
 ):
     domain = normalize_source_domain(source_domain)
     with get_intelligence_connection() as conn:
@@ -2103,14 +2175,16 @@ def get_website_field_mappings(
             cursor.execute(
                 """
                 SELECT w.id, w.source_domain, w.source_path, w.source_label, w.normalized_label,
-                       w.context, kc.knowledge_key, kc.display_name,
+                       w.context, kc.knowledge_key, COALESCE(w.custom_field_name, kc.display_name),
                        w.status, w.updated_at
                 FROM website_field_mappings w
-                JOIN knowledge_concepts kc ON kc.id = w.concept_id
-                WHERE w.source_domain = %s AND w.context = %s
+                LEFT JOIN knowledge_concepts kc ON kc.id = w.concept_id
+                WHERE w.source_domain = %s
+                  AND w.context = %s
+                  AND (w.organization_id = %s OR w.organization_id IS NULL)
                 ORDER BY w.source_label
                 """,
-                (domain, context),
+                (domain, context, organization_id),
             )
             rows = cursor.fetchall()
     keys = [
@@ -2125,28 +2199,54 @@ def create_website_field_mapping(request: WebsiteFieldMappingRequest):
     domain = normalize_source_domain(request.source_domain)
     normalized = normalize_label(request.source_label)
     context = normalize_label(request.context).replace(" ", "_")
+    custom_name = str(request.custom_field_name or "").strip() or None
+    concept_id = None
+    if custom_name:
+        if not request.organization_id:
+            raise HTTPException(
+                status_code=422,
+                detail="Organization context is required to save a custom roster field mapping.",
+            )
+    elif request.knowledge_key:
+        with get_intelligence_connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
+                    (request.knowledge_key,),
+                )
+                concept = cursor.fetchone()
+                if not concept:
+                    raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
+                concept_id = concept[0]
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="Choose either a standard destination or a custom field name.",
+        )
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
-                "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
-                (request.knowledge_key,),
-            )
-            concept = cursor.fetchone()
-            if not concept:
-                raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
-            cursor.execute(
                 """
                 INSERT INTO website_field_mappings (
-                    source_domain, source_path, source_label, normalized_label, context, concept_id
+                    source_domain, source_path, source_label, normalized_label,
+                    context, concept_id, custom_field_name, organization_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s)
-                ON CONFLICT (source_domain, (COALESCE(source_path, '')), normalized_label, context)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (
+                    source_domain, (COALESCE(source_path, '')),
+                    normalized_label, context, (COALESCE(organization_id, ''))
+                )
                 DO UPDATE SET source_label = EXCLUDED.source_label,
                               concept_id = EXCLUDED.concept_id,
+                              custom_field_name = EXCLUDED.custom_field_name,
                               status = 'active', updated_at = NOW()
                 RETURNING id
                 """,
-                (domain, request.source_path, request.source_label.strip(), normalized, context, concept[0]),
+                (
+                    domain, request.source_path, request.source_label.strip(),
+                    normalized, context, concept_id, custom_name,
+                    request.organization_id,
+                ),
             )
             mapping_id = cursor.fetchone()[0]
     return {"result": "saved", "mapping_id": mapping_id, "source_domain": domain}

@@ -90,6 +90,40 @@ class RosterPageAnalyzerTests(unittest.TestCase):
         self.assertEqual(second.canonical_field, "hometown")
         self.assertEqual(provider.calls, 2)
 
+    def test_saved_website_custom_mapping_precedes_local_field_inference(self):
+        class WebsiteMappingProvider:
+            organization_id = "org-123"
+
+            def resolve_website_mapping(self, **kwargs):
+                self.request = kwargs
+                return {
+                    "mapped": True,
+                    "custom_field_name": "Recruiting Region",
+                    "knowledge_key": None,
+                }
+
+        provider = WebsiteMappingProvider()
+        intelligence = RosterIntelligence(
+            lambda label: "hometown",
+            hosted_provider=provider,
+        )
+        intelligence.begin_extraction_batch(
+            "https://example.edu/sports/football/roster"
+        )
+
+        result = intelligence.interpret_field(
+            "From",
+            ["Baton Rouge, La."],
+        )
+
+        self.assertEqual(result.status, "recognized")
+        self.assertEqual(result.source, "website_field_mapping")
+        self.assertEqual(result.canonical_field, "custom_field:Recruiting Region")
+        self.assertEqual(
+            provider.request["organization_id"],
+            "org-123",
+        )
+
     def test_staff_card_is_not_emitted_as_player(self):
         soup = BeautifulSoup(
             """
