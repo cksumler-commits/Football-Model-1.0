@@ -1,0 +1,297 @@
+"""Review, filter, and correct source evidence from the current website extraction batch."""
+
+import re
+from urllib.parse import urlparse
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+)
+
+from roster_extractor import PLAYER_FIELDS, clean_text
+
+
+class RosterEvidenceReviewDialog(QDialog):
+    """Batch-scoped source evidence review; source observations are never overwritten."""
+
+    CATEGORIES = [
+        ("Pending Review", {"unresolved"}),
+        ("Rejected", {"rejected"}),
+        ("Ignored", {"ignored"}),
+        ("Accepted", {"accepted"}),
+    ]
+
+    def __init__(self, records, provider=None, parent=None):
+        super().__init__(parent)
+        self.records = records
+        self.provider = provider
+        self.setWindowTitle("Website Roster Evidence Review")
+        self.resize(1450, 850)
+        self.tables = {}
+        self.rows_by_category = {}
+        self._build_ui()
+        self.refresh_tables()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.addWidget(QLabel(
+            "Review source evidence from this extraction batch. Original labels and values "
+            "are immutable; corrections are stored as separate decisions."
+        ))
+
+        filters = QHBoxLayout()
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText(
+            "Search source label, value, website, reason, stage, or player…"
+        )
+        self.search_input.textChanged.connect(self.refresh_tables)
+        filters.addWidget(self.search_input, 2)
+
+        self.domain_filter = QComboBox()
+        self.domain_filter.addItem("All websites")
+        self.domain_filter.currentIndexChanged.connect(self.refresh_tables)
+        filters.addWidget(self.domain_filter)
+        root.addLayout(filters)
+
+        self.tabs = QTabWidget()
+        self.tabs.currentChanged.connect(self._update_action_state)
+        for title, _statuses in self.CATEGORIES:
+            table = QTableWidget(0, 9)
+            table.setHorizontalHeaderLabels([
+                "Player / Record", "Website", "Source Label", "Original Value",
+                "Stage", "Reason", "Proposed Field", "Interpretation", "Decision",
+            ])
+            table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+            table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            table.horizontalHeader().setStretchLastSection(True)
+            self.tables[title] = table
+            self.tabs.addTab(table, title)
+        root.addWidget(self.tabs, 1)
+
+        actions = QHBoxLayout()
+        self.field_combo = QComboBox()
+        self.field_combo.addItem("Select destination field…", "")
+        for field in PLAYER_FIELDS:
+            self.field_combo.addItem(field.replace("_", " ").title(), field)
+        self.field_combo.addItem("Staff Role", "staff_role")
+        self.field_combo.addItem("Record Type", "record_type")
+        actions.addWidget(self.field_combo)
+
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItem("This import only", "import")
+        self.scope_combo.addItem("This website/domain", "website")
+        actions.addWidget(self.scope_combo)
+
+        self.map_button = QPushButton("Map Selected Items")
+        self.map_button.clicked.connect(self.map_selected)
+        actions.addWidget(self.map_button)
+
+        self.ignore_button = QPushButton("Mark Selected Ignored")
+        self.ignore_button.clicked.connect(self.ignore_selected)
+        actions.addWidget(self.ignore_button)
+
+        self.reject_button = QPushButton("Mark Selected Rejected")
+        self.reject_button.clicked.connect(self.reject_selected)
+        actions.addWidget(self.reject_button)
+
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        root.addLayout(actions)
+
+    def _all_events(self):
+        result = []
+        for record_index, record in enumerate(self.records):
+            for event_index, event in enumerate(record.get("source_evidence") or []):
+                result.append((record_index, event_index, event, record))
+        return result
+
+    def refresh_tables(self):
+        all_events = self._all_events()
+        domains = sorted({
+            event.get("source_domain")
+            or (urlparse(event.get("source_url") or "").hostname or "")
+            for _, _, event, _ in all_events
+            if event.get("source_domain") or event.get("source_url")
+        })
+        selected_domain = self.domain_filter.currentText()
+        self.domain_filter.blockSignals(True)
+        self.domain_filter.clear()
+        self.domain_filter.addItem("All websites")
+        self.domain_filter.addItems(domains)
+        if selected_domain in domains or selected_domain == "All websites":
+            self.domain_filter.setCurrentText(selected_domain)
+        self.domain_filter.blockSignals(False)
+
+        query = self.search_input.text().strip().casefold()
+        selected_domain = self.domain_filter.currentText()
+        for title, statuses in self.CATEGORIES:
+            rows = []
+            for record_index, event_index, event, record in all_events:
+                if event.get("status") not in statuses:
+                    continue
+                domain = event.get("source_domain") or (
+                    urlparse(event.get("source_url") or "").hostname or ""
+                )
+                if selected_domain != "All websites" and domain != selected_domain:
+                    continue
+                decision_list = record.get("evidence_decisions") or []
+                decision = next((
+                    item.get("decision_type", "")
+                    for item in reversed(decision_list)
+                    if item.get("record_index") == record_index
+                    and item.get("event_index") == event_index
+                ), "")
+                searchable = " ".join([
+                    str(record.get("name") or ""),
+                    str(domain),
+                    str(event.get("source_label") or ""),
+                    str(event.get("source_value") or ""),
+                    str(event.get("stage") or ""),
+                    str(event.get("reason") or ""),
+                    str(event.get("proposed_field") or ""),
+                    str(event.get("interpretation_explanation") or ""),
+                    str(decision),
+                ]).casefold()
+                if query and query not in searchable:
+                    continue
+                rows.append((record_index, event_index, event, record, domain, decision))
+            self.rows_by_category[title] = rows
+            table = self.tables[title]
+            table.setRowCount(len(rows))
+            for row_index, (record_index, event_index, event, record, domain, decision) in enumerate(rows):
+                values = [
+                    str(record.get("name") or "(unnamed record)"),
+                    str(domain or "(unknown)"),
+                    str(event.get("source_label") or ""),
+                    str(event.get("source_value") or ""),
+                    str(event.get("stage") or ""),
+                    str(event.get("reason") or ""),
+                    str(event.get("proposed_field") or ""),
+                    str(event.get("interpretation_explanation") or ""),
+                    str(decision or "—"),
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setData(Qt.ItemDataRole.UserRole, (record_index, event_index))
+                    table.setItem(row_index, column, item)
+            table.resizeColumnsToContents()
+        self._update_action_state()
+
+    def _active_rows(self):
+        title = self.tabs.tabText(self.tabs.currentIndex())
+        table = self.tables[title]
+        rows = []
+        for selected in table.selectionModel().selectedRows():
+            if 0 <= selected.row() < len(self.rows_by_category.get(title, [])):
+                rows.append(self.rows_by_category[title][selected.row()])
+        return rows
+
+    def _update_action_state(self, *_args):
+        selected = self._active_rows() if hasattr(self, "tables") and self.tabs.count() else []
+        self.map_button.setEnabled(bool(selected) and bool(self.field_combo.currentData()))
+        self.ignore_button.setEnabled(bool(selected))
+        self.reject_button.setEnabled(bool(selected))
+
+    @staticmethod
+    def _normalize_value(field, value):
+        value = clean_text(value)
+        if field == "jersey_number":
+            return value.lstrip("#").strip()
+        if field == "height":
+            value = value.replace("′", "'").replace("″", '"')
+            match = re.search(r"(?<!\d)([4-7])\s*['-]\s*(\d{1,2})", value)
+            if match:
+                inches = int(match.group(2))
+                if 0 <= inches <= 11:
+                    return f"{match.group(1)}'{inches}\""
+        if field == "position":
+            return value.upper()
+        if field == "class_year":
+            aliases = {
+                "fr": "Freshman", "so": "Sophomore", "jr": "Junior",
+                "sr": "Senior", "gr": "Graduate", "5th": "Fifth Year",
+                "rfr": "Redshirt Freshman", "rso": "Redshirt Sophomore",
+                "rjr": "Redshirt Junior", "rsr": "Redshirt Senior",
+            }
+            return aliases.get(value.replace(".", "").casefold(), value)
+        return value
+
+    def _record_decision(self, record, record_index, event_index, event, decision_type, field=None):
+        record.setdefault("evidence_decisions", []).append({
+            "record_index": record_index,
+            "event_index": event_index,
+            "source_label": event.get("source_label"),
+            "source_value": event.get("source_value"),
+            "decision_type": decision_type,
+            "selected_field": field,
+            "scope": self.scope_combo.currentData() if decision_type == "map" else "import",
+            "reason": "Human decision from website evidence review",
+        })
+
+    def map_selected(self):
+        rows = self._active_rows()
+        field = self.field_combo.currentData()
+        if not rows or not field:
+            QMessageBox.warning(self, "Select Items and Destination", "Select source items and a destination field.")
+            return
+        if self.scope_combo.currentData() == "website":
+            domains = {domain for _, _, _, _, domain, _ in rows}
+            labels = {clean_text(event.get("source_label")).casefold() for _, _, event, _, _, _ in rows}
+            if len(domains) != 1 or len(labels) != 1 or not next(iter(domains), ""):
+                QMessageBox.warning(
+                    self, "Bulk Website Mapping Requires One Source",
+                    "Website-level bulk mapping requires one website and one source label. "
+                    "Filter or select a compatible group first."
+                )
+                return
+            if self.provider is None:
+                QMessageBox.warning(self, "Intelligence Service Unavailable", "Website mappings require the intelligence service.")
+                return
+            try:
+                self.provider.save_website_mapping(
+                    source_domain=next(iter(domains)),
+                    source_label=rows[0][2].get("source_label", ""),
+                    source_path=urlparse(rows[0][2].get("source_url") or "").path or None,
+                    knowledge_key=field,
+                    context="college_roster",
+                )
+            except Exception as error:
+                QMessageBox.critical(
+                    self, "Website Mapping Could Not Be Saved",
+                    f"{type(error).__name__}: {error}\n\nThe local records were not changed."
+                )
+                return
+        mapped = 0
+        for record_index, event_index, event, record, _domain, _decision in rows:
+            value = self._normalize_value(field, event.get("source_value") or "")
+            if not value:
+                continue
+            if field == "name":
+                record["name"] = value
+                parts = value.split()
+                record["first_name"] = " ".join(parts[:-1]) if len(parts) > 1 else value
+                record["last_name"] = parts[-1] if len(parts) > 1 else ""
+            else:
+                record[field] = value
+            self._record_decision(record, record_index, event_index, event, "map", field)
+            mapped += 1
+        self.refresh_tables()
+        QMessageBox.information(self, "Mapping Applied", f"Mapped {mapped} selected source observations to {field.replace('_', ' ').title()}.")
+
+    def _bulk_decision(self, decision_type):
+        rows = self._active_rows()
+        if not rows:
+            return
+        for record_index, event_index, event, record, _domain, _decision in rows:
+            self._record_decision(record, record_index, event_index, event, decision_type)
+        self.refresh_tables()
+        QMessageBox.information(self, "Decisions Recorded", f"Recorded {len(rows)} {decision_type} decisions. Original source evidence was not changed.")
+
+    def ignore_selected(self):
+        self._bulk_decision("ignore")
+
+    def reject_selected(self):
+        self._bulk_decision("reject")
