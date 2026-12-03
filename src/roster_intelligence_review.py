@@ -1130,3 +1130,15 @@ class ImportEvidenceHistoryDialog(QDialog):
         self.refresh_events()
 
 
+
+
+if __name__ == "__main__":
+    import sys
+    from PySide6.QtWidgets import QApplication
+
+    application = QApplication(sys.argv)
+    review_dialog = RosterIntelligenceReviewDialog(
+        provider=ServiceIntelligenceProvider()
+    )
+    review_dialog.exec()
+    sys.exit(0)
