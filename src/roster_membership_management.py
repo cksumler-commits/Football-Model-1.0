@@ -940,8 +940,9 @@ class RosterMembershipManagementDialog(QDialog):
             self,
             f"Confirm {source_type.title()} Roster Import",
             (
-                f"Import {len(normalized)} named player candidate(s) into "
-                f"the {self.team_name} {self.season} roster?\n\n"
+                f"Import {named_count} named player candidate(s) into "
+                f"the {self.team_name} {self.season} roster?\n"
+                f"Records missing names and skipped: {missing_count}\n\n"
                 "Existing roster memberships will not be overwritten. "
                 "Unmapped source values and source evidence will be retained."
             ),
