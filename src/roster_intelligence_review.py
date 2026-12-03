@@ -896,11 +896,11 @@ class ImportEvidenceHistoryDialog(QDialog):
         filters.addWidget(refresh)
         root.addLayout(filters)
 
-        self.table = QTableWidget(0, 12)
+        self.table = QTableWidget(0, 13)
         self.table.setHorizontalHeaderLabels([
             "Event ID", "Website", "Batch", "Record Type", "Context",
             "Source Label", "Original Value", "Stage", "Outcome", "Reason",
-            "Latest Decision", "Mapped Field",
+            "Latest Decision", "Mapped Field", "Decision Reason",
         ])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
@@ -988,6 +988,7 @@ class ImportEvidenceHistoryDialog(QDialog):
                 event.get("reason", ""),
                 event.get("latest_decision") or "—",
                 event.get("decision_field") or "—",
+                event.get("decision_reason") or "—",
             ]
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(str(value or "")))
