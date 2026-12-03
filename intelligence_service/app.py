@@ -1906,20 +1906,21 @@ def submit_roster_import_evidence(request: RosterImportEvidenceRequest):
                 cursor.execute(
                     """
                     INSERT INTO roster_import_events (
-                        batch_id, source_domain, source_url, record_type,
+                        batch_id, source_domain, source_url, record_type, context,
                         source_label, source_value, stage, status, reason,
                         proposed_field, interpretation_status,
                         interpretation_source, interpretation_explanation,
                         evidence
                     )
                     VALUES (
-                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
                     )
                     RETURNING id
                     """,
                     (
                         request.batch_id, event_domain, event_url,
                         str(event.get("record_type") or "player")[:30],
+                        str(event.get("context") or "college_roster")[:100],
                         label[:150], str(event.get("source_value") or ""),
                         str(event.get("stage") or "unknown")[:80], status,
                         str(event.get("reason") or ""),
@@ -1971,7 +1972,7 @@ def get_roster_import_evidence(
         with conn.cursor() as cursor:
             cursor.execute(
                 f"""
-                SELECT id, batch_id, source_domain, source_url, record_type,
+                SELECT id, batch_id, source_domain, source_url, record_type, context,
                        source_label, source_value, stage, status, reason,
                        proposed_field, interpretation_status,
                        interpretation_source, interpretation_explanation,
@@ -1996,7 +1997,7 @@ def get_roster_import_evidence(
             )
             rows = cursor.fetchall()
     keys = [
-        "event_id", "batch_id", "source_domain", "source_url", "record_type",
+        "event_id", "batch_id", "source_domain", "source_url", "record_type", "context",
         "source_label", "source_value", "stage", "status", "reason",
         "proposed_field", "interpretation_status", "interpretation_source",
         "interpretation_explanation", "evidence", "created_at",
