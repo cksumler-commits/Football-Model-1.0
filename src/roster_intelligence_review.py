@@ -115,9 +115,9 @@ class RosterIntelligenceReviewDialog(QDialog):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        self.candidate_table = QTableWidget(0, 4)
+        self.candidate_table = QTableWidget(0, 5)
         self.candidate_table.setHorizontalHeaderLabels(
-            ["ID", "Type", "Source / Proposal", "Semantic Context"]
+            ["ID", "Type", "Source / Proposal", "Semantic Context", "Status"]
         )
         self.candidate_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -358,6 +358,7 @@ class RosterIntelligenceReviewDialog(QDialog):
                 candidate_type,
                 str(label),
                 str(context),
+                str(candidate.get("status", "")),
             ]
             for column, value in enumerate(values):
                 self.candidate_table.setItem(row, column, QTableWidgetItem(value))
