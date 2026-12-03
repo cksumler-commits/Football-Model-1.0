@@ -1,0 +1,49 @@
+-- Migration 005: Website-scoped roster mappings and immutable import evidence.
+-- These records are separate from shared terminology observations/candidates.
+
+CREATE TABLE IF NOT EXISTS website_field_mappings (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source_domain VARCHAR(255) NOT NULL,
+    source_label VARCHAR(150) NOT NULL,
+    normalized_label VARCHAR(150) NOT NULL,
+    context VARCHAR(100) NOT NULL DEFAULT 'college_roster',
+    concept_id BIGINT NOT NULL REFERENCES knowledge_concepts(id),
+    status VARCHAR(20) NOT NULL DEFAULT 'active',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_website_mapping_status
+        CHECK (status IN ('active', 'inactive')),
+    CONSTRAINT uq_website_field_mapping
+        UNIQUE (source_domain, normalized_label, context)
+);
+
+CREATE INDEX IF NOT EXISTS idx_website_field_mappings_lookup
+    ON website_field_mappings(source_domain, normalized_label, context, status);
+
+CREATE TABLE IF NOT EXISTS roster_import_events (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    batch_id UUID,
+    source_domain VARCHAR(255),
+    source_url TEXT,
+    record_type VARCHAR(30),
+    source_label TEXT NOT NULL,
+    source_value TEXT,
+    stage VARCHAR(80) NOT NULL,
+    status VARCHAR(30) NOT NULL,
+    reason TEXT,
+    proposed_field VARCHAR(100),
+    interpretation_status VARCHAR(30),
+    interpretation_source VARCHAR(80),
+    interpretation_explanation TEXT,
+    evidence JSONB NOT NULL DEFAULT '{}'::JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT valid_roster_import_event_status
+        CHECK (status IN ('accepted', 'rejected', 'unresolved', 'ignored'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_roster_import_events_batch
+    ON roster_import_events(batch_id);
+CREATE INDEX IF NOT EXISTS idx_roster_import_events_domain_status
+    ON roster_import_events(source_domain, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_roster_import_events_label
+    ON roster_import_events(source_label);
