@@ -40,6 +40,13 @@ class RosterIntelligenceReviewDialog(QDialog):
         self._build_ui()
         self.refresh_data()
 
+    def open_import_history(self):
+        dialog = ImportEvidenceHistoryDialog(
+            provider=self.provider,
+            parent=self,
+        )
+        dialog.exec()
+
     def open_website_mappings(self):
         dialog = WebsiteMappingsDialog(
             provider=self.provider,
@@ -98,6 +105,9 @@ class RosterIntelligenceReviewDialog(QDialog):
         self.website_mappings_button = QPushButton("Website Intelligence")
         self.website_mappings_button.clicked.connect(self.open_website_mappings)
         toolbar.addWidget(self.website_mappings_button)
+        self.import_history_button = QPushButton("Import Evidence History")
+        self.import_history_button.clicked.connect(self.open_import_history)
+        toolbar.addWidget(self.import_history_button)
         self.connection_label = QLabel("Not loaded")
         toolbar.addWidget(self.connection_label)
         toolbar.addStretch()
@@ -835,5 +845,190 @@ class WebsiteMappingsDialog(QDialog):
             f"Saved {label} → {concept.get('display_name')} for {domain}."
         )
         self.refresh_mappings()
+
+
+
+class ImportEvidenceHistoryDialog(QDialog):
+    """Search all central website extraction evidence and apply bulk decisions."""
+
+    FIELD_OPTIONS = [
+        "name", "first_name", "last_name", "jersey_number", "position",
+        "height", "weight", "class_year", "experience", "hometown",
+        "high_school", "previous_school", "major", "transfer_status",
+        "social_links", "staff_role", "record_type",
+    ]
+
+    def __init__(self, provider, parent=None):
+        super().__init__(parent)
+        self.provider = provider
+        self.events = []
+        self.setWindowTitle("Central Website Import Evidence History")
+        self.resize(1500, 850)
+        root = QVBoxLayout(self)
+
+        filters = QHBoxLayout()
+        self.domain_input = QLineEdit()
+        self.domain_input.setPlaceholderText("Website domain (optional)")
+        filters.addWidget(self.domain_input)
+        self.status_filter = QComboBox()
+        self.status_filter.addItem("All outcomes", "")
+        for value in ("rejected", "unresolved", "ignored", "accepted"):
+            self.status_filter.addItem(value.title(), value)
+        filters.addWidget(self.status_filter)
+        self.stage_filter = QComboBox()
+        self.stage_filter.addItem("All stages", "")
+        filters.addWidget(self.stage_filter)
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search source label, value, reason…")
+        filters.addWidget(self.search_input, 2)
+        refresh = QPushButton("Search / Refresh")
+        refresh.clicked.connect(self.refresh_events)
+        filters.addWidget(refresh)
+        root.addLayout(filters)
+
+        self.table = QTableWidget(0, 11)
+        self.table.setHorizontalHeaderLabels([
+            "Event ID", "Website", "Batch", "Record Type", "Source Label",
+            "Original Value", "Stage", "Outcome", "Reason", "Latest Decision",
+            "Mapped Field",
+        ])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        root.addWidget(self.table, 1)
+
+        actions = QHBoxLayout()
+        self.field_combo = QComboBox()
+        self.field_combo.addItem("Select destination…", "")
+        for field in self.FIELD_OPTIONS:
+            self.field_combo.addItem(field.replace("_", " ").title(), field)
+        actions.addWidget(self.field_combo)
+
+        self.scope_combo = QComboBox()
+        self.scope_combo.addItem("This batch only", "import")
+        self.scope_combo.addItem("This website/domain", "website")
+        self.scope_combo.addItem("This page only", "page")
+        actions.addWidget(self.scope_combo)
+
+        for label, decision in [
+            ("Map Selected", "map"),
+            ("Ignore Selected", "ignore"),
+            ("Reject Selected", "reject"),
+            ("Retry Selected", "retry"),
+        ]:
+            button = QPushButton(label)
+            button.clicked.connect(
+                lambda _checked=False, selected_decision=decision:
+                    self.apply_decision(selected_decision)
+            )
+            actions.addWidget(button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        root.addLayout(actions)
+
+        self.status_label = QLabel("Load central evidence to begin.")
+        root.addWidget(self.status_label)
+        self.refresh_events()
+
+    def refresh_events(self):
+        try:
+            result = self.provider.get_import_evidence(
+                source_domain=self.domain_input.text().strip() or None,
+                status=self.status_filter.currentData() or None,
+                stage=self.stage_filter.currentData() or None,
+                search=self.search_input.text().strip() or None,
+                limit=2000,
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Evidence History Unavailable", f"{type(error).__name__}: {error}")
+            return
+        self.events = result.get("events", []) or []
+        stages = sorted({event.get("stage") for event in self.events if event.get("stage")})
+        current_stage = self.stage_filter.currentData()
+        self.stage_filter.blockSignals(True)
+        self.stage_filter.clear()
+        self.stage_filter.addItem("All stages", "")
+        for stage in stages:
+            self.stage_filter.addItem(stage, stage)
+        if current_stage:
+            index = self.stage_filter.findData(current_stage)
+            if index >= 0:
+                self.stage_filter.setCurrentIndex(index)
+        self.stage_filter.blockSignals(False)
+
+        self.table.setRowCount(len(self.events))
+        for row, event in enumerate(self.events):
+            values = [
+                event.get("event_id", ""),
+                event.get("source_domain", ""),
+                event.get("batch_id", ""),
+                event.get("record_type", ""),
+                event.get("source_label", ""),
+                event.get("source_value", ""),
+                event.get("stage", ""),
+                event.get("status", ""),
+                event.get("reason", ""),
+                event.get("latest_decision") or "—",
+                event.get("decision_field") or "—",
+            ]
+            for column, value in enumerate(values):
+                self.table.setItem(row, column, QTableWidgetItem(str(value or "")))
+        self.table.resizeColumnsToContents()
+        self.status_label.setText(f"{len(self.events)} central evidence events loaded.")
+
+    def _selected_events(self):
+        indexes = sorted({item.row() for item in self.table.selectionModel().selectedRows()})
+        return [self.events[index] for index in indexes if 0 <= index < len(self.events)]
+
+    def apply_decision(self, decision_type):
+        selected = self._selected_events()
+        if not selected:
+            QMessageBox.information(self, "Nothing Selected", "Select one or more evidence rows.")
+            return
+        selected_field = self.field_combo.currentData() if decision_type == "map" else None
+        if decision_type == "map" and not selected_field:
+            QMessageBox.warning(self, "Destination Required", "Choose a canonical destination field.")
+            return
+        scope = self.scope_combo.currentData() if decision_type == "map" else "import"
+        domains = {event.get("source_domain") for event in selected}
+        labels = {str(event.get("source_label") or "").casefold() for event in selected}
+        record_types = {event.get("record_type") for event in selected}
+        if decision_type == "map" and len(labels) != 1:
+            QMessageBox.warning(self, "Select One Source Label", "Bulk mapping requires one source label at a time.")
+            return
+        if decision_type == "map" and scope in {"website", "page"} and (len(domains) != 1 or None in domains):
+            QMessageBox.warning(self, "Select One Website", "Website-level mapping requires one source domain.")
+            return
+        if decision_type == "map" and len(record_types) > 1:
+            QMessageBox.warning(self, "Mixed Record Types", "Do not bulk-map player and staff records together.")
+            return
+        source_path = None
+        if decision_type == "map" and scope == "page":
+            paths = {urlparse(event.get("source_url") or "").path for event in selected}
+            if len(paths) != 1:
+                QMessageBox.warning(self, "Select One Page", "Page-specific mapping requires one source path.")
+                return
+            source_path = next(iter(paths))
+        context = "staff_directory" if record_types == {"staff"} else "college_roster"
+        try:
+            result = self.provider.decide_import_evidence(
+                [event["event_id"] for event in selected],
+                decision_type,
+                selected_field=selected_field,
+                scope=scope,
+                source_path=source_path,
+                context=context,
+                reason="Bulk decision from central import evidence history",
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Decision Failed", f"{type(error).__name__}: {error}")
+            return
+        QMessageBox.information(
+            self, "Decision Recorded",
+            f"Recorded {result.get('decision_count', len(selected))} {decision_type} decisions."
+        )
+        self.refresh_events()
 
 
