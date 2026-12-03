@@ -529,7 +529,7 @@ class RosterIntelligence:
 
         if field_name == "social_links":
             valid = [
-                bool(re.fullmatch(r"(?:https?://\\S+|www\\.\\S+|@[A-Za-z0-9_.-]+)", value))
+                bool(re.fullmatch(r"(?:https?://\S+|www\.\S+|@[A-Za-z0-9_.-]+)", value))
                 for value in values
             ]
             if all(valid):
