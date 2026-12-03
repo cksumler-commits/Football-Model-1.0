@@ -235,6 +235,8 @@ class RosterEvidenceReviewDialog(QDialog):
         value = clean_text(value)
         if field == "jersey_number":
             return value.lstrip("#").strip()
+        if field == "weight":
+            return re.sub(r"\\s*(?:lbs?|pounds?)$", "", value, flags=re.IGNORECASE).strip()
         if field == "height":
             value = value.replace("′", "'").replace("″", '"')
             match = re.search(r"(?<!\d)([4-7])\s*['-]\s*(\d{1,2})", value)
@@ -293,6 +295,30 @@ class RosterEvidenceReviewDialog(QDialog):
             QMessageBox.warning(
                 self, "Select One Source Field",
                 "Bulk mapping applies one correction to one source label at a time. Filter/select matching labels first."
+            )
+            return
+        normalized_values = [
+            self._normalize_value(field, event.get("source_value") or "")
+            for _, _, event, _, _, _ in rows
+        ]
+        invalid_values = []
+        for (_record_index, _event_index, event, _record, _domain, _decision), value in zip(rows, normalized_values):
+            valid = bool(value)
+            if field == "jersey_number":
+                valid = bool(re.fullmatch(r"\\d{1,2}", value))
+            elif field == "weight":
+                valid = bool(re.fullmatch(r"\\d{2,3}", value))
+            elif field == "height":
+                valid = bool(re.fullmatch(r"[4-7]'(?:[0-9]|1[01])\\\"", value))
+            if not valid:
+                invalid_values.append(
+                    f"{event.get('source_label')}: {event.get('source_value')}"
+                )
+        if invalid_values:
+            QMessageBox.warning(
+                self, "Some Values Do Not Match the Destination",
+                "The bulk mapping was not applied because these values fail validation:\\n"
+                + "\\n".join(invalid_values[:12])
             )
             return
         central_ids = [
@@ -361,10 +387,7 @@ class RosterEvidenceReviewDialog(QDialog):
                     f"{type(error).__name__}: {error}\\n\\nThe local mapping will still be applied."
                 )
         mapped = 0
-        for record_index, event_index, event, record, _domain, _decision in rows:
-            value = self._normalize_value(field, event.get("source_value") or "")
-            if not value:
-                continue
+        for (record_index, event_index, event, record, _domain, _decision), value in zip(rows, normalized_values):
             if field == "name":
                 record["name"] = value
                 parts = value.split()
