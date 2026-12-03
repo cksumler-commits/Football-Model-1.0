@@ -385,7 +385,7 @@ class RosterIntelligence:
 
         class_pattern = (
             r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|"
-            r"freshman|sophomore|junior|senior|graduate|"
+            r"freshman|sophomore|junior|senior|graduate|5th|fifth\s*year|"
             r"redshirt\s*(?:freshman|sophomore|junior|senior)|"
             r"r[- ]?(?:fr|so|jr|sr)\.?)$"
         )
@@ -431,7 +431,7 @@ class RosterIntelligence:
             "weight": r"^\d{2,3}(?:\s*(?:lbs?|pounds?))?$",
             "class_year": (
                 r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|"
-                r"sophomore|junior|senior|graduate|redshirt\s*"
+                r"sophomore|junior|senior|graduate|5th|fifth\s*year|redshirt\s*"
                 r"(?:freshman|sophomore|junior|senior)|r[- ]?(?:fr|so|jr|sr)\.?)$"
             ),
             "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
