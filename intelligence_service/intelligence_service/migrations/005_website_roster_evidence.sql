@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS website_field_mappings (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT valid_website_mapping_status
-        CHECK (status IN ('active', 'inactive')),
+        CHECK (status IN ('active', 'inactive'))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_website_field_mapping
