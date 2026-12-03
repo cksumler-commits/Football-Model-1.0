@@ -89,3 +89,24 @@ VALUES
     ('staff_role', 'Staff Role', 'personnel', 'Staff job title or team role.'),
     ('record_type', 'Record Type', 'personnel', 'Whether the record is a player or staff member.')
 ON CONFLICT (knowledge_key) DO NOTHING;
+
+-- Evidence and decisions are append-only. Corrections create new decisions;
+-- they never rewrite the original source observation.
+CREATE OR REPLACE FUNCTION prevent_roster_import_history_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'Roster import evidence and decisions are append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_roster_import_events_immutable
+    ON roster_import_events;
+CREATE TRIGGER trg_roster_import_events_immutable
+    BEFORE UPDATE OR DELETE ON roster_import_events
+    FOR EACH ROW EXECUTE FUNCTION prevent_roster_import_history_mutation();
+
+DROP TRIGGER IF EXISTS trg_roster_import_decisions_immutable
+    ON roster_import_decisions;
+CREATE TRIGGER trg_roster_import_decisions_immutable
+    BEFORE UPDATE OR DELETE ON roster_import_decisions
+    FOR EACH ROW EXECUTE FUNCTION prevent_roster_import_history_mutation();
