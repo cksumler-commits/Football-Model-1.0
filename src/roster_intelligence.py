@@ -73,6 +73,24 @@ class ServiceIntelligenceProvider:
     def get_active_concepts(self):
         return self._get_json("/v1/concepts")
 
+    def get_import_evidence(
+        self, source_domain=None, status=None, stage=None,
+        batch_id=None, search=None, limit=500,
+    ):
+        from urllib.parse import urlencode
+        params = {"limit": int(limit)}
+        if source_domain:
+            params["source_domain"] = source_domain
+        if status:
+            params["status"] = status
+        if stage:
+            params["stage"] = stage
+        if batch_id:
+            params["batch_id"] = batch_id
+        if search:
+            params["search"] = search
+        return self._get_json("/v1/imports/evidence?" + urlencode(params))
+
     def decide_import_evidence(
         self, event_ids, decision_type, selected_field=None,
         scope="import", source_path=None, context="college_roster", reason=None,
