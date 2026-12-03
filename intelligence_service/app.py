@@ -1975,8 +1975,19 @@ def get_roster_import_evidence(
                        source_label, source_value, stage, status, reason,
                        proposed_field, interpretation_status,
                        interpretation_source, interpretation_explanation,
-                       evidence, created_at
+                       evidence, created_at,
+                       latest_decision.decision_type,
+                       latest_decision.selected_field,
+                       latest_decision.scope,
+                       latest_decision.reason
                 FROM roster_import_events
+                LEFT JOIN LATERAL (
+                    SELECT decision_type, selected_field, scope, reason
+                    FROM roster_import_decisions
+                    WHERE event_id = roster_import_events.id
+                    ORDER BY id DESC
+                    LIMIT 1
+                ) AS latest_decision ON TRUE
                 {where_sql}
                 ORDER BY created_at DESC, id DESC
                 LIMIT %s
@@ -1989,6 +2000,7 @@ def get_roster_import_evidence(
         "source_label", "source_value", "stage", "status", "reason",
         "proposed_field", "interpretation_status", "interpretation_source",
         "interpretation_explanation", "evidence", "created_at",
+        "latest_decision", "decision_field", "decision_scope", "decision_reason",
     ]
     return {"count": len(rows), "events": [dict(zip(keys, row)) for row in rows]}
 
