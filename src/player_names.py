@@ -100,6 +100,8 @@ def find_exact_player_duplicates(cursor, organization_id, identity, exclude_play
 def confirm_exact_duplicate(parent, duplicates):
     if not duplicates:
         return True
+
+    from PySide6.QtWidgets import QMessageBox
     examples = "\n".join(
         f"Player ID {pid}: {preferred or full}"
         for pid, full, preferred in duplicates
