@@ -136,6 +136,29 @@ class CandidateRejectionRequest(BaseModel):
     candidate_id: int = Field(gt=0)
     reason: Optional[str] = Field(default=None, max_length=1000)
 
+class RosterImportEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_id: UUID
+    source_url: Optional[str] = Field(default=None, max_length=2000)
+    events: list[dict] = Field(default_factory=list, max_length=5000)
+
+
+class RosterImportDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_ids: list[int] = Field(min_length=1, max_length=500)
+    decision_type: Literal["map", "ignore", "reject", "retry"] 
+    selected_field: Optional[str] = Field(default=None, max_length=100)
+    scope: Literal["import", "website", "global"] = "import"
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class WebsiteFieldMappingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_domain: str = Field(min_length=1, max_length=255)
+    source_label: str = Field(min_length=1, max_length=150)
+    context: str = Field(default="college_roster", min_length=1, max_length=100)
+    knowledge_key: str = Field(min_length=1, max_length=100)
+
 
 # ============================================================
 # NORMALIZATION HELPERS
@@ -1793,3 +1816,230 @@ def reject_candidate(
             "or concept was changed."
         ),
     }
+# ============================================================
+# WEBSITE-SCOPED MAPPINGS AND IMPORT EVIDENCE
+# ============================================================
+
+@app.post("/v1/imports/evidence")
+def submit_roster_import_evidence(request: RosterImportEvidenceRequest):
+    source_url = str(request.source_url or "").strip() or None
+    source_domain = (
+        normalize_source_domain(urlparse(source_url).hostname)
+        if source_url and urlparse(source_url).hostname
+        else None
+    )
+    inserted_ids = []
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            for event in request.events:
+                label = str(event.get("source_label") or "").strip()
+                if not label:
+                    continue
+                event_url = str(event.get("source_url") or source_url or "").strip() or None
+                event_domain = event.get("source_domain") or (
+                    urlparse(event_url).hostname if event_url else source_domain
+                )
+                event_domain = normalize_source_domain(event_domain) if event_domain else None
+                status = str(event.get("status") or "unresolved").strip().casefold()
+                if status not in {"accepted", "rejected", "unresolved", "ignored"}:
+                    status = "unresolved"
+                cursor.execute(
+                    """
+                    INSERT INTO roster_import_events (
+                        batch_id, source_domain, source_url, record_type,
+                        source_label, source_value, stage, status, reason,
+                        proposed_field, interpretation_status,
+                        interpretation_source, interpretation_explanation,
+                        evidence
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
+                    )
+                    RETURNING id
+                    """,
+                    (
+                        request.batch_id, event_domain, event_url,
+                        str(event.get("record_type") or "player")[:30],
+                        label[:150], str(event.get("source_value") or ""),
+                        str(event.get("stage") or "unknown")[:80], status,
+                        str(event.get("reason") or ""),
+                        str(event.get("proposed_field") or "")[:100] or None,
+                        str(event.get("interpretation_status") or "")[:30] or None,
+                        str(event.get("interpretation_source") or "")[:80] or None,
+                        str(event.get("interpretation_explanation") or ""),
+                        __import__("json").dumps(event),
+                    ),
+                )
+                inserted_ids.append(cursor.fetchone()[0])
+    return {
+        "result": "recorded",
+        "batch_id": str(request.batch_id),
+        "count": len(inserted_ids),
+        "event_ids": inserted_ids,
+    }
+
+
+@app.get("/v1/imports/evidence")
+def get_roster_import_evidence(
+    source_domain: Optional[str] = Query(default=None, max_length=255),
+    status: Optional[Literal["accepted", "rejected", "unresolved", "ignored"]] = None,
+    stage: Optional[str] = Query(default=None, max_length=80),
+    batch_id: Optional[UUID] = None,
+    search: Optional[str] = Query(default=None, max_length=150),
+    limit: int = Query(default=500, ge=1, le=2000),
+):
+    domain = normalize_source_domain(source_domain) if source_domain else None
+    conditions = []
+    params = []
+    if domain:
+        conditions.append("source_domain = %s")
+        params.append(domain)
+    if status:
+        conditions.append("status = %s")
+        params.append(status)
+    if stage:
+        conditions.append("stage = %s")
+        params.append(stage)
+    if batch_id:
+        conditions.append("batch_id = %s")
+        params.append(batch_id)
+    if search:
+        conditions.append("(source_label ILIKE %s OR source_value ILIKE %s OR COALESCE(reason, '') ILIKE %s)")
+        params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
+    where_sql = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT id, batch_id, source_domain, source_url, record_type,
+                       source_label, source_value, stage, status, reason,
+                       proposed_field, interpretation_status,
+                       interpretation_source, interpretation_explanation,
+                       evidence, created_at
+                FROM roster_import_events
+                {where_sql}
+                ORDER BY created_at DESC, id DESC
+                LIMIT %s
+                """,
+                tuple(params + [limit]),
+            )
+            rows = cursor.fetchall()
+    keys = [
+        "event_id", "batch_id", "source_domain", "source_url", "record_type",
+        "source_label", "source_value", "stage", "status", "reason",
+        "proposed_field", "interpretation_status", "interpretation_source",
+        "interpretation_explanation", "evidence", "created_at",
+    ]
+    return {"count": len(rows), "events": [dict(zip(keys, row)) for row in rows]}
+
+
+@app.post("/v1/imports/evidence/decisions")
+def decide_roster_import_evidence(request: RosterImportDecisionRequest):
+    if request.decision_type == "map" and not request.selected_field:
+        raise HTTPException(status_code=422, detail="selected_field is required for map decisions.")
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT id, source_domain, source_label, batch_id FROM roster_import_events WHERE id = ANY(%s)",
+                (request.event_ids,),
+            )
+            events = cursor.fetchall()
+            if len(events) != len(set(request.event_ids)):
+                raise HTTPException(status_code=404, detail="One or more evidence event IDs were not found.")
+            if request.scope == "website" and request.decision_type == "map":
+                domains = {row[1] for row in events}
+                labels = {normalize_label(row[2]) for row in events}
+                if len(domains) != 1 or None in domains or len(labels) != 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Website-level bulk mapping requires one source domain and one normalized source label.",
+                    )
+                cursor.execute(
+                    "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
+                    (request.selected_field,),
+                )
+                concept = cursor.fetchone()
+                if not concept:
+                    raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
+                cursor.execute(
+                    """
+                    INSERT INTO website_field_mappings (
+                        source_domain, source_label, normalized_label, context, concept_id
+                    )
+                    VALUES (%s, %s, %s, 'college_roster', %s)
+                    ON CONFLICT (source_domain, normalized_label, context)
+                    DO UPDATE SET concept_id = EXCLUDED.concept_id,
+                                  status = 'active', updated_at = NOW()
+                    """,
+                    (next(iter(domains)), events[0][2], next(iter(labels)), concept[0]),
+                )
+            for event_id in request.event_ids:
+                cursor.execute(
+                    """
+                    INSERT INTO roster_import_decisions (
+                        event_id, decision_type, selected_field, scope, reason
+                    ) VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (event_id, request.decision_type, request.selected_field, request.scope, request.reason),
+                )
+    return {"result": "recorded", "decision_count": len(request.event_ids)}
+
+
+@app.get("/v1/website-mappings")
+def get_website_field_mappings(
+    source_domain: str = Query(min_length=1, max_length=255),
+    context: str = Query(default="college_roster", max_length=100),
+):
+    domain = normalize_source_domain(source_domain)
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT w.id, w.source_domain, w.source_label, w.normalized_label,
+                       w.context, kc.knowledge_key, kc.display_name,
+                       w.status, w.updated_at
+                FROM website_field_mappings w
+                JOIN knowledge_concepts kc ON kc.id = w.concept_id
+                WHERE w.source_domain = %s AND w.context = %s
+                ORDER BY w.source_label
+                """,
+                (domain, context),
+            )
+            rows = cursor.fetchall()
+    keys = [
+        "mapping_id", "source_domain", "source_label", "normalized_label",
+        "context", "knowledge_key", "display_name", "status", "updated_at",
+    ]
+    return {"count": len(rows), "mappings": [dict(zip(keys, row)) for row in rows]}
+
+
+@app.post("/v1/website-mappings")
+def create_website_field_mapping(request: WebsiteFieldMappingRequest):
+    domain = normalize_source_domain(request.source_domain)
+    normalized = normalize_label(request.source_label)
+    context = normalize_label(request.context).replace(" ", "_")
+    with get_intelligence_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
+                (request.knowledge_key,),
+            )
+            concept = cursor.fetchone()
+            if not concept:
+                raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
+            cursor.execute(
+                """
+                INSERT INTO website_field_mappings (
+                    source_domain, source_label, normalized_label, context, concept_id
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (source_domain, normalized_label, context)
+                DO UPDATE SET source_label = EXCLUDED.source_label,
+                              concept_id = EXCLUDED.concept_id,
+                              status = 'active', updated_at = NOW()
+                RETURNING id
+                """,
+                (domain, request.source_label.strip(), normalized, context, concept[0]),
+            )
+            mapping_id = cursor.fetchone()[0]
+    return {"result": "saved", "mapping_id": mapping_id, "source_domain": domain}
