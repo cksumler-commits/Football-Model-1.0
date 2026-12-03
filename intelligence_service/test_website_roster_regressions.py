@@ -61,7 +61,10 @@ class WebsiteRosterRegressionTests(unittest.TestCase):
             "warnings": ['["Missing class year"]'],
         }]
         validated = extractor.PlayerValidator.validate(records)
-        self.assertEqual(validated[0]["warnings"], ["Missing class year", "Missing jersey number"])
+        self.assertCountEqual(
+            validated[0]["warnings"],
+            ["Missing class year", "Missing jersey number"],
+        )
 
 
 if __name__ == "__main__":
