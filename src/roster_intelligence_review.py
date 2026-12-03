@@ -738,6 +738,11 @@ class WebsiteMappingsDialog(QDialog):
         self.label_input.setPlaceholderText("Original source label, e.g. Ht.")
         form.addRow("Source label:", self.label_input)
 
+        self.context_combo = QComboBox()
+        self.context_combo.addItem("Player roster", "college_roster")
+        self.context_combo.addItem("Staff directory", "staff_directory")
+        form.addRow("Semantic context:", self.context_combo)
+
         self.concept_combo = QComboBox()
         form.addRow("Map to canonical field:", self.concept_combo)
         root.addLayout(form)
@@ -784,7 +789,9 @@ class WebsiteMappingsDialog(QDialog):
             QMessageBox.warning(self, "Website Required", "Enter a website domain.")
             return
         try:
-            result = self.provider.get_website_mappings(domain)
+            result = self.provider.get_website_mappings(
+                domain, context=self.context_combo.currentData() or "college_roster"
+            )
         except Exception as error:
             QMessageBox.critical(self, "Could Not Load Mappings", f"{type(error).__name__}: {error}")
             return
@@ -819,7 +826,7 @@ class WebsiteMappingsDialog(QDialog):
                 source_label=label,
                 source_path=self.path_input.text().strip() or None,
                 knowledge_key=concept["knowledge_key"],
-                context="college_roster",
+                context=self.context_combo.currentData() or "college_roster",
             )
         except Exception as error:
             QMessageBox.critical(self, "Mapping Could Not Be Saved", f"{type(error).__name__}: {error}")
