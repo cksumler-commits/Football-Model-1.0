@@ -4,7 +4,7 @@ from bs4 import BeautifulSoup
 
 from roster_page_intelligence import RosterPageAnalyzer
 from roster_intelligence import RosterIntelligence
-from roster_extractor import CardExtractor, initialize_extracted_player, store_source_field
+from roster_extractor import CardExtractor, initialize_extracted_player, split_name, store_source_field
 
 
 class RosterPageAnalyzerTests(unittest.TestCase):
@@ -148,6 +148,20 @@ class RosterPageAnalyzerTests(unittest.TestCase):
             "New Orleans, La. / Carver HS",
         )
 
+
+class RosterNameParsingTests(unittest.TestCase):
+    def test_first_token_is_first_name_and_suffix_stays_with_last_name(self):
+        self.assertEqual(
+            split_name("John Michael Smith Jr."),
+            ("John", "Michael Smith Jr."),
+        )
+        self.assertEqual(
+            split_name("Jean-Luc Picard III"),
+            ("Jean-Luc", "Picard III"),
+        )
+
+    def test_single_token_name_has_no_last_name(self):
+        self.assertEqual(split_name("Madonna"), ("Madonna", ""))
 
 if __name__ == "__main__":
     unittest.main()

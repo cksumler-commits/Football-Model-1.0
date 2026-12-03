@@ -129,6 +129,11 @@ class RosterEvidenceReviewDialog(QDialog):
         actions.addWidget(self.scope_combo)
 
         self.map_button = QPushButton("Map Selected Items")
+        self.map_button.setToolTip(
+            "Mapping is available from every status tab: Pending Review, Mapped, "
+            "Rejected, Ignored, and Accepted. A correction updates this import's "
+            "player/staff record immediately."
+        )
         self.map_button.clicked.connect(self.map_selected)
         actions.addWidget(self.map_button)
 
@@ -499,8 +504,10 @@ class RosterEvidenceReviewDialog(QDialog):
             elif field == "name":
                 record["name"] = value
                 parts = value.split()
-                record["first_name"] = " ".join(parts[:-1]) if len(parts) > 1 else value
-                record["last_name"] = parts[-1] if len(parts) > 1 else ""
+                # First token is the given name; preserve the rest, including
+                # compound surnames and suffixes such as Jr. or III.
+                record["first_name"] = parts[0] if parts else value
+                record["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
             else:
                 record[field] = value
             # Keep original evidence/raw_fields intact; only remove the
@@ -509,9 +516,17 @@ class RosterEvidenceReviewDialog(QDialog):
             source_label = clean_text(event.get("source_label"))
             if source_label in custom_fields and source_label.casefold() != clean_text(custom_field_name).casefold():
                 custom_fields.pop(source_label, None)
+            selected_destination = (
+                f"custom_field:{custom_field_name}" if custom_field_name else field
+            )
+            # Update the live review state as well as recording the decision.
+            # Corrected items immediately leave Rejected/Ignored/Accepted and
+            # appear under Mapped without requiring a re-upload.
+            event["status"] = "mapped"
+            event["proposed_field"] = selected_destination
+            event["reason"] = "manually_mapped_to_selected_destination"
             self._record_decision(
-                record, record_index, event_index, event, "map",
-                f"custom_field:{custom_field_name}" if custom_field_name else field,
+                record, record_index, event_index, event, "map", selected_destination,
             )
             mapped += 1
         self.refresh_tables()
