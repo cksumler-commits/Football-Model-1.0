@@ -270,6 +270,8 @@ def _sample_supports_field(knowledge_key, sample_values):
         "position": r"^[A-Za-z0-9+./ -]{1,24}$",
         "class_year": r"^(?:fr|so|jr|sr|gr|rfr|rso|rjr|rsr|freshman|sophomore|junior|senior|graduate|5th|fifth\s*year|redshirt\s*(?:freshman|sophomore|junior|senior))$",
         "name": r"^[A-Za-z][A-Za-z'. -]+\s+[A-Za-z][A-Za-z'. -]+$",
+        "first_name": r"^[A-Za-z][A-Za-z'. -]*$",
+        "last_name": r"^[A-Za-z][A-Za-z'. -]*$",
     }
     pattern = patterns.get(knowledge_key)
     if pattern is None:
