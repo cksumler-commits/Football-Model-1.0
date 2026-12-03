@@ -31,16 +31,24 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
         with get_intelligence_connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    """
-                    INSERT INTO knowledge_concepts (
-                        knowledge_key, display_name, category
-                    )
-                    VALUES (%s, 'Test Position', 'roster_field')
-                    RETURNING id
-                    """,
+                    "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s",
                     (roster_key,),
                 )
-                position_id = cursor.fetchone()[0]
+                position_row = cursor.fetchone()
+                if position_row:
+                    position_id = position_row[0]
+                else:
+                    cursor.execute(
+                        """
+                        INSERT INTO knowledge_concepts (
+                            knowledge_key, display_name, category
+                        )
+                        VALUES (%s, 'Test Position', 'roster_field')
+                        RETURNING id
+                        """,
+                        (roster_key,),
+                    )
+                    position_id = cursor.fetchone()[0]
 
                 cursor.execute(
                     """
