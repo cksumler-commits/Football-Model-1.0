@@ -284,6 +284,11 @@ class RosterIntelligence:
         occurrence counts can be submitted to the shared service.
         """
 
+        # Interpretation results can depend on website-specific mappings.
+        # A mapping may be saved between uploads, so never carry cached
+        # service interpretations into a new extraction batch.
+        self._cache.clear()
+
         self._batch_id = str(uuid4())
         self._source_url = str(source_url or "").strip() or None
 
