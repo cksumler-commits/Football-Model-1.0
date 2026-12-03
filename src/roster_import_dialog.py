@@ -423,7 +423,10 @@ class RosterImportDialog(QDialog):
     def flag_duplicate_names(self):
         """Flag repeated names without merging or removing source records."""
         for record in self.records:
-            custom_fields = record.setdefault("custom_fields", {})
+            custom_fields = record.get("custom_fields")
+            if not isinstance(custom_fields, dict):
+                custom_fields = {}
+                record["custom_fields"] = custom_fields
             custom_fields.pop("Import Review: Duplicate Status", None)
             custom_fields.pop("Import Review: Duplicate Reason", None)
             record.pop("duplicate_status", None)
@@ -432,7 +435,7 @@ class RosterImportDialog(QDialog):
         name_counts = {}
         for record in self.records:
             name = re.sub(
-                r"\\s+",
+                r"\s+",
                 " ",
                 str(record.get("full_name") or "").strip(),
             ).casefold()
