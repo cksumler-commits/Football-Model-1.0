@@ -57,8 +57,9 @@ class RosterEvidenceReviewDialog(QDialog):
     def _build_ui(self):
         root = QVBoxLayout(self)
         root.addWidget(QLabel(
-            "Review source evidence from this extraction batch. Original labels and values "
-            "are immutable; corrections are stored as separate decisions."
+            "Review source evidence from this extraction batch. Mapping updates the current "
+            "roster preview; website/page scope also saves a reusable rule for future uploads. "
+            "Original source labels and values remain preserved."
         ))
 
         filters = QHBoxLayout()
