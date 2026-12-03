@@ -171,8 +171,8 @@ class RosterImportDialog(QDialog):
         main_layout.addWidget(title)
 
         description = QLabel(
-            "Copy a roster from a supported source, then load "
-            "the clipboard to extract and preview its player data."
+            "Load roster data from the clipboard or a website, review the "
+            "field mappings and source evidence, then continue to the selected roster."
         )
         description.setWordWrap(True)
         main_layout.addWidget(description)
@@ -331,7 +331,7 @@ class RosterImportDialog(QDialog):
         # Parsing Details
         # ------------------------------
 
-        details_title = QLabel("Parsing Details")
+        details_title = QLabel("Source Intelligence & Parsing Details")
         details_title.setStyleSheet("font-size: 16px; font-weight: bold;")
         main_layout.addWidget(details_title)
 
@@ -355,6 +355,11 @@ class RosterImportDialog(QDialog):
             result = parse_roster_clipboard()
 
             self.import_result = result
+            self.source_metadata = {
+                "source": result.get("source", "Clipboard"),
+                "pipeline_type": result.get("pipeline_type", "Clipboard parser"),
+                "available_formats": result.get("available_formats", []),
+            }
             self.base_records = deepcopy(result.get("records", []))
             self.records = deepcopy(self.base_records)
 
@@ -1515,6 +1520,34 @@ class RosterImportDialog(QDialog):
             details.append(
                 "Errors:\n" + "\n".join(errors)
             )
+
+        metadata = self.source_metadata or {}
+        if metadata.get("source_url"):
+            details.append(f"Source URL: {metadata['source_url']}")
+        if metadata.get("available_formats"):
+            details.append(
+                "Clipboard formats: "
+                + ", ".join(str(item) for item in metadata["available_formats"])
+            )
+        if metadata.get("failure_count"):
+            details.append(
+                f"Website retrieval failures: {metadata['failure_count']}"
+            )
+
+        warning_count = sum(
+            len(record.get("warnings") or [])
+            for record in self.records
+            if isinstance(record, dict)
+        )
+        conflict_count = sum(
+            len(record.get("source_conflicts") or {})
+            for record in self.records
+            if isinstance(record, dict)
+        )
+        if warning_count:
+            details.append(f"Source warnings retained: {warning_count}")
+        if conflict_count:
+            details.append(f"Conflicting source values retained: {conflict_count}")
 
         self.details_label.setText(
             "\n".join(details)
