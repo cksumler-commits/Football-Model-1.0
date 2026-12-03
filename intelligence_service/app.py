@@ -2011,9 +2011,12 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
-                "SELECT id, source_domain, source_label, batch_id, source_url,
+                """
+                SELECT id, source_domain, source_label, batch_id, source_url,
                        source_value, record_type, context
-                FROM roster_import_events WHERE id = ANY(%s)",
+                FROM roster_import_events
+                WHERE id = ANY(%s)
+                """,
                 (request.event_ids,),
             )
             events = cursor.fetchall()
