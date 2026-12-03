@@ -66,6 +66,75 @@ class WebsiteRosterRegressionTests(unittest.TestCase):
             ["Missing class year", "Missing jersey number"],
         )
 
+    def test_url_variants_try_table_list_and_card_without_losing_query(self):
+        variants = extractor.RosterEngine.build_url_variants(
+            "https://example.edu/roster?season=2026&view=list#players"
+        )
+        self.assertEqual(len(variants), 3)
+        self.assertEqual(variants[0], "https://example.edu/roster?season=2026&view=list#players")
+        self.assertTrue(any("view=table" in value and "season=2026" in value for value in variants))
+        self.assertTrue(any("view=card" in value and "season=2026" in value for value in variants))
+        self.assertEqual(len(set(variants)), len(variants))
+
+    def test_cross_strategy_merge_uses_name_and_number_when_profile_missing(self):
+        candidates = [
+            {
+                "method": "HTML Table",
+                "candidate_id": "0:0:HTML Table",
+                "page_index": 0,
+                "players": [{
+                    "name": "Jordan O'Neal",
+                    "jersey_number": "12",
+                    "position": "WR",
+                    "record_type": "player",
+                    "raw_fields": {"Source": "table"},
+                }],
+            },
+            {
+                "method": "Roster Cards",
+                "candidate_id": "0:1:Roster Cards",
+                "page_index": 0,
+                "players": [{
+                    "name": "Jordan O'Neal",
+                    "jersey_number": "12",
+                    "height": "6'1",
+                    "record_type": "player",
+                    "raw_fields": {"Source": "card"},
+                }],
+            },
+        ]
+        merged = extractor.RosterEngine.merge_candidates(candidates)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["position"], "WR")
+        self.assertEqual(merged[0]["height"], "6'1")
+        self.assertCountEqual(
+            merged[0]["extraction_methods"],
+            ["HTML Table", "Roster Cards"],
+        )
+
+    def test_no_profile_merge_does_not_use_name_only_or_cross_page_identity(self):
+        candidates = [
+            {
+                "method": "HTML Table",
+                "candidate_id": "0:0:HTML Table",
+                "page_index": 0,
+                "players": [
+                    {"name": "Jordan Smith", "position": "WR", "record_type": "player"},
+                    {"name": "Jordan Smith", "jersey_number": "12", "record_type": "player"},
+                ],
+            },
+            {
+                "method": "Roster Cards",
+                "candidate_id": "1:0:Roster Cards",
+                "page_index": 1,
+                "players": [
+                    {"name": "Jordan Smith", "jersey_number": "12", "height": "6'1", "record_type": "player"},
+                ],
+            },
+        ]
+        merged = extractor.RosterEngine.merge_candidates(candidates)
+        self.assertEqual(len(merged), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
