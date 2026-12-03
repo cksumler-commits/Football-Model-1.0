@@ -1598,6 +1598,15 @@ class RosterImportDialog(QDialog):
             for record in self.records
             if isinstance(record, dict)
         )
+        duplicate_count = sum(
+            bool(record.get("duplicate_status"))
+            for record in self.records
+            if isinstance(record, dict)
+        )
+        if duplicate_count:
+            details.append(
+                f"Repeated-name records requiring review: {duplicate_count}"
+            )
         if warning_count:
             details.append(f"Source warnings retained: {warning_count}")
         if conflict_count:
