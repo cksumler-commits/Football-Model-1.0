@@ -20,7 +20,7 @@ PLAYER_FIELDS = [
 def clean_text(value):
     if value is None:
         return ""
-    return re.sub(r"\\s+", " ", str(value).replace("\\xa0", " ")).strip()
+    return re.sub(r"\s+", " ", str(value).replace("\xa0", " ")).strip()
 
 
 class RosterEvidenceReviewDialog(QDialog):
@@ -84,6 +84,7 @@ class RosterEvidenceReviewDialog(QDialog):
         actions = QHBoxLayout()
         self.field_combo = QComboBox()
         self.field_combo.addItem("Select destination field…", "")
+        self.field_combo.currentIndexChanged.connect(self._update_action_state)
         for field in PLAYER_FIELDS:
             self.field_combo.addItem(field.replace("_", " ").title(), field)
         self.field_combo.addItem("Staff Role", "staff_role")
