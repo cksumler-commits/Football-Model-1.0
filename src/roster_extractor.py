@@ -194,6 +194,7 @@ def empty_player():
         "custom_fields": {},
         "source_evidence": [],
         "rejected_fields": [],
+        "evidence_decisions": [],
         "source_conflicts": {},
         "warnings": [],
     })
@@ -850,7 +851,8 @@ def store_source_field(
             normalized_value = clean_text(value).replace(".", "").strip()
             aliases = {
                 "fr": "Freshman", "so": "Sophomore", "jr": "Junior",
-                "sr": "Senior", "gr": "Graduate", "rfr": "Redshirt Freshman",
+                "sr": "Senior", "gr": "Graduate", "5th": "Fifth Year",
+                "rfr": "Redshirt Freshman",
                 "rso": "Redshirt Sophomore", "rjr": "Redshirt Junior",
                 "rsr": "Redshirt Senior",
             }
@@ -3548,6 +3550,7 @@ class RosterDatabase:
         "source_conflicts",
         "source_evidence",
         "rejected_fields",
+        "evidence_decisions",
     }
 
     JSON_DEFAULTS = {
@@ -3561,6 +3564,7 @@ class RosterDatabase:
         "source_conflicts": {},
         "source_evidence": [],
         "rejected_fields": [],
+        "evidence_decisions": [],
     }
 
     RECORD_COLUMNS = [
@@ -3577,6 +3581,9 @@ class RosterDatabase:
         "hometown",
         "high_school",
         "previous_school",
+        "major",
+        "transfer_status",
+        "social_links",
         "school",
         "season",
         "source_url",
@@ -3596,6 +3603,7 @@ class RosterDatabase:
         "source_conflicts",
         "source_evidence",
         "rejected_fields",
+        "evidence_decisions",
         "duplicate_status",
         "duplicate_group",
         "duplicate_reason",
@@ -3654,6 +3662,9 @@ class RosterDatabase:
             hometown TEXT,
             high_school TEXT,
             previous_school TEXT,
+            major TEXT,
+            transfer_status TEXT,
+            social_links TEXT,
             school TEXT,
             season TEXT,
             source_url TEXT,
@@ -3673,6 +3684,7 @@ class RosterDatabase:
             source_conflicts TEXT,
             source_evidence TEXT,
             rejected_fields TEXT,
+            evidence_decisions TEXT,
             duplicate_status TEXT,
             duplicate_group TEXT,
             duplicate_reason TEXT,
@@ -3712,8 +3724,12 @@ class RosterDatabase:
                 "extraction_methods": "TEXT",
                 "source_candidates": "TEXT",
                 "source_conflicts": "TEXT",
+                "major": "TEXT",
+                "transfer_status": "TEXT",
+                "social_links": "TEXT",
                 "source_evidence": "TEXT",
                 "rejected_fields": "TEXT",
+                "evidence_decisions": "TEXT",
                 "duplicate_status": "TEXT",
                 "duplicate_group": "TEXT",
                 "duplicate_reason": "TEXT",
@@ -3968,6 +3984,7 @@ class RosterExporter:
             "source_conflicts",
             "source_evidence",
             "rejected_fields",
+            "evidence_decisions",
         ]
 
         for field in extra_fields:
@@ -3998,6 +4015,7 @@ class RosterExporter:
                     "source_conflicts",
                     "source_evidence",
                     "rejected_fields",
+                    "evidence_decisions",
                 ):
                     value = row.get(field)
 
