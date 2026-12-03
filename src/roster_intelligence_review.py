@@ -24,6 +24,20 @@ from PySide6.QtWidgets import (
 from roster_intelligence import ServiceIntelligenceProvider
 
 
+    def open_website_mappings(self):
+        dialog = WebsiteMappingsDialog(
+            provider=self.provider,
+            domains=[
+                domain
+                for candidate in self.all_candidates
+                for evidence in (candidate.get("evidence") or [])
+                for domain in [evidence.get("source_domain")]
+                if domain
+            ],
+            parent=self,
+        )
+        dialog.exec()
+
 class RosterIntelligenceReviewDialog(QDialog):
     """Review shared terminology candidates without duplicating API logic."""
 
@@ -81,6 +95,9 @@ class RosterIntelligenceReviewDialog(QDialog):
         self.refresh_button = QPushButton("Refresh Pending Items")
         self.refresh_button.clicked.connect(self.refresh_data)
         toolbar.addWidget(self.refresh_button)
+        self.website_mappings_button = QPushButton("Website Intelligence")
+        self.website_mappings_button.clicked.connect(self.open_website_mappings)
+        toolbar.addWidget(self.website_mappings_button)
         self.connection_label = QLabel("Not loaded")
         toolbar.addWidget(self.connection_label)
         toolbar.addStretch()
@@ -695,3 +712,121 @@ class RosterIntelligenceReviewDialog(QDialog):
             self.proposal_name.clear()
             self.proposal_category.clear()
             self.proposal_description.clear()
+
+class WebsiteMappingsDialog(QDialog):
+    """Inspect and create domain/page-specific roster field mappings."""
+
+    def __init__(self, provider, domains=None, parent=None):
+        super().__init__(parent)
+        self.provider = provider
+        self.setWindowTitle("Website Intelligence — Source Mappings")
+        self.resize(1050, 650)
+        root = QVBoxLayout(self)
+
+        form = QFormLayout()
+        self.domain_input = QLineEdit()
+        unique_domains = list(dict.fromkeys(domains or []))
+        if unique_domains:
+            self.domain_input.setText(unique_domains[0])
+        form.addRow("Website domain:", self.domain_input)
+
+        self.path_input = QLineEdit()
+        self.path_input.setPlaceholderText("Optional exact page path, e.g. /sports/fb/roster")
+        form.addRow("Page path (optional):", self.path_input)
+
+        self.label_input = QLineEdit()
+        self.label_input.setPlaceholderText("Original source label, e.g. Ht.")
+        form.addRow("Source label:", self.label_input)
+
+        self.concept_combo = QComboBox()
+        form.addRow("Map to canonical field:", self.concept_combo)
+        root.addLayout(form)
+
+        actions = QHBoxLayout()
+        refresh_button = QPushButton("Load Website Mappings")
+        refresh_button.clicked.connect(self.refresh_mappings)
+        actions.addWidget(refresh_button)
+        save_button = QPushButton("Save / Update Mapping")
+        save_button.clicked.connect(self.save_mapping)
+        actions.addWidget(save_button)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        root.addLayout(actions)
+
+        self.mapping_table = QTableWidget(0, 5)
+        self.mapping_table.setHorizontalHeaderLabels([
+            "Source Label", "Page Path", "Canonical Field", "Context", "Status",
+        ])
+        self.mapping_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.mapping_table.horizontalHeader().setStretchLastSection(True)
+        root.addWidget(self.mapping_table, 1)
+
+        self.status_label = QLabel("Enter a website domain to inspect its mappings.")
+        root.addWidget(self.status_label)
+
+        try:
+            concepts = self.provider.get_active_concepts().get("concepts", []) or []
+            for concept in concepts:
+                self.concept_combo.addItem(
+                    f"{concept.get('display_name')} [{concept.get('knowledge_key')}]",
+                    concept,
+                )
+        except Exception as error:
+            self.status_label.setText(f"Could not load canonical fields: {error}")
+
+        if self.domain_input.text().strip():
+            self.refresh_mappings()
+
+    def refresh_mappings(self):
+        domain = self.domain_input.text().strip()
+        if not domain:
+            QMessageBox.warning(self, "Website Required", "Enter a website domain.")
+            return
+        try:
+            result = self.provider.get_website_mappings(domain)
+        except Exception as error:
+            QMessageBox.critical(self, "Could Not Load Mappings", f"{type(error).__name__}: {error}")
+            return
+        mappings = result.get("mappings", []) or []
+        self.mapping_table.setRowCount(len(mappings))
+        for row, mapping in enumerate(mappings):
+            values = [
+                mapping.get("source_label", ""),
+                mapping.get("source_path") or "(all pages on domain)",
+                mapping.get("display_name", ""),
+                mapping.get("context", ""),
+                mapping.get("status", ""),
+            ]
+            for column, value in enumerate(values):
+                self.mapping_table.setItem(row, column, QTableWidgetItem(str(value)))
+        self.mapping_table.resizeColumnsToContents()
+        self.status_label.setText(f"{len(mappings)} active or historical mappings for {domain}")
+
+    def save_mapping(self):
+        domain = self.domain_input.text().strip()
+        label = self.label_input.text().strip()
+        concept = self.concept_combo.currentData()
+        if not domain or not label or not concept:
+            QMessageBox.warning(
+                self, "Missing Mapping Information",
+                "Website domain, source label, and canonical destination are required."
+            )
+            return
+        try:
+            result = self.provider.save_website_mapping(
+                source_domain=domain,
+                source_label=label,
+                source_path=self.path_input.text().strip() or None,
+                knowledge_key=concept["knowledge_key"],
+                context="college_roster",
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Mapping Could Not Be Saved", f"{type(error).__name__}: {error}")
+            return
+        self.status_label.setText(
+            f"Saved {label} → {concept.get('display_name')} for {domain}."
+        )
+        self.refresh_mappings()
+
+
