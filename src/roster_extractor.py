@@ -3297,7 +3297,8 @@ class RosterEngine:
     @staticmethod
     def _merge_observation(primary, secondary):
         """
-        Merge only observations already matched by profile URL.
+        Merge observations already matched by profile URL or by the
+        conservative same-page name-and-jersey fallback.
 
         Conflicting values are preserved for manual review.
         """
@@ -3361,11 +3362,9 @@ class RosterEngine:
         """
         Preserve all records from every strategy.
 
-        Cross-strategy enrichment occurs only when both observations
-        have the same resolved profile URL and come from different
-        extraction candidates.
-
-        Same-candidate repeated entries are never merged.
+        Cross-strategy enrichment uses matching profile URLs, or when
+        those are unavailable, an exact name-and-jersey match from the
+        same source page. Same-candidate repeated entries are never merged.
         """
 
         records = []
