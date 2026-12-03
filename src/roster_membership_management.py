@@ -1054,8 +1054,26 @@ class RosterMembershipManagementDialog(QDialog):
             )
             return
 
+        staff_records = [
+            player for player in outcome["players"]
+            if str(player.get("record_type") or "").casefold() == "staff"
+        ]
+        player_records = [
+            player for player in outcome["players"]
+            if str(player.get("record_type") or "player").casefold() != "staff"
+        ]
+
+        if not player_records:
+            QMessageBox.warning(
+                self,
+                "No Player Records",
+                "The website returned staff records but no player records. "
+                "Staff entries are not imported as roster players.",
+            )
+            return
+
         preview_records = []
-        for player in outcome["players"]:
+        for player in player_records:
             record = dict(player)
             record["full_name"] = str(
                 player.get("name")
@@ -1106,6 +1124,13 @@ class RosterMembershipManagementDialog(QDialog):
                         if isinstance(value, (dict, list))
                         else str(value)
                     )
+            if player.get("duplicate_status"):
+                custom_fields["Import Review: Duplicate Status"] = str(
+                    player.get("duplicate_status")
+                )
+                custom_fields["Import Review: Duplicate Reason"] = str(
+                    player.get("duplicate_reason") or ""
+                )
             record["custom_fields"] = custom_fields
             record["source_record_id"] = (
                 player.get("profile_url") or player.get("source_record_id")
@@ -1120,6 +1145,7 @@ class RosterMembershipManagementDialog(QDialog):
                 "pipeline_type": "RosterEngine website extraction",
                 "source_url": url,
                 "failure_count": len(outcome["failures"]),
+                "staff_records_excluded": len(staff_records),
             },
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1307,10 +1333,27 @@ class RosterMembershipManagementDialog(QDialog):
                     ADD COLUMN IF NOT EXISTS source_reference TEXT
                 """)
 
+                duplicate_name_counts = {}
+                for candidate in records:
+                    candidate_name = re.sub(
+                        r"\\s+",
+                        " ",
+                        str(candidate.get("full_name") or "").strip(),
+                    ).casefold()
+                    if candidate_name:
+                        duplicate_name_counts[candidate_name] = (
+                            duplicate_name_counts.get(candidate_name, 0) + 1
+                        )
+
                 for record in records:
                     full_name = str(record.get("full_name") or "").strip()
                     if not full_name:
                         counts["missing_name"] += 1
+                        continue
+
+                    duplicate_key = re.sub(r"\\s+", " ", full_name).casefold()
+                    if duplicate_name_counts.get(duplicate_key, 0) > 1:
+                        counts["ambiguous"] += 1
                         continue
 
                     first_name, last_name = self._split_import_name(
