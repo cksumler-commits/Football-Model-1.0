@@ -188,7 +188,7 @@ class RosterImportUpdateReviewDialog(QDialog):
 
     def __init__(self, changes, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Review Existing Player Updates")
+        self.setWindowTitle("Review Existing Roster Updates")
         self.resize(1000, 620)
         self.changes = list(changes or [])
         self.accepted_updates = {}
@@ -201,7 +201,7 @@ class RosterImportUpdateReviewDialog(QDialog):
         layout.addWidget(note)
         self.table = QTableWidget(len(self.changes), 5)
         self.table.setHorizontalHeaderLabels([
-            "Apply", "Player", "Field", "Current Value", "Imported Value",
+            "Apply", "Player / Staff Member", "Field", "Current Value", "Imported Value",
         ])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
@@ -1350,7 +1350,7 @@ class RosterMembershipManagementDialog(QDialog):
             })
 
     def review_existing_player_updates(self, records):
-        """Compare incoming player values with the selected saved memberships."""
+        """Compare incoming player and staff values with saved seasonal memberships."""
         changes = []
         try:
             with self.get_connection() as conn:
