@@ -135,6 +135,54 @@ class NewRosterPlayerDialog(QDialog):
             )
 
 
+class RosterImportMethodDialog(QDialog):
+    """Small source chooser for the single roster-import entry point."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.selected_method = None
+        self.setWindowTitle("Choose Roster Import Method")
+        self.setMinimumWidth(480)
+
+        layout = QVBoxLayout(self)
+        heading = QLabel("How would you like to import the roster?")
+        heading.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(heading)
+
+        description = QLabel(
+            "Choose a source. Every method will continue into the same "
+            "roster review workspace."
+        )
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        choices = (
+            ("Website URL", "Import directly from a roster webpage.", "url"),
+            ("Clipboard", "Read roster information you copied.", "clipboard"),
+            ("PDF Document", "Select and reconstruct a roster PDF.", "pdf"),
+        )
+        for title, detail, method in choices:
+            button = QPushButton(f"{title}\\n{detail}")
+            button.setMinimumHeight(64)
+            button.setStyleSheet(
+                "QPushButton { text-align: left; padding: 10px 14px; "
+                "font-size: 14px; font-weight: 600; }"
+                "QPushButton:hover { border: 1px solid palette(highlight); }"
+            )
+            button.clicked.connect(
+                lambda checked=False, value=method: self.choose(value)
+            )
+            layout.addWidget(button)
+
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        layout.addWidget(cancel)
+
+    def choose(self, method):
+        self.selected_method = method
+        self.accept()
+
+
 class RosterMembershipManagementDialog(QDialog):
 
     def __init__(
@@ -242,9 +290,22 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         self.membership_table.setAlternatingRowColors(True)
-
-        self.membership_table.horizontalHeader().setStretchLastSection(
-            True
+        self.membership_table.setShowGrid(True)
+        self.membership_table.setWordWrap(False)
+        self.membership_table.verticalHeader().setDefaultSectionSize(34)
+        self.membership_table.horizontalHeader().setMinimumSectionSize(90)
+        self.membership_table.horizontalHeader().setSectionResizeMode(
+            0, self.membership_table.horizontalHeader().ResizeMode.ResizeToContents
+        )
+        self.membership_table.horizontalHeader().setSectionResizeMode(
+            1, self.membership_table.horizontalHeader().ResizeMode.Stretch
+        )
+        for column in range(2, 5):
+            self.membership_table.horizontalHeader().setSectionResizeMode(
+                column, self.membership_table.horizontalHeader().ResizeMode.ResizeToContents
+            )
+        self.membership_table.horizontalHeader().setSectionResizeMode(
+            5, self.membership_table.horizontalHeader().ResizeMode.ResizeToContents
         )
 
         self.membership_table.cellClicked.connect(
@@ -374,19 +435,11 @@ class RosterMembershipManagementDialog(QDialog):
             self.archive_or_restore_membership
         )
 
-        self.import_pdf_button = QPushButton("Import PDF Roster")
-        self.import_pdf_button.clicked.connect(
-            self.import_pdf_roster
-        )
-
-        self.import_clipboard_button = QPushButton("Import Clipboard")
-        self.import_clipboard_button.clicked.connect(
-            self.import_clipboard_roster
-        )
-
-        self.import_website_button = QPushButton("Import Website")
-        self.import_website_button.clicked.connect(
-            self.import_website_roster
+        self.import_roster_button = QPushButton("Import Roster")
+        self.import_roster_button.setMinimumWidth(150)
+        self.import_roster_button.setMinimumHeight(36)
+        self.import_roster_button.clicked.connect(
+            self.open_import_method_dialog
         )
 
         self.refresh_button = QPushButton("Refresh")
@@ -400,9 +453,7 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.new_button)
         button_layout.addWidget(self.save_button)
         button_layout.addWidget(self.archive_button)
-        button_layout.addWidget(self.import_pdf_button)
-        button_layout.addWidget(self.import_clipboard_button)
-        button_layout.addWidget(self.import_website_button)
+        button_layout.addWidget(self.import_roster_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -411,6 +462,19 @@ class RosterMembershipManagementDialog(QDialog):
 
         self.status_label = QLabel("Ready.")
         main_layout.addWidget(self.status_label)
+
+    def open_import_method_dialog(self):
+        dialog = RosterImportMethodDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        method = dialog.selected_method
+        if method == "url":
+            self.import_website_roster()
+        elif method == "clipboard":
+            self.import_clipboard_roster()
+        elif method == "pdf":
+            self.import_pdf_roster()
 
     # --------------------------------------------------
     # Load Available Players
@@ -985,6 +1049,7 @@ class RosterMembershipManagementDialog(QDialog):
 
     def import_clipboard_roster(self):
         dialog = RosterImportDialog(self)
+        dialog.load_clipboard()
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         self._confirm_and_save_import(
@@ -1150,6 +1215,7 @@ class RosterMembershipManagementDialog(QDialog):
             preview_records,
             source_metadata={
                 "source": "Website",
+                "source_type": "url",
                 "pipeline_type": "RosterEngine website extraction",
                 "source_url": url,
                 "failure_count": len(outcome["failures"]),
@@ -1175,8 +1241,8 @@ class RosterMembershipManagementDialog(QDialog):
         if not pdf_path:
             return
 
-        self.import_pdf_button.setEnabled(False)
-        self.import_pdf_button.setText("Analyzing PDF...")
+        self.import_roster_button.setEnabled(False)
+        self.import_roster_button.setText("Analyzing PDF...")
 
         try:
             analysis = analyze_roster_pdf(pdf_path)
@@ -1213,59 +1279,35 @@ class RosterMembershipManagementDialog(QDialog):
             mapped_records = mapping_dialog.import_result.get(
                 "records", []
             )
-            ready_records = [
-                record for record in mapped_records
-                if str(record.get("full_name") or "").strip()
-            ]
-
-            if not ready_records:
+            if not mapped_records:
                 QMessageBox.warning(
                     self,
-                    "Player Names Required",
-                    "Map a source column to Player Name, or map First Name "
-                    "and Last Name. No database records were changed.",
+                    "No Player Candidates",
+                    "The PDF mapping stage did not produce any player records.",
                 )
                 return
 
-            answer = QMessageBox.question(
-                self,
-                "Confirm PDF Roster Import",
-                (
-                    f"Import {len(ready_records)} named player candidate(s) "
-                    f"into the {self.team_name} {self.season} roster?\\n\\n"
-                    "Existing roster memberships will not be overwritten. "
-                    "Unmapped source columns and extraction confidence "
-                    "will be retained for review."
-                ),
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+            # All sources finish in the same review workspace. The PDF-specific
+            # reconstruction/mapping stage remains responsible for turning
+            # spatial candidates into mapped player records.
+            dialog = RosterImportDialog(self)
+            dialog.load_records(
+                mapped_records,
+                source_metadata={
+                    "source": "PDF",
+                    "source_type": "pdf",
+                    "pipeline_type": "PDF reconstruction and column mapping",
+                    "source_path": str(pdf_path),
+                    "pdf_diagnostics": import_result.get("pdf_diagnostics", {}),
+                },
             )
-            if answer != QMessageBox.StandardButton.Yes:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
 
-            result = self._save_pdf_roster_records(
-                ready_records,
-                pdf_path,
-            )
-            self.refresh_memberships()
-
-            QMessageBox.information(
-                self,
-                "PDF Roster Import Complete",
-                (
-                    f"New roster memberships: {result['imported']}\\n"
-                    f"Already on roster: {result['already_present']}\\n"
-                    f"New player records created: {result['new_players']}\\n"
-                    f"Existing players added to roster: {result['existing_players_added']}\\n"
-                    f"Ambiguous existing player matches: {result['ambiguous']}\\n"
-                    f"Skipped (missing name): {result['missing_name']}\\n\\n"
-                    "Original PDF column values and extraction evidence "
-                    "were retained for each imported membership."
-                ),
-            )
-            self.status_label.setText(
-                f"PDF import complete: {result['imported']} new memberships."
+            self._confirm_and_save_import(
+                dialog.get_import_records(),
+                source_type="pdf",
+                source_reference=str(pdf_path),
             )
 
         except Exception as error:
@@ -1277,8 +1319,8 @@ class RosterMembershipManagementDialog(QDialog):
             )
 
         finally:
-            self.import_pdf_button.setEnabled(True)
-            self.import_pdf_button.setText("Import PDF Roster")
+            self.import_roster_button.setEnabled(True)
+            self.import_roster_button.setText("Import Roster")
 
     def _save_pdf_roster_records(self, records, pdf_path):
         """Keep the existing PDF import path on the shared persistence routine."""
