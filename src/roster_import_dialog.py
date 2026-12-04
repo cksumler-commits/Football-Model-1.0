@@ -406,6 +406,9 @@ class RosterImportDialog(QDialog):
             self.update_summary()
             self.update_parsing_details()
             self.import_button.setEnabled(bool(self.records))
+            self.original_source_button.setEnabled(
+                bool(self.source_metadata.get("original_clipboard"))
+            )
 
         except Exception as error:
             traceback.print_exc()
@@ -421,14 +424,28 @@ class RosterImportDialog(QDialog):
             self.load_clipboard_button.setText("Read Clipboard")
 
     def load_records(self, records, source_metadata=None):
-        """Load already-extracted website records into the shared preview."""
+        """Load extracted URL/PDF records into the shared review workspace."""
         self.source_metadata = dict(source_metadata or {})
+        source_columns = []
+        source_value_rows = []
+        for record in records or []:
+            values = dict(record.get("source_values") or {})
+            values.update(record.get("raw_fields") or {})
+            for label in values:
+                label = str(label).strip()
+                if label and label not in source_columns:
+                    source_columns.append(label)
+            source_value_rows.append(values)
+        source_rows = [
+            [str(row.get(label) or "") for label in source_columns]
+            for row in source_value_rows
+        ]
         self.import_result = {
             "source": self.source_metadata.get("source", "Website"),
             "pipeline_type": self.source_metadata.get("pipeline_type", "Website extraction"),
             "records": deepcopy(records or []),
-            "table_rows": [],
-            "header_result": {"headers": []},
+            "table_rows": source_rows,
+            "header_result": {"headers": source_columns, "header_index": None, "has_header": bool(source_columns)},
             "column_mapping": {},
             "import_readiness": "needs_review",
             "has_ambiguities": False,
@@ -1736,6 +1753,14 @@ class RosterImportDialog(QDialog):
         if metadata.get("staff_records_excluded"):
             details.append(
                 f"Staff records excluded from player import: {metadata['staff_records_excluded']}"
+            )
+        pdf_diagnostics = metadata.get("pdf_diagnostics") or {}
+        if pdf_diagnostics:
+            details.append(
+                "PDF reconstruction: "
+                f"{pdf_diagnostics.get('total_candidate_records', 'n/a')} candidates; "
+                f"{pdf_diagnostics.get('unassigned_words', 'n/a')} unassigned words; "
+                f"{pdf_diagnostics.get('total_words', 'n/a')} words extracted."
             )
 
         warning_count = sum(
