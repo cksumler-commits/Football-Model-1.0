@@ -1170,15 +1170,6 @@ class RosterMembershipManagementDialog(QDialog):
             for label, value in (player.get("raw_fields") or {}).items():
                 if value is not None and str(value).strip():
                     source_values[str(label)] = str(value)
-            for label in (
-                "source_title",
-                "retrieved_url",
-                "retrieval_method",
-                "extraction_method",
-            ):
-                value = player.get(label)
-                if value:
-                    source_values[label] = str(value)
             record["source_values"] = source_values
             custom_fields = dict(player.get("custom_fields") or {})
             for label, value in (player.get("raw_fields") or {}).items():
@@ -1220,6 +1211,9 @@ class RosterMembershipManagementDialog(QDialog):
                 "source_type": "url",
                 "pipeline_type": "RosterEngine website extraction",
                 "source_url": url,
+                "source_title": next((str(player.get("source_title")) for player in player_records if player.get("source_title")), None),
+                "retrieval_method": next((str(player.get("retrieval_method")) for player in player_records if player.get("retrieval_method")), None),
+                "extraction_method": next((str(player.get("extraction_method")) for player in player_records if player.get("extraction_method")), None),
                 "failure_count": len(outcome["failures"]),
                 "staff_records_excluded": len(staff_records),
             },
