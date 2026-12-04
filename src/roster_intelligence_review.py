@@ -2,6 +2,7 @@
 
 import json
 import urllib.error
+from urllib.parse import urlparse
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
