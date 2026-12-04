@@ -5,8 +5,8 @@ import sys
 import traceback
 from copy import deepcopy
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
@@ -23,9 +23,10 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
+    QTextBrowser,
 )
 
-from roster_import_parser import parse_roster_clipboard
+from roster_import_parser import parse_roster_clipboard, read_clipboard_content
 
 
 class EditableRosterTable(QTableWidget):
@@ -133,8 +134,8 @@ class RosterImportDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.setWindowTitle("Load Roster Data")
-        self.resize(1350, 850)
+        self.setWindowTitle("Roster Import — Review & Map")
+        self.resize(1500, 950)
 
         self.import_result = None
         self.base_records = []
@@ -173,8 +174,8 @@ class RosterImportDialog(QDialog):
         main_layout.addWidget(title)
 
         description = QLabel(
-            "Load roster data from the clipboard or a website, review the "
-            "field mappings and source evidence, then continue to the selected roster."
+            "Review the source, map its columns, inspect the player records, "
+            "and correct anything that needs attention before importing."
         )
         description.setWordWrap(True)
         main_layout.addWidget(description)
@@ -189,12 +190,23 @@ class RosterImportDialog(QDialog):
         self.clear_button.clicked.connect(self.clear_preview)
         control_layout.addWidget(self.clear_button)
 
-        self.source_evidence_button = QPushButton("Review Source Evidence")
+        self.source_evidence_button = QPushButton("Source Intelligence")
         self.source_evidence_button.setEnabled(False)
+        self.source_evidence_button.setToolTip(
+            "Review evidence and extraction decisions for this import batch."
+        )
         self.source_evidence_button.clicked.connect(
             self.open_source_evidence_review
         )
         control_layout.addWidget(self.source_evidence_button)
+
+        self.original_source_button = QPushButton("Original Source")
+        self.original_source_button.setEnabled(False)
+        self.original_source_button.setToolTip(
+            "Open the original webpage or PDF, or inspect the captured clipboard content."
+        )
+        self.original_source_button.clicked.connect(self.open_original_source)
+        control_layout.addWidget(self.original_source_button)
 
         control_layout.addStretch()
 
@@ -257,6 +269,8 @@ class RosterImportDialog(QDialog):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
         self.mapping_table.setAlternatingRowColors(True)
+        self.mapping_table.setMinimumHeight(220)
+        self.mapping_table.verticalHeader().setDefaultSectionSize(42)
         self.mapping_table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
@@ -317,7 +331,14 @@ class RosterImportDialog(QDialog):
             | QAbstractItemView.EditTrigger.AnyKeyPressed
         )
         self.player_table.setAlternatingRowColors(True)
+        self.player_table.setWordWrap(False)
+        self.player_table.setMinimumHeight(320)
+        self.player_table.verticalHeader().setDefaultSectionSize(30)
+        self.player_table.setHorizontalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
 
+        self.player_table.horizontalHeader().setMinimumSectionSize(105)
         self.player_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
@@ -362,13 +383,16 @@ class RosterImportDialog(QDialog):
         self.clear_preview()
 
         try:
-            result = parse_roster_clipboard()
+            clipboard_data = read_clipboard_content()
+            result = parse_roster_clipboard(clipboard_data=clipboard_data)
 
             self.import_result = result
             self.source_metadata = {
                 "source": result.get("source", "Clipboard"),
+                "source_type": "clipboard",
                 "pipeline_type": result.get("pipeline_type", "Clipboard parser"),
                 "available_formats": result.get("available_formats", []),
+                "original_clipboard": clipboard_data,
             }
             self.base_records = deepcopy(result.get("records", []))
             self.records = deepcopy(self.base_records)
@@ -436,6 +460,13 @@ class RosterImportDialog(QDialog):
                 if isinstance(record, dict)
             )
         )
+        self.original_source_button.setEnabled(
+            bool(
+                self.source_metadata.get("source_url")
+                or self.source_metadata.get("source_path")
+                or self.source_metadata.get("original_clipboard")
+            )
+        )
 
     def flag_duplicate_names(self):
         """Flag repeated names without merging or removing source records."""
@@ -476,6 +507,59 @@ class RosterImportDialog(QDialog):
                 custom_fields = record.setdefault("custom_fields", {})
                 custom_fields["Import Review: Duplicate Status"] = record["duplicate_status"]
                 custom_fields["Import Review: Duplicate Reason"] = reason
+
+    def open_original_source(self):
+        """Open the original URL/PDF or display the captured clipboard source."""
+        metadata = self.source_metadata or {}
+        source_url = str(metadata.get("source_url") or "").strip()
+        source_path = str(metadata.get("source_path") or "").strip()
+        clipboard_data = metadata.get("original_clipboard") or {}
+
+        if source_url:
+            if not QDesktopServices.openUrl(QUrl(source_url)):
+                QMessageBox.warning(
+                    self, "Could Not Open Source",
+                    f"Could not open the original webpage:\n{source_url}",
+                )
+            return
+
+        if source_path:
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(source_path)):
+                QMessageBox.warning(
+                    self, "Could Not Open Source",
+                    f"Could not open the original PDF:\n{source_path}",
+                )
+            return
+
+        html = str(clipboard_data.get("html") or "")
+        text = str(clipboard_data.get("text") or "")
+        if not html and not text:
+            QMessageBox.information(
+                self, "Original Source Unavailable",
+                "The original clipboard content was not retained for this import.",
+            )
+            return
+
+        viewer = QDialog(self)
+        viewer.setWindowTitle("Original Clipboard Source")
+        viewer.resize(1100, 750)
+        layout = QVBoxLayout(viewer)
+        note = QLabel(
+            "Read-only snapshot of the clipboard content captured when this import began."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        browser = QTextBrowser(viewer)
+        browser.setOpenExternalLinks(True)
+        if html:
+            browser.setHtml(html)
+        else:
+            browser.setPlainText(text)
+        layout.addWidget(browser, 1)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(viewer.accept)
+        layout.addWidget(close_button)
+        viewer.exec()
 
     def open_source_evidence_review(self):
         """Review evidence belonging only to the current website import batch."""
@@ -1636,6 +1720,10 @@ class RosterImportDialog(QDialog):
         metadata = self.source_metadata or {}
         if metadata.get("source_url"):
             details.append(f"Source URL: {metadata['source_url']}")
+        if metadata.get("source_path"):
+            details.append(f"Source PDF: {metadata['source_path']}")
+        if metadata.get("source_title"):
+            details.append(f"Source Title: {metadata['source_title']}")
         if metadata.get("available_formats"):
             details.append(
                 "Clipboard formats: "
@@ -1696,6 +1784,7 @@ class RosterImportDialog(QDialog):
         self.source_metadata = {}
         self.import_button.setEnabled(False)
         self.source_evidence_button.setEnabled(False)
+        self.original_source_button.setEnabled(False)
 
         self.player_table.setRowCount(0)
         self.player_table.setColumnCount(0)
