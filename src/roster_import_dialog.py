@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -170,19 +171,29 @@ class RosterImportDialog(QDialog):
 
     def build_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(12, 12, 12, 12)
-        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(6)
+
+        scroll_area = QScrollArea(self)
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        content_widget = QWidget()
+        content_layout = QVBoxLayout(content_widget)
+        content_layout.setContentsMargins(2, 2, 2, 2)
+        content_layout.setSpacing(8)
 
         title = QLabel("Roster Import Review")
         title.setStyleSheet("font-size: 22px; font-weight: bold;")
-        main_layout.addWidget(title)
+        content_layout.addWidget(title)
 
         description = QLabel(
             "Review the source, map its columns, inspect the player records, "
             "and correct anything that needs attention before importing."
         )
         description.setWordWrap(True)
-        main_layout.addWidget(description)
+        content_layout.addWidget(description)
 
         control_layout = QHBoxLayout()
 
@@ -222,17 +233,14 @@ class RosterImportDialog(QDialog):
         self.import_button = QPushButton("Continue to Roster")
         self.import_button.setEnabled(False)
         self.import_button.clicked.connect(self.accept)
-        control_layout.addWidget(self.import_button)
-
         self.close_button = QPushButton("Cancel")
         self.close_button.clicked.connect(self.reject)
-        control_layout.addWidget(self.close_button)
 
-        main_layout.addLayout(control_layout)
+        content_layout.addLayout(control_layout)
 
         summary_title = QLabel("Import Summary")
         summary_title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        main_layout.addWidget(summary_title)
+        content_layout.addWidget(summary_title)
 
         self.summary_label = QLabel("No roster data loaded.")
         self.summary_label.setWordWrap(True)
@@ -241,7 +249,7 @@ class RosterImportDialog(QDialog):
             "background-color: #eeeeee;"
             "border-radius: 4px;"
         )
-        main_layout.addWidget(self.summary_label)
+        content_layout.addWidget(self.summary_label)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
 
@@ -364,7 +372,7 @@ class RosterImportDialog(QDialog):
         splitter.setStretchFactor(1, 2)
         splitter.setSizes([350, 500])
 
-        main_layout.addWidget(splitter, 1)
+        content_layout.addWidget(splitter, 1)
 
         # ------------------------------
         # Parsing Details
@@ -372,7 +380,7 @@ class RosterImportDialog(QDialog):
 
         details_title = QLabel("Source Intelligence & Parsing Details")
         details_title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        main_layout.addWidget(details_title)
+        content_layout.addWidget(details_title)
 
         self.details_label = QLabel("Waiting for clipboard data.")
         self.details_label.setWordWrap(True)
@@ -380,7 +388,16 @@ class RosterImportDialog(QDialog):
         self.details_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        main_layout.addWidget(self.details_label)
+        content_layout.addWidget(self.details_label)
+
+        scroll_area.setWidget(content_widget)
+        main_layout.addWidget(scroll_area, 1)
+
+        footer_layout = QHBoxLayout()
+        footer_layout.addStretch()
+        footer_layout.addWidget(self.import_button)
+        footer_layout.addWidget(self.close_button)
+        main_layout.addLayout(footer_layout)
 
     # --------------------------------------------------
     # Clipboard Loading
