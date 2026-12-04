@@ -169,7 +169,7 @@ class RosterImportDialog(QDialog):
         main_layout.setContentsMargins(12, 12, 12, 12)
         main_layout.setSpacing(8)
 
-        title = QLabel("Load Roster Data")
+        title = QLabel("Roster Import Review")
         title.setStyleSheet("font-size: 22px; font-weight: bold;")
         main_layout.addWidget(title)
 
@@ -1651,10 +1651,13 @@ class RosterImportDialog(QDialog):
             readiness,
         )
 
-        required_status = result.get(
-            "required_field_status",
-            {},
-        ) or {}
+        required_status = {
+            field: any(
+                str(record.get(field) or "").strip()
+                for record in self.records
+            )
+            for field in ("jersey_number", "full_name", "position")
+        }
 
         required_labels = {
             "jersey_number": "Jersey Number",
@@ -1741,6 +1744,10 @@ class RosterImportDialog(QDialog):
             details.append(f"Source PDF: {metadata['source_path']}")
         if metadata.get("source_title"):
             details.append(f"Source Title: {metadata['source_title']}")
+        if metadata.get("retrieval_method"):
+            details.append(f"Retrieval Method: {metadata['retrieval_method']}")
+        if metadata.get("extraction_method"):
+            details.append(f"Extraction Method: {metadata['extraction_method']}")
         if metadata.get("available_formats"):
             details.append(
                 "Clipboard formats: "
