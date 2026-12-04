@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QInputDialog,
     QProgressDialog,
+    QHeaderView,
 )
 
 
@@ -162,7 +163,7 @@ class RosterImportMethodDialog(QDialog):
             ("PDF Document", "Select and reconstruct a roster PDF.", "pdf"),
         )
         for title, detail, method in choices:
-            button = QPushButton(f"{title}\\n{detail}")
+            button = QPushButton(f"{title}\n{detail}")
             button.setMinimumHeight(64)
             button.setStyleSheet(
                 "QPushButton { text-align: left; padding: 10px 14px; "
@@ -207,7 +208,7 @@ class RosterMembershipManagementDialog(QDialog):
         self.setWindowTitle(
             f"Roster Players - {team_name} ({season})"
         )
-        self.resize(1100, 750)
+        self.resize(1280, 850)
 
         self.build_ui()
         self.load_players()
@@ -290,22 +291,23 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         self.membership_table.setAlternatingRowColors(True)
+        self.membership_table.setMinimumHeight(300)
         self.membership_table.setShowGrid(True)
         self.membership_table.setWordWrap(False)
         self.membership_table.verticalHeader().setDefaultSectionSize(34)
         self.membership_table.horizontalHeader().setMinimumSectionSize(90)
         self.membership_table.horizontalHeader().setSectionResizeMode(
-            0, self.membership_table.horizontalHeader().ResizeMode.ResizeToContents
+            0, QHeaderView.ResizeMode.ResizeToContents
         )
         self.membership_table.horizontalHeader().setSectionResizeMode(
-            1, self.membership_table.horizontalHeader().ResizeMode.Stretch
+            1, QHeaderView.ResizeMode.Stretch
         )
         for column in range(2, 5):
             self.membership_table.horizontalHeader().setSectionResizeMode(
-                column, self.membership_table.horizontalHeader().ResizeMode.ResizeToContents
+                column, QHeaderView.ResizeMode.ResizeToContents
             )
         self.membership_table.horizontalHeader().setSectionResizeMode(
-            5, self.membership_table.horizontalHeader().ResizeMode.ResizeToContents
+            5, QHeaderView.ResizeMode.ResizeToContents
         )
 
         self.membership_table.cellClicked.connect(
