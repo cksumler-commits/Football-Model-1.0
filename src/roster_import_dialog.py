@@ -511,8 +511,8 @@ class RosterImportDialog(QDialog):
             self.column_mapping_overrides = {}
             self.mapping_controls = {}
             self.cell_edits = {}
-            self.populate_mapping_table()
             self._append_source_records(incoming_records, clipboard_metadata)
+            self.populate_mapping_table()
             self.apply_column_mapping_overrides()
             self.update_summary()
             self.update_parsing_details()
