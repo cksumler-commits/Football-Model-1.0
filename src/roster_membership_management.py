@@ -27,10 +27,7 @@ from PySide6.QtWidgets import (
 
 from roster_pdf_reconstruction import analyze_roster_pdf
 from roster_import_dialog import RosterImportDialog
-from roster_import_mapping import (
-    RosterImportMappingDialog,
-    build_pdf_mapping_result,
-)
+from roster_import_mapping import build_pdf_mapping_result
 
 from player_names import (
     build_full_name,
@@ -1264,37 +1261,16 @@ class RosterMembershipManagementDialog(QDialog):
                 return
 
             import_result = build_pdf_mapping_result(analysis)
-            mapping_dialog = RosterImportMappingDialog(
-                import_result,
-                self,
-            )
-
-            if mapping_dialog.exec() != QDialog.DialogCode.Accepted:
-                return
-
-            mapped_records = mapping_dialog.import_result.get(
-                "records", []
-            )
-            if not mapped_records:
-                QMessageBox.warning(
-                    self,
-                    "No Player Candidates",
-                    "The PDF mapping stage did not produce any player records.",
-                )
-                return
-
-            # All sources finish in the same review workspace. The PDF-specific
-            # reconstruction/mapping stage remains responsible for turning
-            # spatial candidates into mapped player records.
             dialog = RosterImportDialog(self)
-            dialog.load_records(
-                mapped_records,
+            dialog.load_pdf_import_result(
+                import_result,
                 source_metadata={
                     "source": "PDF",
                     "source_type": "pdf",
-                    "pipeline_type": "PDF reconstruction and column mapping",
+                    "pipeline_type": "PDF reconstruction",
                     "source_path": str(pdf_path),
                     "pdf_diagnostics": import_result.get("pdf_diagnostics", {}),
+                    "pdf_analysis": analysis,
                 },
             )
             if dialog.exec() != QDialog.DialogCode.Accepted:
