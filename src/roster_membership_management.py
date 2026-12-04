@@ -1826,7 +1826,7 @@ class RosterMembershipManagementDialog(QDialog):
                 )
             elif membership_id is not None:
                 cur.execute(
-                    """
+                    f"""
                     INSERT INTO roster_membership_custom_field_values (
                         organization_id, roster_id, membership_id,
                         field_id, field_value, source_type, source_reference
