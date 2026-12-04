@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
     QComboBox,
+    QCompleter,
     QDialog,
     QHeaderView,
     QHBoxLayout,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
     QTextBrowser,
@@ -116,6 +118,8 @@ class RosterImportDialog(QDialog):
         "Transfer Status": "transfer_status",
         "Experience": "experience",
         "Social Links": "social_links",
+        "Record Type": "record_type",
+        "Staff Role / Title": "staff_role",
     }
 
     PREVIEW_COLUMNS = [
@@ -145,6 +149,8 @@ class RosterImportDialog(QDialog):
         self.import_result = None
         self.base_records = []
         self.records = []
+        self.import_sources = []
+        self.active_import_source_id = None
 
         # User's column-level mapping decisions.
         self.column_mapping_overrides = {}
@@ -160,10 +166,43 @@ class RosterImportDialog(QDialog):
 
         # Maps visible preview columns to their underlying record fields.
         self.player_table_columns = []
+        self.player_table_record_indices = []
+        self.staff_table_columns = []
+        self.staff_table_record_indices = []
         self.source_metadata = {}
+        self.organization_id = getattr(parent, "organization_id", None)
+        self.organization_custom_field_names = self.load_organization_custom_fields()
+        # A review session can contain records from more than one source.
+        # Provenance is attached to each record so later sources do not
+        # overwrite the origin of earlier staged records.
+        self.import_sources = []
 
         self.build_ui()
         self.showMaximized()
+
+    def load_organization_custom_fields(self):
+        """Load reusable custom field names owned by this organization."""
+        connection_factory = getattr(self.parent(), "get_connection", None)
+        if not self.organization_id or not callable(connection_factory):
+            return []
+        try:
+            with connection_factory() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT display_name
+                        FROM organization_roster_custom_fields
+                        WHERE organization_id = %s AND is_active = TRUE
+                        ORDER BY LOWER(display_name)
+                        """,
+                        (self.organization_id,),
+                    )
+                    return [row[0] for row in cur.fetchall() if row and row[0]]
+        except Exception:
+            # The import screen remains usable if the organization has no
+            # custom-field schema yet; saving an explicitly mapped field
+            # creates its organization-level definition.
+            return []
 
     # --------------------------------------------------
     # UI
@@ -197,9 +236,16 @@ class RosterImportDialog(QDialog):
 
         control_layout = QHBoxLayout()
 
-        self.load_clipboard_button = QPushButton("Read Clipboard")
+        self.load_clipboard_button = QPushButton("Add Records from Clipboard")
         self.load_clipboard_button.clicked.connect(self.load_clipboard)
         control_layout.addWidget(self.load_clipboard_button)
+        self.add_website_button = QPushButton("Add Website Source")
+        self.add_website_button.clicked.connect(self.add_website_source)
+        control_layout.addWidget(self.add_website_button)
+
+        self.add_pdf_button = QPushButton("Add PDF Source")
+        self.add_pdf_button.clicked.connect(self.add_pdf_source)
+        control_layout.addWidget(self.add_pdf_button)
 
         self.clear_button = QPushButton("Clear Preview")
         self.clear_button.clicked.connect(self.clear_preview)
@@ -211,11 +257,12 @@ class RosterImportDialog(QDialog):
             "Review evidence and extraction decisions for this import batch."
         )
         self.source_evidence_button.clicked.connect(
-            self.open_source_evidence_review
+            self.open_source_intelligence
         )
         control_layout.addWidget(self.source_evidence_button)
 
         self.original_source_button = QPushButton("Original Source")
+        self.original_source_button.setVisible(False)
         self.original_source_button.setEnabled(False)
         self.original_source_button.setToolTip(
             "Open the original webpage or PDF, or inspect the captured clipboard content."
@@ -224,6 +271,7 @@ class RosterImportDialog(QDialog):
         control_layout.addWidget(self.original_source_button)
 
         self.pdf_diagnostics_button = QPushButton("PDF Diagnostics")
+        self.pdf_diagnostics_button.setVisible(False)
         self.pdf_diagnostics_button.setEnabled(False)
         self.pdf_diagnostics_button.clicked.connect(self.copy_pdf_diagnostics)
         control_layout.addWidget(self.pdf_diagnostics_button)
@@ -323,14 +371,13 @@ class RosterImportDialog(QDialog):
         preview_layout = QVBoxLayout(preview_widget)
         preview_layout.setContentsMargins(0, 0, 0, 0)
 
-        preview_title = QLabel("Extracted Players")
+        preview_title = QLabel("Record Review")
         preview_title.setStyleSheet("font-size: 16px; font-weight: bold;")
         preview_layout.addWidget(preview_title)
 
         preview_instructions = QLabel(
-            "Edit individual cells by double-clicking them. "
-            "You can also use Ctrl+C, Ctrl+X, Ctrl+V, and Delete "
-            "to copy, move, paste, or clear a cell."
+            "Players and staff are reviewed separately. Edit individual cells by "
+            "double-clicking them; changes remain staged until you continue."
         )
         preview_instructions.setWordWrap(True)
         preview_layout.addWidget(preview_instructions)
@@ -365,7 +412,36 @@ class RosterImportDialog(QDialog):
             self.handle_player_cell_changed
         )
 
-        preview_layout.addWidget(self.player_table)
+        self.staff_table = EditableRosterTable(0, 4)
+        self.staff_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectItems
+        )
+        self.staff_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.staff_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+            | QAbstractItemView.EditTrigger.AnyKeyPressed
+        )
+        self.staff_table.setAlternatingRowColors(True)
+        self.staff_table.setWordWrap(False)
+        self.staff_table.setMinimumHeight(320)
+        self.staff_table.verticalHeader().setDefaultSectionSize(30)
+        self.staff_table.itemChanged.connect(self.handle_staff_cell_changed)
+
+        self.review_tabs = QTabWidget()
+        player_page = QWidget()
+        player_page_layout = QVBoxLayout(player_page)
+        player_page_layout.setContentsMargins(0, 0, 0, 0)
+        player_page_layout.addWidget(self.player_table)
+        staff_page = QWidget()
+        staff_page_layout = QVBoxLayout(staff_page)
+        staff_page_layout.setContentsMargins(0, 0, 0, 0)
+        staff_page_layout.addWidget(self.staff_table)
+        self.review_tabs.addTab(player_page, "Players")
+        self.review_tabs.addTab(staff_page, "Staff")
+        preview_layout.addWidget(self.review_tabs)
 
         splitter.addWidget(preview_widget)
         splitter.setStretchFactor(0, 1)
@@ -378,7 +454,7 @@ class RosterImportDialog(QDialog):
         # Parsing Details
         # ------------------------------
 
-        details_title = QLabel("Source Intelligence & Parsing Details")
+        details_title = QLabel("Parsing Diagnostics")
         details_title.setStyleSheet("font-size: 16px; font-weight: bold;")
         content_layout.addWidget(details_title)
 
@@ -406,31 +482,41 @@ class RosterImportDialog(QDialog):
     def load_clipboard(self):
         self.load_clipboard_button.setEnabled(False)
         self.load_clipboard_button.setText("Reading Clipboard...")
-        self.clear_preview()
 
         try:
             clipboard_data = read_clipboard_content()
             result = parse_roster_clipboard(clipboard_data=clipboard_data)
-
-            self.import_result = result
-            self.source_metadata = {
+            clipboard_metadata = {
                 "source": result.get("source", "Clipboard"),
                 "source_type": "clipboard",
                 "pipeline_type": result.get("pipeline_type", "Clipboard parser"),
                 "available_formats": result.get("available_formats", []),
-                "original_clipboard": clipboard_data,
+                "original_clipboard": deepcopy(clipboard_data),
             }
-            self.base_records = deepcopy(result.get("records", []))
-            self.records = deepcopy(self.base_records)
+            incoming_records = deepcopy(result.get("records", []))
+            if not incoming_records:
+                QMessageBox.information(
+                    self, "No Clipboard Records",
+                    "No tabular roster records were found. Your current review session was left unchanged."
+                )
+                return
 
+            if self.records:
+                self.base_records = deepcopy(self.records)
+            else:
+                self.base_records = []
+            self.records = deepcopy(self.base_records)
+            self.import_result = result
+            self.source_metadata = clipboard_metadata
             self.column_mapping_overrides = {}
             self.mapping_controls = {}
             self.cell_edits = {}
-
             self.populate_mapping_table()
+            self._append_source_records(incoming_records, clipboard_metadata)
             self.apply_column_mapping_overrides()
             self.update_summary()
             self.update_parsing_details()
+
             self.import_button.setEnabled(bool(self.records))
             self.original_source_button.setEnabled(
                 bool(self.source_metadata.get("original_clipboard"))
@@ -447,10 +533,62 @@ class RosterImportDialog(QDialog):
 
         finally:
             self.load_clipboard_button.setEnabled(True)
-            self.load_clipboard_button.setText("Read Clipboard")
+            self.load_clipboard_button.setText("Add Records from Clipboard")
+
+    def _append_source_records(self, records, source_metadata=None):
+        """Append records while retaining source-specific provenance."""
+        metadata = deepcopy(dict(source_metadata or {}))
+        source_id = len(self.import_sources) + 1
+        inferred_source_type = metadata.get("source_type")
+        if not inferred_source_type:
+            if metadata.get("source_path"):
+                inferred_source_type = "pdf"
+            elif metadata.get("source_url"):
+                inferred_source_type = "url"
+            elif metadata.get("original_clipboard"):
+                inferred_source_type = "clipboard"
+            else:
+                inferred_source_type = "unknown"
+        source_entry = {
+            "source_id": source_id,
+            "source": metadata.get("source") or inferred_source_type,
+            "source_type": inferred_source_type,
+            "source_url": metadata.get("source_url"),
+            "source_path": metadata.get("source_path"),
+            "pipeline_type": metadata.get("pipeline_type"),
+            "metadata": metadata,
+        }
+        source_entry["source_reference"] = (
+            metadata.get("source_url") or metadata.get("source_path")
+            or metadata.get("source_reference")
+        )
+        self.import_sources.append(source_entry)
+        if hasattr(self, "source_evidence_button"):
+            self.source_evidence_button.setEnabled(bool(self.import_sources))
+        for record_index, source_record in enumerate(records or []):
+            record = deepcopy(source_record)
+            provenance = list(record.get("source_provenance") or [])
+            provenance.append(deepcopy(source_entry))
+            record["source_provenance"] = provenance
+            record["active_import_source_id"] = source_id
+            record["active_import_source_record_index"] = record_index
+            record["active_import_source_type"] = inferred_source_type
+            record["active_import_source_reference"] = source_entry["source_reference"]
+            self.base_records.append(record)
+            self.records.append(deepcopy(record))
+        self.active_import_source_id = source_id
+        self.source_metadata = metadata
+        return source_id
 
     def load_records(self, records, source_metadata=None):
         """Load extracted URL/PDF records into the shared review workspace."""
+        # Freeze the previous source's mapped values before opening another
+        # source-specific mapping workspace.
+        if self.records:
+            self.base_records = deepcopy(self.records)
+        else:
+            self.base_records = []
+            self.records = []
         self.source_metadata = dict(source_metadata or {})
         source_columns = []
         source_value_rows = []
@@ -484,25 +622,19 @@ class RosterImportDialog(QDialog):
                 for field in ("jersey_number", "full_name", "position")
             },
         }
-        self.base_records = deepcopy(records or [])
         self.records = deepcopy(self.base_records)
+        self._append_source_records(records or [], self.source_metadata)
         self.column_mapping_overrides = {}
         self.mapping_controls = {}
         self.cell_edits = {}
         self.populate_mapping_table()
         self.flag_duplicate_names()
         self.populate_player_table()
+        self.populate_staff_table()
         self.update_summary()
         self.update_parsing_details()
         self.import_button.setEnabled(bool(self.records))
-        self.source_evidence_button.setEnabled(
-            bool(self.records) and any(
-                record.get("source_evidence")
-                or record.get("central_evidence_ids")
-                for record in self.records
-                if isinstance(record, dict)
-            )
-        )
+        self.source_evidence_button.setEnabled(bool(self.import_sources))
         self.original_source_button.setEnabled(
             bool(
                 self.source_metadata.get("source_url")
@@ -514,6 +646,12 @@ class RosterImportDialog(QDialog):
     def load_pdf_import_result(self, import_result, source_metadata=None):
         """Load PDF reconstruction candidates into the same mapping/review UI."""
         metadata = dict(source_metadata or {})
+        # Keep prior sources and freeze their mapped values before adding PDF.
+        if self.records:
+            self.base_records = deepcopy(self.records)
+        else:
+            self.base_records = []
+            self.records = []
         self.source_metadata = metadata
         source_records = list(import_result.get("pdf_source_records") or [])
         raw_rows = list(import_result.get("table_rows") or [])
@@ -531,7 +669,7 @@ class RosterImportDialog(QDialog):
         self.import_result["pipeline_type"] = metadata.get(
             "pipeline_type", "PDF reconstruction"
         )
-        self.base_records = []
+        pdf_records = []
         for source_record in source_records:
             values = {}
             for index, field in enumerate(source_record.get("normalized_fields", []) or []):
@@ -539,7 +677,7 @@ class RosterImportDialog(QDialog):
                 value = str(field.get("text") or "").strip()
                 if value:
                     values[label] = value
-            self.base_records.append({
+            pdf_records.append({
                 "source_record_id": source_record.get("record_id"),
                 "source_page": source_record.get("page_number"),
                 "source_confidence": source_record.get("confidence"),
@@ -550,6 +688,7 @@ class RosterImportDialog(QDialog):
                 "duplicate_columns": [],
             })
         self.records = deepcopy(self.base_records)
+        self._append_source_records(pdf_records, metadata)
         self.column_mapping_overrides = {}
         self.mapping_controls = {}
         self.cell_edits = {}
@@ -604,8 +743,15 @@ class RosterImportDialog(QDialog):
                 " ",
                 str(record.get("full_name") or "").strip(),
             ).casefold()
+            record_type = (
+                "staff" if str(record.get("record_type") or "").casefold() == "staff"
+                else "player"
+            )
+            duplicate_key = (
+                record_type, record.get("active_import_source_id"), name
+            )
             if name:
-                name_counts[name] = name_counts.get(name, 0) + 1
+                name_counts[duplicate_key] = name_counts.get(duplicate_key, 0) + 1
 
         for record in self.records:
             name = re.sub(
@@ -613,10 +759,17 @@ class RosterImportDialog(QDialog):
                 " ",
                 str(record.get("full_name") or "").strip(),
             ).casefold()
-            if name_counts.get(name, 0) > 1:
+            record_type = (
+                "staff" if str(record.get("record_type") or "").casefold() == "staff"
+                else "player"
+            )
+            duplicate_key = (
+                record_type, record.get("active_import_source_id"), name
+            )
+            if name_counts.get(duplicate_key, 0) > 1:
                 reason = (
                     f"The name '{record.get('full_name', '')}' appears "
-                    f"{name_counts[name]} times in this import. "
+                    f"{name_counts[duplicate_key]} times in this source. "
                     "Review these records; none will be imported automatically."
                 )
                 record["duplicate_status"] = "Repeated name — review required"
@@ -624,6 +777,16 @@ class RosterImportDialog(QDialog):
                 custom_fields = record.setdefault("custom_fields", {})
                 custom_fields["Import Review: Duplicate Status"] = record["duplicate_status"]
                 custom_fields["Import Review: Duplicate Reason"] = reason
+
+    def add_website_source(self):
+        parent = self.parent()
+        if parent and hasattr(parent, "import_website_roster"):
+            parent.import_website_roster(target_dialog=self)
+
+    def add_pdf_source(self):
+        parent = self.parent()
+        if parent and hasattr(parent, "import_pdf_roster"):
+            parent.import_pdf_roster(target_dialog=self)
 
     def open_original_source(self):
         """Open the original URL/PDF or display the captured clipboard source."""
@@ -678,6 +841,123 @@ class RosterImportDialog(QDialog):
         layout.addWidget(close_button)
         viewer.exec()
 
+    def open_source_intelligence(self):
+        """Show source history and diagnostics separately from roster records."""
+        if not self.import_sources:
+            QMessageBox.information(
+                self, "Source Intelligence",
+                "No source has been added to this import session yet.",
+            )
+            return
+
+        viewer = QDialog(self)
+        viewer.setWindowTitle("Source Intelligence — Import Session")
+        viewer.resize(1050, 680)
+        layout = QVBoxLayout(viewer)
+        heading = QLabel("Sources contributing to this roster import")
+        heading.setStyleSheet("font-size: 17px; font-weight: bold;")
+        layout.addWidget(heading)
+        source_table = QTableWidget(0, 4, viewer)
+        source_table.setHorizontalHeaderLabels([
+            "Source", "Type", "Records", "Reference",
+        ])
+        source_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        source_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        source_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        source_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        source_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        source_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
+        source_table.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.Stretch
+        )
+        for source in self.import_sources:
+            source_id = source.get("source_id")
+            count = sum(
+                record.get("active_import_source_id") == source_id
+                for record in self.records
+            )
+            metadata = source.get("metadata") or {}
+            reference = (
+                source.get("source_reference")
+                or metadata.get("source_title")
+                or "Clipboard snapshot"
+            )
+            row = source_table.rowCount()
+            source_table.insertRow(row)
+            values = [
+                source.get("source") or "Unknown",
+                source.get("source_type") or "unknown",
+                str(count),
+                str(reference),
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, source_id)
+                source_table.setItem(row, column, item)
+        layout.addWidget(source_table, 1)
+        details = QTextBrowser(viewer)
+        details.setOpenExternalLinks(True)
+        layout.addWidget(details, 2)
+        action_row = QHBoxLayout()
+        open_button = QPushButton("Open Selected Source")
+        open_button.setEnabled(False)
+        review_button = QPushButton("Review Extraction Evidence")
+        review_button.setEnabled(bool(self.records))
+        close_button = QPushButton("Close")
+        action_row.addWidget(open_button)
+        action_row.addWidget(review_button)
+        action_row.addStretch()
+        action_row.addWidget(close_button)
+        layout.addLayout(action_row)
+
+        selected_source = {"value": None}
+
+        def update_source_details():
+            row = source_table.currentRow()
+            if row < 0:
+                selected_source["value"] = None
+                details.clear()
+                open_button.setEnabled(False)
+                return
+            item = source_table.item(row, 0)
+            source_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+            source = next(
+                (entry for entry in self.import_sources if entry.get("source_id") == source_id),
+                None,
+            )
+            selected_source["value"] = source
+            metadata = (source or {}).get("metadata") or {}
+            details.setPlainText(json.dumps(metadata, ensure_ascii=False, indent=2, default=str))
+            open_button.setEnabled(bool(
+                metadata.get("source_url")
+                or metadata.get("source_path")
+                or metadata.get("original_clipboard")
+            ))
+
+        def open_selected_source():
+            source = selected_source.get("value") or {}
+            previous_metadata = self.source_metadata
+            try:
+                self.source_metadata = source.get("metadata") or {}
+                self.open_original_source()
+            finally:
+                self.source_metadata = previous_metadata
+
+        source_table.itemSelectionChanged.connect(update_source_details)
+        open_button.clicked.connect(open_selected_source)
+        review_button.clicked.connect(self.open_source_evidence_review)
+        close_button.clicked.connect(viewer.accept)
+        if source_table.rowCount():
+            source_table.selectRow(source_table.rowCount() - 1)
+        viewer.exec()
+
     def open_source_evidence_review(self):
         """Review evidence belonging only to the current website import batch."""
         if not self.records:
@@ -714,6 +994,7 @@ class RosterImportDialog(QDialog):
                             )
                 self.base_records = deepcopy(self.records)
                 self.populate_player_table()
+                self.populate_staff_table()
                 self.update_summary()
                 self.update_parsing_details()
         except Exception as error:
@@ -724,7 +1005,7 @@ class RosterImportDialog(QDialog):
             )
 
     def get_import_records(self):
-        """Return the current mapped and manually corrected preview records."""
+        """Return mapped records with their source provenance intact."""
         return deepcopy(self.records)
 
     # --------------------------------------------------
@@ -790,6 +1071,8 @@ class RosterImportDialog(QDialog):
         )
 
         for record in self.base_records:
+            if record.get("active_import_source_id") != self.active_import_source_id:
+                continue
             custom_fields = record.get("custom_fields") or {}
 
             for key in custom_fields:
@@ -1060,6 +1343,8 @@ class RosterImportDialog(QDialog):
 
             if len(samples) < 3:
                 for record in self.base_records:
+                    if record.get("active_import_source_id") != self.active_import_source_id:
+                        continue
                     value = self.get_record_column_value(
                         record,
                         column_index,
@@ -1118,7 +1403,11 @@ class RosterImportDialog(QDialog):
             assignment_combo.addItems(field_options)
 
             custom_input = QLineEdit()
-            custom_input.setPlaceholderText("Enter custom field name")
+            custom_input.setPlaceholderText("Choose an organization field or enter a new one")
+            if self.organization_custom_field_names:
+                custom_input.setCompleter(
+                    QCompleter(self.organization_custom_field_names, custom_input)
+                )
 
             existing_override = self.column_mapping_overrides.get(
                 column_index
@@ -1334,6 +1623,14 @@ class RosterImportDialog(QDialog):
             self.column_mapping_overrides.pop(column_index, None)
         else:
             self.column_mapping_overrides[column_index] = new_decision
+        if field_name not in self.organization_custom_field_names:
+            self.organization_custom_field_names.append(field_name)
+            for controls in self.mapping_controls.values():
+                custom_widget = controls.get("custom_input")
+                if custom_widget is not None:
+                    custom_widget.setCompleter(
+                        QCompleter(self.organization_custom_field_names, custom_widget)
+                    )
 
         self.apply_column_mapping_overrides()
         self.update_mapping_status()
@@ -1468,6 +1765,15 @@ class RosterImportDialog(QDialog):
                 custom_fields.pop(alias, None)
 
         record["custom_fields"] = custom_fields
+        mapped_custom_fields = record.get("mapped_custom_fields") or {}
+        for alias in self.get_column_aliases(column_index):
+            mapped_custom_fields.pop(alias, None)
+        previous_override = self.column_mapping_overrides.get(column_index)
+        if previous_override and previous_override.get("type") == "custom":
+            previous_name = previous_override.get("field_name")
+            if previous_name:
+                mapped_custom_fields.pop(previous_name, None)
+        record["mapped_custom_fields"] = mapped_custom_fields
 
     # --------------------------------------------------
     # Apply User Mappings and Cell Edits
@@ -1490,6 +1796,10 @@ class RosterImportDialog(QDialog):
             else:
                 custom_fields = record.setdefault("custom_fields", {})
                 custom_fields[field_name] = value
+                mapped_custom_fields = record.get("mapped_custom_fields") or {}
+                if field_name in mapped_custom_fields:
+                    mapped_custom_fields[field_name] = value
+                    record["mapped_custom_fields"] = mapped_custom_fields
 
     def apply_column_mapping_overrides(self):
         """
@@ -1510,9 +1820,14 @@ class RosterImportDialog(QDialog):
             decision_type = decision.get("type")
 
             for record_index, record in enumerate(self.records):
+                if record.get("active_import_source_id") != self.active_import_source_id:
+                    continue
+                source_record_index = record.get(
+                    "active_import_source_record_index", record_index
+                )
                 raw_row = (
-                    raw_rows[record_index]
-                    if record_index < len(raw_rows)
+                    raw_rows[source_record_index]
+                    if source_record_index < len(raw_rows)
                     else None
                 )
 
@@ -1549,6 +1864,7 @@ class RosterImportDialog(QDialog):
 
                     if field_name:
                         custom_fields[field_name] = raw_value
+                        record.setdefault("mapped_custom_fields", {})[field_name] = raw_value
 
                 elif decision_type == "ignore":
                     # The old parser/custom representation was removed.
@@ -1569,6 +1885,7 @@ class RosterImportDialog(QDialog):
         self.flag_duplicate_names()
 
         self.populate_player_table()
+        self.populate_staff_table()
         self.update_summary()
 
     def update_mapping_status(self):
@@ -1626,10 +1943,15 @@ class RosterImportDialog(QDialog):
 
         try:
             custom_column_names = []
+            player_records = [
+                (index, record)
+                for index, record in enumerate(self.records)
+                if str(record.get("record_type") or "player").casefold() != "staff"
+            ]
+            self.player_table_record_indices = [index for index, record in player_records]
 
-            for record in self.records:
+            for record_index, record in player_records:
                 custom_fields = record.get("custom_fields") or {}
-
                 for field_name in custom_fields:
                     if field_name not in custom_column_names:
                         custom_column_names.append(field_name)
@@ -1653,7 +1975,7 @@ class RosterImportDialog(QDialog):
                 [label for label, field in columns]
             )
 
-            for record_index, record in enumerate(self.records):
+            for record_index, record in player_records:
                 row_index = self.player_table.rowCount()
                 self.player_table.insertRow(row_index)
 
@@ -1696,6 +2018,55 @@ class RosterImportDialog(QDialog):
         finally:
             self._updating_player_table = False
 
+    def populate_staff_table(self):
+        self._updating_player_table = True
+        try:
+            staff_records = [
+                (index, record)
+                for index, record in enumerate(self.records)
+                if str(record.get("record_type") or "").casefold() == "staff"
+            ]
+            self.staff_table_record_indices = [index for index, record in staff_records]
+            custom_column_names = []
+            for record_index, record in staff_records:
+                for field_name in (record.get("custom_fields") or {}):
+                    if field_name not in custom_column_names:
+                        custom_column_names.append(field_name)
+            columns = [
+                ("Name", "full_name"),
+                ("First Name", "first_name"),
+                ("Last Name", "last_name"),
+                ("Role / Title", "staff_role"),
+            ]
+            columns.extend((name, name) for name in custom_column_names)
+            self.staff_table_columns = columns
+            self.staff_table.clear()
+            self.staff_table.setRowCount(0)
+            self.staff_table.setColumnCount(len(columns))
+            self.staff_table.setHorizontalHeaderLabels([label for label, field in columns])
+            for record_index, record in staff_records:
+                row_index = self.staff_table.rowCount()
+                self.staff_table.insertRow(row_index)
+                for column_index, (label, field_name) in enumerate(columns):
+                    if field_name in self.STANDARD_FIELDS.values():
+                        value = record.get(field_name)
+                    else:
+                        value = (record.get("custom_fields") or {}).get(field_name)
+                    item = QTableWidgetItem(str(value) if value is not None else "")
+                    item.setFlags(
+                        Qt.ItemFlag.ItemIsEnabled
+                        | Qt.ItemFlag.ItemIsSelectable
+                        | Qt.ItemFlag.ItemIsEditable
+                    )
+                    if (record_index, field_name) in self.cell_edits:
+                        item.setToolTip("Manually edited")
+                        item.setBackground(Qt.GlobalColor.yellow)
+                    self.staff_table.setItem(row_index, column_index, item)
+            self.staff_table.resizeRowsToContents()
+            self.staff_table.resizeColumnsToContents()
+        finally:
+            self._updating_player_table = False
+
     def handle_player_cell_changed(self, item):
         """Save an individual cell edit separately from parser output."""
 
@@ -1705,7 +2076,11 @@ class RosterImportDialog(QDialog):
         row_index = item.row()
         column_index = item.column()
 
-        if not (0 <= row_index < len(self.records)):
+        if not (0 <= row_index < len(self.player_table_record_indices)):
+            return
+
+        record_index = self.player_table_record_indices[row_index]
+        if not (0 <= record_index < len(self.records)):
             return
 
         if not (0 <= column_index < len(self.player_table_columns)):
@@ -1720,19 +2095,51 @@ class RosterImportDialog(QDialog):
 
         # Store even an empty string. This matters when a user clears
         # an incorrectly assigned cell and later changes a column mapping.
-        self.cell_edits[(row_index, field_name)] = new_value
+        self.cell_edits[(record_index, field_name)] = new_value
 
-        record = self.records[row_index]
+        record = self.records[record_index]
 
         if field_name in self.STANDARD_FIELDS.values():
             record[field_name] = new_value
         else:
             custom_fields = record.setdefault("custom_fields", {})
             custom_fields[field_name] = new_value
+            mapped_custom_fields = record.get("mapped_custom_fields") or {}
+            if field_name in mapped_custom_fields:
+                mapped_custom_fields[field_name] = new_value
+                record["mapped_custom_fields"] = mapped_custom_fields
 
         item.setToolTip("Manually edited")
         item.setBackground(Qt.GlobalColor.yellow)
 
+        self.update_summary()
+
+    def handle_staff_cell_changed(self, item):
+        if self._updating_player_table:
+            return
+        row_index = item.row()
+        column_index = item.column()
+        if not (0 <= row_index < len(self.staff_table_record_indices)):
+            return
+        record_index = self.staff_table_record_indices[row_index]
+        if not (0 <= record_index < len(self.records)):
+            return
+        if not (0 <= column_index < len(self.staff_table_columns)):
+            return
+        _, field_name = self.staff_table_columns[column_index]
+        new_value = item.text()
+        self.cell_edits[(record_index, field_name)] = new_value
+        record = self.records[record_index]
+        if field_name in self.STANDARD_FIELDS.values():
+            record[field_name] = new_value
+        else:
+            record.setdefault("custom_fields", {})[field_name] = new_value
+            mapped = record.get("mapped_custom_fields") or {}
+            if field_name in mapped:
+                mapped[field_name] = new_value
+                record["mapped_custom_fields"] = mapped
+        item.setToolTip("Manually edited")
+        item.setBackground(Qt.GlobalColor.yellow)
         self.update_summary()
 
     # --------------------------------------------------
@@ -1746,6 +2153,14 @@ class RosterImportDialog(QDialog):
             return
 
         record_count = len(self.records)
+        player_count = sum(
+            str(record.get("record_type") or "player").casefold() != "staff"
+            for record in self.records
+        )
+        staff_count = record_count - player_count
+        if hasattr(self, "review_tabs"):
+            self.review_tabs.setTabText(0, f"Players ({player_count})")
+            self.review_tabs.setTabText(1, f"Staff ({staff_count})")
         source = result.get("source") or "Unknown"
 
         readiness = result.get("import_readiness", "not_ready")
@@ -1784,8 +2199,10 @@ class RosterImportDialog(QDialog):
             required_text.append(f"{label}: {status}")
 
         summary = (
-            f"Records Extracted: {record_count}\n"
-            f"Source: {source}\n"
+            f"Records in Session: {record_count} "
+            f"({player_count} players, {staff_count} staff)\n"
+            f"Sources in Session: {len(self.import_sources) or 1}\n"
+            f"Latest Source: {source}\n"
             f"Import Readiness: {readiness_text}\n"
             f"Manual Cell Edits: {len(self.cell_edits)}\n"
             f"{' | '.join(required_text)}"
@@ -1847,39 +2264,6 @@ class RosterImportDialog(QDialog):
                 "Errors:\n" + "\n".join(errors)
             )
 
-        metadata = self.source_metadata or {}
-        if metadata.get("source_url"):
-            details.append(f"Source URL: {metadata['source_url']}")
-        if metadata.get("source_path"):
-            details.append(f"Source PDF: {metadata['source_path']}")
-        if metadata.get("source_title"):
-            details.append(f"Source Title: {metadata['source_title']}")
-        if metadata.get("retrieval_method"):
-            details.append(f"Retrieval Method: {metadata['retrieval_method']}")
-        if metadata.get("extraction_method"):
-            details.append(f"Extraction Method: {metadata['extraction_method']}")
-        if metadata.get("available_formats"):
-            details.append(
-                "Clipboard formats: "
-                + ", ".join(str(item) for item in metadata["available_formats"])
-            )
-        if metadata.get("failure_count"):
-            details.append(
-                f"Website retrieval failures: {metadata['failure_count']}"
-            )
-        if metadata.get("staff_records_excluded"):
-            details.append(
-                f"Staff records excluded from player import: {metadata['staff_records_excluded']}"
-            )
-        pdf_diagnostics = metadata.get("pdf_diagnostics") or {}
-        if pdf_diagnostics:
-            details.append(
-                "PDF reconstruction: "
-                f"{pdf_diagnostics.get('total_candidate_records', 'n/a')} candidates; "
-                f"{pdf_diagnostics.get('unassigned_words', 'n/a')} unassigned words; "
-                f"{pdf_diagnostics.get('total_words', 'n/a')} words extracted."
-            )
-
         warning_count = sum(
             len(record.get("warnings") or [])
             for record in self.records
@@ -1918,6 +2302,8 @@ class RosterImportDialog(QDialog):
         self.import_result = None
         self.base_records = []
         self.records = []
+        self.import_sources = []
+        self.active_import_source_id = None
 
         self.column_mapping_overrides = {}
         self.mapping_controls = {}
@@ -1931,6 +2317,10 @@ class RosterImportDialog(QDialog):
 
         self.player_table.setRowCount(0)
         self.player_table.setColumnCount(0)
+        self.staff_table.setRowCount(0)
+        self.staff_table.setColumnCount(0)
+        self.player_table_record_indices = []
+        self.staff_table_record_indices = []
         self.mapping_table.setRowCount(0)
 
         self.mapping_status_label.setText(

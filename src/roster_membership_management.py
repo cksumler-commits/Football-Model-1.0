@@ -2,6 +2,7 @@
 import json
 import re
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import Qt, QEventLoop
 from PySide6.QtWidgets import (
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QProgressDialog,
     QHeaderView,
+    QTextBrowser,
 )
 
 
@@ -181,6 +183,72 @@ class RosterImportMethodDialog(QDialog):
         self.accept()
 
 
+class RosterImportUpdateReviewDialog(QDialog):
+    """Let users explicitly approve imported changes to existing memberships."""
+
+    def __init__(self, changes, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Review Existing Player Updates")
+        self.resize(1000, 620)
+        self.changes = list(changes or [])
+        self.accepted_updates = {}
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "These imported values differ from information already saved on this season's roster. "
+            "Nothing below will change unless you check its Apply box."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.table = QTableWidget(len(self.changes), 5)
+        self.table.setHorizontalHeaderLabels([
+            "Apply", "Player", "Field", "Current Value", "Imported Value",
+        ])
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.Stretch
+        )
+        self.table.horizontalHeader().setSectionResizeMode(
+            4, QHeaderView.ResizeMode.Stretch
+        )
+        self.checkboxes = []
+        for row, change in enumerate(self.changes):
+            checkbox = QCheckBox("Apply")
+            self.checkboxes.append(checkbox)
+            self.table.setCellWidget(row, 0, checkbox)
+            for column, key in enumerate(("player_name", "field_label", "current_value", "imported_value"), start=1):
+                self.table.setItem(row, column, QTableWidgetItem(str(change.get(key) or "")))
+        layout.addWidget(self.table, 1)
+        buttons = QHBoxLayout()
+        save_button = QPushButton("Save Import with Selected Updates")
+        save_button.clicked.connect(self.accept_selected)
+        cancel_button = QPushButton("Cancel Import")
+        cancel_button.clicked.connect(self.reject)
+        buttons.addStretch()
+        buttons.addWidget(save_button)
+        buttons.addWidget(cancel_button)
+        layout.addLayout(buttons)
+
+    def accept_selected(self):
+        selected = {}
+        for checkbox, change in zip(self.checkboxes, self.changes):
+            if checkbox.isChecked():
+                record_index = change["record_index"]
+                field_name = change["field_name"]
+                selected.setdefault(record_index, {})[field_name] = change["imported_value_raw"]
+        self.accepted_updates = selected
+        self.accept()
+
+
 class RosterMembershipManagementDialog(QDialog):
 
     def __init__(
@@ -201,6 +269,8 @@ class RosterMembershipManagementDialog(QDialog):
         self.get_connection = get_connection
 
         self.selected_membership_id = None
+        self.selected_staff_membership_id = None
+        self.ensure_roster_support_schema()
 
         self.setWindowTitle(
             f"Roster Players - {team_name} ({season})"
@@ -210,6 +280,128 @@ class RosterMembershipManagementDialog(QDialog):
         self.build_ui()
         self.load_players()
         self.refresh_memberships()
+        self.refresh_staff_memberships()
+
+
+    def ensure_roster_support_schema(self):
+        """Apply safe, additive schema support for roster identities and imports."""
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                # These identity components are already used by the player UI.
+                # Add them when an older local database has not been upgraded.
+                cur.execute("ALTER TABLE players ADD COLUMN IF NOT EXISTS middle_name VARCHAR")
+                cur.execute("ALTER TABLE players ADD COLUMN IF NOT EXISTS suffix VARCHAR")
+                cur.execute("ALTER TABLE players ADD COLUMN IF NOT EXISTS preferred_name VARCHAR")
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS staff (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL REFERENCES organizations(id),
+                        full_name VARCHAR NOT NULL,
+                        first_name VARCHAR,
+                        last_name VARCHAR,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        archived_at TIMESTAMPTZ
+                    )
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS roster_staff_memberships (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL REFERENCES organizations(id),
+                        roster_id INTEGER NOT NULL REFERENCES team_rosters(id),
+                        staff_id BIGINT NOT NULL REFERENCES staff(id),
+                        role_title VARCHAR,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        archived_at TIMESTAMPTZ,
+                        UNIQUE (organization_id, roster_id, staff_id)
+                    )
+                """)
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_roster_staff_memberships_roster
+                    ON roster_staff_memberships (organization_id, roster_id, archived_at)
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS roster_membership_import_sources (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL,
+                        roster_id INTEGER NOT NULL,
+                        membership_id INTEGER NOT NULL,
+                        source_id INTEGER,
+                        source_type TEXT NOT NULL,
+                        source_reference TEXT,
+                        source_record_id TEXT,
+                        source_page INTEGER,
+                        source_metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+                        import_batch_id UUID,
+                        imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cur.execute("""
+                    ALTER TABLE roster_membership_import_sources
+                    ADD COLUMN IF NOT EXISTS import_batch_id UUID
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS roster_staff_import_sources (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL,
+                        roster_id INTEGER NOT NULL,
+                        staff_membership_id BIGINT NOT NULL REFERENCES roster_staff_memberships(id),
+                        source_id INTEGER,
+                        source_type TEXT NOT NULL,
+                        source_reference TEXT,
+                        source_record_id TEXT,
+                        source_metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+                        import_batch_id UUID,
+                        imported_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cur.execute("""
+                    ALTER TABLE roster_staff_import_sources
+                    ADD COLUMN IF NOT EXISTS import_batch_id UUID
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS organization_roster_custom_fields (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL REFERENCES organizations(id),
+                        field_key TEXT NOT NULL,
+                        display_name TEXT NOT NULL,
+                        data_type TEXT NOT NULL DEFAULT 'text',
+                        applies_to TEXT NOT NULL DEFAULT 'both',
+                        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (organization_id, field_key)
+                    )
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS roster_membership_custom_field_values (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL,
+                        roster_id INTEGER NOT NULL,
+                        membership_id INTEGER NOT NULL REFERENCES roster_memberships(id),
+                        field_id BIGINT NOT NULL REFERENCES organization_roster_custom_fields(id),
+                        field_value TEXT,
+                        source_type TEXT,
+                        source_reference TEXT,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (membership_id, field_id)
+                    )
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS roster_staff_custom_field_values (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id INTEGER NOT NULL,
+                        roster_id INTEGER NOT NULL,
+                        staff_membership_id BIGINT NOT NULL REFERENCES roster_staff_memberships(id),
+                        field_id BIGINT NOT NULL REFERENCES organization_roster_custom_fields(id),
+                        field_value TEXT,
+                        source_type TEXT,
+                        source_reference TEXT,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (staff_membership_id, field_id)
+                    )
+                """)
 
     # --------------------------------------------------
     # UI
@@ -243,18 +435,16 @@ class RosterMembershipManagementDialog(QDialog):
         self.search_input.setPlaceholderText(
             "Search roster players..."
         )
-        self.search_input.textChanged.connect(
-            self.refresh_memberships
-        )
+        self.search_input.textChanged.connect(self.refresh_memberships)
+        self.search_input.textChanged.connect(self.refresh_staff_memberships)
 
         search_layout.addWidget(self.search_input)
 
         self.show_archived_checkbox = QCheckBox(
-            "Show archived players"
+            "Show removed players and staff"
         )
-        self.show_archived_checkbox.toggled.connect(
-            self.refresh_memberships
-        )
+        self.show_archived_checkbox.toggled.connect(self.refresh_memberships)
+        self.show_archived_checkbox.toggled.connect(self.refresh_staff_memberships)
 
         search_layout.addWidget(
             self.show_archived_checkbox
@@ -312,6 +502,45 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         main_layout.addWidget(self.membership_table)
+
+        # Staff have their own organization identities and season memberships.
+        staff_title = QLabel("Seasonal Staff")
+        staff_title.setStyleSheet("font-size: 17px; font-weight: bold;")
+        main_layout.addWidget(staff_title)
+        self.staff_membership_table = QTableWidget(0, 3)
+        self.staff_membership_table.setHorizontalHeaderLabels([
+            "Staff Member", "Role / Title", "Status",
+        ])
+        self.staff_membership_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.staff_membership_table.setSelectionMode(
+            QTableWidget.SelectionMode.SingleSelection
+        )
+        self.staff_membership_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.staff_membership_table.setAlternatingRowColors(True)
+        self.staff_membership_table.setMaximumHeight(190)
+        self.staff_membership_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.staff_membership_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.staff_membership_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.staff_membership_table.itemSelectionChanged.connect(
+            self.update_staff_archive_button
+        )
+        main_layout.addWidget(self.staff_membership_table)
+        self.staff_archive_button = QPushButton("Remove Selected Staff from This Season")
+        self.staff_archive_button.setEnabled(False)
+        self.staff_archive_button.clicked.connect(
+            self.archive_or_restore_staff_membership
+        )
+        main_layout.addWidget(self.staff_archive_button)
 
         # Membership editor
 
@@ -428,7 +657,7 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         self.archive_button = QPushButton(
-            "Archive Selected Membership"
+            "Remove Selected Player from This Season"
         )
         self.archive_button.clicked.connect(
             self.archive_or_restore_membership
@@ -442,9 +671,8 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.clicked.connect(
-            self.refresh_memberships
-        )
+        self.refresh_button.clicked.connect(self.refresh_memberships)
+        self.refresh_button.clicked.connect(self.refresh_staff_memberships)
 
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
@@ -453,6 +681,11 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.save_button)
         button_layout.addWidget(self.archive_button)
         button_layout.addWidget(self.import_roster_button)
+        self.source_intelligence_button = QPushButton("Source Intelligence")
+        self.source_intelligence_button.clicked.connect(
+            self.open_roster_source_intelligence
+        )
+        button_layout.addWidget(self.source_intelligence_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -468,12 +701,20 @@ class RosterMembershipManagementDialog(QDialog):
             return
 
         method = dialog.selected_method
+        import_dialog = RosterImportDialog(self)
         if method == "url":
-            self.import_website_roster()
+            self.import_website_roster(target_dialog=import_dialog)
         elif method == "clipboard":
-            self.import_clipboard_roster()
+            self.import_clipboard_roster(target_dialog=import_dialog)
         elif method == "pdf":
-            self.import_pdf_roster()
+            self.import_pdf_roster(target_dialog=import_dialog)
+
+        if import_dialog.exec() == QDialog.DialogCode.Accepted:
+            self._confirm_and_save_import(
+                import_dialog.get_import_records(),
+                source_type="multi-source",
+                source_reference=None,
+            )
 
     # --------------------------------------------------
     # Load Available Players
@@ -866,7 +1107,7 @@ class RosterMembershipManagementDialog(QDialog):
                 )
             else:
                 self.archive_button.setText(
-                    "Archive Selected Membership"
+                    "Remove Selected Player from This Season"
                 )
 
             self.status_label.setText(
@@ -910,7 +1151,7 @@ class RosterMembershipManagementDialog(QDialog):
         self.previous_school_input.clear()
 
         self.archive_button.setText(
-            "Archive Selected Membership"
+            "Remove Selected Player from This Season"
         )
 
         self.status_label.setText(
@@ -991,27 +1232,40 @@ class RosterMembershipManagementDialog(QDialog):
         if named_count == 0:
             QMessageBox.warning(
                 self,
-                "Player Names Required",
-                "No records with a player name are ready to import. "
+                "Names Required",
+                "No named player or staff records are ready to import. "
                 "No database records were changed.",
             )
             return
 
+        player_count = sum(
+            str(record.get("record_type") or "player").casefold() != "staff"
+            and bool(str(record.get("full_name") or "").strip())
+            for record in normalized
+        )
+        staff_count = sum(
+            str(record.get("record_type") or "").casefold() == "staff"
+            and bool(str(record.get("full_name") or "").strip())
+            for record in normalized
+        )
         missing_count = len(normalized) - named_count
         answer = QMessageBox.question(
             self,
             f"Confirm {source_type.title()} Roster Import",
             (
-                f"Import {named_count} named player candidate(s) into "
-                f"the {self.team_name} {self.season} roster?\n"
+                f"Import {player_count} player and {staff_count} staff candidate(s) "
+                f"into the {self.team_name} {self.season} roster?\n"
                 f"Records missing names and skipped: {missing_count}\n\n"
-                "Existing roster memberships will not be overwritten. "
-                "Unmapped source values and source evidence will be retained."
+                "Existing values change only when you explicitly approve them in the update review. "
+                "Missing source values are ignored, and source evidence is retained."
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        if not self.review_existing_player_updates(normalized):
             return
 
         try:
@@ -1021,17 +1275,23 @@ class RosterMembershipManagementDialog(QDialog):
                 source_reference=source_reference,
             )
             self.refresh_memberships()
+            self.refresh_staff_memberships()
             QMessageBox.information(
                 self,
                 f"{source_type.title()} Import Complete",
                 (
-                    f"New roster memberships: {result['imported']}\n"
-                    f"Already on roster: {result['already_present']}\n"
+                    f"New player roster memberships: {result['imported']}\n"
+                    f"Players already on roster: {result['already_present']}\n"
                     f"New player records created: {result['new_players']}\n"
+                    f"New staff identities: {result['new_staff']}\n"
+                    f"New staff season memberships: {result['staff_imported']}\n"
+                    f"Staff already on roster: {result['staff_already_present']}\n"
                     f"Existing players added to roster: {result['existing_players_added']}\n"
-                    f"Ambiguous existing player matches: {result['ambiguous']}\n"
+                    f"Existing player fields updated by approval: {result['updated_fields']}\n"
+                    f"Existing staff roles updated by approval: {result['updated_staff_roles']}\n"
+                    f"Ambiguous player/staff matches: {result['ambiguous']}\n"
                     f"Skipped (missing name): {result['missing_name']}\n\n"
-                    "Existing roster data was not overwritten."
+                    "Unselected existing values were left unchanged."
                 ),
             )
             self.status_label.setText(
@@ -1046,9 +1306,208 @@ class RosterMembershipManagementDialog(QDialog):
                 "The database transaction was rolled back.",
             )
 
-    def import_clipboard_roster(self):
-        dialog = RosterImportDialog(self)
+    def _append_custom_field_update_candidates(
+        self, cur, record, record_index, full_name, membership_id, is_staff, changes
+    ):
+        """Add review rows when an organization custom field already has a different value."""
+        table_name = (
+            "roster_staff_custom_field_values"
+            if is_staff else "roster_membership_custom_field_values"
+        )
+        membership_column = (
+            "staff_membership_id" if is_staff else "membership_id"
+        )
+        cur.execute(
+            f"""
+            SELECT d.display_name, v.field_value
+            FROM organization_roster_custom_fields d
+            JOIN {table_name} v
+              ON v.field_id = d.id
+             AND v.{membership_column} = %s
+            WHERE d.organization_id = %s AND d.is_active = TRUE
+            """,
+            (membership_id, self.organization_id),
+        )
+        existing_values = {
+            str(name): value for name, value in cur.fetchall()
+        }
+        for display_name, imported_value in (record.get("mapped_custom_fields") or {}).items():
+            imported_value = str(imported_value or "").strip()
+            if not imported_value:
+                continue
+            current_value = existing_values.get(str(display_name))
+            if current_value is None or str(current_value) == imported_value:
+                continue
+            changes.append({
+                "record_index": record_index,
+                "membership_id": membership_id,
+                "player_name": full_name,
+                "field_name": f"custom_field::{display_name}",
+                "field_label": f"Custom: {display_name}",
+                "current_value": str(current_value),
+                "imported_value": imported_value,
+                "imported_value_raw": imported_value,
+            })
+
+    def review_existing_player_updates(self, records):
+        """Compare incoming player values with the selected saved memberships."""
+        changes = []
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    for record_index, record in enumerate(records or []):
+                        if record.get("duplicate_status"):
+                            continue
+                        full_name = str(record.get("full_name") or "").strip()
+                        if not full_name:
+                            continue
+                        is_staff = str(record.get("record_type") or "player").casefold() == "staff"
+                        if is_staff:
+                            cur.execute(
+                                """
+                                SELECT rsm.id, rsm.role_title
+                                FROM staff s
+                                JOIN roster_staff_memberships rsm
+                                  ON rsm.staff_id = s.id
+                                 AND rsm.organization_id = s.organization_id
+                                WHERE s.organization_id = %s
+                                  AND s.archived_at IS NULL
+                                  AND rsm.roster_id = %s
+                                  AND rsm.archived_at IS NULL
+                                  AND LOWER(TRIM(s.full_name)) = LOWER(TRIM(%s))
+                                ORDER BY rsm.id LIMIT 2
+                                """,
+                                (self.organization_id, self.roster_id, full_name),
+                            )
+                            staff_matches = cur.fetchall()
+                            if len(staff_matches) == 1:
+                                current_role = staff_matches[0][1]
+                                incoming_role = str(record.get("staff_role") or "").strip()
+                                if incoming_role and incoming_role != str(current_role or ""):
+                                    changes.append({
+                                        "record_index": record_index,
+                                        "membership_id": staff_matches[0][0],
+                                        "player_name": full_name,
+                                        "field_name": "role_title",
+                                        "field_label": "Staff Role / Title",
+                                        "current_value": str(current_role or ""),
+                                        "imported_value": incoming_role,
+                                        "imported_value_raw": incoming_role,
+                                    })
+                                self._append_custom_field_update_candidates(
+                                    cur, record, record_index, full_name,
+                                    staff_matches[0][0], True, changes,
+                                )
+                            continue
+                        cur.execute(
+                            """
+                            SELECT rm.id, rm.jersey_number, rm.height_inches,
+                                   rm.weight_lbs, rm.classification, rm.major,
+                                   rm.hometown, rm.high_school, rm.previous_school
+                            FROM players p
+                            JOIN roster_memberships rm
+                              ON rm.player_id = p.id
+                             AND rm.organization_id = p.organization_id
+                            WHERE p.organization_id = %s
+                              AND p.archived_at IS NULL
+                              AND rm.roster_id = %s
+                              AND rm.archived_at IS NULL
+                              AND LOWER(TRIM(p.full_name)) = LOWER(TRIM(%s))
+                            ORDER BY rm.id
+                            LIMIT 2
+                            """,
+                            (self.organization_id, self.roster_id, full_name),
+                        )
+                        matches = cur.fetchall()
+                        if len(matches) != 1:
+                            continue
+                        membership = matches[0]
+                        membership_id = membership[0]
+                        existing = {
+                            "jersey_number": membership[1],
+                            "height_inches": membership[2],
+                            "weight_lbs": membership[3],
+                            "classification": membership[4],
+                            "major": membership[5],
+                            "hometown": membership[6],
+                            "high_school": membership[7],
+                            "previous_school": membership[8],
+                        }
+                        incoming = {
+                            "jersey_number": str(record.get("jersey_number") or "").strip() or None,
+                            "height_inches": self._parse_pdf_height_inches(record.get("height")),
+                            "weight_lbs": self._parse_pdf_weight(record.get("weight")),
+                            "classification": str(record.get("classification") or "").strip() or None,
+                            "major": str(record.get("major") or "").strip() or None,
+                            "hometown": str(record.get("hometown") or "").strip() or None,
+                            "high_school": str(record.get("high_school") or "").strip() or None,
+                            "previous_school": str(record.get("previous_school") or "").strip() or None,
+                        }
+                        labels = {
+                            "jersey_number": "Jersey Number",
+                            "height_inches": "Height",
+                            "weight_lbs": "Weight",
+                            "classification": "Classification",
+                            "major": "Major",
+                            "hometown": "Hometown",
+                            "high_school": "High School",
+                            "previous_school": "Previous School",
+                        }
+                        for field_name, imported_value in incoming.items():
+                            if imported_value is None or imported_value == "":
+                                continue
+                            current_value = existing.get(field_name)
+                            if str(current_value or "") == str(imported_value):
+                                continue
+                            if field_name == "height_inches":
+                                current_display = (
+                                    f"{current_value // 12}'{current_value % 12}\""
+                                    if current_value else ""
+                                )
+                                imported_display = (
+                                    f"{imported_value // 12}'{imported_value % 12}\""
+                                )
+                            elif field_name == "weight_lbs":
+                                current_display = str(current_value or "")
+                                imported_display = str(imported_value)
+                            else:
+                                current_display = str(current_value or "")
+                                imported_display = str(imported_value)
+                            changes.append({
+                                "record_index": record_index,
+                                "membership_id": membership_id,
+                                "player_name": full_name,
+                                "field_name": field_name,
+                                "field_label": labels[field_name],
+                                "current_value": current_display,
+                                "imported_value": imported_display,
+                                "imported_value_raw": imported_value,
+                            })
+                        self._append_custom_field_update_candidates(
+                            cur, record, record_index, full_name,
+                            membership_id, False, changes,
+                        )
+            if not changes:
+                return True
+            dialog = RosterImportUpdateReviewDialog(changes, self)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            for record_index, updates in dialog.accepted_updates.items():
+                records[record_index]["accepted_updates"] = updates
+            return True
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Update Review Failed",
+                f"Could not compare imported values with the selected roster:\n\n{error}\n\n"
+                "The import was stopped so existing data is not overwritten.",
+            )
+            return False
+
+    def import_clipboard_roster(self, target_dialog=None):
+        dialog = target_dialog or RosterImportDialog(self)
         dialog.load_clipboard()
+        if target_dialog is not None:
+            return
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         self._confirm_and_save_import(
@@ -1057,7 +1516,7 @@ class RosterMembershipManagementDialog(QDialog):
             source_reference="Clipboard",
         )
 
-    def import_website_roster(self):
+    def import_website_roster(self, target_dialog=None):
         # Load the web extraction stack only when the user chooses this path.
         from roster_extractor import ExtractionWorker
 
@@ -1134,18 +1593,15 @@ class RosterMembershipManagementDialog(QDialog):
             player for player in outcome["players"]
             if str(player.get("record_type") or "player").casefold() != "staff"
         ]
-
-        if not player_records:
+        if not player_records and not staff_records:
             QMessageBox.warning(
-                self,
-                "No Player Records",
-                "The website returned staff records but no player records. "
-                "Staff entries are not imported as roster players.",
+                self, "No Roster Records",
+                "The website did not return player or staff records.",
             )
             return
 
         preview_records = []
-        for player in player_records:
+        for player in list(player_records) + list(staff_records):
             record = dict(player)
             record["full_name"] = str(
                 player.get("name")
@@ -1157,6 +1613,13 @@ class RosterMembershipManagementDialog(QDialog):
                     )
                     if part
                 )
+            ).strip()
+            record["record_type"] = (
+                "staff" if str(player.get("record_type") or "").casefold() == "staff"
+                else "player"
+            )
+            record["staff_role"] = str(
+                player.get("staff_role") or player.get("title") or player.get("role") or ""
             ).strip()
             record["classification"] = (
                 player.get("class_year")
@@ -1200,7 +1663,7 @@ class RosterMembershipManagementDialog(QDialog):
             )
             preview_records.append(record)
 
-        dialog = RosterImportDialog(self)
+        dialog = target_dialog or RosterImportDialog(self)
         dialog.load_records(
             preview_records,
             source_metadata={
@@ -1212,9 +1675,11 @@ class RosterMembershipManagementDialog(QDialog):
                 "retrieval_method": next((str(player.get("retrieval_method")) for player in player_records if player.get("retrieval_method")), None),
                 "extraction_method": next((str(player.get("extraction_method")) for player in player_records if player.get("extraction_method")), None),
                 "failure_count": len(outcome["failures"]),
-                "staff_records_excluded": len(staff_records),
+                "staff_records_included": len(staff_records),
             },
         )
+        if target_dialog is not None:
+            return
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -1224,7 +1689,7 @@ class RosterMembershipManagementDialog(QDialog):
             source_reference=url,
         )
 
-    def import_pdf_roster(self):
+    def import_pdf_roster(self, target_dialog=None):
         pdf_path, _ = QFileDialog.getOpenFileName(
             self,
             "Select roster PDF",
@@ -1261,7 +1726,7 @@ class RosterMembershipManagementDialog(QDialog):
                 return
 
             import_result = build_pdf_mapping_result(analysis)
-            dialog = RosterImportDialog(self)
+            dialog = target_dialog or RosterImportDialog(self)
             dialog.load_pdf_import_result(
                 import_result,
                 source_metadata={
@@ -1273,6 +1738,8 @@ class RosterMembershipManagementDialog(QDialog):
                     "pdf_analysis": analysis,
                 },
             )
+            if target_dialog is not None:
+                return
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
 
@@ -1302,6 +1769,76 @@ class RosterMembershipManagementDialog(QDialog):
             source_reference=str(pdf_path),
         )
 
+    def _save_mapped_organization_custom_fields(
+        self,
+        cur,
+        record,
+        source_type,
+        source_reference,
+        membership_id=None,
+        staff_membership_id=None,
+    ):
+        """Create org-scoped field definitions and preserve first imported values."""
+        for display_name, value in (record.get("mapped_custom_fields") or {}).items():
+            display_name = str(display_name or "").strip()
+            field_value = str(value or "").strip()
+            if not display_name or not field_value:
+                continue
+            field_key = re.sub(r"[^a-z0-9]+", "_", display_name.casefold()).strip("_")
+            if not field_key:
+                continue
+            cur.execute(
+                """
+                INSERT INTO organization_roster_custom_fields (
+                    organization_id, field_key, display_name, data_type, applies_to
+                ) VALUES (%s, %s, %s, 'text', 'both')
+                ON CONFLICT (organization_id, field_key)
+                DO UPDATE SET display_name = EXCLUDED.display_name,
+                              updated_at = CURRENT_TIMESTAMP
+                RETURNING id
+                """,
+                (self.organization_id, field_key, display_name),
+            )
+            field_id = cur.fetchone()[0]
+            accepted_updates = record.get("accepted_updates") or {}
+            custom_update_key = f"custom_field::{display_name}"
+            allow_custom_update = custom_update_key in accepted_updates
+            conflict_action = (
+                "DO UPDATE SET field_value = EXCLUDED.field_value, "
+                "source_type = EXCLUDED.source_type, "
+                "source_reference = EXCLUDED.source_reference, "
+                "updated_at = CURRENT_TIMESTAMP"
+                if allow_custom_update else "DO NOTHING"
+            )
+            if staff_membership_id is not None:
+                cur.execute(
+                    f"""
+                    INSERT INTO roster_staff_custom_field_values (
+                        organization_id, roster_id, staff_membership_id,
+                        field_id, field_value, source_type, source_reference
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (staff_membership_id, field_id) {conflict_action}
+                    """,
+                    (
+                        self.organization_id, self.roster_id, staff_membership_id,
+                        field_id, field_value, source_type, source_reference,
+                    ),
+                )
+            elif membership_id is not None:
+                cur.execute(
+                    """
+                    INSERT INTO roster_membership_custom_field_values (
+                        organization_id, roster_id, membership_id,
+                        field_id, field_value, source_type, source_reference
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (membership_id, field_id) {conflict_action}
+                    """,
+                    (
+                        self.organization_id, self.roster_id, membership_id,
+                        field_id, field_value, source_type, source_reference,
+                    ),
+                )
+
     def _save_import_roster_records(
         self,
         records,
@@ -1315,6 +1852,7 @@ class RosterMembershipManagementDialog(QDialog):
         tables. Imported source evidence is retained separately and never
         overwrites an existing coach-maintained membership.
         """
+        import_batch_id = str(uuid4())
         counts = {
             "imported": 0,
             "already_present": 0,
@@ -1322,6 +1860,11 @@ class RosterMembershipManagementDialog(QDialog):
             "missing_name": 0,
             "new_players": 0,
             "existing_players_added": 0,
+            "new_staff": 0,
+            "staff_imported": 0,
+            "staff_already_present": 0,
+            "updated_fields": 0,
+            "updated_staff_roles": 0,
         }
 
         with self.get_connection() as conn:
@@ -1354,6 +1897,29 @@ class RosterMembershipManagementDialog(QDialog):
                     ALTER TABLE roster_membership_import_fields
                     ADD COLUMN IF NOT EXISTS source_reference TEXT
                 """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS roster_membership_import_sources (
+                        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                        organization_id BIGINT NOT NULL,
+                        roster_id BIGINT NOT NULL,
+                        membership_id BIGINT NOT NULL,
+                        source_id INTEGER,
+                        source_type TEXT NOT NULL,
+                        source_reference TEXT,
+                        source_record_id TEXT,
+                        source_page INTEGER,
+                        source_metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+                        imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                cur.execute("""
+                    ALTER TABLE roster_membership_import_sources
+                    ADD COLUMN IF NOT EXISTS import_batch_id UUID
+                """)
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_roster_membership_import_sources_membership
+                    ON roster_membership_import_sources (organization_id, roster_id, membership_id)
+                """)
 
                 duplicate_name_counts = {}
                 for candidate in records:
@@ -1362,14 +1928,164 @@ class RosterMembershipManagementDialog(QDialog):
                         " ",
                         str(candidate.get("full_name") or "").strip(),
                     ).casefold()
+                    candidate_type = (
+                        "staff" if str(candidate.get("record_type") or "").casefold() == "staff"
+                        else "player"
+                    )
+                    duplicate_key = (
+                        candidate_type,
+                        candidate.get("active_import_source_id"),
+                        candidate_name,
+                    )
                     if candidate_name:
-                        duplicate_name_counts[candidate_name] = (
-                            duplicate_name_counts.get(candidate_name, 0) + 1
+                        duplicate_name_counts[duplicate_key] = (
+                            duplicate_name_counts.get(duplicate_key, 0) + 1
                         )
 
                 for record in records:
+                    record_source_type = str(
+                        record.get("active_import_source_type") or source_type
+                    )
+                    record_source_reference = (
+                        record.get("active_import_source_reference") or source_reference
+                    )
                     full_name = str(record.get("full_name") or "").strip()
-                    duplicate_key = re.sub(r"\s+", " ", full_name).casefold()
+                    record_type = (
+                        "staff" if str(record.get("record_type") or "").casefold() == "staff"
+                        else "player"
+                    )
+                    duplicate_name = re.sub(r"\s+", " ", full_name).casefold()
+                    duplicate_key = (
+                        record_type,
+                        record.get("active_import_source_id"),
+                        duplicate_name,
+                    )
+                    if record_type == "staff":
+                        if not full_name:
+                            counts["missing_name"] += 1
+                            continue
+                        if duplicate_name_counts.get(duplicate_key, 0) > 1:
+                            counts["ambiguous"] += 1
+                            continue
+                        first_name, last_name = self._split_import_name(
+                            full_name, record.get("first_name"), record.get("last_name")
+                        )
+                        cur.execute(
+                            """
+                            SELECT id FROM staff
+                            WHERE organization_id = %s
+                              AND archived_at IS NULL
+                              AND LOWER(TRIM(full_name)) = LOWER(TRIM(%s))
+                            ORDER BY id LIMIT 2
+                            """,
+                            (self.organization_id, full_name),
+                        )
+                        staff_matches = cur.fetchall()
+                        if len(staff_matches) > 1:
+                            counts["ambiguous"] += 1
+                            continue
+                        is_new_staff = not staff_matches
+                        if is_new_staff:
+                            cur.execute(
+                                """
+                                INSERT INTO staff (organization_id, full_name, first_name, last_name)
+                                VALUES (%s, %s, %s, %s) RETURNING id
+                                """,
+                                (self.organization_id, full_name, first_name, last_name),
+                            )
+                            staff_id = cur.fetchone()[0]
+                            counts["new_staff"] += 1
+                        else:
+                            staff_id = staff_matches[0][0]
+                        cur.execute(
+                            """
+                            SELECT id FROM roster_staff_memberships
+                            WHERE organization_id = %s AND roster_id = %s AND staff_id = %s
+                            LIMIT 1
+                            """,
+                            (self.organization_id, self.roster_id, staff_id),
+                        )
+                        existing_staff_membership = cur.fetchone()
+                        role_title = str(record.get("staff_role") or "").strip() or None
+                        if existing_staff_membership:
+                            staff_membership_id = existing_staff_membership[0]
+                            counts["staff_already_present"] += 1
+                            accepted_staff_updates = record.get("accepted_updates") or {}
+                            if accepted_staff_updates.get("role_title"):
+                                cur.execute(
+                                    """
+                                    UPDATE roster_staff_memberships
+                                    SET role_title = %s, updated_at = CURRENT_TIMESTAMP
+                                    WHERE id = %s AND organization_id = %s AND roster_id = %s
+                                    """,
+                                    (
+                                        accepted_staff_updates["role_title"],
+                                        staff_membership_id,
+                                        self.organization_id,
+                                        self.roster_id,
+                                    ),
+                                )
+                                counts["updated_staff_roles"] += 1
+                        else:
+                            cur.execute(
+                                """
+                                INSERT INTO roster_staff_memberships
+                                    (organization_id, roster_id, staff_id, role_title)
+                                VALUES (%s, %s, %s, %s) RETURNING id
+                                """,
+                                (self.organization_id, self.roster_id, staff_id, role_title),
+                            )
+                            staff_membership_id = cur.fetchone()[0]
+                            counts["staff_imported"] += 1
+                        provenance_items = list(record.get("source_provenance") or [])
+                        if not provenance_items:
+                            provenance_items = [{
+                                "source_id": None,
+                                "source_type": record_source_type,
+                                "source_reference": record_source_reference,
+                                "metadata": {},
+                            }]
+                        for provenance in provenance_items:
+                            provenance = provenance if isinstance(provenance, dict) else {}
+                            metadata = provenance.get("metadata") or {}
+                            if not isinstance(metadata, dict):
+                                metadata = {"raw_metadata": str(metadata)}
+                            metadata = {
+                                **metadata,
+                                "record_source_values": record.get("source_values") or {},
+                                "record_custom_fields": record.get("custom_fields") or {},
+                                "source_record": record.get("source_record") or {},
+                            }
+                            reference = (
+                                provenance.get("source_url")
+                                or provenance.get("source_path")
+                                or provenance.get("source_reference")
+                                or source_reference
+                            )
+                            cur.execute(
+                                """
+                                INSERT INTO roster_staff_import_sources (
+                                    organization_id, roster_id, staff_membership_id,
+                                    source_id, source_type, source_reference,
+                                    source_record_id, source_metadata, import_batch_id
+                                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s)
+                                """,
+                                (
+                                    self.organization_id, self.roster_id, staff_membership_id,
+                                    provenance.get("source_id"),
+                                    str(provenance.get("source_type") or record_source_type),
+                                    str(reference or record_source_reference) if (reference or record_source_reference) else None,
+                                    str(record.get("source_record_id") or "") or None,
+                                    json.dumps(metadata, ensure_ascii=False, default=str),
+                                    import_batch_id,
+                                ),
+                            )
+                        self._save_mapped_organization_custom_fields(
+                            cur, record, record_source_type, record_source_reference,
+                            staff_membership_id=staff_membership_id,
+                        )
+                        continue
+
                     if duplicate_name_counts.get(duplicate_key, 0) <= 1:
                         custom_fields = record.get("custom_fields")
                         if isinstance(custom_fields, dict):
@@ -1379,7 +2095,11 @@ class RosterMembershipManagementDialog(QDialog):
                         counts["missing_name"] += 1
                         continue
 
-                    duplicate_key = re.sub(r"\s+", " ", full_name).casefold()
+                    duplicate_key = (
+                        record_type,
+                        record.get("active_import_source_id"),
+                        duplicate_name,
+                    )
                     if duplicate_name_counts.get(duplicate_key, 0) > 1:
                         counts["ambiguous"] += 1
                         continue
@@ -1389,6 +2109,9 @@ class RosterMembershipManagementDialog(QDialog):
                         record.get("first_name"),
                         record.get("last_name"),
                     )
+                    middle_name = str(record.get("middle_name") or "").strip() or None
+                    suffix = str(record.get("suffix") or "").strip() or None
+                    preferred_name = str(record.get("preferred_name") or "").strip() or None
 
                     cur.execute(
                         """
@@ -1418,16 +2141,22 @@ class RosterMembershipManagementDialog(QDialog):
                                 organization_id,
                                 full_name,
                                 first_name,
-                                last_name
+                                middle_name,
+                                last_name,
+                                suffix,
+                                preferred_name
                             )
-                            VALUES (%s, %s, %s, %s)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s)
                             RETURNING id
                             """,
                             (
                                 self.organization_id,
                                 full_name,
                                 first_name,
+                                middle_name,
                                 last_name,
+                                suffix,
+                                preferred_name,
                             ),
                         )
                         player_id = cur.fetchone()[0]
@@ -1512,10 +2241,37 @@ class RosterMembershipManagementDialog(QDialog):
                     else:
                         membership_id = existing_membership[0]
                         counts["already_present"] += 1
+                        accepted_updates = record.get("accepted_updates") or {}
+                        allowed_update_fields = {
+                            "jersey_number", "height_inches", "weight_lbs",
+                            "classification", "major", "hometown",
+                            "high_school", "previous_school",
+                        }
+                        safe_updates = {
+                            field: value
+                            for field, value in accepted_updates.items()
+                            if field in allowed_update_fields
+                        }
+                        if safe_updates:
+                            assignments = ", ".join(
+                                f"{field} = %s" for field in safe_updates
+                            )
+                            cur.execute(
+                                f"""
+                                UPDATE roster_memberships
+                                SET {assignments}, updated_at = CURRENT_TIMESTAMP
+                                WHERE id = %s AND organization_id = %s AND roster_id = %s
+                                """,
+                                (
+                                    *safe_updates.values(), membership_id,
+                                    self.organization_id, self.roster_id,
+                                ),
+                            )
+                            counts["updated_fields"] += len(safe_updates)
 
                     retained_fields = {}
                     if is_new_player:
-                        retained_fields[f"{source_type.title()} Import Status"] = (
+                        retained_fields[f"{record_source_type.title()} Import Status"] = (
                             "New player record created and added to this roster"
                         )
                     elif is_new_membership:
@@ -1525,14 +2281,14 @@ class RosterMembershipManagementDialog(QDialog):
 
                     for label, value in (record.get("source_values") or {}).items():
                         if value is not None and str(value).strip():
-                            retained_fields[f"{source_type.title()} Source: {label}"] = str(value)
+                            retained_fields[f"{record_source_type.title()} Source: {label}"] = str(value)
 
                     for label, value in (record.get("custom_fields") or {}).items():
                         if value is not None and str(value).strip():
                             field_key = (
                                 str(label)
-                                if source_type == "pdf"
-                                else f"{source_type.title()} Custom: {label}"
+                                if record_source_type == "pdf"
+                                else f"{record_source_type.title()} Custom: {label}"
                             )
                             retained_fields[field_key] = str(value)
 
@@ -1547,7 +2303,7 @@ class RosterMembershipManagementDialog(QDialog):
                             field_key = (
                                 field_name
                                 if source_type == "pdf"
-                                else f"{source_type.title()} {field_name}"
+                                else f"{record_source_type.title()} {field_name}"
                             )
                             retained_fields[field_key] = str(value)
 
@@ -1556,7 +2312,7 @@ class RosterMembershipManagementDialog(QDialog):
                         field_key = (
                             "Unparsed Height"
                             if source_type == "pdf"
-                            else f"{source_type.title()} Unparsed Height"
+                            else f"{record_source_type.title()} Unparsed Height"
                         )
                         retained_fields[field_key] = raw_height
 
@@ -1565,7 +2321,7 @@ class RosterMembershipManagementDialog(QDialog):
                         field_key = (
                             "Unparsed Weight"
                             if source_type == "pdf"
-                            else f"{source_type.title()} Unparsed Weight"
+                            else f"{record_source_type.title()} Unparsed Weight"
                         )
                         retained_fields[field_key] = raw_weight
 
@@ -1573,6 +2329,55 @@ class RosterMembershipManagementDialog(QDialog):
                         record.get("source_record_id") or ""
                     ) or None
                     source_page = record.get("source_page")
+                    provenance_items = list(record.get("source_provenance") or [])
+                    if not provenance_items:
+                        provenance_items = [{
+                            "source_id": None,
+                            "source_type": source_type,
+                            "source_reference": source_reference,
+                            "metadata": {},
+                        }]
+                    for provenance in provenance_items:
+                        provenance = provenance if isinstance(provenance, dict) else {}
+                        source_metadata = provenance.get("metadata") or {}
+                        if not isinstance(source_metadata, dict):
+                            source_metadata = {"raw_metadata": str(source_metadata)}
+                        source_metadata = {
+                            **source_metadata,
+                            "record_source_values": record.get("source_values") or {},
+                            "record_custom_fields": record.get("custom_fields") or {},
+                            "source_record": record.get("source_record") or {},
+                        }
+                        record_reference = (
+                            provenance.get("source_url")
+                            or provenance.get("source_path")
+                            or source_metadata.get("source_url")
+                            or source_metadata.get("source_path")
+                            or provenance.get("source_reference")
+                            or source_reference
+                        )
+                        cur.execute(
+                            """
+                            INSERT INTO roster_membership_import_sources (
+                                organization_id, roster_id, membership_id,
+                                source_id, source_type, source_reference,
+                                source_record_id, source_page, source_metadata, import_batch_id
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s)
+                            """,
+                            (
+                                self.organization_id,
+                                self.roster_id,
+                                membership_id,
+                                provenance.get("source_id"),
+                                str(provenance.get("source_type") or record_source_type),
+                                str(record_reference or record_source_reference) if (record_reference or record_source_reference) else None,
+                                source_record_id,
+                                source_page,
+                                json.dumps(source_metadata, ensure_ascii=False, default=str),
+                                import_batch_id,
+                            ),
+                        )
                     confidence = record.get("source_confidence")
                     confidence_score = record.get("source_confidence_score")
 
@@ -1611,9 +2416,9 @@ class RosterMembershipManagementDialog(QDialog):
                                 membership_id,
                                 field_name,
                                 field_value,
-                                str(source_reference) if source_type == "pdf" and source_reference else None,
-                                source_type,
-                                str(record.get("source_url") or source_reference or "") or None,
+                                str(record_source_reference) if record_source_type == "pdf" and record_source_reference else None,
+                                record_source_type,
+                                str(record.get("source_url") or record_source_reference or "") or None,
                                 source_record_id,
                                 source_page,
                                 confidence,
@@ -1621,11 +2426,242 @@ class RosterMembershipManagementDialog(QDialog):
                             ),
                         )
 
+                    self._save_mapped_organization_custom_fields(
+                        cur, record, record_source_type, record_source_reference,
+                        membership_id=membership_id,
+                    )
                     if is_new_membership:
                         counts["imported"] += 1
 
         return counts
 
+
+    def open_roster_source_intelligence(self):
+        """Browse persisted source history for the selected seasonal roster."""
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT
+                            import_batch_id::text,
+                            source_id,
+                            source_type,
+                            source_reference,
+                            MIN(imported_at::timestamptz),
+                            COUNT(DISTINCT member_id),
+                            jsonb_agg(DISTINCT source_metadata)
+                        FROM (
+                            SELECT import_batch_id, source_id, source_type,
+                                   source_reference, imported_at,
+                                   ('player:' || membership_id::text) AS member_id,
+                                   source_metadata
+                            FROM roster_membership_import_sources
+                            WHERE organization_id = %s AND roster_id = %s
+                            UNION ALL
+                            SELECT import_batch_id, source_id, source_type,
+                                   source_reference, imported_at,
+                                   ('staff:' || staff_membership_id::text) AS member_id,
+                                   source_metadata
+                            FROM roster_staff_import_sources
+                            WHERE organization_id = %s AND roster_id = %s
+                        ) source_rows
+                        GROUP BY import_batch_id, source_id, source_type, source_reference
+                        ORDER BY MIN(imported_at::timestamptz) DESC
+                        """,
+                        (
+                            self.organization_id, self.roster_id,
+                            self.organization_id, self.roster_id,
+                        ),
+                    )
+                    source_rows = cur.fetchall()
+            viewer = QDialog(self)
+            viewer.setWindowTitle(
+                f"Source Intelligence — {self.team_name} ({self.season})"
+            )
+            viewer.resize(1100, 700)
+            layout = QVBoxLayout(viewer)
+            heading = QLabel(
+                "Saved source history for this team's selected season"
+            )
+            heading.setStyleSheet("font-size: 17px; font-weight: bold;")
+            layout.addWidget(heading)
+            table = QTableWidget(0, 5, viewer)
+            table.setHorizontalHeaderLabels([
+                "Import Batch", "Source Type", "Records", "Imported", "Source Reference",
+            ])
+            table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+            table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            for column, mode in enumerate((
+                QHeaderView.ResizeMode.ResizeToContents,
+                QHeaderView.ResizeMode.ResizeToContents,
+                QHeaderView.ResizeMode.ResizeToContents,
+                QHeaderView.ResizeMode.ResizeToContents,
+                QHeaderView.ResizeMode.Stretch,
+            )):
+                table.horizontalHeader().setSectionResizeMode(column, mode)
+            for batch_id, source_id, source_type, reference, imported_at, count, metadata in source_rows:
+                row = table.rowCount()
+                table.insertRow(row)
+                values = [
+                    str(batch_id or "Legacy import"),
+                    str(source_type or "unknown"),
+                    str(count or 0),
+                    str(imported_at or ""),
+                    str(reference or "Clipboard / no external reference"),
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column == 0:
+                        item.setData(
+                            Qt.ItemDataRole.UserRole,
+                            metadata if isinstance(metadata, list) else [metadata],
+                        )
+                    table.setItem(row, column, item)
+            layout.addWidget(table, 1)
+            details = QTextBrowser(viewer)
+            details.setOpenExternalLinks(True)
+            layout.addWidget(details, 2)
+
+            def show_source_details():
+                row = table.currentRow()
+                if row < 0:
+                    details.clear()
+                    return
+                item = table.item(row, 0)
+                metadata = item.data(Qt.ItemDataRole.UserRole) if item else []
+                details.setPlainText(
+                    json.dumps(metadata or [], ensure_ascii=False, indent=2, default=str)
+                )
+
+            table.itemSelectionChanged.connect(show_source_details)
+            close_button = QPushButton("Close")
+            close_button.clicked.connect(viewer.accept)
+            layout.addWidget(close_button)
+            if table.rowCount():
+                table.selectRow(0)
+            else:
+                details.setPlainText(
+                    "No saved import sources exist for this roster yet."
+                )
+            viewer.exec()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Source Intelligence Error",
+                f"Could not load saved source history:\n\n{error}",
+            )
+
+    def refresh_staff_memberships(self, *args):
+        """Load staff attached to this team roster and season only."""
+        search_text = self.search_input.text().strip()
+        show_archived = self.show_archived_checkbox.isChecked()
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    query = """
+                        SELECT rsm.id, s.full_name, rsm.role_title, rsm.archived_at
+                        FROM roster_staff_memberships rsm
+                        JOIN staff s
+                          ON s.id = rsm.staff_id
+                         AND s.organization_id = rsm.organization_id
+                        WHERE rsm.organization_id = %s
+                          AND rsm.roster_id = %s
+                    """
+                    params = [self.organization_id, self.roster_id]
+                    if not show_archived:
+                        query += " AND rsm.archived_at IS NULL"
+                    if search_text:
+                        query += " AND (s.full_name ILIKE %s OR rsm.role_title ILIKE %s)"
+                        params.extend([f"%{search_text}%"] * 2)
+                    query += " ORDER BY LOWER(s.full_name), rsm.role_title"
+                    cur.execute(query, params)
+                    rows = cur.fetchall()
+            self.staff_membership_table.setRowCount(0)
+            for membership_id, full_name, role_title, archived_at in rows:
+                row = self.staff_membership_table.rowCount()
+                self.staff_membership_table.insertRow(row)
+                values = [
+                    full_name or "",
+                    role_title or "",
+                    "Archived" if archived_at else "Active",
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(str(value))
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, membership_id)
+                    self.staff_membership_table.setItem(row, column, item)
+            self.staff_membership_table.resizeRowsToContents()
+            self.update_staff_archive_button()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Staff Load Error",
+                f"Could not load seasonal staff:\n\n{error}",
+            )
+
+    def update_staff_archive_button(self):
+        row = self.staff_membership_table.currentRow()
+        if row < 0:
+            self.selected_staff_membership_id = None
+            self.staff_archive_button.setEnabled(False)
+            return
+        item = self.staff_membership_table.item(row, 0)
+        self.selected_staff_membership_id = (
+            item.data(Qt.ItemDataRole.UserRole) if item else None
+        )
+        status = self.staff_membership_table.item(row, 2)
+        action = "Restore" if status and status.text() == "Archived" else "Remove"
+        self.staff_archive_button.setText(
+            f"{action} Selected Staff {'to' if action == 'Restore' else 'from'} This Season"
+        )
+        self.staff_archive_button.setEnabled(
+            self.selected_staff_membership_id is not None
+        )
+
+    def archive_or_restore_staff_membership(self):
+        membership_id = self.selected_staff_membership_id
+        row = self.staff_membership_table.currentRow()
+        if membership_id is None or row < 0:
+            return
+        name = self.staff_membership_table.item(row, 0).text()
+        status = self.staff_membership_table.item(row, 2).text()
+        is_archived = status == "Archived"
+        action = "restore" if is_archived else "remove"
+        message = (
+            f"Restore {name} to this season's staff list?"
+            if is_archived else
+            f"Remove {name} from the {self.season} staff list?\n\n"
+            "Their staff identity and other seasons' memberships will remain unchanged."
+        )
+        answer = QMessageBox.question(
+            self, f"Confirm {action.title()}", message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE roster_staff_memberships
+                        SET archived_at = %s, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s AND organization_id = %s AND roster_id = %s
+                        """,
+                        (
+                            None if is_archived else __import__("datetime").datetime.now().astimezone(),
+                            membership_id, self.organization_id, self.roster_id,
+                        ),
+                    )
+                    if cur.rowcount != 1:
+                        raise ValueError("Seasonal staff membership was not found.")
+            self.refresh_staff_memberships()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Staff Membership Update Error",
+                f"Could not {action} staff membership:\n\n{error}",
+            )
 
     # --------------------------------------------------
     # Save Membership
@@ -1841,10 +2877,10 @@ class RosterMembershipManagementDialog(QDialog):
                 f"Restore {player_name} to this roster?"
             )
         else:
-            action = "archive"
+            action = "remove"
             confirmation = (
-                f"Archive {player_name} from this roster?\n\n"
-                "Their player identity and other roster memberships "
+                f"Remove {player_name} from the {self.season} roster?\n\n"
+                "Their player identity, history, and other seasonal memberships "
                 "will remain unchanged."
             )
 

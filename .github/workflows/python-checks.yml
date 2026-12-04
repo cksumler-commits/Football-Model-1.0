@@ -5,10 +5,12 @@ on:
     branches:
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
+      - feature/roster-import-session-foundation
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
+      - feature/roster-import-session-foundation
   workflow_dispatch:
 
 permissions:
@@ -60,7 +62,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic requests beautifulsoup4 PySide6
 
-      - name: Compile Python source
+      - name: Compile Python source and roster import session
         run: python -m compileall -q src intelligence_service
 
       - name: Test contextual intelligence rules
