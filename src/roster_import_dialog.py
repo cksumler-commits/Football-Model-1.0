@@ -538,6 +538,8 @@ class RosterImportDialog(QDialog):
         self.cell_edits = {}
         self.populate_mapping_table()
         self.apply_column_mapping_overrides()
+        self.update_parsing_details()
+        self.import_button.setEnabled(bool(self.records))
         self.pdf_diagnostics_button.setEnabled(
             bool(metadata.get("pdf_analysis"))
         )
