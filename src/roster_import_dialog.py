@@ -1881,11 +1881,21 @@ class RosterImportDialog(QDialog):
 
     def update_mapping_status(self):
         total_columns = self.mapping_table.rowCount()
-        resolved_columns = len(self.column_mapping_overrides)
-
+        resolved_columns = 0
+        for column_index in range(total_columns):
+            override = self.column_mapping_overrides.get(column_index)
+            if override is not None:
+                resolved_columns += 1
+                continue
+            parser_assignment = self.normalize_assignment(
+                self.get_parser_assignment(column_index)
+            )
+            if parser_assignment:
+                resolved_columns += 1
+        manual_decisions = len(self.column_mapping_overrides)
         self.mapping_status_label.setText(
-            f"User decisions: {resolved_columns} / "
-            f"{total_columns} columns"
+            f"Resolved: {resolved_columns} / {total_columns} columns "
+            f"({manual_decisions} manual decisions)"
         )
 
     def get_user_column_mapping(self):
