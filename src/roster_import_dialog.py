@@ -1614,15 +1614,7 @@ class RosterImportDialog(QDialog):
             self.column_mapping_overrides.pop(column_index, None)
         else:
             self.column_mapping_overrides[column_index] = new_decision
-        if field_name not in self.organization_custom_field_names:
-            self.organization_custom_field_names.append(field_name)
-            for controls in self.mapping_controls.values():
-                custom_widget = controls.get("custom_input")
-                if custom_widget is not None:
-                    custom_widget.setCompleter(
-                        QCompleter(self.organization_custom_field_names, custom_widget)
-                    )
-
+        
         self.apply_column_mapping_overrides()
         self.update_mapping_status()
 
@@ -1660,6 +1652,15 @@ class RosterImportDialog(QDialog):
             return
 
         self.column_mapping_overrides[column_index] = new_decision
+        if field_name not in self.organization_custom_field_names:
+                    self.organization_custom_field_names.append(field_name)
+                    for controls in self.mapping_controls.values():
+                        custom_widget = controls.get("custom_input")
+                        if custom_widget is not None:
+                            custom_widget.setCompleter(
+                                QCompleter(self.organization_custom_field_names, custom_widget)
+                            )
+        
 
         self.apply_column_mapping_overrides()
         self.update_mapping_status()
