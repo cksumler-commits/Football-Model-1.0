@@ -2323,6 +2323,10 @@ class RosterImportDialog(QDialog):
         self.player_table_record_indices = []
         self.staff_table_record_indices = []
         self.mapping_table.setRowCount(0)
+        self.summary_label.setText("No roster data loaded.")
+        self.details_label.setText("Waiting for a source to be added.")
+        self.review_tabs.setTabText(0, "Players (0)")
+        self.review_tabs.setTabText(1, "Staff (0)")
 
         self.mapping_status_label.setText(
             "No user mapping decisions yet."
