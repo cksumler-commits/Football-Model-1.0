@@ -2,6 +2,7 @@
 import json
 import re
 from pathlib import Path
+from turtle import title
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, QEventLoop
@@ -24,6 +25,8 @@ from PySide6.QtWidgets import (
     QProgressDialog,
     QHeaderView,
     QTextBrowser,
+    QTabWidget,
+    QWidget,
 )
 
 
@@ -275,7 +278,8 @@ class RosterMembershipManagementDialog(QDialog):
         self.setWindowTitle(
             f"Roster Players - {team_name} ({season})"
         )
-        self.resize(1280, 850)
+        self.setMinimumSize(760, 560)
+        self.resize(1100, 720)
 
         self.build_ui()
         self.load_players()
@@ -407,55 +411,107 @@ class RosterMembershipManagementDialog(QDialog):
     # UI
     # --------------------------------------------------
 
+    
     def build_ui(self):
-
         main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(12, 12, 12, 12)
+        main_layout.setSpacing(8)
+
+    # --------------------------------------------------
+    # Header
+    # --------------------------------------------------
 
         title = QLabel(
             f"{self.team_name} - {self.season} Roster"
         )
         title.setStyleSheet(
-            "font-size: 22px; font-weight: bold;"
+        "font-size: 20px; font-weight: bold;"
         )
         main_layout.addWidget(title)
 
         description = QLabel(
-            "Manage players and their season-specific roster information."
+        "Manage players, seasonal staff, and roster memberships."
         )
         description.setStyleSheet("color: gray;")
         main_layout.addWidget(description)
 
-        # Search and archived filter
+    # --------------------------------------------------
+    # Shared search and archive filter
+    # --------------------------------------------------
 
         search_layout = QHBoxLayout()
+        search_layout.setSpacing(8)
 
         search_layout.addWidget(QLabel("Search:"))
 
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText(
-            "Search roster players..."
+            "Search players and staff..."
         )
-        self.search_input.textChanged.connect(self.refresh_memberships)
-        self.search_input.textChanged.connect(self.refresh_staff_memberships)
-
-        search_layout.addWidget(self.search_input)
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(
+            self.refresh_memberships
+        )
+        self.search_input.textChanged.connect(
+            self.refresh_staff_memberships
+        )
+        search_layout.addWidget(self.search_input, 1)
 
         self.show_archived_checkbox = QCheckBox(
             "Show removed players and staff"
         )
-        self.show_archived_checkbox.toggled.connect(self.refresh_memberships)
-        self.show_archived_checkbox.toggled.connect(self.refresh_staff_memberships)
-
-        search_layout.addWidget(
-            self.show_archived_checkbox
+        self.show_archived_checkbox.toggled.connect(
+            self.refresh_memberships
+     )
+        self.show_archived_checkbox.toggled.connect(
+            self.refresh_staff_memberships
         )
+        search_layout.addWidget(self.show_archived_checkbox)
 
         main_layout.addLayout(search_layout)
 
-        # Membership table
+    # --------------------------------------------------
+    # Main workspace tabs
+    # --------------------------------------------------
+
+        self.workspace_tabs = QTabWidget()
+        self.workspace_tabs.setDocumentMode(True)
+
+        self.players_tab = QWidget()
+        self.staff_tab = QWidget()
+        self.editor_tab = QWidget()
+
+        self.workspace_tabs.addTab(
+            self.players_tab,
+            "Players",
+        )
+        self.workspace_tabs.addTab(
+            self.staff_tab,
+            "Staff",
+        )
+        self.workspace_tabs.addTab(
+            self.editor_tab,
+            "Membership Editor",
+        )
+
+        main_layout.addWidget(self.workspace_tabs, 1)
+
+    # --------------------------------------------------
+    # PLAYERS TAB
+    # --------------------------------------------------
+
+        players_layout = QVBoxLayout(self.players_tab)
+        players_layout.setContentsMargins(6, 8, 6, 6)
+        players_layout.setSpacing(6)
+
+        players_description = QLabel(
+            "Select a player to load their season membership "
+            "into the Membership Editor tab."
+        )
+        players_description.setStyleSheet("color: gray;")
+        players_layout.addWidget(players_description)
 
         self.membership_table = QTableWidget(0, 6)
-
         self.membership_table.setHorizontalHeaderLabels([
             "Jersey",
             "Player",
@@ -467,101 +523,142 @@ class RosterMembershipManagementDialog(QDialog):
 
         self.membership_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
-        )
-
+     )
         self.membership_table.setSelectionMode(
             QTableWidget.SelectionMode.SingleSelection
         )
-
         self.membership_table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
-        )
-
+    )
         self.membership_table.setAlternatingRowColors(True)
-        self.membership_table.setMinimumHeight(300)
         self.membership_table.setShowGrid(True)
         self.membership_table.setWordWrap(False)
-        self.membership_table.verticalHeader().setDefaultSectionSize(34)
-        self.membership_table.horizontalHeader().setMinimumSectionSize(90)
+        self.membership_table.setMinimumHeight(0)
+        self.membership_table.verticalHeader().setDefaultSectionSize(32)
+        self.membership_table.horizontalHeader().setMinimumSectionSize(70)
+
         self.membership_table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.ResizeToContents
+            0,
+            QHeaderView.ResizeMode.ResizeToContents,
         )
         self.membership_table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
+            1,
+            QHeaderView.ResizeMode.Stretch,
         )
+
         for column in range(2, 5):
             self.membership_table.horizontalHeader().setSectionResizeMode(
-                column, QHeaderView.ResizeMode.ResizeToContents
+                column,
+                QHeaderView.ResizeMode.ResizeToContents,
             )
+
         self.membership_table.horizontalHeader().setSectionResizeMode(
-            5, QHeaderView.ResizeMode.ResizeToContents
-        )
+            5,
+            QHeaderView.ResizeMode.ResizeToContents,
+    )
 
         self.membership_table.cellClicked.connect(
             self.load_selected_membership
         )
 
-        main_layout.addWidget(self.membership_table)
+        players_layout.addWidget(self.membership_table, 1)
 
-        # Staff have their own organization identities and season memberships.
-        staff_title = QLabel("Seasonal Staff")
-        staff_title.setStyleSheet("font-size: 17px; font-weight: bold;")
-        main_layout.addWidget(staff_title)
+    # --------------------------------------------------
+    # STAFF TAB
+    # --------------------------------------------------
+
+        staff_layout = QVBoxLayout(self.staff_tab)
+        staff_layout.setContentsMargins(6, 8, 6, 6)
+        staff_layout.setSpacing(6)
+
+        staff_description = QLabel(
+            "Manage staff identities and their membership "
+            "in this season's roster."
+        )
+        staff_description.setStyleSheet("color: gray;")
+        staff_layout.addWidget(staff_description)
+
         self.staff_membership_table = QTableWidget(0, 3)
         self.staff_membership_table.setHorizontalHeaderLabels([
-            "Staff Member", "Role / Title", "Status",
+        "Staff Member",
+        "Role / Title",
+        "Status",
         ])
+
         self.staff_membership_table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
+        QTableWidget.SelectionBehavior.SelectRows
+    )
         self.staff_membership_table.setSelectionMode(
-            QTableWidget.SelectionMode.SingleSelection
-        )
+        QTableWidget.SelectionMode.SingleSelection
+    )
         self.staff_membership_table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
+        QTableWidget.EditTrigger.NoEditTriggers
+    )
         self.staff_membership_table.setAlternatingRowColors(True)
-        self.staff_membership_table.setMaximumHeight(190)
+        self.staff_membership_table.setMinimumHeight(0)
+        self.staff_membership_table.verticalHeader().setDefaultSectionSize(32)
+
         self.staff_membership_table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Stretch
-        )
+        0,
+        QHeaderView.ResizeMode.Stretch,
+    )
         self.staff_membership_table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Stretch
-        )
+        1,
+        QHeaderView.ResizeMode.Stretch,
+    )
         self.staff_membership_table.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeMode.ResizeToContents
-        )
+        2,
+        QHeaderView.ResizeMode.ResizeToContents,
+    )
+
         self.staff_membership_table.itemSelectionChanged.connect(
             self.update_staff_archive_button
         )
-        main_layout.addWidget(self.staff_membership_table)
-        self.staff_archive_button = QPushButton("Remove Selected Staff from This Season")
+
+        staff_layout.addWidget(self.staff_membership_table, 1)
+
+        self.staff_archive_button = QPushButton(
+        "Remove Selected Staff from This Season"
+    )
         self.staff_archive_button.setEnabled(False)
         self.staff_archive_button.clicked.connect(
             self.archive_or_restore_staff_membership
-        )
-        main_layout.addWidget(self.staff_archive_button)
+    )
+        staff_layout.addWidget(self.staff_archive_button)
 
-        # Membership editor
+    # --------------------------------------------------
+    # MEMBERSHIP EDITOR TAB
+    # --------------------------------------------------
 
-        editor_title = QLabel("Roster Membership Editor")
-        editor_title.setStyleSheet(
-            "font-size: 17px; font-weight: bold;"
+        editor_layout = QVBoxLayout(self.editor_tab)
+        editor_layout.setContentsMargins(10, 10, 10, 8)
+        editor_layout.setSpacing(10)
+
+        editor_description = QLabel(
+            "Create or update a player's membership information "
+            "for the selected season."
         )
-        main_layout.addWidget(editor_title)
+        editor_description.setStyleSheet("color: gray;")
+        editor_layout.addWidget(editor_description)
 
         form = QFormLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(9)
+        form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        )
 
-        # Player selection
+    # Player selection
 
         player_layout = QHBoxLayout()
+        player_layout.setSpacing(8)
 
         self.player_selector = QComboBox()
-        player_layout.addWidget(self.player_selector)
+        player_layout.addWidget(self.player_selector, 1)
 
         self.create_player_button = QPushButton(
-            "Create New Player"
-        )
+        "Create New Player"
+    )
         self.create_player_button.clicked.connect(
             self.open_new_player_dialog
         )
@@ -569,18 +666,17 @@ class RosterMembershipManagementDialog(QDialog):
 
         form.addRow("Player:", player_layout)
 
-        # Jersey number
+    # Jersey number
 
         self.jersey_input = QLineEdit()
         self.jersey_input.setMaxLength(10)
-        self.jersey_input.setPlaceholderText(
-            "Example: 00"
-        )
+        self.jersey_input.setPlaceholderText("Example: 00")
         form.addRow("Jersey Number:", self.jersey_input)
 
-        # Height
+    # Height
 
         height_layout = QHBoxLayout()
+        height_layout.setSpacing(8)
 
         self.height_feet_input = QSpinBox()
         self.height_feet_input.setRange(0, 8)
@@ -592,35 +688,33 @@ class RosterMembershipManagementDialog(QDialog):
 
         height_layout.addWidget(self.height_feet_input)
         height_layout.addWidget(self.height_inches_input)
+        height_layout.addStretch()
 
         form.addRow("Height:", height_layout)
 
-        # Weight
+    # Weight
 
         self.weight_input = QSpinBox()
         self.weight_input.setRange(0, 500)
         self.weight_input.setSpecialValueText("Not entered")
         self.weight_input.setSuffix(" lbs")
-
         form.addRow("Weight:", self.weight_input)
 
-        # Classification
+    # Classification
 
         self.classification_input = QComboBox()
         self.classification_input.setEditable(True)
-
         self.classification_input.addItems([
-            "Freshman",
-            "Redshirt Freshman",
-            "Sophomore",
-            "Redshirt Sophomore",
-            "Junior",
-            "Redshirt Junior",
-            "Senior",
-            "Redshirt Senior",
-            "Graduate",
-        ])
-
+        "Freshman",
+        "Redshirt Freshman",
+        "Sophomore",
+        "Redshirt Sophomore",
+        "Junior",
+        "Redshirt Junior",
+        "Senior",
+        "Redshirt Senior",
+        "Graduate",
+    ])
         self.classification_input.setCurrentIndex(-1)
 
         form.addRow(
@@ -628,7 +722,7 @@ class RosterMembershipManagementDialog(QDialog):
             self.classification_input,
         )
 
-        # Optional information
+    # Optional information
 
         self.major_input = QLineEdit()
         self.hometown_input = QLineEdit()
@@ -640,11 +734,13 @@ class RosterMembershipManagementDialog(QDialog):
         form.addRow("High School:", self.high_school_input)
         form.addRow("Previous School:", self.previous_school_input)
 
-        main_layout.addLayout(form)
+        editor_layout.addLayout(form)
+        editor_layout.addStretch(1)
 
-        # Buttons
+    # Membership-specific actions
 
-        button_layout = QHBoxLayout()
+        editor_buttons = QHBoxLayout()
+        editor_buttons.setSpacing(8)
 
         self.new_button = QPushButton("New Membership")
         self.new_button.clicked.connect(
@@ -657,43 +753,69 @@ class RosterMembershipManagementDialog(QDialog):
         )
 
         self.archive_button = QPushButton(
-            "Remove Selected Player from This Season"
-        )
+        "Remove Selected Player from This Season"
+    )
         self.archive_button.clicked.connect(
             self.archive_or_restore_membership
+    )
+
+        editor_buttons.addWidget(self.new_button)
+        editor_buttons.addWidget(self.save_button)
+        editor_buttons.addWidget(self.archive_button)
+
+        editor_layout.addLayout(editor_buttons)
+
+    # --------------------------------------------------
+    # Persistent footer
+    # --------------------------------------------------
+
+        footer_separator = QLabel()
+        footer_separator.setFixedHeight(1)
+        footer_separator.setStyleSheet(
+        "background-color: palette(mid);"
         )
+        main_layout.addWidget(footer_separator)
+
+        self.status_label = QLabel("Ready.")
+        self.status_label.setWordWrap(True)
+        main_layout.addWidget(self.status_label)
+
+        footer_layout = QHBoxLayout()
+        footer_layout.setSpacing(8)
 
         self.import_roster_button = QPushButton("Import Roster")
-        self.import_roster_button.setMinimumWidth(150)
+        self.import_roster_button.setMinimumWidth(130)
         self.import_roster_button.setMinimumHeight(36)
         self.import_roster_button.clicked.connect(
             self.open_import_method_dialog
-        )
+    )
+
+        self.source_intelligence_button = QPushButton(
+        "Source Intelligence"
+    )
+        self.source_intelligence_button.clicked.connect(
+            self.open_roster_source_intelligence
+    )
 
         self.refresh_button = QPushButton("Refresh")
-        self.refresh_button.clicked.connect(self.refresh_memberships)
-        self.refresh_button.clicked.connect(self.refresh_staff_memberships)
+        self.refresh_button.clicked.connect(
+            self.refresh_memberships
+    )
+        self.refresh_button.clicked.connect(
+            self.refresh_staff_memberships
+    )
 
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
 
-        button_layout.addWidget(self.new_button)
-        button_layout.addWidget(self.save_button)
-        button_layout.addWidget(self.archive_button)
-        button_layout.addWidget(self.import_roster_button)
-        self.source_intelligence_button = QPushButton("Source Intelligence")
-        self.source_intelligence_button.clicked.connect(
-            self.open_roster_source_intelligence
-        )
-        button_layout.addWidget(self.source_intelligence_button)
-        button_layout.addWidget(self.refresh_button)
-        button_layout.addStretch()
-        button_layout.addWidget(close_button)
+        footer_layout.addWidget(self.import_roster_button)
+        footer_layout.addWidget(self.source_intelligence_button)
+        footer_layout.addWidget(self.refresh_button)
+        footer_layout.addStretch(1)
+        footer_layout.addWidget(close_button)
 
-        main_layout.addLayout(button_layout)
+        main_layout.addLayout(footer_layout)
 
-        self.status_label = QLabel("Ready.")
-        main_layout.addWidget(self.status_label)
 
     def open_import_method_dialog(self):
         dialog = RosterImportMethodDialog(self)

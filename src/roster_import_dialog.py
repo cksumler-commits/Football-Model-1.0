@@ -4,6 +4,7 @@ import re
 import sys
 import traceback
 from copy import deepcopy
+from turtle import window_height
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence
@@ -143,7 +144,23 @@ class RosterImportDialog(QDialog):
         super().__init__(parent)
 
         self.setWindowTitle("Roster Import — Review & Map")
-        self.resize(1500, 950)
+
+        screen = self.screen() or QApplication.primaryScreen()
+
+        if screen is not None:
+            available = screen.availableGeometry()
+
+            minimum_width = min(760, available.width())
+            minimum_height = min(560, available.height())
+
+            self.setMinimumSize(minimum_width, minimum_height)
+
+            window_width = min(1500, max(minimum_width, int(available.width() * 0.94)))
+            window_height = min(1000, max(minimum_height, int(available.height() * 0.92)))
+
+            self.resize(window_width, window_height)
+        else:
+            self.resize(1200, 800)
 
         self.import_result = None
         self.base_records = []
@@ -177,7 +194,7 @@ class RosterImportDialog(QDialog):
         self.import_sources = []
 
         self.build_ui()
-        self.showMaximized()
+        
 
     def load_organization_custom_fields(self):
         """Load reusable custom field names owned by this organization."""
@@ -207,43 +224,79 @@ class RosterImportDialog(QDialog):
     # UI
     # --------------------------------------------------
 
+    
     def build_ui(self):
+        """
+        Build a compact, tab-based roster import workspace.
+
+        The source controls and import actions remain visible while the
+        mapping, record review, and diagnostics areas use the available space.
+        """
+
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(10, 10, 10, 10)
-        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(12, 10, 12, 10)
+        main_layout.setSpacing(8)
 
-        # Keep the controls and footer fixed. The splitter owns the
-        # available space so the user does not have to scroll one giant page.
-        content_layout = main_layout
-        content_layout.setSpacing(8)
+        # ==================================================
+        # HEADER
+        # ==================================================
 
-        title = QLabel("Roster Import Review")
-        title.setStyleSheet("font-size: 22px; font-weight: bold;")
-        content_layout.addWidget(title)
+        header_layout = QVBoxLayout()
+        header_layout.setSpacing(2)
+
+        title = QLabel("Roster Import Workspace")
+        title.setStyleSheet(
+            "font-size: 20px;"
+            "font-weight: bold;"
+        )
+        header_layout.addWidget(title)
 
         description = QLabel(
-            "Review the source, map its columns, inspect the player records, "
-            "and correct anything that needs attention before importing."
+            "Import roster information, map source columns, "
+            "review records, and correct information before saving."
         )
         description.setWordWrap(True)
-        content_layout.addWidget(description)
+        description.setStyleSheet("color: palette(mid);")
+        header_layout.addWidget(description)
 
-        control_layout = QHBoxLayout()
+        main_layout.addLayout(header_layout)
 
-        self.load_clipboard_button = QPushButton("Add Records from Clipboard")
+        # ==================================================
+        # SOURCE TOOLBAR
+        # ==================================================
+
+        source_toolbar = QHBoxLayout()
+        source_toolbar.setSpacing(6)
+
+        self.load_clipboard_button = QPushButton("Clipboard")
+        self.load_clipboard_button.setToolTip(
+            "Add roster records from copied clipboard information."
+        )
         self.load_clipboard_button.clicked.connect(self.load_clipboard)
-        control_layout.addWidget(self.load_clipboard_button)
-        self.add_website_button = QPushButton("Add Website Source")
-        self.add_website_button.clicked.connect(self.add_website_source)
-        control_layout.addWidget(self.add_website_button)
+        source_toolbar.addWidget(self.load_clipboard_button)
 
-        self.add_pdf_button = QPushButton("Add PDF Source")
+        self.add_website_button = QPushButton("Website")
+        self.add_website_button.setToolTip(
+            "Add roster records from a website."
+        )
+        self.add_website_button.clicked.connect(self.add_website_source)
+        source_toolbar.addWidget(self.add_website_button)
+
+        self.add_pdf_button = QPushButton("PDF")
+        self.add_pdf_button.setToolTip(
+            "Add roster records from a PDF document."
+        )
         self.add_pdf_button.clicked.connect(self.add_pdf_source)
-        control_layout.addWidget(self.add_pdf_button)
+        source_toolbar.addWidget(self.add_pdf_button)
 
         self.clear_button = QPushButton("Clear Preview")
+        self.clear_button.setToolTip(
+            "Clear the current staged roster preview."
+        )
         self.clear_button.clicked.connect(self.clear_preview)
-        control_layout.addWidget(self.clear_button)
+        source_toolbar.addWidget(self.clear_button)
+
+        source_toolbar.addSpacing(12)
 
         self.source_evidence_button = QPushButton("Source Intelligence")
         self.source_evidence_button.setEnabled(False)
@@ -253,64 +306,76 @@ class RosterImportDialog(QDialog):
         self.source_evidence_button.clicked.connect(
             self.open_source_intelligence
         )
-        control_layout.addWidget(self.source_evidence_button)
+        source_toolbar.addWidget(self.source_evidence_button)
 
         self.original_source_button = QPushButton("Original Source")
         self.original_source_button.setVisible(False)
         self.original_source_button.setEnabled(False)
         self.original_source_button.setToolTip(
-            "Open the original webpage or PDF, or inspect the captured clipboard content."
+            "Open the original webpage or PDF, or inspect captured clipboard content."
         )
-        self.original_source_button.clicked.connect(self.open_original_source)
-        control_layout.addWidget(self.original_source_button)
+        self.original_source_button.clicked.connect(
+            self.open_original_source
+        )
+        source_toolbar.addWidget(self.original_source_button)
 
         self.pdf_diagnostics_button = QPushButton("PDF Diagnostics")
         self.pdf_diagnostics_button.setVisible(False)
         self.pdf_diagnostics_button.setEnabled(False)
-        self.pdf_diagnostics_button.clicked.connect(self.copy_pdf_diagnostics)
-        control_layout.addWidget(self.pdf_diagnostics_button)
+        self.pdf_diagnostics_button.setToolTip(
+            "Copy diagnostic information from the PDF reconstruction process."
+        )
+        self.pdf_diagnostics_button.clicked.connect(
+            self.copy_pdf_diagnostics
+        )
+        source_toolbar.addWidget(self.pdf_diagnostics_button)
 
-        control_layout.addStretch()
+        source_toolbar.addStretch()
 
-        self.import_button = QPushButton("Continue to Roster")
-        self.import_button.setEnabled(False)
-        self.import_button.clicked.connect(self.accept)
-        self.close_button = QPushButton("Cancel")
-        self.close_button.clicked.connect(self.reject)
+        main_layout.addLayout(source_toolbar)
 
-        content_layout.addLayout(control_layout)
-
-        summary_title = QLabel("Import Summary")
-        summary_title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        content_layout.addWidget(summary_title)
+        # ==================================================
+        # IMPORT SUMMARY
+        # ==================================================
 
         self.summary_label = QLabel("No roster data loaded.")
         self.summary_label.setWordWrap(True)
+        self.summary_label.setMinimumHeight(34)
         self.summary_label.setStyleSheet(
-            "padding: 8px;"
-            "background-color: #eeeeee;"
+            "padding: 7px;"
+            "background-color: palette(alternate-base);"
+            "border: 1px solid palette(mid);"
             "border-radius: 4px;"
         )
-        content_layout.addWidget(self.summary_label)
 
-        splitter = QSplitter(Qt.Orientation.Vertical)
+        main_layout.addWidget(self.summary_label)
 
-        # ------------------------------
-        # Column Mapping
-        # ------------------------------
+        # ==================================================
+        # MAIN WORKSPACE TABS
+        # ==================================================
 
-        mapping_widget = QWidget()
-        mapping_layout = QVBoxLayout(mapping_widget)
-        mapping_layout.setContentsMargins(0, 0, 0, 0)
+        self.workspace_tabs = QTabWidget()
+        self.workspace_tabs.setDocumentMode(True)
 
-        mapping_title = QLabel("Column Mapping & Review")
-        mapping_title.setStyleSheet("font-size: 16px; font-weight: bold;")
+        # --------------------------------------------------
+        # TAB 1: COLUMN MAPPING
+        # --------------------------------------------------
+
+        mapping_page = QWidget()
+        mapping_layout = QVBoxLayout(mapping_page)
+        mapping_layout.setContentsMargins(8, 8, 8, 8)
+        mapping_layout.setSpacing(6)
+
+        mapping_title = QLabel("Column Mapping")
+        mapping_title.setStyleSheet(
+            "font-size: 16px;"
+            "font-weight: bold;"
+        )
         mapping_layout.addWidget(mapping_title)
 
         mapping_description = QLabel(
-            "Choose what each source column represents. "
-            "Assign standard fields, create custom fields, "
-            "ignore columns, or leave them unresolved."
+            "Assign each source column to a standard field, create an "
+            "organization custom field, ignore it, or leave it unresolved."
         )
         mapping_description.setWordWrap(True)
         mapping_layout.addWidget(mapping_description)
@@ -328,11 +393,16 @@ class RosterImportDialog(QDialog):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
         self.mapping_table.setAlternatingRowColors(True)
-        self.mapping_table.setMinimumHeight(220)
-        self.mapping_table.verticalHeader().setDefaultSectionSize(42)
         self.mapping_table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
+        self.mapping_table.setMinimumHeight(0)
+        self.mapping_table.setWordWrap(False)
+        self.mapping_table.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+
+        self.mapping_table.verticalHeader().setDefaultSectionSize(34)
 
         mapping_header = self.mapping_table.horizontalHeader()
         mapping_header.setSectionResizeMode(
@@ -348,33 +418,52 @@ class RosterImportDialog(QDialog):
             3, QHeaderView.ResizeMode.Stretch
         )
 
-        mapping_layout.addWidget(self.mapping_table)
+        mapping_layout.addWidget(self.mapping_table, 1)
 
         self.mapping_status_label = QLabel(
             "No user mapping decisions yet."
         )
+        self.mapping_status_label.setWordWrap(True)
         mapping_layout.addWidget(self.mapping_status_label)
 
-        splitter.addWidget(mapping_widget)
-
-        # ------------------------------
-        # Player Preview
-        # ------------------------------
-
-        preview_widget = QWidget()
-        preview_layout = QVBoxLayout(preview_widget)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
-
-        preview_title = QLabel("Record Review")
-        preview_title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        preview_layout.addWidget(preview_title)
-
-        preview_instructions = QLabel(
-            "Players and staff are reviewed separately. Edit individual cells by "
-            "double-clicking them; changes remain staged until you continue."
+        self.workspace_tabs.addTab(
+            mapping_page,
+            "Column Mapping"
         )
-        preview_instructions.setWordWrap(True)
-        preview_layout.addWidget(preview_instructions)
+
+        # --------------------------------------------------
+        # TAB 2: PLAYER AND STAFF RECORD REVIEW
+        # --------------------------------------------------
+
+        records_page = QWidget()
+        records_layout = QVBoxLayout(records_page)
+        records_layout.setContentsMargins(8, 8, 8, 8)
+        records_layout.setSpacing(6)
+
+        records_title = QLabel("Record Review")
+        records_title.setStyleSheet(
+            "font-size: 16px;"
+            "font-weight: bold;"
+        )
+        records_layout.addWidget(records_title)
+
+        records_description = QLabel(
+            "Review player and staff records separately. Double-click a "
+            "cell to edit it. Changes remain staged until the import continues."
+        )
+        records_description.setWordWrap(True)
+        records_layout.addWidget(records_description)
+
+        self.review_tabs = QTabWidget()
+        self.review_tabs.setDocumentMode(True)
+
+        # ------------------------------
+        # Players
+        # ------------------------------
+
+        player_page = QWidget()
+        player_page_layout = QVBoxLayout(player_page)
+        player_page_layout.setContentsMargins(4, 4, 4, 4)
 
         self.player_table = EditableRosterTable(0, 9)
         self.player_table.setSelectionBehavior(
@@ -390,13 +479,16 @@ class RosterImportDialog(QDialog):
         )
         self.player_table.setAlternatingRowColors(True)
         self.player_table.setWordWrap(False)
-        self.player_table.setMinimumHeight(320)
-        self.player_table.verticalHeader().setDefaultSectionSize(30)
+        self.player_table.setMinimumHeight(0)
+        self.player_table.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
         self.player_table.setHorizontalScrollMode(
             QAbstractItemView.ScrollMode.ScrollPerPixel
         )
+        self.player_table.verticalHeader().setDefaultSectionSize(28)
 
-        self.player_table.horizontalHeader().setMinimumSectionSize(105)
+        self.player_table.horizontalHeader().setMinimumSectionSize(90)
         self.player_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
@@ -405,6 +497,21 @@ class RosterImportDialog(QDialog):
         self.player_table.itemChanged.connect(
             self.handle_player_cell_changed
         )
+
+        player_page_layout.addWidget(self.player_table, 1)
+
+        self.review_tabs.addTab(
+            player_page,
+            "Players (0)"
+        )
+
+        # ------------------------------
+        # Staff
+        # ------------------------------
+
+        staff_page = QWidget()
+        staff_page_layout = QVBoxLayout(staff_page)
+        staff_page_layout.setContentsMargins(4, 4, 4, 4)
 
         self.staff_table = EditableRosterTable(0, 4)
         self.staff_table.setSelectionBehavior(
@@ -420,51 +527,111 @@ class RosterImportDialog(QDialog):
         )
         self.staff_table.setAlternatingRowColors(True)
         self.staff_table.setWordWrap(False)
-        self.staff_table.setMinimumHeight(320)
-        self.staff_table.verticalHeader().setDefaultSectionSize(30)
-        self.staff_table.itemChanged.connect(self.handle_staff_cell_changed)
+        self.staff_table.setMinimumHeight(0)
+        self.staff_table.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+        self.staff_table.setHorizontalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+        self.staff_table.verticalHeader().setDefaultSectionSize(28)
 
-        self.review_tabs = QTabWidget()
-        player_page = QWidget()
-        player_page_layout = QVBoxLayout(player_page)
-        player_page_layout.setContentsMargins(0, 0, 0, 0)
-        player_page_layout.addWidget(self.player_table)
-        staff_page = QWidget()
-        staff_page_layout = QVBoxLayout(staff_page)
-        staff_page_layout.setContentsMargins(0, 0, 0, 0)
-        staff_page_layout.addWidget(self.staff_table)
-        self.review_tabs.addTab(player_page, "Players")
-        self.review_tabs.addTab(staff_page, "Staff")
-        preview_layout.addWidget(self.review_tabs)
+        self.staff_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.staff_table.horizontalHeader().setStretchLastSection(True)
 
-        splitter.addWidget(preview_widget)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 2)
-        splitter.setSizes([350, 500])
+        self.staff_table.itemChanged.connect(
+            self.handle_staff_cell_changed
+        )
 
-        content_layout.addWidget(splitter, 1)
+        staff_page_layout.addWidget(self.staff_table, 1)
 
-        # ------------------------------
-        # Parsing Details
-        # ------------------------------
+        self.review_tabs.addTab(
+            staff_page,
+            "Staff (0)"
+        )
 
-        details_title = QLabel("Parsing Diagnostics")
-        details_title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        content_layout.addWidget(details_title)
+        records_layout.addWidget(self.review_tabs, 1)
 
-        self.details_label = QLabel("Waiting for clipboard data.")
+        self.workspace_tabs.addTab(
+            records_page,
+            "Record Review"
+        )
+
+        # --------------------------------------------------
+        # TAB 3: PARSING DIAGNOSTICS
+        # --------------------------------------------------
+
+        diagnostics_page = QWidget()
+        diagnostics_layout = QVBoxLayout(diagnostics_page)
+        diagnostics_layout.setContentsMargins(8, 8, 8, 8)
+        diagnostics_layout.setSpacing(6)
+
+        diagnostics_title = QLabel("Parsing Diagnostics")
+        diagnostics_title.setStyleSheet(
+            "font-size: 16px;"
+            "font-weight: bold;"
+        )
+        diagnostics_layout.addWidget(diagnostics_title)
+
+        diagnostics_description = QLabel(
+            "Inspect extraction and parsing information when a source "
+            "does not produce the expected records."
+        )
+        diagnostics_description.setWordWrap(True)
+        diagnostics_layout.addWidget(diagnostics_description)
+
+        self.details_label = QLabel(
+            "Waiting for a source to be added."
+        )
         self.details_label.setWordWrap(True)
-        self.details_label.setMaximumHeight(150)
         self.details_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        content_layout.addWidget(self.details_label)
+        self.details_label.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+        )
+        self.details_label.setStyleSheet(
+            "padding: 8px;"
+            "background-color: palette(alternate-base);"
+            "border: 1px solid palette(mid);"
+            "border-radius: 4px;"
+        )
+
+        diagnostics_layout.addWidget(self.details_label, 1)
+
+        self.workspace_tabs.addTab(
+            diagnostics_page,
+            "Diagnostics"
+        )
+
+        main_layout.addWidget(self.workspace_tabs, 1)
+
+        # ==================================================
+        # FIXED FOOTER
+        # ==================================================
 
         footer_layout = QHBoxLayout()
+        footer_layout.setContentsMargins(0, 6, 0, 0)
         footer_layout.addStretch()
+
+        self.import_button = QPushButton("Continue to Roster")
+        self.import_button.setMinimumWidth(170)
+        self.import_button.setMinimumHeight(36)
+        self.import_button.setEnabled(False)
+        self.import_button.clicked.connect(self.accept)
+
+        self.close_button = QPushButton("Cancel")
+        self.close_button.setMinimumWidth(100)
+        self.close_button.setMinimumHeight(36)
+        self.close_button.clicked.connect(self.reject)
+
         footer_layout.addWidget(self.import_button)
         footer_layout.addWidget(self.close_button)
+
         main_layout.addLayout(footer_layout)
+
 
     # --------------------------------------------------
     # Clipboard Loading
