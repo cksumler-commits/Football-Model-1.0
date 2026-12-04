@@ -102,6 +102,8 @@ class RosterImportDialog(QDialog):
     STANDARD_FIELDS = {
         "Jersey Number": "jersey_number",
         "Full Name": "full_name",
+        "First Name": "first_name",
+        "Last Name": "last_name",
         "Position": "position",
         "Height": "height",
         "Weight": "weight",
@@ -118,6 +120,8 @@ class RosterImportDialog(QDialog):
     PREVIEW_COLUMNS = [
         ("Jersey", "jersey_number"),
         ("Name", "full_name"),
+        ("First Name", "first_name"),
+        ("Last Name", "last_name"),
         ("Position", "position"),
         ("Class", "classification"),
         ("Height", "height"),
@@ -207,6 +211,11 @@ class RosterImportDialog(QDialog):
         )
         self.original_source_button.clicked.connect(self.open_original_source)
         control_layout.addWidget(self.original_source_button)
+
+        self.pdf_diagnostics_button = QPushButton("PDF Diagnostics")
+        self.pdf_diagnostics_button.setEnabled(False)
+        self.pdf_diagnostics_button.clicked.connect(self.copy_pdf_diagnostics)
+        control_layout.addWidget(self.pdf_diagnostics_button)
 
         control_layout.addStretch()
 
@@ -484,6 +493,78 @@ class RosterImportDialog(QDialog):
                 or self.source_metadata.get("original_clipboard")
             )
         )
+
+    def load_pdf_import_result(self, import_result, source_metadata=None):
+        """Load PDF reconstruction candidates into the same mapping/review UI."""
+        metadata = dict(source_metadata or {})
+        self.source_metadata = metadata
+        source_records = list(import_result.get("pdf_source_records") or [])
+        raw_rows = list(import_result.get("table_rows") or [])
+        header_result = dict(import_result.get("header_result") or {})
+        header_index = header_result.get("header_index")
+        if header_index is not None and 0 <= header_index < len(raw_rows):
+            raw_rows = [row for index, row in enumerate(raw_rows) if index != header_index]
+        self.import_result = deepcopy(import_result)
+        self.import_result["table_rows"] = raw_rows
+        self.import_result["header_result"] = {
+            **header_result,
+            "header_index": None,
+        }
+        self.import_result["source"] = metadata.get("source", "PDF")
+        self.import_result["pipeline_type"] = metadata.get(
+            "pipeline_type", "PDF reconstruction"
+        )
+        self.base_records = []
+        for source_record in source_records:
+            values = {}
+            for index, field in enumerate(source_record.get("normalized_fields", []) or []):
+                label = str(field.get("label") or f"Field {index + 1}")
+                value = str(field.get("text") or "").strip()
+                if value:
+                    values[label] = value
+            self.base_records.append({
+                "source_record_id": source_record.get("record_id"),
+                "source_page": source_record.get("page_number"),
+                "source_confidence": source_record.get("confidence"),
+                "source_confidence_score": source_record.get("confidence_score"),
+                "source_record": deepcopy(source_record),
+                "source_values": values,
+                "custom_fields": {},
+                "duplicate_columns": [],
+            })
+        self.records = deepcopy(self.base_records)
+        self.column_mapping_overrides = {}
+        self.mapping_controls = {}
+        self.cell_edits = {}
+        self.populate_mapping_table()
+        self.apply_column_mapping_overrides()
+        self.pdf_diagnostics_button.setEnabled(
+            bool(metadata.get("pdf_analysis"))
+        )
+        self.original_source_button.setEnabled(bool(metadata.get("source_path")))
+
+    def copy_pdf_diagnostics(self):
+        """Copy the original PDF reconstruction report without leaving review."""
+        analysis = (self.source_metadata or {}).get("pdf_analysis")
+        if not analysis:
+            QMessageBox.information(
+                self, "PDF Diagnostics Unavailable",
+                "No PDF reconstruction report was retained for this import.",
+            )
+            return
+        try:
+            from roster_import_mapping import build_pdf_diagnostic_report
+            report = build_pdf_diagnostic_report(analysis)
+            QApplication.clipboard().setText(report)
+            QMessageBox.information(
+                self, "PDF Diagnostics Copied",
+                f"Copied {len(report):,} characters of PDF reconstruction diagnostics.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Could Not Copy PDF Diagnostics",
+                f"{type(error).__name__}: {error}",
+            )
 
     def flag_duplicate_names(self):
         """Flag repeated names without merging or removing source records."""
@@ -1454,6 +1535,16 @@ class RosterImportDialog(QDialog):
                     # The old parser/custom representation was removed.
                     pass
 
+        # PDF imports can map First Name and Last Name separately.
+        for record in self.records:
+            if not str(record.get("full_name") or "").strip():
+                first = str(record.get("first_name") or "").strip()
+                last = str(record.get("last_name") or "").strip()
+                if first or last:
+                    record["full_name"] = " ".join(
+                        part for part in (first, last) if part
+                    )
+
         # Manual cell corrections always apply after column mappings.
         self.apply_cell_edits()
         self.flag_duplicate_names()
@@ -1817,6 +1908,7 @@ class RosterImportDialog(QDialog):
         self.import_button.setEnabled(False)
         self.source_evidence_button.setEnabled(False)
         self.original_source_button.setEnabled(False)
+        self.pdf_diagnostics_button.setEnabled(False)
 
         self.player_table.setRowCount(0)
         self.player_table.setColumnCount(0)
