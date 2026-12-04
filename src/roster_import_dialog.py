@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
-    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -213,14 +212,9 @@ class RosterImportDialog(QDialog):
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(6)
 
-        scroll_area = QScrollArea(self)
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded
-        )
-        content_widget = QWidget()
-        content_layout = QVBoxLayout(content_widget)
-        content_layout.setContentsMargins(2, 2, 2, 2)
+        # Keep the controls and footer fixed. The splitter owns the
+        # available space so the user does not have to scroll one giant page.
+        content_layout = main_layout
         content_layout.setSpacing(8)
 
         title = QLabel("Roster Import Review")
@@ -465,9 +459,6 @@ class RosterImportDialog(QDialog):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         content_layout.addWidget(self.details_label)
-
-        scroll_area.setWidget(content_widget)
-        main_layout.addWidget(scroll_area, 1)
 
         footer_layout = QHBoxLayout()
         footer_layout.addStretch()
