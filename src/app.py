@@ -8,7 +8,7 @@ from turtle import title
 from unittest import result
 import psycopg
 
-from PySide6.QtCore import Qt, QDate, QTimer
+from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -54,6 +54,45 @@ from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from player_management import PlayerManagementDialog
 
+
+
+class ScreenBoundsFilter(QObject):
+    """Keep every top-level application window inside the usable screen area."""
+
+    def eventFilter(self, watched, event):
+        if (
+            event.type() == QEvent.Type.Show
+            and isinstance(watched, QWidget)
+            and watched.isWindow()
+            and not watched.isMaximized()
+        ):
+            screen = watched.screen() or QApplication.primaryScreen()
+            if screen is not None:
+                available = screen.availableGeometry()
+                max_width = max(320, available.width() - 32)
+                max_height = max(240, available.height() - 48)
+
+                target_width = min(watched.width(), max_width)
+                target_height = min(watched.height(), max_height)
+
+                if (
+                    target_width != watched.width()
+                    or target_height != watched.height()
+                ):
+                    watched.resize(target_width, target_height)
+
+                frame = watched.frameGeometry()
+                if (
+                    frame.width() > available.width()
+                    or frame.height() > available.height()
+                    or not available.contains(frame.topLeft())
+                    or not available.contains(frame.bottomRight())
+                ):
+                    frame = watched.frameGeometry()
+                    frame.moveCenter(available.center())
+                    watched.move(frame.topLeft())
+
+        return super().eventFilter(watched, event)
 
 
 class LoginDialog(QDialog):
@@ -2140,7 +2179,7 @@ class FootballApp(QMainWindow):
         self.organization_id = current_user["organization_id"]
 
         self.setWindowTitle("Football Model 1.0")
-        self.resize(1500, 850)
+        self.resize(1100, 700)
 
     # Main application layout
         central = QWidget()
@@ -5568,6 +5607,8 @@ class FootballApp(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    screen_bounds_filter = ScreenBoundsFilter(app)
+    app.installEventFilter(screen_bounds_filter)
 
     saved_user = load_session()
 
@@ -5595,6 +5636,6 @@ if __name__ == "__main__":
             message,
         )
 
-    window.show()
+    window.showMaximized()
 
     sys.exit(app.exec())
