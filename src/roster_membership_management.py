@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 from roster_pdf_reconstruction import analyze_roster_pdf
 from player_identity import resolve_player
 
+from roster_import_dialog import RosterImportDialog
+
 from roster_import_mapping import (
     RosterImportMappingDialog,
     build_pdf_mapping_result,
@@ -365,6 +367,11 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_pdf_roster
         )
 
+        self.import_clipboard_button = QPushButton("Import Clipboard Roster")
+        self.import_clipboard_button.clicked.connect(
+            self.import_clipboard_roster
+        )
+
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(
             self.refresh_memberships
@@ -377,6 +384,7 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.save_button)
         button_layout.addWidget(self.archive_button)
         button_layout.addWidget(self.import_pdf_button)
+        button_layout.addWidget(self.import_clipboard_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -975,7 +983,75 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_pdf_button.setEnabled(True)
             self.import_pdf_button.setText("Import PDF Roster")
 
-    def _save_pdf_roster_records(self, records, pdf_path):
+    def import_clipboard_roster(self):
+        """Import reviewed clipboard records into this team's selected season."""
+        dialog = RosterImportDialog(parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        records = dialog.get_import_records()
+        ready_records = [
+            record for record in records
+            if str(record.get("full_name") or "").strip()
+        ]
+        if not ready_records:
+            QMessageBox.warning(
+                self,
+                "Player Names Required",
+                "No named players were available to import. "
+                "Map a Player Name field and review the records first.",
+            )
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Confirm Clipboard Roster Import",
+            (
+                f"Import {len(ready_records)} named player record(s) "
+                f"into the {self.team_name} {self.season} roster?\n\n"
+                "Existing roster memberships will not be overwritten. "
+                "Ambiguous identities will be skipped for review."
+            ),
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            result = self._save_pdf_roster_records(
+                ready_records,
+                None,
+                source_type="Clipboard",
+            )
+            self.refresh_memberships()
+            QMessageBox.information(
+                self,
+                "Clipboard Roster Import Complete",
+                (
+                    f"New roster memberships: {result['imported']}\n"
+                    f"Already on roster: {result['already_present']}\n"
+                    f"New player identities: {result['players_created']}\n"
+                    f"Existing identities reused: {result['players_reused']}\n"
+                    f"Ambiguous matches: {result['ambiguous']}\n"
+                    f"Archived identities needing review: {result['archived_review']}\n"
+                    f"Other identity review cases: {result['identity_review']}\n"
+                    f"Skipped (missing name): {result['missing_name']}"
+                ),
+            )
+            self.status_label.setText(
+                f"Clipboard import complete: {result['imported']} new memberships."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Clipboard Roster Import Failed",
+                f"{type(error).__name__}: {error}\n\n"
+                "The database transaction was rolled back.",
+            )
+
+    def _save_pdf_roster_records(self, records, pdf_path=None, source_type="PDF"):
         """
         Save mapped PDF records to the selected roster in one transaction.
 
@@ -1138,7 +1214,7 @@ class RosterMembershipManagementDialog(QDialog):
 
                     for label, value in (record.get("source_values") or {}).items():
                         if value is not None and str(value).strip():
-                            retained_fields[f"PDF Source: {label}"] = str(value)
+                            retained_fields[f"{source_type} Source: {label}"] = str(value)
 
                     for label, value in (record.get("custom_fields") or {}).items():
                         if value is not None and str(value).strip():
@@ -1200,7 +1276,7 @@ class RosterMembershipManagementDialog(QDialog):
                                 membership_id,
                                 field_name,
                                 field_value,
-                                str(pdf_path),
+                                str(pdf_path) if pdf_path else None,
                                 source_record_id,
                                 source_page,
                                 confidence,

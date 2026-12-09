@@ -204,6 +204,14 @@ class RosterImportDialog(QDialog):
 
         control_layout.addStretch()
 
+        self.use_records_button = QPushButton("Use Reviewed Records")
+        self.use_records_button.setEnabled(False)
+        self.use_records_button.setToolTip(
+            "Return the reviewed player records to the selected team/season roster."
+        )
+        self.use_records_button.clicked.connect(self.accept)
+        control_layout.addWidget(self.use_records_button)
+
         self.close_button = QPushButton("Close")
         self.close_button.clicked.connect(self.reject)
         control_layout.addWidget(self.close_button)
@@ -376,6 +384,7 @@ class RosterImportDialog(QDialog):
             self.apply_column_mapping_overrides()
             self.update_summary()
             self.update_parsing_details()
+            self.use_records_button.setEnabled(bool(self.records))
 
         except Exception as error:
             traceback.print_exc()
@@ -1502,6 +1511,10 @@ class RosterImportDialog(QDialog):
             else "No additional parsing information available."
         )
 
+    def get_import_records(self):
+        """Return an isolated copy of the reviewed and corrected records."""
+        return deepcopy(self.records)
+
     # --------------------------------------------------
     # Clear Preview
     # --------------------------------------------------
@@ -1526,6 +1539,7 @@ class RosterImportDialog(QDialog):
 
         self.summary_label.setText("No roster data loaded.")
         self.details_label.setText("Waiting for clipboard data.")
+        self.use_records_button.setEnabled(False)
 
 
 if __name__ == "__main__":
