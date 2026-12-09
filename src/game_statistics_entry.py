@@ -351,6 +351,7 @@ class GameStatisticsEntryDialog(QDialog):
                     SELECT
                         gp.id,
                         gp.jersey_number_snapshot,
+                        gp.position_snapshot,
                         p.full_name
                     FROM game_player_participation gp
                     JOIN players p
@@ -377,12 +378,18 @@ class GameStatisticsEntryDialog(QDialog):
             {
                 "id": participation_id,
                 "name": (
-                    f"#{jersey} — {name}" if jersey else str(name or "Unknown")
+                    f"#{jersey} — {name} ({position})"
+                    if jersey and position
+                    else f"#{jersey} — {name}"
+                    if jersey
+                    else f"{name} ({position})"
+                    if position
+                    else str(name or "Unknown")
                 ),
                 "jersey": jersey or "",
                 "stats": player_values.get(participation_id, {}),
             }
-            for participation_id, jersey, name in player_rows
+            for participation_id, jersey, position, name in player_rows
         ]
         self.player_grids = self._build_category_grids(
             self.player_category_tabs,
