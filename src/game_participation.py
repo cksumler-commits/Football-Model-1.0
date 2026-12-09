@@ -217,10 +217,13 @@ class GameParticipationDialog(QDialog):
         for label, value in self.STATUS_LABELS:
             self.status_selector.addItem(label, value)
         self.starter_checkbox = QCheckBox("Starter")
+        self.notes_input = QLineEdit()
+        self.notes_input.setPlaceholderText("Identity review or game-day notes")
         edit_form.addRow("Jersey number:", self.jersey_input)
         edit_form.addRow("Position:", self.position_input)
         edit_form.addRow("Participation status:", self.status_selector)
         edit_form.addRow("", self.starter_checkbox)
+        edit_form.addRow("Review / notes:", self.notes_input)
         layout.addLayout(edit_form)
 
         action_row = QHBoxLayout()
@@ -397,7 +400,8 @@ class GameParticipationDialog(QDialog):
                         jersey_number_snapshot,
                         position_snapshot,
                         participation_status,
-                        is_starter
+                        is_starter,
+                        notes
                     FROM game_player_participation
                     WHERE id = %s
                       AND organization_id = %s
@@ -410,9 +414,10 @@ class GameParticipationDialog(QDialog):
             self.save_details_button.setEnabled(False)
             return
 
-        jersey, position, status, starter = record
+        jersey, position, status, starter, notes = record
         self.jersey_input.setText(jersey or "")
         self.position_input.setText(position or "")
+        self.notes_input.setText(notes or "")
         status_index = self.status_selector.findData(status)
         self.status_selector.setCurrentIndex(max(status_index, 0))
         self.starter_checkbox.setChecked(bool(starter))
@@ -581,6 +586,7 @@ class GameParticipationDialog(QDialog):
                             position_snapshot = %s,
                             participation_status = %s,
                             is_starter = %s,
+                            notes = %s,
                             updated_at = CURRENT_TIMESTAMP
                         WHERE id = %s
                           AND organization_id = %s
@@ -592,6 +598,7 @@ class GameParticipationDialog(QDialog):
                             self.position_input.text().strip() or None,
                             status,
                             starter,
+                            self.notes_input.text().strip() or None,
                             participation_id,
                             self.organization_id,
                             self.game_id,
