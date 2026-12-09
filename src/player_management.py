@@ -1,3 +1,5 @@
+from player_identity import resolve_player, record_player_alias
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
@@ -407,32 +409,58 @@ class PlayerManagementDialog(QDialog):
 
                     if self.selected_player_id is None:
 
-                        cur.execute(
-                            """
-                            INSERT INTO players (
-                                organization_id,
-                                full_name,
-                                first_name,
-                                last_name
+                        identity = resolve_player(
+                            cur=cur,
+                            organization_id=self.organization_id,
+                            full_name=full_name,
+                            first_name=first_name,
+                            last_name=last_name,
+                            create_if_missing=True,
+                        )
+
+                        if identity["status"] == "ambiguous":
+                            raise ValueError(
+                                "Multiple existing players match this name. "
+                                "Review the matching identities first."
                             )
-                            VALUES (%s, %s, %s, %s)
-                            RETURNING id
-                            """,
-                            (
-                                self.organization_id,
-                                full_name,
-                                first_name,
-                                last_name,
-                            ),
-                        )
+                        if identity["status"] == "archived_review":
+                            raise ValueError(
+                                "An archived player already has this name. "
+                                "Review or restore that identity instead."
+                            )
+                        if identity["status"] == "external_id_conflict":
+                            raise ValueError(
+                                "The identity evidence conflicts with existing records."
+                            )
 
-                        player_id = cur.fetchone()[0]
-
-                        message = (
-                            f"Created player: {full_name}"
-                        )
+                        player_id = identity["player_id"]
+                        if identity["status"] == "created":
+                            message = f"Created player: {full_name}"
+                        else:
+                            message = (
+                                "Existing player identity selected: "
+                                f"{identity['player'][1]}"
+                            )
 
                     else:
+
+                        cur.execute(
+                            """
+                            SELECT full_name
+                            FROM players
+                            WHERE id = %s
+                              AND organization_id = %s
+                            FOR UPDATE
+                            """,
+                            (self.selected_player_id, self.organization_id),
+                        )
+                        previous = cur.fetchone()
+                        if previous is None:
+                            raise ValueError(
+                                "Player not found in your organization."
+                            )
+
+                        previous_name = previous[0]
 
                         cur.execute(
                             """
@@ -464,9 +492,25 @@ class PlayerManagementDialog(QDialog):
 
                         player_id = result[0]
 
-                        message = (
-                            f"Updated player: {full_name}"
-                        )
+                        if (
+                            previous_name
+                            and previous_name.strip().casefold()
+                            != full_name.strip().casefold()
+                        ):
+                            record_player_alias(
+                                cur=cur,
+                                organization_id=self.organization_id,
+                                player_id=player_id,
+                                alias_value=previous_name,
+                                alias_type="name",
+                                verification_status="verified",
+                                notes=(
+                                    "Previous canonical name retained after "
+                                    "manual name correction."
+                                ),
+                            )
+
+                        message = f"Updated player: {full_name}"
 
             self.refresh_players(
                 select_player_id=player_id
