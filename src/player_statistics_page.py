@@ -453,7 +453,10 @@ class PlayerStatisticsPage(QWidget):
     def refresh_player_stats(self, *_):
         if self.selected_player_id is None:
             return
+
         category = self.category_filter.currentData()
+        team_id = self.team_filter.currentData()
+        season = self.season_filter.currentData()
 
         query = """
             SELECT
@@ -462,13 +465,10 @@ class PlayerStatisticsPage(QWidget):
                 sd.category,
                 sd.aggregation_method,
                 COUNT(DISTINCT c.game_id) AS games_recorded,
-                CASE
-                    WHEN sd.aggregation_method = 'max'
-                        THEN MAX(c.stat_value)
-                    WHEN sd.aggregation_method = 'min'
-                        THEN MIN(c.stat_value)
-                    ELSE SUM(c.stat_value)
-                END AS aggregate_value
+                SUM(c.stat_value) AS sum_value,
+                AVG(c.stat_value) AS average_value,
+                MAX(c.stat_value) AS maximum_value,
+                MIN(c.stat_value) AS minimum_value
             FROM player_stat_credits c
             JOIN stat_definitions sd
               ON sd.id = c.stat_definition_id
@@ -481,19 +481,15 @@ class PlayerStatisticsPage(QWidget):
             WHERE c.organization_id = %s
               AND gp.player_id = %s
               AND c.record_status = 'accepted'
+              AND sd.is_derived = FALSE
         """
         params = [self.organization_id, self.selected_player_id]
-        team_id = self.team_filter.currentData()
-        season = self.season_filter.currentData()
         if team_id is not None:
             query += " AND gp.team_id = %s"
             params.append(team_id)
         if season is not None:
             query += " AND g.season = %s"
             params.append(season)
-        if category is not None:
-            query += " AND sd.category = %s"
-            params.append(category)
         query += """
             GROUP BY sd.stat_code, sd.stat_name, sd.category,
                      sd.aggregation_method
@@ -504,7 +500,56 @@ class PlayerStatisticsPage(QWidget):
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(query, tuple(params))
-                    stats = cur.fetchall()
+                    raw_rows = cur.fetchall()
+
+                    cur.execute(
+                        """
+                        SELECT
+                            stat_code,
+                            stat_name,
+                            category,
+                            aggregation_method,
+                            display_order
+                        FROM stat_definitions
+                        WHERE (organization_id IS NULL OR organization_id = %s)
+                          AND scope = 'player'
+                          AND is_derived = TRUE
+                          AND is_active = TRUE
+                        ORDER BY
+                            CASE WHEN organization_id IS NULL THEN 0 ELSE 1 END,
+                            display_order,
+                            stat_name
+                        """,
+                        (self.organization_id,),
+                    )
+                    derived_rows = cur.fetchall()
+
+                    participation_query = """
+                        SELECT
+                            COUNT(DISTINCT gp.game_id) FILTER (
+                                WHERE gp.participation_status = 'active'
+                            ),
+                            COUNT(DISTINCT gp.game_id) FILTER (
+                                WHERE gp.is_starter = TRUE
+                            )
+                        FROM game_player_participation gp
+                        JOIN games g
+                          ON g.id = gp.game_id
+                         AND g.organization_id = gp.organization_id
+                        WHERE gp.organization_id = %s
+                          AND gp.player_id = %s
+                    """
+                    participation_params = [
+                        self.organization_id, self.selected_player_id
+                    ]
+                    if team_id is not None:
+                        participation_query += " AND gp.team_id = %s"
+                        participation_params.append(team_id)
+                    if season is not None:
+                        participation_query += " AND g.season = %s"
+                        participation_params.append(season)
+                    cur.execute(participation_query, tuple(participation_params))
+                    participation_totals = cur.fetchone() or (0, 0)
 
                     game_query = """
                         SELECT
@@ -545,16 +590,125 @@ class PlayerStatisticsPage(QWidget):
                     cur.execute(game_query, tuple(game_params))
                     games = cur.fetchall()
 
-            self.stat_table.setRowCount(len(stats))
-            for row_index, row in enumerate(stats):
-                code, name, _category, aggregation, games_count, total = row
-                total_value = float(total or 0)
-                average = total_value / games_count if games_count else 0
+            raw_totals = {}
+            display_rows = []
+            games_by_code = {}
+            for row in raw_rows:
+                (
+                    code, name, stat_category, aggregation, games_count,
+                    sum_value, average_value, maximum_value, minimum_value,
+                ) = row
+                total = float(sum_value or 0)
+                raw_totals[code] = total
+                games_by_code[code] = int(games_count or 0)
+
+                if aggregation == "max":
+                    shown_value = maximum_value
+                elif aggregation == "min":
+                    shown_value = minimum_value
+                elif aggregation == "average":
+                    shown_value = average_value
+                else:
+                    shown_value = sum_value
+
+                if shown_value is None:
+                    continue
+                if category is None or stat_category == category:
+                    display_rows.append((
+                        stat_category, name, float(shown_value),
+                        int(games_count or 0), aggregation,
+                    ))
+
+            def ratio(numerator, denominator, multiplier=1.0):
+                top = raw_totals.get(numerator, 0.0)
+                bottom = raw_totals.get(denominator, 0.0)
+                return (top / bottom) * multiplier if bottom else None
+
+            derived_values = {
+                "completion_percentage": ratio(
+                    "pass_completions", "pass_attempts", 100.0
+                ),
+                "yards_per_attempt": ratio("pass_yards", "pass_attempts"),
+                "yards_per_completion": ratio(
+                    "pass_yards", "pass_completions"
+                ),
+                "yards_per_rush": ratio("rush_yards", "rush_attempts"),
+                "catch_percentage": ratio("receptions", "targets", 100.0),
+                "yards_per_reception": ratio(
+                    "receiving_yards", "receptions"
+                ),
+                "tackles_total": (
+                    raw_totals.get("tackles_solo", 0.0)
+                    + raw_totals.get("tackles_assisted", 0.0)
+                ),
+                "coverage_completion_percentage": ratio(
+                    "completions_allowed", "targets_allowed", 100.0
+                ),
+                "field_goal_percentage": ratio(
+                    "field_goals_made", "field_goal_attempts", 100.0
+                ),
+                "extra_point_percentage": ratio(
+                    "extra_points_made", "extra_point_attempts", 100.0
+                ),
+                "punt_average": ratio("punt_yards", "punt_attempts"),
+                "net_punt_average": ratio("punt_net_yards", "punt_attempts"),
+                "return_average": ratio(
+                    "kick_return_yards", "kick_returns"
+                ),
+                "total_snaps": (
+                    raw_totals.get("offensive_snaps", 0.0)
+                    + raw_totals.get("defensive_snaps", 0.0)
+                    + raw_totals.get("special_teams_snaps", 0.0)
+                ),
+                "games_played": float(participation_totals[0] or 0),
+                "games_started": float(participation_totals[1] or 0),
+            }
+            # Return average combines kick and punt return production.
+            return_count = (
+                raw_totals.get("kick_returns", 0.0)
+                + raw_totals.get("punt_returns", 0.0)
+            )
+            return_yards = (
+                raw_totals.get("kick_return_yards", 0.0)
+                + raw_totals.get("punt_return_yards", 0.0)
+            )
+            derived_values["return_average"] = (
+                return_yards / return_count if return_count else None
+            )
+
+            # Organization-specific definitions are ordered after global
+            # definitions, so an organization override wins by stat code.
+            derived_by_code = {}
+            for code, name, stat_category, aggregation, _order in derived_rows:
+                derived_by_code[code] = (
+                    name, stat_category, aggregation
+                )
+
+            for code, value in derived_values.items():
+                if value is None or code not in derived_by_code:
+                    continue
+                name, stat_category, aggregation = derived_by_code[code]
+                if category is None or stat_category == category:
+                    display_rows.append((
+                        stat_category, name, float(value),
+                        max(games_by_code.values(), default=0),
+                        aggregation,
+                    ))
+
+            display_rows.sort(key=lambda item: (item[0], item[1]))
+            self.stat_table.setRowCount(len(display_rows))
+            for row_index, row in enumerate(display_rows):
+                _category, name, total_value, games_count, aggregation = row
+                average_text = (
+                    f"{total_value / games_count:.2f}"
+                    if games_count and aggregation in {"sum", "average"}
+                    else "—"
+                )
                 values = [
                     str(name),
                     f"{total_value:g}",
                     str(games_count or 0),
-                    f"{average:.2f}",
+                    average_text,
                 ]
                 for column, value in enumerate(values):
                     self.stat_table.setItem(
