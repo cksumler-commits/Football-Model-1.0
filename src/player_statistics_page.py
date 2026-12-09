@@ -185,13 +185,16 @@ class PlayerStatisticsPage(QWidget):
 
                 cur.execute(
                     """
-                    SELECT DISTINCT season
+                    SELECT season
+                    FROM team_rosters
+                    WHERE organization_id = %s AND season IS NOT NULL
+                    UNION
+                    SELECT season
                     FROM games
-                    WHERE organization_id = %s
-                      AND season IS NOT NULL
+                    WHERE organization_id = %s AND season IS NOT NULL
                     ORDER BY season DESC
                     """,
-                    (self.organization_id,),
+                    (self.organization_id, self.organization_id),
                 )
                 seasons = [row[0] for row in cur.fetchall()]
 
@@ -216,41 +219,111 @@ class PlayerStatisticsPage(QWidget):
     def refresh_players(self, *_):
         team_id = self.team_filter.currentData()
         season = self.season_filter.currentData()
+        search_text = self.search_input.text().strip()
 
         query = """
             SELECT
                 p.id,
                 p.full_name,
-                COUNT(DISTINCT gp.game_id) AS games_played,
-                STRING_AGG(DISTINCT t.name, ', ' ORDER BY t.name) AS teams,
-                MAX(g.game_date) AS last_game
+                COALESCE(game_summary.games_played, 0) AS games_played,
+                team_history.teams,
+                game_summary.last_game
             FROM players p
-            LEFT JOIN game_player_participation gp
-              ON gp.organization_id = p.organization_id
-             AND gp.player_id = p.id
-            LEFT JOIN games g
-              ON g.id = gp.game_id
-             AND g.organization_id = gp.organization_id
-            LEFT JOIN teams t
-              ON t.id = gp.team_id
-             AND t.organization_id = gp.organization_id
+            LEFT JOIN LATERAL (
+                SELECT
+                    COUNT(DISTINCT gp.game_id) AS games_played,
+                    MAX(g.game_date) AS last_game
+                FROM game_player_participation gp
+                JOIN games g
+                  ON g.id = gp.game_id
+                 AND g.organization_id = gp.organization_id
+                WHERE gp.organization_id = p.organization_id
+                  AND gp.player_id = p.id
+            ) game_summary ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT STRING_AGG(DISTINCT team_name, ', ' ORDER BY team_name) AS teams
+                FROM (
+                    SELECT t.name AS team_name
+                    FROM roster_memberships rm
+                    JOIN team_rosters tr
+                      ON tr.id = rm.roster_id
+                     AND tr.organization_id = rm.organization_id
+                    JOIN teams t
+                      ON t.id = tr.team_id
+                     AND t.organization_id = tr.organization_id
+                    WHERE rm.organization_id = p.organization_id
+                      AND rm.player_id = p.id
+                    UNION
+                    SELECT t.name AS team_name
+                    FROM game_player_participation gp
+                    JOIN teams t
+                      ON t.id = gp.team_id
+                     AND t.organization_id = gp.organization_id
+                    WHERE gp.organization_id = p.organization_id
+                      AND gp.player_id = p.id
+                ) player_teams
+            ) team_history ON TRUE
             WHERE p.organization_id = %s
+              AND p.archived_at IS NULL
         """
         params = [self.organization_id]
+
         if team_id is not None:
-            query += " AND gp.team_id = %s"
-            params.append(team_id)
+            query += """
+                AND (
+                    EXISTS (
+                        SELECT 1
+                        FROM roster_memberships rm
+                        JOIN team_rosters tr
+                          ON tr.id = rm.roster_id
+                         AND tr.organization_id = rm.organization_id
+                        WHERE rm.organization_id = p.organization_id
+                          AND rm.player_id = p.id
+                          AND tr.team_id = %s
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM game_player_participation gp
+                        WHERE gp.organization_id = p.organization_id
+                          AND gp.player_id = p.id
+                          AND gp.team_id = %s
+                    )
+                )
+            """
+            params.extend([team_id, team_id])
+
         if season is not None:
-            query += " AND g.season = %s"
-            params.append(season)
-        search_text = self.search_input.text().strip()
+            query += """
+                AND (
+                    EXISTS (
+                        SELECT 1
+                        FROM roster_memberships rm
+                        JOIN team_rosters tr
+                          ON tr.id = rm.roster_id
+                         AND tr.organization_id = rm.organization_id
+                        WHERE rm.organization_id = p.organization_id
+                          AND rm.player_id = p.id
+                          AND tr.season = %s
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM game_player_participation gp
+                        JOIN games g
+                          ON g.id = gp.game_id
+                         AND g.organization_id = gp.organization_id
+                        WHERE gp.organization_id = p.organization_id
+                          AND gp.player_id = p.id
+                          AND g.season = %s
+                    )
+                )
+            """
+            params.extend([season, season])
+
         if search_text:
             query += " AND p.full_name ILIKE %s"
             params.append(f"%{search_text}%")
-        query += """
-            GROUP BY p.id, p.full_name
-            ORDER BY p.full_name
-        """
+
+        query += " ORDER BY p.full_name"
 
         try:
             with self.get_connection() as conn:
