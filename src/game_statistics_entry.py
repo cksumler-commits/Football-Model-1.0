@@ -433,6 +433,7 @@ class GameStatisticsEntryDialog(QDialog):
               AND stat_definition_id = %s
               AND play_id IS NULL
               AND data_origin = %s
+              AND record_status = 'accepted'
             ORDER BY id
             """,
             (
@@ -516,6 +517,7 @@ class GameStatisticsEntryDialog(QDialog):
               AND team_id = %s
               AND stat_definition_id = %s
               AND data_origin = %s
+              AND record_status = 'accepted'
             ORDER BY id
             """,
             (
