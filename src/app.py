@@ -52,6 +52,7 @@ from database import get_connection
 from backup_manager import create_backup
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
+from game_statistics_entry import GameStatisticsEntryDialog
 from game_participation import (
     GameParticipationDialog,
     sync_game_roster_participants,
@@ -2467,6 +2468,12 @@ class FootballApp(QMainWindow):
             self.manage_game_participation
         )
         game_layout.addWidget(manage_game_roster_button)
+
+        enter_game_stats_button = QPushButton("Enter Game Statistics")
+        enter_game_stats_button.clicked.connect(
+            self.open_game_statistics_entry
+        )
+        game_layout.addWidget(enter_game_stats_button)
 
         create_game_button = QPushButton("Create Game")
         create_game_button.clicked.connect(self.create_game)
@@ -5009,6 +5016,32 @@ class FootballApp(QMainWindow):
             return None
         return int(team_id)
 
+
+    def open_game_statistics_entry(self):
+        game_id = self.get_selected_game_id()
+        if game_id is None:
+            QMessageBox.warning(
+                self,
+                "No Game Selected",
+                "Select a game before entering statistics.",
+            )
+            return
+
+        try:
+            dialog = GameStatisticsEntryDialog(
+                self.organization_id,
+                game_id,
+                get_connection,
+                self,
+            )
+            dialog.exec()
+            self.players_page.refresh_all()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Game Statistics Error",
+                f"Could not open game statistics entry.\\n\\n{error}",
+            )
 
     def manage_game_participation(self):
         game_id = self.get_selected_game_id()

@@ -1,0 +1,542 @@
+"""Game-level player and team statistics entry.
+
+This screen records game-level statistical totals against the game's already
+populated participation pool. Play-level credits remain separate and can be
+added later without changing this aggregate-entry workflow.
+"""
+
+import re
+
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+)
+
+from stat_entry_grid import StatEntryGrid
+from statistics_repository import (
+    load_stat_definitions,
+    seed_global_stat_catalog,
+)
+
+
+_ORIGIN_CANDIDATES = (
+    "manual",
+    "manual_entry",
+    "coach_entered",
+    "coach",
+    "user_entered",
+)
+
+
+def _resolve_manual_data_origin(cur, table_name):
+    """Choose a manual-origin token allowed by the table's CHECK constraints."""
+    cur.execute(
+        """
+        SELECT pg_get_constraintdef(c.oid)
+        FROM pg_constraint c
+        JOIN pg_class t ON t.oid = c.conrelid
+        WHERE t.relname = %s
+          AND c.contype = 'c'
+          AND pg_get_constraintdef(c.oid) ILIKE '%%data_origin%%'
+        """,
+        (table_name,),
+    )
+    definitions = [row[0] for row in cur.fetchall() if row and row[0]]
+    if not definitions:
+        return "manual"
+
+    constrained_values = set()
+    for definition in definitions:
+        constrained_values.update(re.findall(r"'([^']+)'", definition))
+
+    for candidate in _ORIGIN_CANDIDATES:
+        if candidate in constrained_values:
+            return candidate
+
+    raise ValueError(
+        f"The {table_name}.data_origin constraint does not allow a recognized "
+        f"manual-entry value. Allowed values found: "
+        f"{', '.join(sorted(constrained_values)) or 'could not be parsed'}. "
+        "No statistics were saved."
+    )
+
+
+class GameStatisticsEntryDialog(QDialog):
+    def __init__(self, organization_id, game_id, get_connection, parent=None):
+        super().__init__(parent)
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.get_connection = get_connection
+        self.game = None
+        self.teams = []
+        self.player_definitions = []
+        self.team_definitions = []
+        self.player_definition_ids = {}
+        self.team_definition_ids = {}
+        self.player_data_origin = "manual"
+        self.team_data_origin = "manual"
+        self.player_grids = {}
+        self.team_grids = {}
+
+        self._load_context_and_definitions()
+        self._build_ui()
+        self._refresh_team_grids()
+
+    def _load_context_and_definitions(self):
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        g.name,
+                        g.season,
+                        g.home_team_id,
+                        home.name,
+                        g.away_team_id,
+                        away.name
+                    FROM games g
+                    LEFT JOIN teams home
+                      ON home.id = g.home_team_id
+                     AND home.organization_id = g.organization_id
+                    LEFT JOIN teams away
+                      ON away.id = g.away_team_id
+                     AND away.organization_id = g.organization_id
+                    WHERE g.organization_id = %s AND g.id = %s
+                    """,
+                    (self.organization_id, self.game_id),
+                )
+                self.game = cur.fetchone()
+                if self.game is None:
+                    raise ValueError("The selected game could not be found.")
+
+                _name, _season, home_id, home_name, away_id, away_name = self.game
+                self.teams = [
+                    (team_id, team_name or f"Team {team_id}")
+                    for team_id, team_name in (
+                        (home_id, home_name),
+                        (away_id, away_name),
+                    )
+                    if team_id is not None
+                ]
+
+                seed_global_stat_catalog(conn)
+                self.player_definitions = load_stat_definitions(
+                    conn, self.organization_id, "player"
+                )
+                self.team_definitions = load_stat_definitions(
+                    conn, self.organization_id, "team"
+                )
+                self.player_definition_ids = {
+                    row[2]: row[0] for row in self.player_definitions
+                }
+                self.team_definition_ids = {
+                    row[2]: row[0] for row in self.team_definitions
+                }
+                self.player_data_origin = _resolve_manual_data_origin(
+                    cur, "player_stat_credits"
+                )
+                self.team_data_origin = _resolve_manual_data_origin(
+                    cur, "team_game_stat_records"
+                )
+
+    def _build_ui(self):
+        self.setWindowTitle("Game Statistics Entry")
+        self.resize(1450, 900)
+        root = QVBoxLayout(self)
+
+        game_name, season, *_ = self.game
+        root.addWidget(QLabel(
+            f"{game_name} — {season if season is not None else 'Season not set'}"
+        ))
+
+        team_row = QHBoxLayout()
+        team_row.addWidget(QLabel("Team:"))
+        self.team_selector = QComboBox()
+        for team_id, name in self.teams:
+            self.team_selector.addItem(name, team_id)
+        self.team_selector.currentIndexChanged.connect(
+            self._refresh_team_grids
+        )
+        team_row.addWidget(self.team_selector, 1)
+        root.addLayout(team_row)
+
+        self.main_tabs = QTabWidget()
+        self.player_category_tabs = QTabWidget()
+        self.team_category_tabs = QTabWidget()
+        self.main_tabs.addTab(self.player_category_tabs, "Player Statistics")
+        self.main_tabs.addTab(self.team_category_tabs, "Team Statistics")
+        root.addWidget(self.main_tabs, 1)
+
+        self.status_label = QLabel(
+            "Players are loaded from both teams' game participation pools. "
+            "Blank values remain unknown; zero is a recorded value."
+        )
+        self.status_label.setWordWrap(True)
+        root.addWidget(self.status_label)
+
+        actions = QHBoxLayout()
+        self.save_button = QPushButton("Save Game Statistics")
+        self.save_button.clicked.connect(self.save_statistics)
+        actions.addWidget(self.save_button)
+        actions.addStretch()
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        root.addLayout(actions)
+
+    @staticmethod
+    def _clear_tabs(tabs):
+        while tabs.count():
+            widget = tabs.widget(0)
+            tabs.removeTab(0)
+            if widget is not None:
+                widget.deleteLater()
+
+    def _load_player_values(self, cur, team_id):
+        cur.execute(
+            """
+            SELECT
+                c.game_player_participation_id,
+                sd.stat_code,
+                c.stat_value
+            FROM player_stat_credits c
+            JOIN stat_definitions sd
+              ON sd.id = c.stat_definition_id
+            JOIN game_player_participation gp
+              ON gp.id = c.game_player_participation_id
+             AND gp.organization_id = c.organization_id
+            WHERE c.organization_id = %s
+              AND c.game_id = %s
+              AND gp.team_id = %s
+              AND c.play_id IS NULL
+              AND c.data_origin = %s
+              AND c.record_status = 'accepted'
+            """,
+            (
+                self.organization_id,
+                self.game_id,
+                team_id,
+                self.player_data_origin,
+            ),
+        )
+        values = {}
+        for participation_id, code, stat_value in cur.fetchall():
+            values.setdefault(participation_id, {})[code] = stat_value
+        return values
+
+    def _load_team_values(self, cur, team_id):
+        cur.execute(
+            """
+            SELECT sd.stat_code, r.stat_value
+            FROM team_game_stat_records r
+            JOIN stat_definitions sd
+              ON sd.id = r.stat_definition_id
+            WHERE r.organization_id = %s
+              AND r.game_id = %s
+              AND r.team_id = %s
+              AND r.data_origin = %s
+              AND r.record_status = 'accepted'
+            """,
+            (
+                self.organization_id,
+                self.game_id,
+                team_id,
+                self.team_data_origin,
+            ),
+        )
+        return {code: value for code, value in cur.fetchall()}
+
+    @staticmethod
+    def _build_category_grids(tabs, definitions, entities, entity_label):
+        tabs.clear()
+        grids = {}
+        categories = list(dict.fromkeys(
+            row[4] for row in definitions if not row[8]
+        ))
+        for category in categories:
+            grid = StatEntryGrid(scope="player", entity_label=entity_label)
+            grid.set_stat_definitions(definitions)
+            grid.set_players(entities)
+            grid.set_category(category)
+            tabs.addTab(grid, category)
+            grids[category] = grid
+        return grids
+
+    def _refresh_team_grids(self, *_):
+        team_id = self.team_selector.currentData()
+        if team_id is None:
+            self._clear_tabs(self.player_category_tabs)
+            self._clear_tabs(self.team_category_tabs)
+            return
+
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        gp.id,
+                        gp.jersey_number_snapshot,
+                        p.full_name
+                    FROM game_player_participation gp
+                    JOIN players p
+                      ON p.id = gp.player_id
+                     AND p.organization_id = gp.organization_id
+                    WHERE gp.organization_id = %s
+                      AND gp.game_id = %s
+                      AND gp.team_id = %s
+                    ORDER BY
+                        CASE
+                            WHEN gp.jersey_number_snapshot ~ '^[0-9]+$'
+                            THEN CAST(gp.jersey_number_snapshot AS INTEGER)
+                            ELSE NULL
+                        END NULLS LAST,
+                        p.full_name
+                    """,
+                    (self.organization_id, self.game_id, team_id),
+                )
+                player_rows = cur.fetchall()
+                player_values = self._load_player_values(cur, team_id)
+                team_values = self._load_team_values(cur, team_id)
+
+        players = [
+            {
+                "id": participation_id,
+                "name": (
+                    f"#{jersey} — {name}" if jersey else str(name or "Unknown")
+                ),
+                "jersey": jersey or "",
+                "stats": player_values.get(participation_id, {}),
+            }
+            for participation_id, jersey, name in player_rows
+        ]
+        self.player_grids = self._build_category_grids(
+            self.player_category_tabs,
+            self.player_definitions,
+            players,
+            "Player",
+        )
+
+        team_entity = [{
+            "id": team_id,
+            "name": self.team_selector.currentText(),
+            "jersey": "",
+            "stats": team_values,
+        }]
+        self.team_grids = self._build_category_grids(
+            self.team_category_tabs,
+            self.team_definitions,
+            team_entity,
+            "Team",
+        )
+        self.status_label.setText(
+            f"{len(players)} game-available player(s) loaded for "
+            f"{self.team_selector.currentText()}. "
+            "Existing manual game totals are prefilled."
+        )
+
+    def _save_player_entry(self, cur, participation_id, code, value):
+        definition_id = self.player_definition_ids.get(code)
+        if definition_id is None:
+            raise ValueError(f"Unknown player statistic: {code}")
+
+        cur.execute(
+            """
+            SELECT id
+            FROM player_stat_credits
+            WHERE organization_id = %s
+              AND game_id = %s
+              AND game_player_participation_id = %s
+              AND stat_definition_id = %s
+              AND play_id IS NULL
+              AND data_origin = %s
+            ORDER BY id
+            """,
+            (
+                self.organization_id,
+                self.game_id,
+                participation_id,
+                definition_id,
+                self.player_data_origin,
+            ),
+        )
+        existing = cur.fetchall()
+        if value is None:
+            if existing:
+                cur.execute(
+                    """
+                    DELETE FROM player_stat_credits
+                    WHERE id = ANY(%s)
+                      AND organization_id = %s
+                    """,
+                    ([row[0] for row in existing], self.organization_id),
+                )
+            return
+
+        if existing:
+            cur.execute(
+                """
+                UPDATE player_stat_credits
+                SET stat_value = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND organization_id = %s
+                """,
+                (value, existing[0][0], self.organization_id),
+            )
+            if len(existing) > 1:
+                cur.execute(
+                    """
+                    DELETE FROM player_stat_credits
+                    WHERE id = ANY(%s)
+                      AND organization_id = %s
+                    """,
+                    ([row[0] for row in existing[1:]], self.organization_id),
+                )
+        else:
+            cur.execute(
+                """
+                INSERT INTO player_stat_credits (
+                    organization_id,
+                    game_id,
+                    game_player_participation_id,
+                    play_id,
+                    stat_definition_id,
+                    stat_value,
+                    data_origin
+                )
+                VALUES (%s, %s, %s, NULL, %s, %s, %s)
+                """,
+                (
+                    self.organization_id,
+                    self.game_id,
+                    participation_id,
+                    definition_id,
+                    value,
+                    self.player_data_origin,
+                ),
+            )
+
+    def _save_team_entry(self, cur, team_id, code, value):
+        definition_id = self.team_definition_ids.get(code)
+        if definition_id is None:
+            raise ValueError(f"Unknown team statistic: {code}")
+
+        cur.execute(
+            """
+            SELECT id
+            FROM team_game_stat_records
+            WHERE organization_id = %s
+              AND game_id = %s
+              AND team_id = %s
+              AND stat_definition_id = %s
+              AND data_origin = %s
+            ORDER BY id
+            """,
+            (
+                self.organization_id,
+                self.game_id,
+                team_id,
+                definition_id,
+                self.team_data_origin,
+            ),
+        )
+        existing = cur.fetchall()
+        if value is None:
+            if existing:
+                cur.execute(
+                    """
+                    DELETE FROM team_game_stat_records
+                    WHERE id = ANY(%s)
+                      AND organization_id = %s
+                    """,
+                    ([row[0] for row in existing], self.organization_id),
+                )
+            return
+
+        if existing:
+            cur.execute(
+                """
+                UPDATE team_game_stat_records
+                SET stat_value = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND organization_id = %s
+                """,
+                (value, existing[0][0], self.organization_id),
+            )
+            if len(existing) > 1:
+                cur.execute(
+                    """
+                    DELETE FROM team_game_stat_records
+                    WHERE id = ANY(%s)
+                      AND organization_id = %s
+                    """,
+                    ([row[0] for row in existing[1:]], self.organization_id),
+                )
+        else:
+            cur.execute(
+                """
+                INSERT INTO team_game_stat_records (
+                    organization_id,
+                    game_id,
+                    team_id,
+                    stat_definition_id,
+                    stat_value,
+                    data_origin
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    self.organization_id,
+                    self.game_id,
+                    team_id,
+                    definition_id,
+                    value,
+                    self.team_data_origin,
+                ),
+            )
+
+    def save_statistics(self):
+        team_id = self.team_selector.currentData()
+        if team_id is None:
+            QMessageBox.warning(self, "Team Required", "Select a game team.")
+            return
+
+        try:
+            player_entries = []
+            for grid in self.player_grids.values():
+                player_entries.extend(grid.get_entries(include_blank=True))
+
+            team_entries = []
+            for grid in self.team_grids.values():
+                team_entries.extend(grid.get_entries(include_blank=True))
+
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    for entry in player_entries:
+                        participation_id = entry["player_id"]
+                        for code, value in entry["values"].items():
+                            self._save_player_entry(
+                                cur, participation_id, code, value
+                            )
+                    for entry in team_entries:
+                        for code, value in entry["values"].items():
+                            self._save_team_entry(
+                                cur, team_id, code, value
+                            )
+
+            self._refresh_team_grids()
+            self.status_label.setText(
+                "Player and team game statistics saved successfully."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Statistics Save Failed",
+                f"{type(error).__name__}: {error}\n\n"
+                "No partial statistics were committed.",
+            )

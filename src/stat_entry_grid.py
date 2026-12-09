@@ -24,9 +24,14 @@ class GridStat:
 
 
 class StatEntryGrid(QWidget):
-    def __init__(self, parent=None, scope="player"):
+    def __init__(
+        self, parent=None, scope="player",
+        entity_label="Player", secondary_label="Jersey",
+    ):
         super().__init__(parent)
         self.scope = scope
+        self.entity_label = entity_label
+        self.secondary_label = secondary_label
         self.players = []
         self.database_stats = None
 
@@ -50,7 +55,7 @@ class StatEntryGrid(QWidget):
         layout.addWidget(self.description_label)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Player", "Jersey"])
+        self.table.setHorizontalHeaderLabels([self.entity_label, self.secondary_label])
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectItems
@@ -128,7 +133,7 @@ class StatEntryGrid(QWidget):
         self.table.clear()
         self.table.setColumnCount(2 + len(stats))
         self.table.setHorizontalHeaderLabels(
-            ["Player", "Jersey"] + [stat.label for stat in stats]
+            [self.entity_label, self.secondary_label] + [stat.label for stat in stats]
         )
         self.table.setRowCount(0)
         self._rebuild_rows()
@@ -170,8 +175,8 @@ class StatEntryGrid(QWidget):
             raise ValueError(f"{stat.label} must be a whole number.")
         return int(numeric) if numeric.is_integer() else numeric
 
-    def get_entries(self):
-        """Return validated entered values; blanks remain unknown, zero is valid."""
+    def get_entries(self, include_blank=False):
+        """Return validated values; optionally include blank cells as None for clearing."""
         stats = self._current_stats()
         entries = []
         for row, player in enumerate(self.players):
@@ -180,7 +185,7 @@ class StatEntryGrid(QWidget):
                 item = self.table.item(row, column)
                 raw_value = item.text().strip() if item else ""
                 value = self._validate_value(stat, raw_value)
-                if value is not None:
+                if value is not None or include_blank:
                     values[stat.code] = value
             entries.append({"player_id": player.get("id"), "values": values})
         return entries
