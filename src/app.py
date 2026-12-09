@@ -2492,11 +2492,13 @@ class FootballApp(QMainWindow):
         "Result",
         "Film Verified",
         "Database ID",
+        "Possession Team",
     ]
 
         self.table = QTableWidget(0, len(self.columns))
         self.table.setHorizontalHeaderLabels(self.columns)
         self.table.setColumnHidden(12, True)
+        self.table.setColumnWidth(13, 180)
         self.table.setAlternatingRowColors(True)
 
         self.table.setSelectionBehavior(
@@ -4424,6 +4426,11 @@ class FootballApp(QMainWindow):
         self._autosave_suspended = True
 
         try:
+            if not hasattr(self, "_possession_team_options_cache"):
+                self._possession_team_options_cache = {}
+            self._possession_team_options_cache.pop(game_id, None)
+            self.load_possession_team_options(game_id)
+
             with get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -4440,7 +4447,8 @@ class FootballApp(QMainWindow):
                         rpn,
                         yards_gained,
                         result_reason,
-                        id
+                        id,
+                        possession_team_id
                         FROM plays
                     WHERE game_id = %s
                       AND organization_id = %s
@@ -4462,6 +4470,7 @@ class FootballApp(QMainWindow):
 
                 self.set_cell_value(row, 11, "No")
                 self.set_cell_value(row, 12, str(record[11]))
+                self.set_possession_team_cell(row, record[12])
 
             self.update_status()
 
@@ -4792,6 +4801,83 @@ class FootballApp(QMainWindow):
         return int(game_id)
 
 
+    def load_possession_team_options(self, game_id):
+        """Return only the explicitly assigned home/away teams for a game."""
+        if not hasattr(self, "_possession_team_options_cache"):
+            self._possession_team_options_cache = {}
+
+        if game_id in self._possession_team_options_cache:
+            return list(self._possession_team_options_cache[game_id])
+
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        g.home_team_id, home.name,
+                        g.away_team_id, away.name
+                    FROM games g
+                    LEFT JOIN teams home
+                      ON home.id = g.home_team_id
+                     AND home.organization_id = g.organization_id
+                    LEFT JOIN teams away
+                      ON away.id = g.away_team_id
+                     AND away.organization_id = g.organization_id
+                    WHERE g.id = %s
+                      AND g.organization_id = %s
+                    """,
+                    (game_id, self.organization_id),
+                )
+                record = cur.fetchone()
+
+        if record is None:
+            raise ValueError("The selected game could not be found.")
+
+        options = []
+        home_id, home_name, away_id, away_name = record
+        if home_id is not None:
+            options.append((home_id, home_name or f"Home Team ({home_id})"))
+        if away_id is not None:
+            options.append((away_id, away_name or f"Away Team ({away_id})"))
+        self._possession_team_options_cache[game_id] = list(options)
+        return options
+
+
+    def set_possession_team_cell(self, row, selected_team_id=None):
+        """Create an explicit, nullable possession selector for one play."""
+        game_id = self.get_selected_game_id()
+        options = self.load_possession_team_options(game_id) if game_id else []
+        selector = QComboBox()
+        selector.setToolTip(
+            "For scrimmage plays, select the team possessing the ball "
+            "at the start of the play. Leave Unassigned when unknown or "
+            "not applicable, including special-teams situations that "
+            "need event-specific classification."
+        )
+        selector.addItem("Unassigned", None)
+        for team_id, team_name in options:
+            selector.addItem(team_name, team_id)
+
+        selected_index = selector.findData(selected_team_id)
+        selector.setCurrentIndex(selected_index if selected_index >= 0 else 0)
+        selector.currentIndexChanged.connect(
+            lambda _index, target_row=row: self.schedule_row_autosave(
+                target_row, 13
+            )
+        )
+        self.table.setCellWidget(row, 13, selector)
+
+
+    def get_possession_team_for_row(self, row):
+        selector = self.table.cellWidget(row, 13)
+        if not isinstance(selector, QComboBox):
+            return None
+        team_id = selector.currentData()
+        if team_id is None:
+            return None
+        return int(team_id)
+
+
     def manage_game_participation(self):
         game_id = self.get_selected_game_id()
         if game_id is None:
@@ -5073,6 +5159,7 @@ class FootballApp(QMainWindow):
             index = self.game_selector.findData(game_id)
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
+            self.load_game()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
@@ -5186,6 +5273,7 @@ class FootballApp(QMainWindow):
         for column, value in defaults.items():
             self.set_cell_value(row, column, value)
 
+        self.set_possession_team_cell(row)
         self.table.setCurrentCell(row, 4)
         self.table.editItem(self.table.item(row, 4))
         self.update_status()
@@ -5375,6 +5463,7 @@ class FootballApp(QMainWindow):
                             yards_gained,
                             result,
                             yardline,
+                            self.get_possession_team_for_row(row),
                         )
 
                         if db_id_text:
@@ -5401,6 +5490,7 @@ class FootballApp(QMainWindow):
                                 yards_gained = %s,
                                 result_reason = %s,
                                 yardline = %s,
+                                possession_team_id = %s,
                                 game_id = %s
                             WHERE id = %s
                               AND organization_id = %s
@@ -5434,12 +5524,13 @@ class FootballApp(QMainWindow):
                                 yards_gained,
                                 result_reason,
                                 yardline,
+                                possession_team_id,
                                 organization_id,
                                 game_id
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s, %s, %s
+                                %s, %s, %s, %s, %s, %s, %s, %s
                             )
                             RETURNING id
                             """,
@@ -5618,6 +5709,7 @@ class FootballApp(QMainWindow):
                 yards_gained,
                 result,
                 yardline,
+                self.get_possession_team_for_row(row),
             )
 
         # Update the visible sequence numbers without triggering autosave.
@@ -5648,6 +5740,7 @@ class FootballApp(QMainWindow):
                             yards_gained = %s,
                             result_reason = %s,
                             yardline = %s,
+                            possession_team_id = %s,
                             game_id = %s
                         WHERE id = %s
                           AND organization_id = %s
@@ -5682,12 +5775,13 @@ class FootballApp(QMainWindow):
                             yards_gained,
                             result_reason,
                             yardline,
+                            possession_team_id,
                             organization_id,
                             game_id
                         )
                         VALUES (
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s, %s, %s
                         )
                         RETURNING id
                         """,
