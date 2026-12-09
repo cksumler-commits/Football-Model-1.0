@@ -390,7 +390,7 @@ class PlayerStatisticsPage(QWidget):
         except Exception as error:
             QMessageBox.critical(
                 self, "Player Directory Error",
-                f"Could not load players.\\n\\n{error}"
+                f"Could not load players.\n\n{error}"
             )
 
     def load_player_profile(self):
@@ -559,7 +559,7 @@ class PlayerStatisticsPage(QWidget):
         except Exception as error:
             QMessageBox.critical(
                 self, "Player Profile Error",
-                f"Could not load player profile.\\n\\n{error}"
+                f"Could not load player profile.\n\n{error}"
             )
 
     def _refresh_categories(self):
@@ -975,7 +975,7 @@ class PlayerStatisticsPage(QWidget):
         except Exception as error:
             QMessageBox.critical(
                 self, "Player Statistics Error",
-                f"Could not load player statistics.\\n\\n{error}"
+                f"Could not load player statistics.\n\n{error}"
             )
 
     def _clear_profile(self):

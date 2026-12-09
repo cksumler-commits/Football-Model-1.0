@@ -5221,7 +5221,7 @@ class FootballApp(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Game Statistics Error",
-                f"Could not open game statistics entry.\\n\\n{error}",
+                f"Could not open game statistics entry.\n\n{error}",
             )
 
     def manage_game_participation(self):
@@ -5246,7 +5246,7 @@ class FootballApp(QMainWindow):
             QMessageBox.critical(
                 self,
                 "Game Participation Error",
-                f"Could not open the game roster.\\n\\n{error}",
+                f"Could not open the game roster.\n\n{error}",
             )
 
 

@@ -125,7 +125,7 @@ class TeamStatisticsDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(
                 self, "Team Statistics Error",
-                f"Could not load team filters.\\n\\n{error}"
+                f"Could not load team filters.\n\n{error}"
             )
 
     def refresh_stats(self, *_):
@@ -377,5 +377,5 @@ class TeamStatisticsDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(
                 self, "Team Statistics Error",
-                f"Could not load team statistics.\\n\\n{error}"
+                f"Could not load team statistics.\n\n{error}"
             )
