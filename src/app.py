@@ -2790,7 +2790,8 @@ class FootballApp(QMainWindow):
             "All Teams shows game-wide totals. Selecting a team shows its "
             "offense from plays explicitly attributed to that team's "
             "possession, plus opponent offensive snaps as defensive work. "
-            "Unassigned plays are excluded from both sides and counted separately."
+            "Unassigned plays are excluded from both sides and counted separately. "
+            "If most plays are unassigned, perspective totals will be incomplete."
         )
         self.analytics_perspective_note.setWordWrap(True)
         self.analytics_perspective_note.setStyleSheet("color: gray;")
