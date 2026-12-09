@@ -296,7 +296,11 @@ class GameParticipationDialog(QDialog):
                         CASE WHEN tr.status = 'active' THEN 0 ELSE 1 END,
                         CASE WHEN rm.archived_at IS NULL THEN 0 ELSE 1 END,
                         CASE
-                            WHEN rm.jersey_number ~ '^[0-9]+
+                            WHEN rm.jersey_number ~ '^[0-9]+$'
+                            THEN CAST(rm.jersey_number AS INTEGER)
+                            ELSE NULL
+                        END NULLS LAST,
+                        p.full_name
                     """,
                     (self.organization_id, team_id, self.season),
                 )
@@ -496,7 +500,7 @@ class GameParticipationDialog(QDialog):
             QMessageBox.information(
                 self,
                 "No Roster Player",
-                "Select a player from the active roster first.",
+                "Select a player from this team's seasonal roster first.",
             )
             return
         membership_id, player_id, jersey, full_name = selected
