@@ -364,19 +364,9 @@ class RosterMembershipManagementDialog(QDialog):
             self.archive_or_restore_membership
         )
 
-        self.import_pdf_button = QPushButton("Import PDF Roster")
-        self.import_pdf_button.clicked.connect(
-            self.import_pdf_roster
-        )
-
-        self.import_clipboard_button = QPushButton("Import Clipboard Roster")
-        self.import_clipboard_button.clicked.connect(
-            self.import_clipboard_roster
-        )
-
-        self.import_website_button = QPushButton("Import Website Roster")
-        self.import_website_button.clicked.connect(
-            self.import_website_roster
+        self.import_roster_button = QPushButton("Import Roster")
+        self.import_roster_button.clicked.connect(
+            self.choose_roster_import_source
         )
 
         self.refresh_button = QPushButton("Refresh")
@@ -390,9 +380,7 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.new_button)
         button_layout.addWidget(self.save_button)
         button_layout.addWidget(self.archive_button)
-        button_layout.addWidget(self.import_pdf_button)
-        button_layout.addWidget(self.import_clipboard_button)
-        button_layout.addWidget(self.import_website_button)
+        button_layout.addWidget(self.import_roster_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -991,6 +979,25 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_pdf_button.setEnabled(True)
             self.import_pdf_button.setText("Import PDF Roster")
 
+    def choose_roster_import_source(self):
+        source, accepted = QInputDialog.getItem(
+            self,
+            "Import Roster",
+            "Choose the roster source:",
+            ["Website URL", "Clipboard", "PDF"],
+            0,
+            False,
+        )
+        if not accepted:
+            return
+
+        if source == "Website URL":
+            self.import_website_roster()
+        elif source == "Clipboard":
+            self.import_clipboard_roster()
+        elif source == "PDF":
+            self.import_pdf_roster()
+
     def import_website_roster(self):
         """Extract, review, and persist a roster from a public team website."""
         from roster_extractor import RosterEngine
@@ -1003,8 +1010,8 @@ class RosterMembershipManagementDialog(QDialog):
         if not accepted or not url.strip():
             return
 
-        self.import_website_button.setEnabled(False)
-        self.import_website_button.setText("Extracting Website...")
+        self.import_roster_button.setEnabled(False)
+        self.import_roster_button.setText("Extracting Website...")
         try:
             extracted = RosterEngine.extract(
                 url.strip(),
@@ -1117,8 +1124,8 @@ class RosterMembershipManagementDialog(QDialog):
                 "No partial roster import was committed.",
             )
         finally:
-            self.import_website_button.setEnabled(True)
-            self.import_website_button.setText("Import Website Roster")
+            self.import_roster_button.setEnabled(True)
+            self.import_roster_button.setText("Import Roster")
 
     def import_clipboard_roster(self):
         """Import reviewed clipboard records into this team's selected season."""
