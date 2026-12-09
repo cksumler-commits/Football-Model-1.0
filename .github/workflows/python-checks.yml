@@ -150,3 +150,5 @@ jobs:
 # Validation trigger after roster restore and source-priority updates.
 
 # Validation trigger after team-specific statistics and player profile refinements.
+
+# Validation trigger after source evidence history and import consolidation.
