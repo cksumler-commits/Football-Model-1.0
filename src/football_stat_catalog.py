@@ -188,7 +188,7 @@ TEAM_STATS = (
     _stat("team_rush_yards", "Team Rushing Yards", "Team Offense", "yards", scope="team"),
     _stat("team_pass_yards", "Team Passing Yards", "Team Offense", "yards", scope="team"),
     _stat("team_plays", "Offensive Plays", "Team Offense", scope="team"),
-    _stat("team_yards_per_play", "Yards per Play", "Team Offense", "yards_per_play", "ratio", True),
+    _stat("team_yards_per_play", "Yards per Play", "Team Offense", "yards_per_play", "ratio", True, scope="team"),
     _stat("third_down_attempts", "Third Down Attempts", "Situational", scope="team"),
     _stat("third_down_conversions", "Third Down Conversions", "Situational", scope="team"),
     _stat("fourth_down_attempts", "Fourth Down Attempts", "Situational", scope="team"),
@@ -216,8 +216,8 @@ TEAM_STATS = (
     _stat("explosive_plays", "Explosive Plays", "Advanced", scope="team"),
     _stat("plays_20_plus_yards", "Plays of 20+ Yards", "Advanced", scope="team"),
     _stat("plays_40_plus_yards", "Plays of 40+ Yards", "Advanced", scope="team"),
-    _stat("points_per_drive", "Points per Drive", "Advanced", "points_per_drive", "ratio", True),
-    _stat("yards_per_drive", "Yards per Drive", "Advanced", "yards_per_drive", "ratio", True),
+    _stat("points_per_drive", "Points per Drive", "Advanced", "points_per_drive", "ratio", True, scope="team"),
+    _stat("yards_per_drive", "Yards per Drive", "Advanced", "yards_per_drive", "ratio", True, scope="team"),
 )
 
 
