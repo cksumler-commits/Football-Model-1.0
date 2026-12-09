@@ -52,6 +52,7 @@ from database import get_connection
 from backup_manager import create_backup
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
+from team_statistics_page import TeamStatisticsDialog
 from game_statistics_entry import (
     GameStatisticsEntryDialog,
     _resolve_manual_data_origin,
@@ -3232,6 +3233,12 @@ class FootballApp(QMainWindow):
         description.setStyleSheet("color: gray;")
         layout.addWidget(description)
 
+        team_stats_button = QPushButton("Open Team Statistics")
+        team_stats_button.clicked.connect(
+            self.open_team_statistics_analysis
+        )
+        layout.addWidget(team_stats_button)
+
         # SEASON SELECTION
         season_layout = QHBoxLayout()
 
@@ -5180,6 +5187,12 @@ class FootballApp(QMainWindow):
             return None
         return int(team_id)
 
+
+    def open_team_statistics_analysis(self):
+        dialog = TeamStatisticsDialog(
+            self.organization_id, get_connection, self
+        )
+        dialog.exec()
 
     def open_game_statistics_entry(self):
         game_id = self.get_selected_game_id()
