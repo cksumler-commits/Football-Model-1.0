@@ -126,6 +126,25 @@ def sync_game_roster_participants(cur, organization_id, game_id):
         )
         inserted += max(cur.rowcount, 0)
 
+    cur.execute(
+        "SELECT to_regclass('roster_membership_import_fields')"
+    )
+    if cur.fetchone()[0] is not None:
+        cur.execute(
+            """
+            UPDATE game_player_participation gp
+            SET position_snapshot = fields.field_value
+            FROM roster_membership_import_fields fields
+            WHERE gp.organization_id = %s
+              AND gp.game_id = %s
+              AND gp.roster_membership_id = fields.membership_id
+              AND fields.organization_id = gp.organization_id
+              AND LOWER(fields.field_name) = 'position'
+              AND gp.position_snapshot IS NULL
+            """,
+            (organization_id, game_id),
+        )
+
     return inserted
 
 
