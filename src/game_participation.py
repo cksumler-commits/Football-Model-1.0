@@ -171,7 +171,7 @@ class GameParticipationDialog(QDialog):
         team_row.addWidget(self.team_row_status)
         layout.addLayout(team_row)
 
-        self.participant_table = QTableWidget(0, 6)
+        self.participant_table = QTableWidget(0, 7)
         self.participant_table.setHorizontalHeaderLabels([
             "Jersey", "Player", "Position", "Participation", "Starter", "Roster Link", "Review / Notes"
         ])
@@ -264,6 +264,7 @@ class GameParticipationDialog(QDialog):
             self.roster_player_selector.addItem(
                 "Set the game season to load a seasonal roster", None
             )
+            self.add_roster_button.setEnabled(False)
             return
 
         with self.get_connection() as conn:
