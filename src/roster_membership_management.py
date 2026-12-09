@@ -1189,6 +1189,44 @@ class RosterMembershipManagementDialog(QDialog):
                 "The database transaction was rolled back.",
             )
 
+    def _sync_roster_games(self, cur):
+        cur.execute(
+            """
+            SELECT team_id, season
+            FROM team_rosters
+            WHERE id = %s AND organization_id = %s
+            """,
+            (self.roster_id, self.organization_id),
+        )
+        roster_context = cur.fetchone()
+        if roster_context is None:
+            return 0
+
+        roster_team_id, roster_season = roster_context
+        cur.execute(
+            """
+            SELECT id
+            FROM games
+            WHERE organization_id = %s
+              AND season = %s
+              AND (home_team_id = %s OR away_team_id = %s)
+            ORDER BY game_date NULLS LAST, id
+            """,
+            (
+                self.organization_id,
+                roster_season,
+                roster_team_id,
+                roster_team_id,
+            ),
+        )
+        game_ids = [row[0] for row in cur.fetchall()]
+        return sum(
+            sync_game_roster_participants(
+                cur, self.organization_id, game_id
+            )
+            for game_id in game_ids
+        )
+
     def _save_pdf_roster_records(self, records, pdf_path=None, source_type="PDF", source_reference=None):
         """
         Save mapped PDF records to the selected roster in one transaction.
@@ -1430,40 +1468,9 @@ class RosterMembershipManagementDialog(QDialog):
 
                     counts["imported"] += 1
 
-                # Newly imported or already-present seasonal roster members
-                # should immediately become available in every matching game.
-                cur.execute(
-                    """
-                    SELECT team_id, season
-                    FROM team_rosters
-                    WHERE id = %s AND organization_id = %s
-                    """,
-                    (self.roster_id, self.organization_id),
-                )
-                roster_context = cur.fetchone()
-                if roster_context is not None:
-                    roster_team_id, roster_season = roster_context
-                    cur.execute(
-                        """
-                        SELECT id
-                        FROM games
-                        WHERE organization_id = %s
-                          AND season = %s
-                          AND (home_team_id = %s OR away_team_id = %s)
-                        ORDER BY game_date NULLS LAST, id
-                        """,
-                        (
-                            self.organization_id,
-                            roster_season,
-                            roster_team_id,
-                            roster_team_id,
-                        ),
-                    )
-                    matching_games = [row[0] for row in cur.fetchall()]
-                    for matching_game_id in matching_games:
-                        sync_game_roster_participants(
-                            cur, self.organization_id, matching_game_id
-                        )
+                # Newly imported or already-present roster members should
+                # immediately become available in every matching game.
+                self._sync_roster_games(cur)
 
         return counts
 
@@ -1628,6 +1635,11 @@ class RosterMembershipManagementDialog(QDialog):
 
                         membership_id = result[0]
                         message = "Roster membership updated."
+
+                    # Keep existing games synchronized when a roster member
+                    # is added or restored; the helper never overwrites an
+                    # existing game-day participation snapshot.
+                    self._sync_roster_games(cur)
 
             self.refresh_memberships(
                 select_membership_id=membership_id
