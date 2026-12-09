@@ -1,4 +1,5 @@
 name: Python checks
+# Includes the integrated roster-to-statistics branch.
 
 on:
   push:
