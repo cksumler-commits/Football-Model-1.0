@@ -611,6 +611,7 @@ class PlayerStatisticsPage(QWidget):
                     )
               )
         """
+        params = [self.organization_id, self.selected_player_id]
         with self.get_connection() as origin_conn:
             with origin_conn.cursor() as origin_cur:
                 manual_origin = _resolve_manual_data_origin(
