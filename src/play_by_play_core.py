@@ -22,6 +22,7 @@ EVENT_PUNT = "punt"
 EVENT_FIELD_GOAL = "field_goal"
 EVENT_TRY = "try"
 EVENT_PENALTY_ONLY = "penalty_only"
+EVENT_NO_PLAY = "no_play"
 EVENT_TIMEOUT = "timeout"
 EVENT_QUARTER_BREAK = "quarter_break"
 EVENT_REPLAY = "replay"
@@ -35,6 +36,7 @@ EVENT_TYPES = {
     EVENT_FIELD_GOAL,
     EVENT_TRY,
     EVENT_PENALTY_ONLY,
+    EVENT_NO_PLAY,
     EVENT_TIMEOUT,
     EVENT_QUARTER_BREAK,
     EVENT_REPLAY,
@@ -123,7 +125,7 @@ def classify_event(description: Any, explicit_type: Any = None) -> str:
     aliases = {
         "run": EVENT_SCRIMMAGE,
         "pass": EVENT_SCRIMMAGE,
-        "no_play": EVENT_PENALTY_ONLY,
+        "no_play": EVENT_NO_PLAY,
         "penalty": EVENT_PENALTY_ONLY,
         "field_goal_attempt": EVENT_FIELD_GOAL,
         "extra_point": EVENT_TRY,
@@ -142,6 +144,13 @@ def classify_event(description: Any, explicit_type: Any = None) -> str:
     if any(pattern.search(text) for pattern in _SCRIMMAGE_PATTERNS):
         return EVENT_SCRIMMAGE
     return EVENT_UNKNOWN
+
+
+def _first_present(record: Mapping[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in record and record[key] is not None and _clean(record[key]) != "":
+            return record[key]
+    return None
 
 
 def _optional_int(value: Any, field_name: str) -> int | None:
@@ -169,24 +178,19 @@ def normalize_event(record: Mapping[str, Any], source_order: int | None = None) 
         raise TypeError("Each play-by-play record must be a mapping.")
 
     description = _clean(
-        record.get("description")
-        or record.get("play_description")
-        or record.get("text")
-        or record.get("play")
+        _first_present(record, "description", "play_description", "text", "play")
     )
-    explicit_type = record.get("event_type") or record.get("play_type")
+    explicit_type = _first_present(record, "event_type", "play_type")
     event_type = classify_event(description, explicit_type)
 
     # Possession is accepted only when a provider adapter explicitly supplies
     # an offense/possession team. It is never inferred from game home/away,
     # selected perspective, the R/P/N label, or player jersey numbers.
     possession_id = _clean(
-        record.get("possession_team_external_id")
-        or record.get("offense_team_external_id")
+        _first_present(record, "possession_team_external_id", "offense_team_external_id")
     ) or None
     possession_name = _clean(
-        record.get("possession_team_name")
-        or record.get("offense_team_name")
+        _first_present(record, "possession_team_name", "offense_team_name")
     ) or None
     explicit_possession = possession_id is not None or possession_name is not None
     if event_type != EVENT_SCRIMMAGE or not explicit_possession:
@@ -197,21 +201,21 @@ def normalize_event(record: Mapping[str, Any], source_order: int | None = None) 
         possession_confidence = "source_explicit"
 
     return NormalizedPbpEvent(
-        source_sequence=_clean(record.get("source_sequence") or record.get("sequence") or record.get("play_number")) or None,
+        source_sequence=_clean(_first_present(record, "source_sequence", "sequence", "play_number")) or None,
         event_type=event_type,
         description=description,
         quarter=_optional_int(record.get("quarter"), "Quarter"),
-        clock=_clean(record.get("clock") or record.get("game_time")) or None,
+        clock=_clean(_first_present(record, "clock", "game_time")) or None,
         down=_optional_int(record.get("down"), "Down"),
         distance=_optional_int(record.get("distance"), "Distance"),
-        yardline=_clean(record.get("yardline") or record.get("field_position")) or None,
-        yards_gained=_optional_int(record.get("yards_gained") or record.get("yards"), "Yards gained"),
-        result=_clean(record.get("result") or record.get("result_reason")) or None,
-        play_type=_clean(record.get("play_type") or record.get("rpn")) or None,
+        yardline=_clean(_first_present(record, "yardline", "field_position")) or None,
+        yards_gained=_optional_int(_first_present(record, "yards_gained", "yards"), "Yards gained"),
+        result=_clean(_first_present(record, "result", "result_reason")) or None,
+        play_type=_clean(_first_present(record, "play_type", "rpn")) or None,
         possession_team_external_id=possession_id,
         possession_team_name=possession_name,
         possession_confidence=possession_confidence,
-        source_event_id=_clean(record.get("source_event_id") or record.get("event_id")) or None,
+        source_event_id=_clean(_first_present(record, "source_event_id", "event_id")) or None,
         source_order=source_order,
         raw_payload=dict(record),
     )
