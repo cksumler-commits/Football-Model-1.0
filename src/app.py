@@ -2786,6 +2786,16 @@ class FootballApp(QMainWindow):
         analytics_layout.addWidget(analytics_title)
         analytics_layout.addWidget(analytics_description)
 
+        self.analytics_perspective_note = QLabel(
+            "All Teams shows game-wide totals. Selecting a team shows its "
+            "offense from plays explicitly attributed to that team's "
+            "possession, plus opponent offensive snaps as defensive work. "
+            "Unassigned plays are excluded from both sides and counted separately."
+        )
+        self.analytics_perspective_note.setWordWrap(True)
+        self.analytics_perspective_note.setStyleSheet("color: gray;")
+        analytics_layout.addWidget(self.analytics_perspective_note)
+
 # GAME OVERVIEW
         overview_title = QLabel("Game Overview")
         overview_title.setStyleSheet(
@@ -2799,14 +2809,18 @@ class FootballApp(QMainWindow):
         self.analytics_value_labels = {}
 
         metrics = [
-                ("total", "Total Plays", "0"),
+                ("total", "Plays / Team Offense Plays", "0"),
                 ("runs", "Run Plays", "0"),
                 ("passes", "Pass Plays", "0"),
                 ("run_pct", "Run Percentage", "N/A"),
                 ("pass_pct", "Pass Percentage", "N/A"),
-                ("avg_yards", "Average Yards", "N/A"),
-
-    ]
+                ("avg_yards", "Average Yards Gained", "N/A"),
+                ("defense_plays", "Defensive Snaps", "Select a team"),
+                ("defense_runs", "Opponent Run Plays", "Select a team"),
+                ("defense_passes", "Opponent Pass Plays", "Select a team"),
+                ("avg_yards_allowed", "Average Yards Allowed", "Select a team"),
+                ("unassigned_plays", "Unassigned / N-A Possession", "0"),
+        ]
 
         for index, (key, label_text, default_value) in enumerate(metrics):
 
@@ -3742,6 +3756,8 @@ class FootballApp(QMainWindow):
             self.game_selector.setCurrentIndex(0)
         self.game_selector.blockSignals(False)
 
+        if hasattr(self, "analytics_value_labels"):
+            self.update_game_analytics()
 
 
     def logout(self):
@@ -3769,56 +3785,144 @@ class FootballApp(QMainWindow):
 
     def update_game_analytics(self, *_):
         game_id = self.get_selected_game_id()
+        selected_team_id = self.team_perspective_selector.currentData()
 
-        if not game_id:
-
-
-            defaults = {
+        defaults = {
             "total": "0",
             "runs": "0",
             "passes": "0",
             "run_pct": "N/A",
             "pass_pct": "N/A",
             "avg_yards": "N/A",
-            }
+            "defense_plays": "Select a team",
+            "defense_runs": "Select a team",
+            "defense_passes": "Select a team",
+            "avg_yards_allowed": "Select a team",
+            "unassigned_plays": "0",
+        }
 
+        if not game_id:
             for key, value in defaults.items():
                 self.analytics_value_labels[key].setText(value)
-
             return
 
         try:
             with get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                    """
-                    SELECT
-                        COUNT(*),
-
-                        COUNT(*) FILTER (
-                            WHERE UPPER(TRIM(COALESCE(rpn, ''))) = 'R'
+                        """
+                        SELECT
+                            COUNT(*),
+                            COUNT(*) FILTER (
+                                WHERE UPPER(TRIM(COALESCE(rpn, ''))) = 'R'
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE UPPER(TRIM(COALESCE(rpn, ''))) = 'P'
+                            ),
+                            AVG(yards_gained) FILTER (
+                                WHERE yards_gained IS NOT NULL
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) IN ('R', 'P')
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id = %s
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id = %s
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) = 'R'
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id = %s
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) = 'P'
+                            ),
+                            AVG(yards_gained) FILTER (
+                                WHERE possession_team_id = %s
+                                  AND yards_gained IS NOT NULL
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) IN ('R', 'P')
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id IS NOT NULL
+                                  AND possession_team_id <> %s
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id IS NOT NULL
+                                  AND possession_team_id <> %s
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) = 'R'
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id IS NOT NULL
+                                  AND possession_team_id <> %s
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) = 'P'
+                            ),
+                            AVG(yards_gained) FILTER (
+                                WHERE possession_team_id IS NOT NULL
+                                  AND possession_team_id <> %s
+                                  AND yards_gained IS NOT NULL
+                                  AND UPPER(TRIM(COALESCE(rpn, ''))) IN ('R', 'P')
+                            ),
+                            COUNT(*) FILTER (
+                                WHERE possession_team_id IS NULL
+                            )
+                        FROM plays
+                        WHERE game_id = %s
+                          AND organization_id = %s
+                        """,
+                        (
+                            selected_team_id,
+                            selected_team_id,
+                            selected_team_id,
+                            selected_team_id,
+                            selected_team_id,
+                            selected_team_id,
+                            selected_team_id,
+                            selected_team_id,
+                            game_id,
+                            self.organization_id,
                         ),
-
-                        COUNT(*) FILTER (
-                            WHERE UPPER(TRIM(COALESCE(rpn, ''))) = 'P'
-                        ),
-
-                        AVG(yards_gained) FILTER (
-                            WHERE yards_gained IS NOT NULL
-                              AND UPPER(TRIM(COALESCE(rpn, '')))
-                                  IN ('R', 'P')
-                        )
-
-                    FROM plays
-                    WHERE game_id = %s
-                      AND organization_id = %s
-                    """,
-                        (game_id, self.organization_id),
                     )
+                    (
+                        total,
+                        all_runs,
+                        all_passes,
+                        all_avg_yards,
+                        offense_plays,
+                        offense_runs,
+                        offense_passes,
+                        offense_avg_yards,
+                        defense_plays,
+                        defense_runs,
+                        defense_passes,
+                        defense_avg_yards,
+                        unassigned_plays,
+                    ) = cur.fetchone()
 
-                    total, runs, passes, avg_yards = cur.fetchone()
-
-            run_pass_total = runs + passes
+            if selected_team_id is None:
+                run_pass_total = all_runs + all_passes
+                runs = all_runs
+                passes = all_passes
+                displayed_total = total
+                avg_yards = all_avg_yards
+                defense_values = {
+                    "defense_plays": "Select a team",
+                    "defense_runs": "Select a team",
+                    "defense_passes": "Select a team",
+                    "avg_yards_allowed": "Select a team",
+                }
+            else:
+                run_pass_total = offense_runs + offense_passes
+                runs = offense_runs
+                passes = offense_passes
+                displayed_total = offense_plays
+                avg_yards = offense_avg_yards
+                defense_values = {
+                    "defense_plays": str(defense_plays),
+                    "defense_runs": str(defense_runs),
+                    "defense_passes": str(defense_passes),
+                    "avg_yards_allowed": (
+                        f"{float(defense_avg_yards):.1f}"
+                        if defense_avg_yards is not None
+                        else "N/A"
+                    ),
+                }
 
             if run_pass_total > 0:
                 run_pct = f"{runs / run_pass_total * 100:.1f}%"
@@ -3827,19 +3931,19 @@ class FootballApp(QMainWindow):
                 run_pct = "N/A"
                 pass_pct = "N/A"
 
-            average_yards = (
-                f"{float(avg_yards):.1f}"
-                if avg_yards is not None
-                else "N/A"
-            )
-
             values = {
-                "total": str(total),
+                "total": str(displayed_total),
                 "runs": str(runs),
                 "passes": str(passes),
                 "run_pct": run_pct,
                 "pass_pct": pass_pct,
-                "avg_yards": average_yards,
+                "avg_yards": (
+                    f"{float(avg_yards):.1f}"
+                    if avg_yards is not None
+                    else "N/A"
+                ),
+                "unassigned_plays": str(unassigned_plays),
+                **defense_values,
             }
 
             for key, value in values.items():
@@ -3847,10 +3951,8 @@ class FootballApp(QMainWindow):
 
         except Exception as error:
             print(f"Game Analytics Error: {error}")
-
             for label in self.analytics_value_labels.values():
                 label.setText("Error")
-
 
 
     def refresh_central_report_games(self):
