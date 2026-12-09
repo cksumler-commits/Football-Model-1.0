@@ -1277,9 +1277,18 @@ class RosterMembershipManagementDialog(QDialog):
                         source_page INTEGER,
                         source_confidence TEXT,
                         source_confidence_score DOUBLE PRECISION,
+                        source_type TEXT NOT NULL DEFAULT 'PDF',
+                        source_reference TEXT,
                         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         PRIMARY KEY (membership_id, field_name)
                     )
+                    """
+                )
+                cur.execute(
+                    """
+                    ALTER TABLE roster_membership_import_fields
+                    ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'PDF',
+                    ADD COLUMN IF NOT EXISTS source_reference TEXT
                     """
                 )
 
@@ -1455,9 +1464,11 @@ class RosterMembershipManagementDialog(QDialog):
                                 source_record_id,
                                 source_page,
                                 source_confidence,
-                                source_confidence_score
+                                source_confidence_score,
+                                source_type,
+                                source_reference
                             )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                             ON CONFLICT (membership_id, field_name)
                             DO UPDATE SET
                                 field_value = EXCLUDED.field_value,
@@ -1465,7 +1476,9 @@ class RosterMembershipManagementDialog(QDialog):
                                 source_record_id = EXCLUDED.source_record_id,
                                 source_page = EXCLUDED.source_page,
                                 source_confidence = EXCLUDED.source_confidence,
-                                source_confidence_score = EXCLUDED.source_confidence_score
+                                source_confidence_score = EXCLUDED.source_confidence_score,
+                                source_type = EXCLUDED.source_type,
+                                source_reference = EXCLUDED.source_reference
                             """,
                             (
                                 self.organization_id,
@@ -1473,11 +1486,13 @@ class RosterMembershipManagementDialog(QDialog):
                                 membership_id,
                                 field_name,
                                 field_value,
-                                source_reference or (str(pdf_path) if pdf_path else None),
+                                str(pdf_path) if source_type == "PDF" and pdf_path else None,
                                 source_record_id,
                                 source_page,
                                 confidence,
                                 confidence_score,
+                                source_type,
+                                source_reference or (str(pdf_path) if pdf_path else None),
                             ),
                         )
 
