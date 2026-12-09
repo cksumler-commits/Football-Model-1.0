@@ -57,6 +57,11 @@ jobs:
       - name: Compile Python source
         run: python -m compileall -q src intelligence_service
 
+      - name: Test football stat catalog
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_football_stat_catalog
+
       - name: Test contextual intelligence rules
         run: python -m unittest intelligence_service.test_contextual_interpretation
 
