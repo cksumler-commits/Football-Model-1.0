@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 
 
 from roster_pdf_reconstruction import analyze_roster_pdf
-from roster_extractor import RosterEngine
 from player_identity import resolve_player
 
 from roster_import_dialog import RosterImportDialog
@@ -993,6 +992,8 @@ class RosterMembershipManagementDialog(QDialog):
 
     def import_website_roster(self):
         """Extract, review, and persist a roster from a public team website."""
+        from roster_extractor import RosterEngine
+
         url, accepted = QInputDialog.getText(
             self,
             "Import Website Roster",
@@ -1361,6 +1362,12 @@ class RosterMembershipManagementDialog(QDialog):
                         "transfer_status",
                         "experience",
                         "social_links",
+                        "source_url",
+                        "retrieved_url",
+                        "source_title",
+                        "retrieval_method",
+                        "profile_url",
+                        "extraction_method",
                     ):
                         value = record.get(field_name)
                         if value is not None and str(value).strip():
