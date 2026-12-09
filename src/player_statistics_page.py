@@ -803,77 +803,35 @@ class PlayerStatisticsPage(QWidget):
                             g.game_date,
                             t.name,
                             COUNT(c.id)
-                        FROM player_stat_credits c
-                        JOIN game_player_participation gp
-                          ON gp.id = c.game_player_participation_id
-                         AND gp.organization_id = c.organization_id
+                        FROM game_player_participation gp
                         JOIN games g
-                          ON g.id = c.game_id
-                         AND g.organization_id = c.organization_id
+                          ON g.id = gp.game_id
+                         AND g.organization_id = gp.organization_id
                         LEFT JOIN teams t
                           ON t.id = gp.team_id
                          AND t.organization_id = gp.organization_id
-                        JOIN stat_definitions sd
+                        LEFT JOIN player_stat_credits c
+                          ON c.organization_id = gp.organization_id
+                         AND c.game_id = gp.game_id
+                         AND c.game_player_participation_id = gp.id
+                         AND c.record_status = 'accepted'
+                        LEFT JOIN stat_definitions sd
                           ON sd.id = c.stat_definition_id
-                        WHERE c.organization_id = %s
+                        WHERE gp.organization_id = %s
                           AND gp.player_id = %s
-                          AND c.record_status = 'accepted'
-                          AND (
-                                (c.play_id IS NULL AND c.data_origin = %s)
-                             OR (
-                                    c.play_id IS NOT NULL
-                                    AND NOT EXISTS (
-                                        SELECT 1
-                                        FROM player_stat_credits game_total
-                                        WHERE game_total.organization_id = c.organization_id
-                                          AND game_total.game_id = c.game_id
-                                          AND game_total.game_player_participation_id = c.game_player_participation_id
-                                          AND game_total.stat_definition_id = c.stat_definition_id
-                                          AND game_total.play_id IS NULL
-                                          AND game_total.data_origin = %s
-                                          AND game_total.record_status = 'accepted'
-                                    )
-                                )
-                             OR (
-                                    c.play_id IS NULL
-                                    AND c.data_origin <> %s
-                                    AND NOT EXISTS (
-                                        SELECT 1
-                                        FROM player_stat_credits game_total
-                                        WHERE game_total.organization_id = c.organization_id
-                                          AND game_total.game_id = c.game_id
-                                          AND game_total.game_player_participation_id = c.game_player_participation_id
-                                          AND game_total.stat_definition_id = c.stat_definition_id
-                                          AND game_total.play_id IS NULL
-                                          AND game_total.data_origin = %s
-                                          AND game_total.record_status = 'accepted'
-                                    )
-                                    AND NOT EXISTS (
-                                        SELECT 1
-                                        FROM player_stat_credits play_total
-                                        WHERE play_total.organization_id = c.organization_id
-                                          AND play_total.game_id = c.game_id
-                                          AND play_total.game_player_participation_id = c.game_player_participation_id
-                                          AND play_total.stat_definition_id = c.stat_definition_id
-                                          AND play_total.play_id IS NOT NULL
-                                          AND play_total.record_status = 'accepted'
-                                    )
-                                )
-                          )
                     """
                     game_params = [
-                        self.organization_id, self.selected_player_id,
-                        manual_origin, manual_origin, manual_origin, manual_origin,
+                        self.organization_id, self.selected_player_id
                     ]
+                    if category is not None:
+                        game_query += " AND (sd.category = %s OR c.id IS NULL)"
+                        game_params.append(category)
                     if team_id is not None:
                         game_query += " AND gp.team_id = %s"
                         game_params.append(team_id)
                     if season is not None:
                         game_query += " AND g.season = %s"
                         game_params.append(season)
-                    if category is not None:
-                        game_query += " AND sd.category = %s"
-                        game_params.append(category)
                     game_query += """
                         GROUP BY g.id, g.name, g.game_date, t.name
                         ORDER BY g.game_date DESC NULLS LAST, g.name
