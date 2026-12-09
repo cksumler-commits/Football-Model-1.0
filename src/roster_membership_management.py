@@ -1227,24 +1227,6 @@ class RosterMembershipManagementDialog(QDialog):
             for game_id in game_ids
         )
 
-        cur.execute(
-            "SELECT to_regclass('roster_membership_import_fields')"
-        )
-        if cur.fetchone()[0] is not None:
-            cur.execute(
-                """
-                UPDATE game_player_participation gp
-                SET position_snapshot = fields.field_value
-                FROM roster_membership_import_fields fields
-                WHERE gp.organization_id = %s
-                  AND gp.roster_membership_id = fields.membership_id
-                  AND fields.organization_id = gp.organization_id
-                  AND fields.roster_id = %s
-                  AND LOWER(fields.field_name) = 'position'
-                  AND gp.position_snapshot IS NULL
-                """,
-                (self.organization_id, self.roster_id),
-            )
         return inserted
 
     def _save_pdf_roster_records(self, records, pdf_path=None, source_type="PDF", source_reference=None):
