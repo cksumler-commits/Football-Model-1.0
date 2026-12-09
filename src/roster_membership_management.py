@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
 
 
 from roster_pdf_reconstruction import analyze_roster_pdf
+from player_identity import resolve_player
+
 from roster_import_mapping import (
     RosterImportMappingDialog,
     build_pdf_mapping_result,
@@ -83,26 +85,31 @@ class NewRosterPlayerDialog(QDialog):
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO players (
-                            organization_id,
-                            full_name,
-                            first_name,
-                            last_name
-                        )
-                        VALUES (%s, %s, %s, %s)
-                        RETURNING id
-                        """,
-                        (
-                            self.organization_id,
-                            full_name,
-                            first_name,
-                            last_name,
-                        ),
+                    identity = resolve_player(
+                        cur=cur,
+                        organization_id=self.organization_id,
+                        full_name=full_name,
+                        first_name=first_name,
+                        last_name=last_name,
+                        create_if_missing=True,
                     )
 
-                    self.player_id = cur.fetchone()[0]
+                    if identity["status"] == "ambiguous":
+                        raise ValueError(
+                            "Multiple existing players match this name. "
+                            "Review the identities first."
+                        )
+                    if identity["status"] == "archived_review":
+                        raise ValueError(
+                            "An archived player already has this name. "
+                            "Review or restore that identity instead."
+                        )
+                    if identity["status"] == "external_id_conflict":
+                        raise ValueError(
+                            "The identity evidence conflicts with existing records."
+                        )
+
+                    self.player_id = identity["player_id"]
 
             self.accept()
 
@@ -942,7 +949,11 @@ class RosterMembershipManagementDialog(QDialog):
                 (
                     f"New roster memberships: {result['imported']}\\n"
                     f"Already on roster: {result['already_present']}\\n"
-                    f"Ambiguous existing player matches: {result['ambiguous']}\\n"
+                    f"New player identities: {result['players_created']}\\n"
+                    f"Existing identities reused: {result['players_reused']}\\n"
+                    f"Ambiguous player matches: {result['ambiguous']}\\n"
+                    f"Archived identities needing review: {result['archived_review']}\\n"
+                    f"Other identity review cases: {result['identity_review']}\\n"
                     f"Skipped (missing name): {result['missing_name']}\\n\\n"
                     "Original PDF column values and extraction evidence "
                     "were retained for each imported membership."
@@ -978,6 +989,10 @@ class RosterMembershipManagementDialog(QDialog):
             "already_present": 0,
             "ambiguous": 0,
             "missing_name": 0,
+            "players_created": 0,
+            "players_reused": 0,
+            "archived_review": 0,
+            "identity_review": 0,
         }
 
         with self.get_connection() as conn:
@@ -1013,46 +1028,36 @@ class RosterMembershipManagementDialog(QDialog):
                         record.get("last_name"),
                     )
 
-                    cur.execute(
-                        """
-                        SELECT id
-                        FROM players
-                        WHERE organization_id = %s
-                          AND archived_at IS NULL
-                          AND LOWER(TRIM(full_name)) = LOWER(TRIM(%s))
-                        ORDER BY id
-                        LIMIT 2
-                        """,
-                        (self.organization_id, full_name),
+                    identity = resolve_player(
+                        cur=cur,
+                        organization_id=self.organization_id,
+                        full_name=full_name,
+                        first_name=first_name,
+                        last_name=last_name,
+                        create_if_missing=True,
                     )
-                    player_matches = cur.fetchall()
 
-                    if len(player_matches) > 1:
+                    if identity["status"] == "ambiguous":
                         counts["ambiguous"] += 1
                         continue
 
-                    if player_matches:
-                        player_id = player_matches[0][0]
+                    if identity["status"] == "archived_review":
+                        counts["archived_review"] += 1
+                        continue
+
+                    if identity["status"] in {
+                        "external_id_conflict",
+                        "missing_name",
+                    }:
+                        counts["identity_review"] += 1
+                        continue
+
+                    player_id = identity["player_id"]
+
+                    if identity["status"] == "created":
+                        counts["players_created"] += 1
                     else:
-                        cur.execute(
-                            """
-                            INSERT INTO players (
-                                organization_id,
-                                full_name,
-                                first_name,
-                                last_name
-                            )
-                            VALUES (%s, %s, %s, %s)
-                            RETURNING id
-                            """,
-                            (
-                                self.organization_id,
-                                full_name,
-                                first_name,
-                                last_name,
-                            ),
-                        )
-                        player_id = cur.fetchone()[0]
+                        counts["players_reused"] += 1
 
                     cur.execute(
                         """
