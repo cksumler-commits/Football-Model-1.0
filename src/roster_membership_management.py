@@ -1755,6 +1755,9 @@ class RosterMembershipManagementDialog(QDialog):
                             "Membership not found or unavailable."
                         )
 
+                    if is_archived:
+                        self._sync_roster_games(cur)
+
             self.clear_form()
             self.refresh_memberships()
 
