@@ -6,6 +6,8 @@ totals or roster membership alone.
 """
 
 from PySide6.QtCore import Qt
+from team_statistics_page import TeamStatisticsDialog
+
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -67,6 +69,10 @@ class PlayerStatisticsPage(QWidget):
         refresh_button = QPushButton("Refresh")
         refresh_button.clicked.connect(self.refresh_all)
         filters.addWidget(refresh_button)
+
+        team_stats_button = QPushButton("Team Statistics")
+        team_stats_button.clicked.connect(self.open_team_statistics)
+        filters.addWidget(team_stats_button)
         filters.addStretch()
         root.addLayout(filters)
 
@@ -159,6 +165,12 @@ class PlayerStatisticsPage(QWidget):
         self.status_label = QLabel("")
         self.status_label.setStyleSheet("color: gray;")
         root.addWidget(self.status_label)
+
+    def open_team_statistics(self):
+        dialog = TeamStatisticsDialog(
+            self.organization_id, self.get_connection, self
+        )
+        dialog.exec()
 
     def refresh_all(self):
         self.refresh_filters()

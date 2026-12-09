@@ -1,0 +1,306 @@
+"""Team game and season statistics directory."""
+
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+
+class TeamStatisticsDialog(QDialog):
+    def __init__(self, organization_id, get_connection, parent=None):
+        super().__init__(parent)
+        self.organization_id = organization_id
+        self.get_connection = get_connection
+        self.setWindowTitle("Team Statistics")
+        self.resize(1050, 700)
+        self._build_ui()
+        self.refresh_filters()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        title = QLabel("Team Statistics")
+        title.setStyleSheet("font-size: 22px; font-weight: bold;")
+        root.addWidget(title)
+
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel("Team:"))
+        self.team_selector = QComboBox()
+        self.team_selector.currentIndexChanged.connect(self.refresh_stats)
+        filters.addWidget(self.team_selector)
+        filters.addWidget(QLabel("Season:"))
+        self.season_selector = QComboBox()
+        self.season_selector.currentIndexChanged.connect(self.refresh_stats)
+        filters.addWidget(self.season_selector)
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self.refresh_filters)
+        filters.addWidget(refresh)
+        filters.addStretch()
+        root.addLayout(filters)
+
+        root.addWidget(QLabel("Season / Career Totals"))
+        self.stat_table = QTableWidget(0, 5)
+        self.stat_table.setHorizontalHeaderLabels([
+            "Category", "Statistic", "Total", "Games Recorded", "Average / Game"
+        ])
+        self.stat_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.stat_table.setAlternatingRowColors(True)
+        root.addWidget(self.stat_table, 2)
+
+        root.addWidget(QLabel("Game-by-Game Team History"))
+        self.game_table = QTableWidget(0, 4)
+        self.game_table.setHorizontalHeaderLabels([
+            "Game", "Date", "Team", "Stat Records"
+        ])
+        self.game_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.game_table.setAlternatingRowColors(True)
+        root.addWidget(self.game_table, 1)
+
+        self.status_label = QLabel("")
+        root.addWidget(self.status_label)
+
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        root.addWidget(close)
+
+    def refresh_filters(self, *_):
+        selected_team = self.team_selector.currentData()
+        selected_season = self.season_selector.currentData()
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, name
+                        FROM teams
+                        WHERE organization_id = %s
+                        ORDER BY name
+                        """,
+                        (self.organization_id,),
+                    )
+                    teams = cur.fetchall()
+                    cur.execute(
+                        """
+                        SELECT DISTINCT g.season
+                        FROM team_game_stat_records r
+                        JOIN games g
+                          ON g.id = r.game_id
+                         AND g.organization_id = r.organization_id
+                        WHERE r.organization_id = %s
+                          AND g.season IS NOT NULL
+                        ORDER BY g.season DESC
+                        """,
+                        (self.organization_id,),
+                    )
+                    seasons = [row[0] for row in cur.fetchall()]
+
+            self.team_selector.blockSignals(True)
+            self.team_selector.clear()
+            self.team_selector.addItem("All Teams", None)
+            for team_id, name in teams:
+                self.team_selector.addItem(name, team_id)
+            index = self.team_selector.findData(selected_team)
+            self.team_selector.setCurrentIndex(max(0, index))
+            self.team_selector.blockSignals(False)
+
+            self.season_selector.blockSignals(True)
+            self.season_selector.clear()
+            self.season_selector.addItem("All Seasons", None)
+            for season in seasons:
+                self.season_selector.addItem(str(season), season)
+            index = self.season_selector.findData(selected_season)
+            self.season_selector.setCurrentIndex(max(0, index))
+            self.season_selector.blockSignals(False)
+            self.refresh_stats()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Team Statistics Error",
+                f"Could not load team filters.\\n\\n{error}"
+            )
+
+    def refresh_stats(self, *_):
+        team_id = self.team_selector.currentData()
+        season = self.season_selector.currentData()
+        query = """
+            SELECT
+                sd.stat_code,
+                sd.stat_name,
+                sd.category,
+                sd.aggregation_method,
+                COUNT(DISTINCT r.game_id),
+                SUM(r.stat_value),
+                AVG(r.stat_value),
+                MAX(r.stat_value),
+                MIN(r.stat_value)
+            FROM team_game_stat_records r
+            JOIN stat_definitions sd
+              ON sd.id = r.stat_definition_id
+            JOIN games g
+              ON g.id = r.game_id
+             AND g.organization_id = r.organization_id
+            WHERE r.organization_id = %s
+              AND r.record_status = 'accepted'
+              AND sd.is_derived = FALSE
+        """
+        params = [self.organization_id]
+        if team_id is not None:
+            query += " AND r.team_id = %s"
+            params.append(team_id)
+        if season is not None:
+            query += " AND g.season = %s"
+            params.append(season)
+        query += """
+            GROUP BY sd.stat_code, sd.stat_name, sd.category,
+                     sd.aggregation_method
+            ORDER BY sd.category, sd.stat_name
+        """
+
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(query, tuple(params))
+                    raw_rows = cur.fetchall()
+
+                    cur.execute(
+                        """
+                        SELECT stat_code, stat_name, category, aggregation_method
+                        FROM stat_definitions
+                        WHERE (organization_id IS NULL OR organization_id = %s)
+                          AND scope = 'team'
+                          AND is_derived = TRUE
+                          AND is_active = TRUE
+                        ORDER BY
+                            CASE WHEN organization_id IS NULL THEN 0 ELSE 1 END,
+                            display_order, stat_name
+                        """,
+                        (self.organization_id,),
+                    )
+                    derived_rows = cur.fetchall()
+
+                    game_query = """
+                        SELECT g.name, g.game_date, t.name, COUNT(r.id)
+                        FROM team_game_stat_records r
+                        JOIN games g
+                          ON g.id = r.game_id
+                         AND g.organization_id = r.organization_id
+                        JOIN teams t
+                          ON t.id = r.team_id
+                         AND t.organization_id = r.organization_id
+                        WHERE r.organization_id = %s
+                          AND r.record_status = 'accepted'
+                    """
+                    game_params = [self.organization_id]
+                    if team_id is not None:
+                        game_query += " AND r.team_id = %s"
+                        game_params.append(team_id)
+                    if season is not None:
+                        game_query += " AND g.season = %s"
+                        game_params.append(season)
+                    game_query += """
+                        GROUP BY g.id, g.name, g.game_date, t.name
+                        ORDER BY g.game_date DESC NULLS LAST, g.name, t.name
+                    """
+                    cur.execute(game_query, tuple(game_params))
+                    games = cur.fetchall()
+
+            raw_totals = {}
+            display_rows = []
+            for code, name, category, aggregation, games_count, total, avg, maximum, minimum in raw_rows:
+                raw_totals[code] = float(total or 0)
+                value = (
+                    maximum if aggregation == "max"
+                    else minimum if aggregation == "min"
+                    else avg if aggregation == "average"
+                    else total
+                )
+                if value is not None:
+                    display_rows.append((
+                        category, name, float(value), int(games_count or 0), aggregation
+                    ))
+
+            def ratio(numerator, denominator):
+                top = raw_totals.get(numerator, 0.0)
+                bottom = raw_totals.get(denominator, 0.0)
+                return top / bottom * 100.0 if bottom else None
+
+            calculated = {
+                "team_yards_per_play": (
+                    raw_totals.get("team_total_yards", 0.0)
+                    / raw_totals["team_plays"]
+                    if raw_totals.get("team_plays", 0.0) else None
+                ),
+                "turnover_margin": (
+                    raw_totals.get("takeaways", 0.0)
+                    - raw_totals.get("turnovers", 0.0)
+                ),
+                "third_down_conversion_percentage": ratio(
+                    "third_down_conversions", "third_down_attempts"
+                ),
+                "fourth_down_conversion_percentage": ratio(
+                    "fourth_down_conversions", "fourth_down_attempts"
+                ),
+                "red_zone_scoring_percentage": ratio(
+                    "red_zone_scores", "red_zone_attempts"
+                ),
+                "goal_to_go_scoring_percentage": ratio(
+                    "goal_to_go_scores", "goal_to_go_attempts"
+                ),
+            }
+            derived_by_code = {
+                code: (name, category, aggregation)
+                for code, name, category, aggregation in derived_rows
+            }
+            for code, value in calculated.items():
+                if value is None or code not in derived_by_code:
+                    continue
+                name, category, aggregation = derived_by_code[code]
+                display_rows.append((
+                    category, name, float(value), 0, aggregation
+                ))
+
+            display_rows.sort(key=lambda row: (row[0], row[1]))
+            self.stat_table.setRowCount(len(display_rows))
+            for index, (category, name, total, games_count, aggregation) in enumerate(display_rows):
+                average_text = (
+                    f"{total / games_count:.2f}"
+                    if games_count and aggregation in {"sum", "average"}
+                    else "—"
+                )
+                values = [
+                    str(category), str(name), f"{total:g}",
+                    str(games_count), average_text
+                ]
+                for column, value in enumerate(values):
+                    self.stat_table.setItem(
+                        index, column, QTableWidgetItem(value)
+                    )
+
+            self.game_table.setRowCount(len(games))
+            for index, (name, date, team, count) in enumerate(games):
+                values = [
+                    str(name or ""),
+                    date.isoformat() if date else "—",
+                    str(team or ""),
+                    str(count or 0),
+                ]
+                for column, value in enumerate(values):
+                    self.game_table.setItem(
+                        index, column, QTableWidgetItem(value)
+                    )
+
+            self.stat_table.resizeColumnsToContents()
+            self.game_table.resizeColumnsToContents()
+            self.status_label.setText(
+                f"{len(display_rows)} team statistics across {len(games)} game/team records."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Team Statistics Error",
+                f"Could not load team statistics.\\n\\n{error}"
+            )
