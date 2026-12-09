@@ -47,6 +47,31 @@ def sync_game_roster_participants(cur, organization_id, game_id):
         team_id for team_id in (home_team_id, away_team_id)
         if team_id is not None
     ))
+    cur.execute(
+        """
+        SELECT rm.player_id
+        FROM team_rosters tr
+        JOIN roster_memberships rm
+          ON rm.organization_id = tr.organization_id
+         AND rm.roster_id = tr.id
+        WHERE tr.organization_id = %s
+          AND tr.team_id = ANY(%s)
+          AND tr.season = %s
+          AND tr.status = 'active'
+          AND rm.archived_at IS NULL
+        GROUP BY rm.player_id
+        HAVING COUNT(DISTINCT tr.team_id) > 1
+        """,
+        (organization_id, team_ids, season),
+    )
+    cross_team_conflicts = [row[0] for row in cur.fetchall()]
+    if cross_team_conflicts:
+        raise ValueError(
+            "The same player identity appears on both teams' active rosters "
+            f"for this game (player IDs: {cross_team_conflicts}). "
+            "Resolve the team membership conflict before entering statistics."
+        )
+
     inserted = 0
 
     for team_id in team_ids:
@@ -64,7 +89,7 @@ def sync_game_roster_participants(cur, organization_id, game_id):
                 position_snapshot,
                 notes
             )
-            SELECT
+            SELECT DISTINCT ON (rm.player_id)
                 rm.organization_id,
                 %s,
                 tr.team_id,
@@ -95,6 +120,7 @@ def sync_game_roster_participants(cur, organization_id, game_id):
                     AND existing.game_id = %s
                     AND existing.player_id = rm.player_id
               )
+            ORDER BY rm.player_id, tr.id DESC, rm.id DESC
             """,
             (game_id, organization_id, team_id, season, game_id),
         )
