@@ -146,3 +146,5 @@ jobs:
 # Trigger validation for the latest complete workflow changes.
 
 # Validation trigger after player/team profile aggregation updates.
+
+# Validation trigger after roster restore and source-priority updates.
