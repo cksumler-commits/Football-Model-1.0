@@ -173,7 +173,7 @@ class GameParticipationDialog(QDialog):
 
         self.participant_table = QTableWidget(0, 6)
         self.participant_table.setHorizontalHeaderLabels([
-            "Jersey", "Player", "Position", "Participation", "Starter", "Roster Link"
+            "Jersey", "Player", "Position", "Participation", "Starter", "Roster Link", "Review / Notes"
         ])
         self.participant_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -333,7 +333,8 @@ class GameParticipationDialog(QDialog):
                         gp.position_snapshot,
                         gp.participation_status,
                         gp.is_starter,
-                        gp.roster_membership_id
+                        gp.roster_membership_id,
+                        gp.notes
                     FROM game_player_participation gp
                     JOIN players p
                       ON p.id = gp.player_id
@@ -355,7 +356,7 @@ class GameParticipationDialog(QDialog):
                 records = cur.fetchall()
 
         for record in records:
-            participation_id, jersey, name, position, status, starter, membership_id = record
+            participation_id, jersey, name, position, status, starter, membership_id, notes = record
             row = self.participant_table.rowCount()
             self.participant_table.insertRow(row)
             values = [
@@ -365,6 +366,7 @@ class GameParticipationDialog(QDialog):
                 status.replace("_", " ").title(),
                 "Yes" if starter else "No",
                 "Linked" if membership_id is not None else "Unrostered",
+                notes or "",
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
@@ -438,6 +440,7 @@ class GameParticipationDialog(QDialog):
         roster_membership_id=None,
         jersey_number=None,
         position=None,
+        notes=None,
     ):
         existing = self._participant_exists(cur, player_id)
         if existing:
@@ -457,9 +460,10 @@ class GameParticipationDialog(QDialog):
                 participation_status,
                 is_starter,
                 jersey_number_snapshot,
-                position_snapshot
+                position_snapshot,
+                notes
             )
-            VALUES (%s, %s, %s, %s, %s, 'unknown', FALSE, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, 'unknown', FALSE, %s, %s, %s)
             RETURNING id
             """,
             (
@@ -470,6 +474,7 @@ class GameParticipationDialog(QDialog):
                 roster_membership_id,
                 jersey_number,
                 position,
+                notes,
             ),
         )
         return cur.fetchone()[0]
@@ -537,6 +542,11 @@ class GameParticipationDialog(QDialog):
                         identity["player_id"],
                         jersey_number=values["jersey_number"],
                         position=values["position"],
+                        notes=(
+                            "Verify newly created player identity."
+                            if identity["status"] == "created"
+                            else None
+                        ),
                     )
             self.refresh_participants()
             self.status_label.setText(
