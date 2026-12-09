@@ -1291,6 +1291,34 @@ class RosterMembershipManagementDialog(QDialog):
                     ADD COLUMN IF NOT EXISTS source_reference TEXT
                     """
                 )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS roster_membership_import_evidence (
+                        id BIGSERIAL PRIMARY KEY,
+                        organization_id BIGINT NOT NULL,
+                        roster_id BIGINT NOT NULL,
+                        membership_id BIGINT NOT NULL,
+                        field_name TEXT NOT NULL,
+                        field_value TEXT NOT NULL,
+                        source_type TEXT NOT NULL,
+                        source_reference TEXT,
+                        source_record_id TEXT,
+                        source_page INTEGER,
+                        source_confidence TEXT,
+                        source_confidence_score DOUBLE PRECISION,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS
+                        roster_membership_import_evidence_membership_idx
+                    ON roster_membership_import_evidence (
+                        organization_id, membership_id, field_name
+                    )
+                    """
+                )
 
                 for record in records:
                     full_name = str(record.get("full_name") or "").strip()
@@ -1452,6 +1480,38 @@ class RosterMembershipManagementDialog(QDialog):
                     confidence_score = record.get("source_confidence_score")
 
                     for field_name, field_value in retained_fields.items():
+                        cur.execute(
+                            """
+                            INSERT INTO roster_membership_import_evidence (
+                                organization_id,
+                                roster_id,
+                                membership_id,
+                                field_name,
+                                field_value,
+                                source_type,
+                                source_reference,
+                                source_record_id,
+                                source_page,
+                                source_confidence,
+                                source_confidence_score
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            """,
+                            (
+                                self.organization_id,
+                                self.roster_id,
+                                membership_id,
+                                field_name,
+                                field_value,
+                                source_type,
+                                source_reference or (str(pdf_path) if pdf_path else None),
+                                source_record_id,
+                                source_page,
+                                confidence,
+                                confidence_score,
+                            ),
+                        )
+
                         cur.execute(
                             """
                             INSERT INTO roster_membership_import_fields (
