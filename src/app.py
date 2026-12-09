@@ -2406,6 +2406,9 @@ class FootballApp(QMainWindow):
         for index, button in enumerate(self.nav_buttons):
             button.setChecked(index == page_index)
 
+        if page_index == 5:
+            self.players_page.refresh_all()
+
 
     def build_games_page(self):
         page = QWidget()

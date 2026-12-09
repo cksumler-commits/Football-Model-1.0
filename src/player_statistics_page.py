@@ -27,8 +27,6 @@ class PlayerStatisticsPage(QWidget):
         self.get_connection = get_connection
         self.selected_player_id = None
         self._build_ui()
-        self.refresh_filters()
-        self.refresh_players()
 
     def _build_ui(self):
         root = QVBoxLayout(self)
