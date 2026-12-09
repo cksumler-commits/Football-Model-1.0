@@ -861,10 +861,10 @@ WHERE game_id = %s
                     # A coach-entered game total is authoritative over
                     # play-level credits for the same player/stat/game.
                     selected_values = (
-                        manual_game_values
+                        manual_game_values[:1]
                         if manual_game_values
                         else play_values if play_values
-                        else other_game_values
+                        else other_game_values[:1]
                     )
                     if not selected_values:
                         continue

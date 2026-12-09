@@ -138,7 +138,8 @@ class TeamStatisticsDialog(QDialog):
                 sd.aggregation_method,
                 r.game_id,
                 r.stat_value,
-                r.data_origin
+                r.data_origin,
+                r.updated_at
             FROM team_game_stat_records r
             JOIN teams t
               ON t.id = r.team_id
@@ -160,7 +161,8 @@ class TeamStatisticsDialog(QDialog):
             query += " AND g.season = %s"
             params.append(season)
         query += """
-            ORDER BY t.name, sd.category, sd.stat_name, r.game_id, r.id
+            ORDER BY t.name, sd.category, sd.stat_name, r.game_id,
+                     r.updated_at DESC, r.id DESC
         """
 
         try:
@@ -217,13 +219,13 @@ class TeamStatisticsDialog(QDialog):
 
             by_game_stat = {}
             team_names = {}
-            for team_id_value, team_name, code, name, category, aggregation, game_id, value, origin in raw_records:
+            for team_id_value, team_name, code, name, category, aggregation, game_id, value, origin, updated_at in raw_records:
                 team_names[team_id_value] = team_name
                 key = (
                     team_id_value, code, name, category, aggregation, game_id
                 )
                 by_game_stat.setdefault(key, []).append(
-                    (float(value or 0), origin)
+                    (float(value or 0), origin, updated_at)
                 )
 
             by_stat = {}
@@ -231,12 +233,12 @@ class TeamStatisticsDialog(QDialog):
                 team_id_value, code, name, category, aggregation, game_id
             ), records in by_game_stat.items():
                 manual_values = [
-                    value for value, origin in records
+                    value for value, origin, _updated in records
                     if origin == manual_origin
                 ]
                 chosen = (
-                    manual_values if manual_values
-                    else [value for value, _origin in records]
+                    manual_values[:1] if manual_values
+                    else [records[0][0]]
                 )
                 if aggregation == "max":
                     game_value = max(chosen)

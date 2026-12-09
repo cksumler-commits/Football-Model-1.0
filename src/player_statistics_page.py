@@ -681,7 +681,23 @@ class PlayerStatisticsPage(QWidget):
               AND c.record_status = 'accepted'
               AND sd.is_derived = FALSE
               AND (
-                    (c.play_id IS NULL AND c.data_origin = %s)
+                    (
+                        c.play_id IS NULL
+                        AND c.data_origin = %s
+                        AND c.id = (
+                            SELECT latest_manual.id
+                            FROM player_stat_credits latest_manual
+                            WHERE latest_manual.organization_id = c.organization_id
+                              AND latest_manual.game_id = c.game_id
+                              AND latest_manual.game_player_participation_id = c.game_player_participation_id
+                              AND latest_manual.stat_definition_id = c.stat_definition_id
+                              AND latest_manual.play_id IS NULL
+                              AND latest_manual.data_origin = c.data_origin
+                              AND latest_manual.record_status = 'accepted'
+                            ORDER BY latest_manual.updated_at DESC, latest_manual.id DESC
+                            LIMIT 1
+                        )
+                    )
                  OR (
                         c.play_id IS NOT NULL
                         AND NOT EXISTS (
@@ -719,6 +735,18 @@ class PlayerStatisticsPage(QWidget):
                               AND play_total.stat_definition_id = c.stat_definition_id
                               AND play_total.play_id IS NOT NULL
                               AND play_total.record_status = 'accepted'
+                        )
+                        AND c.id = (
+                            SELECT latest_reference.id
+                            FROM player_stat_credits latest_reference
+                            WHERE latest_reference.organization_id = c.organization_id
+                              AND latest_reference.game_id = c.game_id
+                              AND latest_reference.game_player_participation_id = c.game_player_participation_id
+                              AND latest_reference.stat_definition_id = c.stat_definition_id
+                              AND latest_reference.play_id IS NULL
+                              AND latest_reference.record_status = 'accepted'
+                            ORDER BY latest_reference.updated_at DESC, latest_reference.id DESC
+                            LIMIT 1
                         )
                     )
               )

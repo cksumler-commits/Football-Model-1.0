@@ -263,7 +263,7 @@ class GameStatisticsEntryDialog(QDialog):
                 if play_id is None and origin != self.player_data_origin
             ]
             selected = (
-                manual_game if manual_game
+                manual_game[:1] if manual_game
                 else play_values if play_values
                 else other_game[:1]
             )
