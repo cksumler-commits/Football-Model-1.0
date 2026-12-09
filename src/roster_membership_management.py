@@ -953,7 +953,7 @@ class RosterMembershipManagementDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-            result = self._save_pdf_roster_records(
+            result = self._save_roster_import_records(
                 ready_records,
                 pdf_path,
             )
@@ -1085,7 +1085,7 @@ class RosterMembershipManagementDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-            result = self._save_pdf_roster_records(
+            result = self._save_roster_import_records(
                 ready_records,
                 None,
                 source_type="Website",
@@ -1157,7 +1157,7 @@ class RosterMembershipManagementDialog(QDialog):
             return
 
         try:
-            result = self._save_pdf_roster_records(
+            result = self._save_roster_import_records(
                 ready_records,
                 None,
                 source_type="Clipboard",
@@ -1229,9 +1229,9 @@ class RosterMembershipManagementDialog(QDialog):
 
         return inserted
 
-    def _save_pdf_roster_records(self, records, pdf_path=None, source_type="PDF", source_reference=None):
+    def _save_roster_import_records(self, records, pdf_path=None, source_type="PDF", source_reference=None):
         """
-        Save mapped PDF records to the selected roster in one transaction.
+        Save reviewed website, clipboard, or PDF records in one transaction.
 
         Core identity and roster fields use the existing players and
         roster_memberships tables. Generic source columns, custom fields,
