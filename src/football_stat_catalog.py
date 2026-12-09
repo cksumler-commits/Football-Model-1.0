@@ -21,11 +21,12 @@ class StatDefinition:
 
 
 def _stat(code, label, category, unit="count", aggregation="sum",
-          derived=False, description=""):
+          derived=False, description="", scope="player"):
     return StatDefinition(
         code=code,
         label=label,
         category=category,
+        scope=scope,
         unit=unit,
         aggregation=aggregation,
         derived=derived,
