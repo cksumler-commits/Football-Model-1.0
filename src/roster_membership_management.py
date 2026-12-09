@@ -872,8 +872,8 @@ class RosterMembershipManagementDialog(QDialog):
         if not pdf_path:
             return
 
-        self.import_pdf_button.setEnabled(False)
-        self.import_pdf_button.setText("Analyzing PDF...")
+        self.import_roster_button.setEnabled(False)
+        self.import_roster_button.setText("Analyzing PDF...")
 
         try:
             analysis = analyze_roster_pdf(pdf_path)
@@ -976,8 +976,8 @@ class RosterMembershipManagementDialog(QDialog):
             )
 
         finally:
-            self.import_pdf_button.setEnabled(True)
-            self.import_pdf_button.setText("Import PDF Roster")
+            self.import_roster_button.setEnabled(True)
+            self.import_roster_button.setText("Import Roster")
 
     def choose_roster_import_source(self):
         source, accepted = QInputDialog.getItem(
