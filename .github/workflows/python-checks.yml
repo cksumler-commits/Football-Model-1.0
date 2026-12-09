@@ -5,10 +5,13 @@ on:
     branches:
       - feature/pdf-roster-import-integration
       - feature/player-identity-team-game-foundation
+      - feature/statistics-catalog-database
+      - feature/complete-player-statistics-workflow
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
       - feature/player-identity-team-game-foundation
+      - feature/statistics-catalog-database
   workflow_dispatch:
 
 permissions:
