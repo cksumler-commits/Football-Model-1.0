@@ -7,6 +7,7 @@ totals or roster membership alone.
 
 from PySide6.QtCore import Qt
 from team_statistics_page import TeamStatisticsDialog
+from game_statistics_entry import _resolve_manual_data_origin
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -567,8 +568,55 @@ class PlayerStatisticsPage(QWidget):
               AND gp.player_id = %s
               AND c.record_status = 'accepted'
               AND sd.is_derived = FALSE
+              AND (
+                    (c.play_id IS NULL AND c.data_origin = %s)
+                 OR (
+                        c.play_id IS NOT NULL
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM player_stat_credits game_total
+                            WHERE game_total.organization_id = c.organization_id
+                              AND game_total.game_id = c.game_id
+                              AND game_total.game_player_participation_id = c.game_player_participation_id
+                              AND game_total.stat_definition_id = c.stat_definition_id
+                              AND game_total.play_id IS NULL
+                              AND game_total.data_origin = %s
+                              AND game_total.record_status = 'accepted'
+                        )
+                    )
+                 OR (
+                        c.play_id IS NULL
+                        AND c.data_origin <> %s
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM player_stat_credits game_total
+                            WHERE game_total.organization_id = c.organization_id
+                              AND game_total.game_id = c.game_id
+                              AND game_total.game_player_participation_id = c.game_player_participation_id
+                              AND game_total.stat_definition_id = c.stat_definition_id
+                              AND game_total.play_id IS NULL
+                              AND game_total.data_origin = %s
+                              AND game_total.record_status = 'accepted'
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM player_stat_credits play_total
+                            WHERE play_total.organization_id = c.organization_id
+                              AND play_total.game_id = c.game_id
+                              AND play_total.game_player_participation_id = c.game_player_participation_id
+                              AND play_total.stat_definition_id = c.stat_definition_id
+                              AND play_total.play_id IS NOT NULL
+                              AND play_total.record_status = 'accepted'
+                        )
+                    )
+              )
         """
-        params = [self.organization_id, self.selected_player_id]
+        with self.get_connection() as origin_conn:
+            with origin_conn.cursor() as origin_cur:
+                manual_origin = _resolve_manual_data_origin(
+                    origin_cur, "player_stat_credits"
+                )
+        params.extend([manual_origin] * 4)
         if team_id is not None:
             query += " AND gp.team_id = %s"
             params.append(team_id)
@@ -657,8 +705,53 @@ class PlayerStatisticsPage(QWidget):
                         WHERE c.organization_id = %s
                           AND gp.player_id = %s
                           AND c.record_status = 'accepted'
+                          AND (
+                                (c.play_id IS NULL AND c.data_origin = %s)
+                             OR (
+                                    c.play_id IS NOT NULL
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM player_stat_credits game_total
+                                        WHERE game_total.organization_id = c.organization_id
+                                          AND game_total.game_id = c.game_id
+                                          AND game_total.game_player_participation_id = c.game_player_participation_id
+                                          AND game_total.stat_definition_id = c.stat_definition_id
+                                          AND game_total.play_id IS NULL
+                                          AND game_total.data_origin = %s
+                                          AND game_total.record_status = 'accepted'
+                                    )
+                                )
+                             OR (
+                                    c.play_id IS NULL
+                                    AND c.data_origin <> %s
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM player_stat_credits game_total
+                                        WHERE game_total.organization_id = c.organization_id
+                                          AND game_total.game_id = c.game_id
+                                          AND game_total.game_player_participation_id = c.game_player_participation_id
+                                          AND game_total.stat_definition_id = c.stat_definition_id
+                                          AND game_total.play_id IS NULL
+                                          AND game_total.data_origin = %s
+                                          AND game_total.record_status = 'accepted'
+                                    )
+                                    AND NOT EXISTS (
+                                        SELECT 1
+                                        FROM player_stat_credits play_total
+                                        WHERE play_total.organization_id = c.organization_id
+                                          AND play_total.game_id = c.game_id
+                                          AND play_total.game_player_participation_id = c.game_player_participation_id
+                                          AND play_total.stat_definition_id = c.stat_definition_id
+                                          AND play_total.play_id IS NOT NULL
+                                          AND play_total.record_status = 'accepted'
+                                    )
+                                )
+                          )
                     """
-                    game_params = [self.organization_id, self.selected_player_id]
+                    game_params = [
+                        self.organization_id, self.selected_player_id,
+                        manual_origin, manual_origin, manual_origin, manual_origin,
+                    ]
                     if team_id is not None:
                         game_query += " AND gp.team_id = %s"
                         game_params.append(team_id)

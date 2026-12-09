@@ -1,5 +1,7 @@
 """Team game and season statistics directory."""
 
+from statistics_repository import seed_global_stat_catalog
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -74,6 +76,7 @@ class TeamStatisticsDialog(QDialog):
         selected_season = self.season_selector.currentData()
         try:
             with self.get_connection() as conn:
+                seed_global_stat_catalog(conn)
                 with conn.cursor() as cur:
                     cur.execute(
                         """

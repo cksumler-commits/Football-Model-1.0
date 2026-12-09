@@ -30,6 +30,7 @@ _ORIGIN_CANDIDATES = (
     "manual",
     "manual_entry",
     "coach_entered",
+    "coach_adjusted",
     "coach",
     "user_entered",
 )
