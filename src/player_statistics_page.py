@@ -8,6 +8,7 @@ totals or roster membership alone.
 from PySide6.QtCore import Qt
 from team_statistics_page import TeamStatisticsDialog
 from game_statistics_entry import _resolve_manual_data_origin
+from statistics_repository import seed_global_stat_catalog
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -198,6 +199,7 @@ class PlayerStatisticsPage(QWidget):
         selected_season = self.season_filter.currentData()
 
         with self.get_connection() as conn:
+            seed_global_stat_catalog(conn)
             with conn.cursor() as cur:
                 cur.execute(
                     """
