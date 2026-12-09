@@ -177,36 +177,55 @@ class CreateGameDialog(QDialog):
 
 
 class GameSetupDialog(QDialog):
-    def __init__(self, parent=None, game_data=None):
+    def __init__(self, parent=None, game_data=None, teams=None):
         super().__init__(parent)
 
         self.setWindowTitle("Game Setup")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(500)
+        self.teams = teams or []
 
         layout = QVBoxLayout(self)
 
-        # Game name
         layout.addWidget(QLabel("Game Name"))
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("Example: FAMU 2026")
         layout.addWidget(self.name_input)
 
-        # Opponent
-        layout.addWidget(QLabel("Opponent"))
+        layout.addWidget(QLabel("Opponent (legacy display field)"))
         self.opponent_input = QLineEdit()
         self.opponent_input.setPlaceholderText("Example: Florida A&M")
         layout.addWidget(self.opponent_input)
 
-        # Season
+        layout.addWidget(QLabel("Home Team"))
+        self.home_team_input = QComboBox()
+        self.home_team_input.setEditable(True)
+        self.home_team_input.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.home_team_input.addItem("Unassigned", None)
+        for team_id, team_name in self.teams:
+            self.home_team_input.addItem(team_name, team_id)
+        layout.addWidget(self.home_team_input)
+
+        layout.addWidget(QLabel("Away Team"))
+        self.away_team_input = QComboBox()
+        self.away_team_input.setEditable(True)
+        self.away_team_input.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.away_team_input.addItem("Unassigned", None)
+        for team_id, team_name in self.teams:
+            self.away_team_input.addItem(team_name, team_id)
+        layout.addWidget(self.away_team_input)
+
+        layout.addWidget(QLabel("Venue / Stadium"))
+        self.venue_input = QLineEdit()
+        self.venue_input.setPlaceholderText("Optional stadium or venue")
+        layout.addWidget(self.venue_input)
+
         layout.addWidget(QLabel("Season"))
         self.season_input = QSpinBox()
         self.season_input.setRange(2000, 2100)
         self.season_input.setValue(2026)
         layout.addWidget(self.season_input)
 
-        # Game date
         layout.addWidget(QLabel("Game Date"))
-
         self.date_known = QCheckBox("I know the game date")
         layout.addWidget(self.date_known)
 
@@ -217,94 +236,102 @@ class GameSetupDialog(QDialog):
         self.date_known.toggled.connect(self.date_input.setEnabled)
         layout.addWidget(self.date_input)
 
-        # Location
-        layout.addWidget(QLabel("Location"))
-        self.location_input = QLineEdit()
-        self.location_input.setPlaceholderText(
-            "Example: Home, Away, or Neutral Site"
-        )
+        layout.addWidget(QLabel("Location Designation"))
+        self.location_input = QComboBox()
+        self.location_input.setEditable(True)
+        self.location_input.addItems(["", "Home", "Away", "Neutral"])
+        self.location_input.setCurrentText("")
         layout.addWidget(self.location_input)
 
-        # Scouting focus
         layout.addWidget(QLabel("Scouting Focus"))
         self.focus_input = QComboBox()
-        self.focus_input.addItems([
-            "All",
-            "Offense",
-            "Defense",
-            "Special Teams"
-        ])
+        self.focus_input.addItems(["All", "Offense", "Defense", "Special Teams"])
         layout.addWidget(self.focus_input)
 
-        # General notes
         layout.addWidget(QLabel("General Notes"))
         self.notes_input = QTextEdit()
-        self.notes_input.setPlaceholderText(
-            "Enter general scouting notes about this game..."
-        )
+        self.notes_input.setPlaceholderText("Enter general scouting notes about this game...")
         self.notes_input.setMaximumHeight(110)
         layout.addWidget(self.notes_input)
 
-        # Buttons
         buttons = QHBoxLayout()
-
         save_button = QPushButton("Save Game Setup")
         cancel_button = QPushButton("Cancel")
-
-        save_button.clicked.connect(self.accept)
+        save_button.clicked.connect(self._validate_and_accept)
         cancel_button.clicked.connect(self.reject)
-
         buttons.addWidget(save_button)
         buttons.addWidget(cancel_button)
-
         layout.addLayout(buttons)
 
-        # Load existing game information when editing
         if game_data:
             self.name_input.setText(game_data.get("name") or "")
             self.opponent_input.setText(game_data.get("opponent") or "")
-
+            self.venue_input.setText(game_data.get("venue") or "")
             if game_data.get("season"):
                 self.season_input.setValue(game_data["season"])
-
             if game_data.get("game_date"):
                 self.date_known.setChecked(True)
-                self.date_input.setDate(
-                    QDate(
-                        game_data["game_date"].year,
-                        game_data["game_date"].month,
-                        game_data["game_date"].day
-                    )
-                )
+                date = game_data["game_date"]
+                self.date_input.setDate(QDate(date.year, date.month, date.day))
+            self.location_input.setCurrentText(game_data.get("location") or "")
+            self.focus_input.setCurrentText(game_data.get("scouting_focus") or "All")
+            self.notes_input.setPlainText(game_data.get("general_notes") or "")
+            self._select_team(self.home_team_input, game_data.get("home_team_id"))
+            self._select_team(self.away_team_input, game_data.get("away_team_id"))
 
-            self.location_input.setText(
-                game_data.get("location") or ""
-            )
+    @staticmethod
+    def _select_team(combo, team_id):
+        if team_id is None:
+            combo.setCurrentIndex(0)
+            return
+        index = combo.findData(team_id)
+        if index >= 0:
+            combo.setCurrentIndex(index)
 
-            self.focus_input.setCurrentText(
-                game_data.get("scouting_focus") or "All"
-            )
+    @staticmethod
+    def _team_value(combo):
+        team_id = combo.currentData()
+        team_name = combo.currentText().strip()
+        if not team_name or team_name == "Unassigned":
+            return None, None
+        return team_id, team_name
 
-            self.notes_input.setPlainText(
-                game_data.get("general_notes") or ""
+    def _validate_and_accept(self):
+        home_id, home_name = self._team_value(self.home_team_input)
+        away_id, away_name = self._team_value(self.away_team_input)
+        if home_name and away_name and (
+            (home_id is not None and home_id == away_id)
+            or (home_id is None and away_id is None and home_name.casefold() == away_name.casefold())
+        ):
+            QMessageBox.warning(
+                self,
+                "Invalid Game Teams",
+                "Home Team and Away Team must be different.",
             )
+            return
+        self.accept()
 
     def get_game_data(self):
+        home_team_id, home_team_name = self._team_value(self.home_team_input)
+        away_team_id, away_team_name = self._team_value(self.away_team_input)
         return {
             "name": self.name_input.text().strip(),
             "opponent": self.opponent_input.text().strip(),
+            "home_team_id": home_team_id,
+            "home_team_name": home_team_name,
+            "away_team_id": away_team_id,
+            "away_team_name": away_team_name,
+            "venue": self.venue_input.text().strip() or None,
             "season": self.season_input.value(),
             "game_date": (
                 self.date_input.date().toString("yyyy-MM-dd")
                 if self.date_known.isChecked()
                 else None
             ),
-            "location": self.location_input.text().strip(),
+            "location": self.location_input.currentText().strip() or None,
             "scouting_focus": self.focus_input.currentText(),
-            "general_notes": self.notes_input.toPlainText().strip()
+            "general_notes": self.notes_input.toPlainText().strip(),
         }
-
-
 
 
 
@@ -2227,6 +2254,7 @@ class FootballApp(QMainWindow):
     # Load game information
 
         try:
+            self.refresh_team_perspectives()
             self.refresh_games()
             self.update_dashboard()
             self.status_label.setText("Connected to PostgreSQL.")
@@ -2383,6 +2411,18 @@ class FootballApp(QMainWindow):
             QLabel("Manage games, log plays, and review scouting information.")
         )
 
+    # Team perspective controls the list of games shown, not game identity.
+        perspective_layout = QHBoxLayout()
+        perspective_layout.addWidget(QLabel("Team Perspective:"))
+        self.team_perspective_selector = QComboBox()
+        self.team_perspective_selector.addItem("All Teams", None)
+        perspective_layout.addWidget(self.team_perspective_selector)
+        manage_teams_button = QPushButton("Manage Teams")
+        manage_teams_button.clicked.connect(self.open_team_management)
+        perspective_layout.addWidget(manage_teams_button)
+        perspective_layout.addStretch()
+        layout.addLayout(perspective_layout)
+
     # Game selection
         game_layout = QHBoxLayout()
         game_layout.addWidget(QLabel("Game:"))
@@ -2391,6 +2431,9 @@ class FootballApp(QMainWindow):
         self.game_selector.setEditable(True)
         self.game_selector.setMinimumWidth(300)
         game_layout.addWidget(self.game_selector)
+        self.team_perspective_selector.currentIndexChanged.connect(
+            self.refresh_games
+        )
 
         load_button = QPushButton("Load Game")
         load_button.clicked.connect(self.load_game)
@@ -3456,42 +3499,173 @@ class FootballApp(QMainWindow):
         dialog.exec()
 
 
-    def refresh_games(self):
+    def refresh_team_perspectives(self):
+        """Load organization teams and preserve the selected perspective."""
+        current_team_id = (
+            self.team_perspective_selector.currentData()
+            if hasattr(self, "team_perspective_selector")
+            else None
+        )
+
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                """
+                    """
                     SELECT id, name
-                    FROM games
+                    FROM teams
                     WHERE organization_id = %s
                     ORDER BY name
                     """,
                     (self.organization_id,),
                 )
-                games = cur.fetchall()
+                teams = cur.fetchall()
 
-    # Preserve the currently selected game by ID.
+                cur.execute(
+                    """
+                    SELECT main_team_id
+                    FROM organizations
+                    WHERE id = %s
+                    """,
+                    (self.organization_id,),
+                )
+                row = cur.fetchone()
+                main_team_id = row[0] if row else None
+
+        self._team_options = teams
+        self.team_perspective_selector.blockSignals(True)
+        self.team_perspective_selector.clear()
+        self.team_perspective_selector.addItem("All Teams", None)
+        for team_id, team_name in teams:
+            self.team_perspective_selector.addItem(team_name, team_id)
+
+        target_id = current_team_id if current_team_id is not None else main_team_id
+        index = self.team_perspective_selector.findData(target_id)
+        self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
+        self.team_perspective_selector.blockSignals(False)
+
+    def open_team_management(self):
+        dialog = TeamManagementDialog(
+            self.organization_id,
+            get_connection,
+            self,
+        )
+        dialog.exec()
+        previous = self.team_perspective_selector.currentData()
+        self.refresh_team_perspectives()
+        index = self.team_perspective_selector.findData(previous)
+        if index >= 0:
+            self.team_perspective_selector.setCurrentIndex(index)
+        self.refresh_games()
+
+    def _resolve_game_team(self, cur, team_id, team_name):
+        """Resolve a selected team or create a newly typed team name."""
+        if team_id is not None:
+            cur.execute(
+                """
+                SELECT id
+                FROM teams
+                WHERE id = %s AND organization_id = %s
+                """,
+                (team_id, self.organization_id),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError("The selected team is no longer available.")
+            return row[0]
+
+        name = str(team_name or "").strip()
+        if not name:
+            return None
+
+        cur.execute(
+            """
+            SELECT id
+            FROM teams
+            WHERE organization_id = %s
+              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
+            ORDER BY id
+            LIMIT 2
+            """,
+            (self.organization_id, name),
+        )
+        matches = cur.fetchall()
+        if len(matches) > 1:
+            raise ValueError(
+                f"More than one team matches '{name}'. Resolve the duplicate team records first."
+            )
+        if matches:
+            return matches[0][0]
+
+        cur.execute(
+            """
+            INSERT INTO teams (organization_id, name)
+            VALUES (%s, %s)
+            RETURNING id
+            """,
+            (self.organization_id, name),
+        )
+        return cur.fetchone()[0]
+
+    def refresh_games(self, *_):
         current_game_id = self.game_selector.currentData()
+        perspective_team_id = self.team_perspective_selector.currentData()
+
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                if perspective_team_id is None:
+                    cur.execute(
+                        """
+                        SELECT id, name, home_team_id, away_team_id
+                        FROM games
+                        WHERE organization_id = %s
+                        ORDER BY game_date DESC NULLS LAST, name
+                        """,
+                        (self.organization_id,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, name, home_team_id, away_team_id
+                        FROM games
+                        WHERE organization_id = %s
+                          AND (
+                              home_team_id = %s
+                              OR away_team_id = %s
+                              OR (home_team_id IS NULL AND away_team_id IS NULL)
+                          )
+                        ORDER BY game_date DESC NULLS LAST, name
+                        """,
+                        (
+                            self.organization_id,
+                            perspective_team_id,
+                            perspective_team_id,
+                        ),
+                    )
+                games = cur.fetchall()
 
         self.game_selector.blockSignals(True)
         self.game_selector.clear()
+        for game_id, game_name, home_id, away_id in games:
+            label = game_name
+            if home_id is not None or away_id is not None:
+                home_name = next(
+                    (name for team_id, name in self._team_options if team_id == home_id),
+                    "Unassigned",
+                )
+                away_name = next(
+                    (name for team_id, name in self._team_options if team_id == away_id),
+                    "Unassigned",
+                )
+                label = f"{game_name} — {away_name} at {home_name}"
+            self.game_selector.addItem(label, game_id)
 
-        for game_id, game_name in games:
-            self.game_selector.addItem(game_name, game_id)
-
-    # Restore the previous selection if it still exists.
-        if current_game_id is not None:
-            index = self.game_selector.findData(current_game_id)
-
-            if index >= 0:
-                self.game_selector.setCurrentIndex(index)
-            elif games:
-                self.game_selector.setCurrentIndex(0)
-
-        elif games:
+        index = self.game_selector.findData(current_game_id)
+        if index >= 0:
+            self.game_selector.setCurrentIndex(index)
+        elif self.game_selector.count():
             self.game_selector.setCurrentIndex(0)
-
         self.game_selector.blockSignals(False)
+
 
 
     def logout(self):
@@ -4453,67 +4627,69 @@ class FootballApp(QMainWindow):
 
 
     def create_game(self):
-        dialog = GameSetupDialog(self)
-
+        dialog = GameSetupDialog(self, teams=self._team_options)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
         game_data = dialog.get_game_data()
-
         if not game_data["name"]:
             QMessageBox.warning(
                 self,
                 "Missing Game Name",
-                "Enter a game name before saving."
+                "Enter a game name before saving.",
             )
             return
 
         try:
             with get_connection() as conn:
                 with conn.cursor() as cur:
+                    home_team_id = self._resolve_game_team(
+                        cur,
+                        game_data["home_team_id"],
+                        game_data["home_team_name"],
+                    )
+                    away_team_id = self._resolve_game_team(
+                        cur,
+                        game_data["away_team_id"],
+                        game_data["away_team_name"],
+                    )
+                    if home_team_id is not None and home_team_id == away_team_id:
+                        raise ValueError("Home Team and Away Team must be different.")
+
                     cur.execute(
-                    """
-                    INSERT INTO games (
-                        organization_id,
-                        name,
-                        opponent,
-                        season,
-                        game_date,
-                        location,
-                        scouting_focus,
-                        general_notes
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (organization_id, name)
-                    DO NOTHING
-                    RETURNING id
-                    """,
-                        (
-                        self.organization_id,
-                        game_data["name"],
-                        game_data["opponent"],
-                        game_data["season"],
-                        game_data["game_date"],
-                        game_data["location"],
-                        game_data["scouting_focus"],
-                        game_data["general_notes"]
+                        """
+                        INSERT INTO games (
+                            organization_id, name, opponent, season, game_date,
+                            location, scouting_focus, general_notes,
+                            home_team_id, away_team_id, venue
                         )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (organization_id, name) DO NOTHING
+                        RETURNING id
+                        """,
+                        (
+                            self.organization_id,
+                            game_data["name"],
+                            game_data["opponent"],
+                            game_data["season"],
+                            game_data["game_date"],
+                            game_data["location"],
+                            game_data["scouting_focus"],
+                            game_data["general_notes"],
+                            home_team_id,
+                            away_team_id,
+                            game_data["venue"],
+                        ),
                     )
-
                     created_game = cur.fetchone()
-
                     if created_game is None:
-                        QMessageBox.warning(
-                            self,
-                            "Game Already Exists",
-                            "A game with that name already exists."
-                     )
-                        return
+                        raise ValueError("A game with that name already exists.")
 
-        # Refresh application data after successful creation.
+            self.refresh_team_perspectives()
             self.refresh_games()
-            self.game_selector.setCurrentText(game_data["name"])
-
+            index = self.game_selector.findData(created_game[0])
+            if index >= 0:
+                self.game_selector.setCurrentIndex(index)
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
@@ -4522,16 +4698,14 @@ class FootballApp(QMainWindow):
             QMessageBox.information(
                 self,
                 "Game Created",
-                f'{game_data["name"]} has been created successfully.'
+                f'{game_data["name"]} has been created successfully.',
             )
-
         except Exception as error:
             QMessageBox.critical(
                 self,
                 "Could Not Create Game",
-                f"An error occurred:\n{error}"
+                f"An error occurred:\n{error}",
             )
-
 
 
 
@@ -4674,43 +4848,35 @@ class FootballApp(QMainWindow):
 
     def edit_game_setup(self):
         game_id = self.get_selected_game_id()
-
         if not game_id:
             QMessageBox.warning(
                 self,
                 "No Game Selected",
-                "Select a game before editing its setup."
+                "Select a game before editing its setup.",
             )
             return
 
         try:
-        # Retrieve the selected game's existing information
             with get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                    """
-                    SELECT
-                        name,
-                        opponent,
-                        season,
-                        game_date,
-                        location,
-                        scouting_focus,
-                        general_notes
-                    FROM games
-                    WHERE id = %s
-                      AND organization_id = %s
-                    """,
-                        (game_id, self.organization_id)
+                        """
+                        SELECT
+                            name, opponent, season, game_date, location,
+                            scouting_focus, general_notes,
+                            home_team_id, away_team_id, venue
+                        FROM games
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (game_id, self.organization_id),
                     )
-
                     record = cur.fetchone()
 
             if record is None:
                 QMessageBox.warning(
                     self,
                     "Game Not Found",
-                    "The selected game could not be found."
+                    "The selected game could not be found.",
                 )
                 self.refresh_games()
                 return
@@ -4722,74 +4888,91 @@ class FootballApp(QMainWindow):
                 "game_date": record[3],
                 "location": record[4],
                 "scouting_focus": record[5],
-                "general_notes": record[6]
+                "general_notes": record[6],
+                "home_team_id": record[7],
+                "away_team_id": record[8],
+                "venue": record[9],
             }
 
-        # Open the setup dialog with the existing information
-            dialog = GameSetupDialog(self, game_data)
-
+            dialog = GameSetupDialog(
+                self,
+                game_data=game_data,
+                teams=self._team_options,
+            )
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
 
             updated_data = dialog.get_game_data()
-
             if not updated_data["name"]:
                 QMessageBox.warning(
                     self,
                     "Missing Game Name",
-                    "The game name cannot be blank."
+                    "The game name cannot be blank.",
                 )
                 return
 
-        # Save changes
             with get_connection() as conn:
                 with conn.cursor() as cur:
-                    cur.execute(
-                    """
-                    UPDATE games
-                    SET
-                        name = %s,
-                        opponent = %s,
-                        season = %s,
-                        game_date = %s,
-                        location = %s,
-                        scouting_focus = %s,
-                        general_notes = %s
-                    WHERE id = %s
-                      AND organization_id = %s
-                    """,
-                        (
-                        updated_data["name"],
-                        updated_data["opponent"],
-                        updated_data["season"],
-                        updated_data["game_date"],
-                        updated_data["location"],
-                        updated_data["scouting_focus"],
-                        updated_data["general_notes"],
-                        game_id,
-                        self.organization_id
-                        )
+                    home_team_id = self._resolve_game_team(
+                        cur,
+                        updated_data["home_team_id"],
+                        updated_data["home_team_name"],
                     )
+                    away_team_id = self._resolve_game_team(
+                        cur,
+                        updated_data["away_team_id"],
+                        updated_data["away_team_name"],
+                    )
+                    if home_team_id is not None and home_team_id == away_team_id:
+                        raise ValueError("Home Team and Away Team must be different.")
 
-                # Keep the legacy game_name field consistent
                     cur.execute(
-                    """
+                        """
+                        UPDATE games
+                        SET
+                            name = %s,
+                            opponent = %s,
+                            season = %s,
+                            game_date = %s,
+                            location = %s,
+                            scouting_focus = %s,
+                            general_notes = %s,
+                            home_team_id = %s,
+                            away_team_id = %s,
+                            venue = %s
+                        WHERE id = %s
+                          AND organization_id = %s
+                        """,
+                        (
+                            updated_data["name"],
+                            updated_data["opponent"],
+                            updated_data["season"],
+                            updated_data["game_date"],
+                            updated_data["location"],
+                            updated_data["scouting_focus"],
+                            updated_data["general_notes"],
+                            home_team_id,
+                            away_team_id,
+                            updated_data["venue"],
+                            game_id,
+                            self.organization_id,
+                        ),
+                    )
+                    cur.execute(
+                        """
                         UPDATE plays
                         SET game_name = %s
                         WHERE game_id = %s
-                      AND organization_id = %s
-                    """,
-                    (
-                            updated_data["name"],
-                            game_id,
-                            self.organization_id
+                          AND organization_id = %s
+                        """,
+                        (updated_data["name"], game_id, self.organization_id),
                     )
-                )
 
-        # Refresh application data
+            self.refresh_team_perspectives()
             self.refresh_games()
-            self.game_selector.setCurrentText(updated_data["name"])
-
+            index = self.game_selector.findData(game_id)
+            if index >= 0:
+                self.game_selector.setCurrentIndex(index)
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
@@ -4798,16 +4981,14 @@ class FootballApp(QMainWindow):
             QMessageBox.information(
                 self,
                 "Game Updated",
-                f'{updated_data["name"]} has been updated successfully.'
+                f'{updated_data["name"]} has been updated successfully.',
             )
-
         except Exception as error:
             QMessageBox.critical(
                 self,
                 "Could Not Update Game",
-                f"An error occurred while updating the game:\n{error}"
+                f"An error occurred while updating the game:\n{error}",
             )
-
 
 
 
