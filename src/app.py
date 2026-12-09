@@ -2417,6 +2417,12 @@ class FootballApp(QMainWindow):
         self.team_perspective_selector = QComboBox()
         self.team_perspective_selector.addItem("All Teams", None)
         perspective_layout.addWidget(self.team_perspective_selector)
+        set_main_team_button = QPushButton("Set as Main Team")
+        set_main_team_button.clicked.connect(self.set_main_team)
+        perspective_layout.addWidget(set_main_team_button)
+        clear_main_team_button = QPushButton("Clear Main Team")
+        clear_main_team_button.clicked.connect(self.clear_main_team)
+        perspective_layout.addWidget(clear_main_team_button)
         manage_teams_button = QPushButton("Manage Teams")
         manage_teams_button.clicked.connect(self.open_team_management)
         perspective_layout.addWidget(manage_teams_button)
@@ -3543,6 +3549,64 @@ class FootballApp(QMainWindow):
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
         self.team_perspective_selector.blockSignals(False)
 
+    def set_main_team(self):
+        team_id = self.team_perspective_selector.currentData()
+        if team_id is None:
+            QMessageBox.information(
+                self,
+                "Select a Team",
+                "Choose a team perspective before setting the main team.",
+            )
+            return
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE organizations
+                        SET main_team_id = %s,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s
+                        """,
+                        (team_id, self.organization_id),
+                    )
+            QMessageBox.information(
+                self,
+                "Main Team Updated",
+                "The selected team is now the organization's default team.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could Not Set Main Team",
+                str(error),
+            )
+
+    def clear_main_team(self):
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE organizations
+                        SET main_team_id = NULL,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s
+                        """,
+                        (self.organization_id,),
+                    )
+            QMessageBox.information(
+                self,
+                "Main Team Cleared",
+                "The organization no longer has a default team.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Could Not Clear Main Team",
+                str(error),
+            )
+
     def open_team_management(self):
         dialog = TeamManagementDialog(
             self.organization_id,
@@ -3631,7 +3695,6 @@ class FootballApp(QMainWindow):
                           AND (
                               home_team_id = %s
                               OR away_team_id = %s
-                              OR (home_team_id IS NULL AND away_team_id IS NULL)
                           )
                         ORDER BY game_date DESC NULLS LAST, name
                         """,
