@@ -55,6 +55,7 @@ from team_management import TeamManagementDialog
 from game_participation import GameParticipationDialog
 from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
+from player_statistics_page import PlayerStatisticsPage
 
 
 
@@ -2197,6 +2198,7 @@ class FootballApp(QMainWindow):
         self.analysis_button = QPushButton("Analysis")
         self.reports_button = QPushButton("Reports")
         self.settings_button = QPushButton("Settings")
+        self.players_button = QPushButton("Players")
 
         self.nav_buttons = [
             self.dashboard_button,
@@ -2204,6 +2206,7 @@ class FootballApp(QMainWindow):
             self.analysis_button,
             self.reports_button,
             self.settings_button,
+            self.players_button,
         ]
 
         for button in self.nav_buttons:
@@ -2225,12 +2228,16 @@ class FootballApp(QMainWindow):
         self.reports_page = self.build_reports_page()
 
         self.settings_page = self.build_settings_page()
+        self.players_page = PlayerStatisticsPage(
+            self.organization_id, get_connection, self
+        )
 
         self.pages.addWidget(self.dashboard_page)
         self.pages.addWidget(self.games_page)
         self.pages.addWidget(self.analysis_page)
         self.pages.addWidget(self.reports_page)
         self.pages.addWidget(self.settings_page)
+        self.pages.addWidget(self.players_page)
 
     # Navigation connections
         self.dashboard_button.clicked.connect(
@@ -2248,6 +2255,9 @@ class FootballApp(QMainWindow):
         self.settings_button.clicked.connect(
             lambda: self.show_page(4)
     )
+        self.players_button.clicked.connect(
+            lambda: self.show_page(5)
+        )
 
     # Start on Dashboard
         self.show_page(0)
