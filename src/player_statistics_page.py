@@ -802,7 +802,7 @@ class PlayerStatisticsPage(QWidget):
                             g.name,
                             g.game_date,
                             t.name,
-                            COUNT(c.id)
+                            COUNT(sd.id)
                         FROM game_player_participation gp
                         JOIN games g
                           ON g.id = gp.game_id
@@ -817,15 +817,18 @@ class PlayerStatisticsPage(QWidget):
                          AND c.record_status = 'accepted'
                         LEFT JOIN stat_definitions sd
                           ON sd.id = c.stat_definition_id
+                    """
+                    game_params = []
+                    if category is not None:
+                        game_query += " AND sd.category = %s"
+                        game_params.append(category)
+                    game_query += """
                         WHERE gp.organization_id = %s
                           AND gp.player_id = %s
                     """
-                    game_params = [
+                    game_params.extend([
                         self.organization_id, self.selected_player_id
-                    ]
-                    if category is not None:
-                        game_query += " AND (sd.category = %s OR c.id IS NULL)"
-                        game_params.append(category)
+                    ])
                     if team_id is not None:
                         game_query += " AND gp.team_id = %s"
                         game_params.append(team_id)
