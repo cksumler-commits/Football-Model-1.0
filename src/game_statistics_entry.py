@@ -217,7 +217,8 @@ class GameStatisticsEntryDialog(QDialog):
                 sd.aggregation_method,
                 c.stat_value,
                 c.play_id,
-                c.data_origin
+                c.data_origin,
+                c.updated_at
             FROM player_stat_credits c
             JOIN stat_definitions sd
               ON sd.id = c.stat_definition_id
@@ -228,35 +229,36 @@ class GameStatisticsEntryDialog(QDialog):
               AND c.game_id = %s
               AND gp.team_id = %s
               AND c.record_status = 'accepted'
+            ORDER BY c.updated_at DESC, c.id DESC
             """,
             (self.organization_id, self.game_id, team_id),
         )
         grouped = {}
-        for participation_id, code, aggregation, value, play_id, origin in cur.fetchall():
+        for participation_id, code, aggregation, value, play_id, origin, updated_at in cur.fetchall():
             key = (participation_id, code)
             grouped.setdefault(key, []).append(
-                (float(value or 0), play_id, origin, aggregation)
+                (float(value or 0), play_id, origin, aggregation, updated_at)
             )
 
         values = {}
         for (participation_id, code), records in grouped.items():
             aggregation = records[0][3]
             manual_game = [
-                value for value, play_id, origin, _method in records
+                value for value, play_id, origin, _method, _updated in records
                 if play_id is None and origin == self.player_data_origin
             ]
             play_values = [
-                value for value, play_id, _origin, _method in records
+                value for value, play_id, _origin, _method, _updated in records
                 if play_id is not None
             ]
             other_game = [
-                value for value, play_id, origin, _method in records
+                value for value, play_id, origin, _method, _updated in records
                 if play_id is None and origin != self.player_data_origin
             ]
             selected = (
                 manual_game if manual_game
                 else play_values if play_values
-                else other_game
+                else other_game[:1]
             )
             if not selected:
                 continue
@@ -278,7 +280,8 @@ class GameStatisticsEntryDialog(QDialog):
                 sd.stat_code,
                 sd.aggregation_method,
                 r.stat_value,
-                r.data_origin
+                r.data_origin,
+                r.updated_at
             FROM team_game_stat_records r
             JOIN stat_definitions sd
               ON sd.id = r.stat_definition_id
@@ -286,25 +289,27 @@ class GameStatisticsEntryDialog(QDialog):
               AND r.game_id = %s
               AND r.team_id = %s
               AND r.record_status = 'accepted'
+            ORDER BY r.updated_at DESC, r.id DESC
             """,
             (self.organization_id, self.game_id, team_id),
         )
         grouped = {}
-        for code, aggregation, value, origin in cur.fetchall():
+        for code, aggregation, value, origin, updated_at in cur.fetchall():
             grouped.setdefault((code, aggregation), []).append(
-                (float(value or 0), origin)
+                (float(value or 0), origin, updated_at)
             )
 
         values = {}
         for (code, aggregation), records in grouped.items():
             manual = [
-                value for value, origin in records
+                value for value, origin, _updated in records
                 if origin == self.team_data_origin
             ]
-            selected = (
-                manual if manual
-                else [value for value, _origin in records]
-            )
+            other = [
+                value for value, origin, _updated in records
+                if origin != self.team_data_origin
+            ]
+            selected = manual[:1] if manual else other[:1]
             if aggregation == "max":
                 result = max(selected)
             elif aggregation == "min":
