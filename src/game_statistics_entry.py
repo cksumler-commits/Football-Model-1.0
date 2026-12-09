@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from stat_entry_grid import StatEntryGrid
+from game_participation import sync_game_roster_participants
 from statistics_repository import (
     load_stat_definitions,
     seed_global_stat_catalog,
@@ -114,6 +115,13 @@ class GameStatisticsEntryDialog(QDialog):
                 self.game = cur.fetchone()
                 if self.game is None:
                     raise ValueError("The selected game could not be found.")
+
+                # Ensure newly imported seasonal roster members are available
+                # even when the user opens statistics without first opening
+                # the separate game participation manager.
+                sync_game_roster_participants(
+                    cur, self.organization_id, self.game_id
+                )
 
                 _name, _season, home_id, home_name, away_id, away_name = self.game
                 self.teams = [

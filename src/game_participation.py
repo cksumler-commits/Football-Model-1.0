@@ -191,7 +191,6 @@ class GameParticipationDialog(QDialog):
                     cur, self.organization_id, self.game_id
                 )
         self._build_ui()
-        self._load_team_roster_options()
         self.refresh_participants()
 
     def _load_game_context(self):
@@ -280,13 +279,10 @@ class GameParticipationDialog(QDialog):
         layout.addWidget(self.participant_table, 1)
 
         roster_row = QHBoxLayout()
-        roster_row.addWidget(QLabel("Season roster player:"))
-        self.roster_player_selector = QComboBox()
-        self.roster_player_selector.setMinimumWidth(360)
-        roster_row.addWidget(self.roster_player_selector, 1)
-        self.add_roster_button = QPushButton("Add from Roster")
-        self.add_roster_button.clicked.connect(self.add_roster_player)
-        roster_row.addWidget(self.add_roster_button)
+        roster_row.addWidget(QLabel(
+            "Active seasonal roster players are loaded automatically."
+        ))
+        roster_row.addStretch()
         self.add_unrostered_button = QPushButton("Add Unrostered Player")
         self.add_unrostered_button.clicked.connect(self.add_unrostered_player)
         roster_row.addWidget(self.add_unrostered_button)
@@ -328,8 +324,6 @@ class GameParticipationDialog(QDialog):
 
         if not self.teams:
             self.team_selector.setEnabled(False)
-            self.roster_player_selector.setEnabled(False)
-            self.add_roster_button.setEnabled(False)
             self.add_unrostered_button.setEnabled(False)
             self.status_label.setText(
                 "Assign home and away teams in Game Setup before adding participants."
