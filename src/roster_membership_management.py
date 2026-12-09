@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from roster_pdf_reconstruction import analyze_roster_pdf
 from player_identity import resolve_player
+from game_participation import sync_game_roster_participants
 
 from roster_import_dialog import RosterImportDialog
 
@@ -1428,6 +1429,41 @@ class RosterMembershipManagementDialog(QDialog):
                         )
 
                     counts["imported"] += 1
+
+                # Newly imported or already-present seasonal roster members
+                # should immediately become available in every matching game.
+                cur.execute(
+                    """
+                    SELECT team_id, season
+                    FROM team_rosters
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (self.roster_id, self.organization_id),
+                )
+                roster_context = cur.fetchone()
+                if roster_context is not None:
+                    roster_team_id, roster_season = roster_context
+                    cur.execute(
+                        """
+                        SELECT id
+                        FROM games
+                        WHERE organization_id = %s
+                          AND season = %s
+                          AND (home_team_id = %s OR away_team_id = %s)
+                        ORDER BY game_date NULLS LAST, id
+                        """,
+                        (
+                            self.organization_id,
+                            roster_season,
+                            roster_team_id,
+                            roster_team_id,
+                        ),
+                    )
+                    matching_games = [row[0] for row in cur.fetchall()]
+                    for matching_game_id in matching_games:
+                        sync_game_roster_participants(
+                            cur, self.organization_id, matching_game_id
+                        )
 
         return counts
 
