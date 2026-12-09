@@ -144,6 +144,19 @@ def save_play_participant(
 
     cur.execute(
         """
+        SELECT 1
+        FROM plays
+        WHERE id = %s
+          AND organization_id = %s
+          AND game_id = %s
+        """,
+        (play_id, organization_id, game_id),
+    )
+    if cur.fetchone() is None:
+        raise ValueError("The selected play does not belong to this game.")
+
+    cur.execute(
+        """
         INSERT INTO play_participants (
             organization_id,
             game_id,
@@ -161,7 +174,7 @@ def save_play_participant(
         )
         DO UPDATE SET
             side_of_ball = EXCLUDED.side_of_ball,
-            notes = EXCLUDED.notes
+            notes = COALESCE(EXCLUDED.notes, play_participants.notes)
         RETURNING id
         """,
         (
