@@ -52,7 +52,10 @@ from database import get_connection
 from backup_manager import create_backup
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
-from game_statistics_entry import GameStatisticsEntryDialog
+from game_statistics_entry import (
+    GameStatisticsEntryDialog,
+    _resolve_manual_data_origin,
+)
 from game_participation import (
     GameParticipationDialog,
     sync_game_roster_participants,
@@ -627,12 +630,15 @@ class ReportsDialog(QDialog):
     def load_report(self):
         if self.report_type == "Situational Report":
             self.load_situational_report()
+            self.append_statistical_box_score()
             return
         if self.report_type == "Offensive Report":
             self.load_offensive_report()
+            self.append_statistical_box_score()
             return
         if self.report_type == "Defensive Report":
             self.load_defensive_report()
+            self.append_statistical_box_score()
             return
 
 
@@ -713,6 +719,7 @@ WHERE game_id = %s
             ]
 
             self.report_text.setPlainText("\n".join(report))
+            self.append_statistical_box_score()
 
         except Exception as error:
             QMessageBox.critical(
@@ -721,6 +728,149 @@ WHERE game_id = %s
                 f"Could not generate the report.\n\n{error}",
             )
             self.close()
+
+    def append_statistical_box_score(self):
+        """Append accepted player and team stat records to every game report."""
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    player_origin = _resolve_manual_data_origin(
+                        cur, "player_stat_credits"
+                    )
+                    cur.execute(
+                        """
+                        SELECT
+                            t.name,
+                            sd.stat_name,
+                            sd.aggregation_method,
+                            r.stat_value
+                        FROM team_game_stat_records r
+                        JOIN teams t
+                          ON t.id = r.team_id
+                         AND t.organization_id = r.organization_id
+                        JOIN stat_definitions sd
+                          ON sd.id = r.stat_definition_id
+                        WHERE r.organization_id = %s
+                          AND r.game_id = %s
+                          AND r.record_status = 'accepted'
+                        ORDER BY t.name, sd.category, sd.stat_name
+                        """,
+                        (self.organization_id, self.game_id),
+                    )
+                    team_rows = cur.fetchall()
+
+                    cur.execute(
+                        """
+                        SELECT
+                            t.name,
+                            p.full_name,
+                            sd.stat_name,
+                            sd.aggregation_method,
+                            c.stat_value,
+                            c.play_id,
+                            c.data_origin
+                        FROM player_stat_credits c
+                        JOIN game_player_participation gp
+                          ON gp.id = c.game_player_participation_id
+                         AND gp.organization_id = c.organization_id
+                        JOIN teams t
+                          ON t.id = gp.team_id
+                         AND t.organization_id = gp.organization_id
+                        JOIN players p
+                          ON p.id = gp.player_id
+                         AND p.organization_id = gp.organization_id
+                        JOIN stat_definitions sd
+                          ON sd.id = c.stat_definition_id
+                        WHERE c.organization_id = %s
+                          AND c.game_id = %s
+                          AND c.record_status = 'accepted'
+                        ORDER BY t.name, p.full_name, sd.category, sd.stat_name
+                        """,
+                        (self.organization_id, self.game_id),
+                    )
+                    player_rows = cur.fetchall()
+
+            team_groups = {}
+            for team, stat_name, aggregation, value in team_rows:
+                key = (team, stat_name, aggregation)
+                team_groups.setdefault(key, []).append(float(value or 0))
+
+            player_groups = {}
+            for team, player, stat_name, aggregation, value, play_id, origin in player_rows:
+                key = (team, player, stat_name, aggregation)
+                player_groups.setdefault(key, []).append(
+                    (float(value or 0), play_id, origin)
+                )
+
+            def aggregate(values, aggregation):
+                if not values:
+                    return 0.0
+                if aggregation == "max":
+                    return max(values)
+                if aggregation == "min":
+                    return min(values)
+                if aggregation == "average":
+                    return sum(values) / len(values)
+                return sum(values)
+
+            report = [
+                "",
+                "TEAM STATISTICS",
+            ]
+            if not team_groups:
+                report.append("No accepted team statistical records.")
+            else:
+                for (team, stat_name, aggregation), values in sorted(team_groups.items()):
+                    report.append(
+                        f"{team} — {stat_name}: "
+                        f"{aggregate(values, aggregation):g}"
+                    )
+
+            report.extend(["", "PLAYER STATISTICS"])
+            if not player_groups:
+                report.append("No accepted player statistical records.")
+            else:
+                for (team, player, stat_name, aggregation), records in sorted(player_groups.items()):
+                    manual_game_values = [
+                        value for value, play_id, origin in records
+                        if play_id is None and origin == player_origin
+                    ]
+                    play_values = [
+                        value for value, play_id, _origin in records
+                        if play_id is not None
+                    ]
+                    other_game_values = [
+                        value for value, play_id, origin in records
+                        if play_id is None and origin != player_origin
+                    ]
+                    # A coach-entered game total is authoritative over
+                    # play-level credits for the same player/stat/game.
+                    selected_values = (
+                        manual_game_values
+                        if manual_game_values
+                        else play_values if play_values
+                        else other_game_values
+                    )
+                    if not selected_values:
+                        continue
+                    report.append(
+                        f"{team} — {player} — {stat_name}: "
+                        f"{aggregate(selected_values, aggregation):g}"
+                    )
+
+            existing = self.report_text.toPlainText().rstrip()
+            self.report_text.setPlainText(
+                existing + "\n" + "\n".join(report)
+            )
+        except Exception as error:
+            # A report should remain usable if no statistics have been
+            # recorded yet or an optional statistical source is unavailable.
+            existing = self.report_text.toPlainText().rstrip()
+            self.report_text.setPlainText(
+                existing
+                + "\n\nSTATISTICAL RECORDS"
+                + f"\nUnable to load player/team statistical records: {error}"
+            )
 
     def load_situational_report(self):
         try:
