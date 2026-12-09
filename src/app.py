@@ -2498,6 +2498,7 @@ class FootballApp(QMainWindow):
         self.table = QTableWidget(0, len(self.columns))
         self.table.setHorizontalHeaderLabels(self.columns)
         self.table.setColumnHidden(12, True)
+        self.table.setColumnWidth(13, 180)
         self.table.setAlternatingRowColors(True)
 
         self.table.setSelectionBehavior(
@@ -4423,6 +4424,10 @@ class FootballApp(QMainWindow):
         self._autosave_timer.stop()
         self._pending_autosave_rows.clear()
         self._autosave_suspended = True
+        if not hasattr(self, "_possession_team_options_cache"):
+            self._possession_team_options_cache = {}
+        self._possession_team_options_cache.pop(game_id, None)
+        self.load_possession_team_options(game_id)
 
         try:
             with get_connection() as conn:
@@ -4797,6 +4802,12 @@ class FootballApp(QMainWindow):
 
     def load_possession_team_options(self, game_id):
         """Return only the explicitly assigned home/away teams for a game."""
+        if not hasattr(self, "_possession_team_options_cache"):
+            self._possession_team_options_cache = {}
+
+        if game_id in self._possession_team_options_cache:
+            return list(self._possession_team_options_cache[game_id])
+
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -4827,6 +4838,7 @@ class FootballApp(QMainWindow):
             options.append((home_id, home_name or f"Home Team ({home_id})"))
         if away_id is not None:
             options.append((away_id, away_name or f"Away Team ({away_id})"))
+        self._possession_team_options_cache[game_id] = list(options)
         return options
 
 
