@@ -48,9 +48,9 @@ class TeamStatisticsDialog(QDialog):
         root.addLayout(filters)
 
         root.addWidget(QLabel("Season / Career Totals"))
-        self.stat_table = QTableWidget(0, 5)
+        self.stat_table = QTableWidget(0, 6)
         self.stat_table.setHorizontalHeaderLabels([
-            "Category", "Statistic", "Total", "Games Recorded", "Average / Game"
+            "Team", "Category", "Statistic", "Total", "Games Recorded", "Average / Game"
         ])
         self.stat_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.stat_table.setAlternatingRowColors(True)
@@ -133,6 +133,8 @@ class TeamStatisticsDialog(QDialog):
         season = self.season_selector.currentData()
         query = """
             SELECT
+                r.team_id,
+                t.name,
                 sd.stat_code,
                 sd.stat_name,
                 sd.category,
@@ -141,6 +143,9 @@ class TeamStatisticsDialog(QDialog):
                 r.stat_value,
                 r.data_origin
             FROM team_game_stat_records r
+            JOIN teams t
+              ON t.id = r.team_id
+             AND t.organization_id = r.organization_id
             JOIN stat_definitions sd
               ON sd.id = r.stat_definition_id
             JOIN games g
@@ -158,7 +163,7 @@ class TeamStatisticsDialog(QDialog):
             query += " AND g.season = %s"
             params.append(season)
         query += """
-            ORDER BY sd.category, sd.stat_name, r.game_id, r.id
+            ORDER BY t.name, sd.category, sd.stat_name, r.game_id, r.id
         """
 
         try:
@@ -212,15 +217,21 @@ class TeamStatisticsDialog(QDialog):
                     cur.execute(game_query, tuple(game_params))
                     games = cur.fetchall()
 
-            # First resolve competing sources within each game. Coach-entered
-            # game totals take precedence over imported reference values.
             by_game_stat = {}
-            for code, name, category, aggregation, game_id, value, origin in raw_records:
-                key = (code, name, category, aggregation, game_id)
-                by_game_stat.setdefault(key, []).append((float(value or 0), origin))
+            team_names = {}
+            for team_id_value, team_name, code, name, category, aggregation, game_id, value, origin in raw_records:
+                team_names[team_id_value] = team_name
+                key = (
+                    team_id_value, code, name, category, aggregation, game_id
+                )
+                by_game_stat.setdefault(key, []).append(
+                    (float(value or 0), origin)
+                )
 
             by_stat = {}
-            for (code, name, category, aggregation, game_id), records in by_game_stat.items():
+            for (
+                team_id_value, code, name, category, aggregation, game_id
+            ), records in by_game_stat.items():
                 manual_values = [
                     value for value, origin in records
                     if origin == manual_origin
@@ -238,15 +249,22 @@ class TeamStatisticsDialog(QDialog):
                 else:
                     game_value = sum(chosen)
 
-                key = (code, name, category, aggregation)
+                key = (
+                    team_id_value, code, name, category, aggregation
+                )
                 by_stat.setdefault(key, []).append(game_value)
 
             raw_totals = {}
+            games_by_team = {}
             display_rows = []
-            games_by_code = {}
-            for (code, name, category, aggregation), game_values in by_stat.items():
-                raw_totals[code] = sum(game_values)
-                games_by_code[code] = len(game_values)
+            for (
+                team_id_value, code, name, category, aggregation
+            ), game_values in by_stat.items():
+                raw_totals[(team_id_value, code)] = sum(game_values)
+                games_by_team[team_id_value] = max(
+                    games_by_team.get(team_id_value, 0),
+                    len(game_values),
+                )
                 if aggregation == "max":
                     total_value = max(game_values)
                 elif aggregation == "min":
@@ -256,61 +274,82 @@ class TeamStatisticsDialog(QDialog):
                 else:
                     total_value = sum(game_values)
                 display_rows.append((
-                    category, name, total_value, len(game_values), aggregation
+                    team_names[team_id_value],
+                    category,
+                    name,
+                    total_value,
+                    len(game_values),
+                    aggregation,
                 ))
 
-            def ratio(numerator, denominator):
-                top = raw_totals.get(numerator, 0.0)
-                bottom = raw_totals.get(denominator, 0.0)
-                return top / bottom * 100.0 if bottom else None
-
-            calculated = {
-                "team_yards_per_play": (
-                    raw_totals.get("team_total_yards", 0.0)
-                    / raw_totals["team_plays"]
-                    if raw_totals.get("team_plays", 0.0) else None
-                ),
-                "turnover_margin": (
-                    raw_totals.get("takeaways", 0.0)
-                    - raw_totals.get("turnovers", 0.0)
-                ),
-                "third_down_conversion_percentage": ratio(
-                    "third_down_conversions", "third_down_attempts"
-                ),
-                "fourth_down_conversion_percentage": ratio(
-                    "fourth_down_conversions", "fourth_down_attempts"
-                ),
-                "red_zone_scoring_percentage": ratio(
-                    "red_zone_scores", "red_zone_attempts"
-                ),
-                "goal_to_go_scoring_percentage": ratio(
-                    "goal_to_go_scores", "goal_to_go_attempts"
-                ),
+            calculated_codes = {
+                "team_yards_per_play",
+                "turnover_margin",
+                "third_down_conversion_percentage",
+                "fourth_down_conversion_percentage",
+                "red_zone_scoring_percentage",
+                "goal_to_go_scoring_percentage",
             }
             derived_by_code = {
                 code: (name, category, aggregation)
                 for code, name, category, aggregation in derived_rows
+                if code in calculated_codes
             }
-            for code, value in calculated.items():
-                if value is None or code not in derived_by_code:
-                    continue
-                name, category, aggregation = derived_by_code[code]
-                display_rows.append((
-                    category, name, float(value),
-                    max(games_by_code.values(), default=0), aggregation
-                ))
+            for team_id_value, team_name in team_names.items():
+                def total(code):
+                    return raw_totals.get((team_id_value, code), 0.0)
 
-            display_rows.sort(key=lambda row: (row[0], row[1]))
+                def ratio(numerator, denominator):
+                    bottom = total(denominator)
+                    return total(numerator) / bottom * 100.0 if bottom else None
+
+                calculated = {
+                    "team_yards_per_play": (
+                        total("team_total_yards") / total("team_plays")
+                        if total("team_plays") else None
+                    ),
+                    "turnover_margin": total("takeaways") - total("turnovers"),
+                    "third_down_conversion_percentage": ratio(
+                        "third_down_conversions", "third_down_attempts"
+                    ),
+                    "fourth_down_conversion_percentage": ratio(
+                        "fourth_down_conversions", "fourth_down_attempts"
+                    ),
+                    "red_zone_scoring_percentage": ratio(
+                        "red_zone_scores", "red_zone_attempts"
+                    ),
+                    "goal_to_go_scoring_percentage": ratio(
+                        "goal_to_go_scores", "goal_to_go_attempts"
+                    ),
+                }
+                for code, value in calculated.items():
+                    if value is None or code not in derived_by_code:
+                        continue
+                    name, category, aggregation = derived_by_code[code]
+                    display_rows.append((
+                        team_name,
+                        category,
+                        name,
+                        float(value),
+                        games_by_team.get(team_id_value, 0),
+                        aggregation,
+                    ))
+
+            display_rows.sort(key=lambda row: (row[0], row[1], row[2]))
             self.stat_table.setRowCount(len(display_rows))
-            for index, (category, name, total, games_count, aggregation) in enumerate(display_rows):
+            for index, (team_name, category, name, total, games_count, aggregation) in enumerate(display_rows):
                 average_text = (
                     f"{total / games_count:.2f}"
                     if games_count and aggregation in {"sum", "average"}
                     else "—"
                 )
                 values = [
-                    str(category), str(name), f"{total:g}",
-                    str(games_count), average_text
+                    str(team_name),
+                    str(category),
+                    str(name),
+                    f"{total:g}",
+                    str(games_count),
+                    average_text,
                 ]
                 for column, value in enumerate(values):
                     self.stat_table.setItem(
