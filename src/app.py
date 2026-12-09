@@ -4848,6 +4848,12 @@ class FootballApp(QMainWindow):
         game_id = self.get_selected_game_id()
         options = self.load_possession_team_options(game_id) if game_id else []
         selector = QComboBox()
+        selector.setToolTip(
+            "For scrimmage plays, select the team possessing the ball "
+            "at the start of the play. Leave Unassigned when unknown or "
+            "not applicable, including special-teams situations that "
+            "need event-specific classification."
+        )
         selector.addItem("Unassigned", None)
         for team_id, team_name in options:
             selector.addItem(team_name, team_id)
