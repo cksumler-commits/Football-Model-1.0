@@ -136,9 +136,9 @@ class PlayerStatisticsPage(QWidget):
         imported_fields_label.setStyleSheet("font-weight: bold;")
         right_layout.addWidget(imported_fields_label)
 
-        self.imported_fields_table = QTableWidget(0, 4)
+        self.imported_fields_table = QTableWidget(0, 6)
         self.imported_fields_table.setHorizontalHeaderLabels([
-            "Team", "Season", "Field", "Imported Value"
+            "Team", "Season", "Field", "Imported Value", "Source", "Source Reference"
         ])
         self.imported_fields_table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
@@ -479,11 +479,27 @@ class PlayerStatisticsPage(QWidget):
                     if import_fields_table_exists:
                         cur.execute(
                             """
+                            SELECT COUNT(*)
+                            FROM information_schema.columns
+                            WHERE table_schema = current_schema()
+                              AND table_name = 'roster_membership_import_fields'
+                              AND column_name IN ('source_type', 'source_reference')
+                            """
+                        )
+                        has_source_metadata = cur.fetchone()[0] == 2
+                        source_columns = (
+                            "f.source_type, f.source_reference"
+                            if has_source_metadata
+                            else "'Legacy'::text, f.source_pdf"
+                        )
+                        cur.execute(
+                            f"""
                             SELECT
                                 t.name,
                                 tr.season,
                                 f.field_name,
-                                f.field_value
+                                f.field_value,
+                                {source_columns}
                             FROM roster_membership_import_fields f
                             JOIN roster_memberships rm
                               ON rm.id = f.membership_id
@@ -542,12 +558,14 @@ class PlayerStatisticsPage(QWidget):
 
             self.imported_fields_table.setRowCount(len(imported_fields))
             for row_index, record in enumerate(imported_fields):
-                team, season, field_name, field_value = record
+                team, season, field_name, field_value, source_type, source_reference = record
                 values = [
                     str(team or "—"),
                     str(season or "—"),
                     str(field_name or "—"),
                     str(field_value or "—"),
+                    str(source_type or "—"),
+                    str(source_reference or "—"),
                 ]
                 for column, value in enumerate(values):
                     self.imported_fields_table.setItem(
