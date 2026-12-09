@@ -1,0 +1,504 @@
+"""Player statistics directory and profile page.
+
+Reads accepted player stat credits from the canonical statistics tables.
+Unknown values remain blank; this page never derives player stats from team
+totals or roster membership alone.
+"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class PlayerStatisticsPage(QWidget):
+    def __init__(self, organization_id, get_connection, parent=None):
+        super().__init__(parent)
+        self.organization_id = organization_id
+        self.get_connection = get_connection
+        self.selected_player_id = None
+        self._build_ui()
+        self.refresh_filters()
+        self.refresh_players()
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 20, 20, 20)
+        root.setSpacing(12)
+
+        title = QLabel("Players & Statistics")
+        title.setStyleSheet("font-size: 26px; font-weight: bold;")
+        root.addWidget(title)
+
+        subtitle = QLabel(
+            "Player identities, game participation, and verified statistical production."
+        )
+        subtitle.setStyleSheet("color: gray;")
+        root.addWidget(subtitle)
+
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel("Team:"))
+        self.team_filter = QComboBox()
+        self.team_filter.addItem("All Teams", None)
+        self.team_filter.currentIndexChanged.connect(self.refresh_players)
+        filters.addWidget(self.team_filter)
+
+        filters.addWidget(QLabel("Season:"))
+        self.season_filter = QComboBox()
+        self.season_filter.addItem("All Seasons", None)
+        self.season_filter.currentIndexChanged.connect(self.refresh_players)
+        filters.addWidget(self.season_filter)
+
+        refresh_button = QPushButton("Refresh")
+        refresh_button.clicked.connect(self.refresh_all)
+        filters.addWidget(refresh_button)
+        filters.addStretch()
+        root.addLayout(filters)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.addWidget(QLabel("Player Directory"))
+        self.player_table = QTableWidget(0, 4)
+        self.player_table.setHorizontalHeaderLabels(
+            ["Player", "Games", "Team(s)", "Last Game"]
+        )
+        self.player_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.player_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.player_table.setAlternatingRowColors(True)
+        self.player_table.itemSelectionChanged.connect(self.load_player_profile)
+        left_layout.addWidget(self.player_table)
+        splitter.addWidget(left)
+
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.profile_title = QLabel("Select a player")
+        self.profile_title.setStyleSheet("font-size: 20px; font-weight: bold;")
+        right_layout.addWidget(self.profile_title)
+
+        self.profile_summary = QLabel(
+            "Select a player to view game participation and statistical production."
+        )
+        self.profile_summary.setWordWrap(True)
+        self.profile_summary.setStyleSheet("color: gray;")
+        right_layout.addWidget(self.profile_summary)
+
+        category_row = QHBoxLayout()
+        category_row.addWidget(QLabel("Stat Category:"))
+        self.category_filter = QComboBox()
+        self.category_filter.currentIndexChanged.connect(
+            self.refresh_player_stats
+        )
+        category_row.addWidget(self.category_filter)
+        category_row.addStretch()
+        right_layout.addLayout(category_row)
+
+        self.stat_table = QTableWidget(0, 4)
+        self.stat_table.setHorizontalHeaderLabels(
+            ["Statistic", "Season Total", "Games Recorded", "Average / Game"]
+        )
+        self.stat_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.stat_table.setAlternatingRowColors(True)
+        right_layout.addWidget(self.stat_table)
+
+        self.game_table = QTableWidget(0, 4)
+        self.game_table.setHorizontalHeaderLabels(
+            ["Game", "Date", "Team", "Statistics Recorded"]
+        )
+        self.game_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.game_table.setAlternatingRowColors(True)
+        right_layout.addWidget(QLabel("Game-by-Game History"))
+        right_layout.addWidget(self.game_table)
+
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
+        root.addWidget(splitter)
+
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet("color: gray;")
+        root.addWidget(self.status_label)
+
+    def refresh_all(self):
+        self.refresh_filters()
+        self.refresh_players()
+        if self.selected_player_id is not None:
+            self.refresh_player_stats()
+
+    def refresh_filters(self):
+        selected_team = self.team_filter.currentData()
+        selected_season = self.season_filter.currentData()
+
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, name
+                    FROM teams
+                    WHERE organization_id = %s
+                    ORDER BY name
+                    """,
+                    (self.organization_id,),
+                )
+                teams = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT DISTINCT season
+                    FROM games
+                    WHERE organization_id = %s
+                      AND season IS NOT NULL
+                    ORDER BY season DESC
+                    """,
+                    (self.organization_id,),
+                )
+                seasons = [row[0] for row in cur.fetchall()]
+
+        self.team_filter.blockSignals(True)
+        self.team_filter.clear()
+        self.team_filter.addItem("All Teams", None)
+        for team_id, name in teams:
+            self.team_filter.addItem(name, team_id)
+        team_index = self.team_filter.findData(selected_team)
+        self.team_filter.setCurrentIndex(max(0, team_index))
+        self.team_filter.blockSignals(False)
+
+        self.season_filter.blockSignals(True)
+        self.season_filter.clear()
+        self.season_filter.addItem("All Seasons", None)
+        for season in seasons:
+            self.season_filter.addItem(str(season), season)
+        season_index = self.season_filter.findData(selected_season)
+        self.season_filter.setCurrentIndex(max(0, season_index))
+        self.season_filter.blockSignals(False)
+
+    def refresh_players(self, *_):
+        team_id = self.team_filter.currentData()
+        season = self.season_filter.currentData()
+
+        query = """
+            SELECT
+                p.id,
+                p.full_name,
+                COUNT(DISTINCT gp.game_id) AS games_played,
+                STRING_AGG(DISTINCT t.name, ', ' ORDER BY t.name) AS teams,
+                MAX(g.game_date) AS last_game
+            FROM players p
+            LEFT JOIN game_player_participation gp
+              ON gp.organization_id = p.organization_id
+             AND gp.player_id = p.id
+            LEFT JOIN games g
+              ON g.id = gp.game_id
+             AND g.organization_id = gp.organization_id
+            LEFT JOIN teams t
+              ON t.id = gp.team_id
+             AND t.organization_id = gp.organization_id
+            WHERE p.organization_id = %s
+        """
+        params = [self.organization_id]
+        if team_id is not None:
+            query += " AND gp.team_id = %s"
+            params.append(team_id)
+        if season is not None:
+            query += " AND g.season = %s"
+            params.append(season)
+        query += """
+            GROUP BY p.id, p.full_name
+            ORDER BY p.full_name
+        """
+
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(query, tuple(params))
+                    rows = cur.fetchall()
+
+            self.player_table.setRowCount(len(rows))
+            selected_row = None
+            for row_index, row in enumerate(rows):
+                player_id, name, games, teams, last_game = row
+                values = [
+                    str(name or ""),
+                    str(games or 0),
+                    str(teams or "—"),
+                    last_game.isoformat() if last_game else "—",
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, player_id)
+                    self.player_table.setItem(row_index, column, item)
+                if player_id == self.selected_player_id:
+                    selected_row = row_index
+
+            self.player_table.resizeColumnsToContents()
+            if selected_row is not None:
+                self.player_table.selectRow(selected_row)
+            elif rows:
+                self.player_table.selectRow(0)
+            else:
+                self.selected_player_id = None
+                self._clear_profile()
+            self.status_label.setText(f"{len(rows)} player records")
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Player Directory Error",
+                f"Could not load players.\\n\\n{error}"
+            )
+
+    def load_player_profile(self):
+        row = self.player_table.currentRow()
+        if row < 0:
+            return
+        item = self.player_table.item(row, 0)
+        if item is None:
+            return
+        player_id = item.data(Qt.ItemDataRole.UserRole)
+        if player_id is None:
+            return
+        self.selected_player_id = int(player_id)
+
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT full_name
+                        FROM players
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (self.selected_player_id, self.organization_id),
+                    )
+                    player = cur.fetchone()
+                    if player is None:
+                        self._clear_profile()
+                        return
+
+                    cur.execute(
+                        """
+                        SELECT
+                            COUNT(DISTINCT gp.game_id),
+                            COUNT(DISTINCT gp.id) FILTER (
+                                WHERE gp.participation_status = 'active'
+                            ),
+                            STRING_AGG(DISTINCT t.name, ', ' ORDER BY t.name)
+                        FROM game_player_participation gp
+                        LEFT JOIN teams t
+                          ON t.id = gp.team_id
+                         AND t.organization_id = gp.organization_id
+                        WHERE gp.organization_id = %s
+                          AND gp.player_id = %s
+                        """,
+                        (self.organization_id, self.selected_player_id),
+                    )
+                    summary = cur.fetchone()
+
+            self.profile_title.setText(player[0] or "Player")
+            self.profile_summary.setText(
+                f"Games listed: {summary[0] or 0}  |  "
+                f"Active participation records: {summary[1] or 0}  |  "
+                f"Team history: {summary[2] or 'Not recorded'}"
+            )
+            self._refresh_categories()
+            self.refresh_player_stats()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Player Profile Error",
+                f"Could not load player profile.\\n\\n{error}"
+            )
+
+    def _refresh_categories(self):
+        current = self.category_filter.currentData()
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT sd.category
+                    FROM player_stat_credits c
+                    JOIN stat_definitions sd
+                      ON sd.id = c.stat_definition_id
+                    WHERE c.organization_id = %s
+                      AND c.game_player_participation_id IN (
+                          SELECT id
+                          FROM game_player_participation
+                          WHERE organization_id = %s AND player_id = %s
+                      )
+                      AND c.record_status = 'accepted'
+                    ORDER BY sd.category
+                    """,
+                    (
+                        self.organization_id,
+                        self.organization_id,
+                        self.selected_player_id,
+                    ),
+                )
+                categories = [row[0] for row in cur.fetchall()]
+
+        self.category_filter.blockSignals(True)
+        self.category_filter.clear()
+        self.category_filter.addItem("All Categories", None)
+        for category in categories:
+            self.category_filter.addItem(category, category)
+        index = self.category_filter.findData(current)
+        self.category_filter.setCurrentIndex(max(0, index))
+        self.category_filter.blockSignals(False)
+
+    def refresh_player_stats(self, *_):
+        if self.selected_player_id is None:
+            return
+        category = self.category_filter.currentData()
+
+        query = """
+            SELECT
+                sd.stat_code,
+                sd.stat_name,
+                sd.category,
+                sd.aggregation_method,
+                COUNT(DISTINCT c.game_id) AS games_recorded,
+                CASE
+                    WHEN sd.aggregation_method = 'max'
+                        THEN MAX(c.stat_value)
+                    WHEN sd.aggregation_method = 'min'
+                        THEN MIN(c.stat_value)
+                    ELSE SUM(c.stat_value)
+                END AS aggregate_value
+            FROM player_stat_credits c
+            JOIN stat_definitions sd
+              ON sd.id = c.stat_definition_id
+            JOIN game_player_participation gp
+              ON gp.id = c.game_player_participation_id
+             AND gp.organization_id = c.organization_id
+            JOIN games g
+              ON g.id = c.game_id
+             AND g.organization_id = c.organization_id
+            WHERE c.organization_id = %s
+              AND gp.player_id = %s
+              AND c.record_status = 'accepted'
+        """
+        params = [self.organization_id, self.selected_player_id]
+        team_id = self.team_filter.currentData()
+        season = self.season_filter.currentData()
+        if team_id is not None:
+            query += " AND gp.team_id = %s"
+            params.append(team_id)
+        if season is not None:
+            query += " AND g.season = %s"
+            params.append(season)
+        if category is not None:
+            query += " AND sd.category = %s"
+            params.append(category)
+        query += """
+            GROUP BY sd.stat_code, sd.stat_name, sd.category,
+                     sd.aggregation_method
+            ORDER BY sd.category, sd.stat_name
+        """
+
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(query, tuple(params))
+                    stats = cur.fetchall()
+
+                    game_query = """
+                        SELECT
+                            g.name,
+                            g.game_date,
+                            t.name,
+                            COUNT(c.id)
+                        FROM player_stat_credits c
+                        JOIN game_player_participation gp
+                          ON gp.id = c.game_player_participation_id
+                         AND gp.organization_id = c.organization_id
+                        JOIN games g
+                          ON g.id = c.game_id
+                         AND g.organization_id = c.organization_id
+                        LEFT JOIN teams t
+                          ON t.id = gp.team_id
+                         AND t.organization_id = gp.organization_id
+                        JOIN stat_definitions sd
+                          ON sd.id = c.stat_definition_id
+                        WHERE c.organization_id = %s
+                          AND gp.player_id = %s
+                          AND c.record_status = 'accepted'
+                    """
+                    game_params = [self.organization_id, self.selected_player_id]
+                    if team_id is not None:
+                        game_query += " AND gp.team_id = %s"
+                        game_params.append(team_id)
+                    if season is not None:
+                        game_query += " AND g.season = %s"
+                        game_params.append(season)
+                    if category is not None:
+                        game_query += " AND sd.category = %s"
+                        game_params.append(category)
+                    game_query += """
+                        GROUP BY g.id, g.name, g.game_date, t.name
+                        ORDER BY g.game_date DESC NULLS LAST, g.name
+                    """
+                    cur.execute(game_query, tuple(game_params))
+                    games = cur.fetchall()
+
+            self.stat_table.setRowCount(len(stats))
+            for row_index, row in enumerate(stats):
+                code, name, _category, aggregation, games_count, total = row
+                total_value = float(total or 0)
+                average = total_value / games_count if games_count else 0
+                values = [
+                    str(name),
+                    f"{total_value:g}",
+                    str(games_count or 0),
+                    f"{average:.2f}",
+                ]
+                for column, value in enumerate(values):
+                    self.stat_table.setItem(
+                        row_index, column, QTableWidgetItem(value)
+                    )
+
+            self.game_table.setRowCount(len(games))
+            for row_index, row in enumerate(games):
+                name, date, team, count = row
+                values = [
+                    str(name or ""),
+                    date.isoformat() if date else "—",
+                    str(team or "—"),
+                    str(count or 0),
+                ]
+                for column, value in enumerate(values):
+                    self.game_table.setItem(
+                        row_index, column, QTableWidgetItem(value)
+                    )
+
+            self.stat_table.resizeColumnsToContents()
+            self.game_table.resizeColumnsToContents()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Player Statistics Error",
+                f"Could not load player statistics.\\n\\n{error}"
+            )
+
+    def _clear_profile(self):
+        self.selected_player_id = None
+        self.profile_title.setText("Select a player")
+        self.profile_summary.setText(
+            "Select a player to view game participation and statistical production."
+        )
+        self.stat_table.setRowCount(0)
+        self.game_table.setRowCount(0)
+        self.category_filter.clear()
