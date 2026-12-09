@@ -3507,9 +3507,12 @@ class FootballApp(QMainWindow):
 
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
+        was_initialized = getattr(
+            self, "_team_perspective_initialized", False
+        )
         current_team_id = (
             self.team_perspective_selector.currentData()
-            if hasattr(self, "team_perspective_selector")
+            if was_initialized
             else None
         )
 
@@ -3544,9 +3547,10 @@ class FootballApp(QMainWindow):
         for team_id, team_name in teams:
             self.team_perspective_selector.addItem(team_name, team_id)
 
-        target_id = current_team_id if current_team_id is not None else main_team_id
+        target_id = current_team_id if was_initialized else main_team_id
         index = self.team_perspective_selector.findData(target_id)
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
+        self._team_perspective_initialized = True
         self.team_perspective_selector.blockSignals(False)
 
     def set_main_team(self):
