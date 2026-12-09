@@ -253,14 +253,14 @@ class GameStatisticsEntryDialog(QDialog):
         return {code: value for code, value in cur.fetchall()}
 
     @staticmethod
-    def _build_category_grids(tabs, definitions, entities, entity_label):
-        tabs.clear()
+    def _build_category_grids(tabs, definitions, entities, entity_label, scope):
+        GameStatisticsEntryDialog._clear_tabs(tabs)
         grids = {}
         categories = list(dict.fromkeys(
             row[4] for row in definitions if not row[8]
         ))
         for category in categories:
-            grid = StatEntryGrid(scope="player", entity_label=entity_label)
+            grid = StatEntryGrid(scope=scope, entity_label=entity_label)
             grid.set_stat_definitions(definitions)
             grid.set_players(entities)
             grid.set_category(category)
@@ -320,6 +320,7 @@ class GameStatisticsEntryDialog(QDialog):
             self.player_definitions,
             players,
             "Player",
+            "player",
         )
 
         team_entity = [{
@@ -333,6 +334,7 @@ class GameStatisticsEntryDialog(QDialog):
             self.team_definitions,
             team_entity,
             "Team",
+            "team",
         )
         self.status_label.setText(
             f"{len(players)} game-available player(s) loaded for "
