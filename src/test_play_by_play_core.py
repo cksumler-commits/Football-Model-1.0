@@ -5,6 +5,7 @@ from play_by_play_core import (
     EVENT_FIELD_GOAL,
     EVENT_KICKOFF,
     EVENT_PENALTY_ONLY,
+    EVENT_NO_PLAY,
     EVENT_PUNT,
     EVENT_QUARTER_BREAK,
     EVENT_REPLAY,
@@ -29,6 +30,7 @@ class PlayByPlayCoreTests(unittest.TestCase):
             ("Punt 42 yards", EVENT_PUNT),
             ("Two-point conversion attempt", EVENT_TRY),
             ("Penalty on the play", EVENT_PENALTY_ONLY),
+            ("No Play - False Start", EVENT_NO_PLAY),
             ("Media timeout", EVENT_ADMIN),
             ("No huddle shotgun rush middle for 4 yards", EVENT_SCRIMMAGE),
             ("Pass incomplete", EVENT_SCRIMMAGE),
@@ -81,6 +83,8 @@ class PlayByPlayCoreTests(unittest.TestCase):
         self.assertIsNone(event.quarter)
         self.assertIsNone(event.down)
         self.assertEqual(event.yards_gained, 0)
+        zero = normalize_event({"description": "Rush", "yards_gained": 0, "yards": 7})
+        self.assertEqual(zero.yards_gained, 0)
 
     def test_invalid_numeric_values_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "Down"):
