@@ -2821,6 +2821,7 @@ class FootballApp(QMainWindow):
                 ("defense_passes", "Opponent Pass Plays", "Select a team"),
                 ("avg_yards_allowed", "Average Yards Allowed", "Select a team"),
                 ("unassigned_plays", "Unassigned / N-A Possession", "0"),
+                ("possession_coverage", "Possession Attribution Coverage", "N/A"),
         ]
 
         for index, (key, label_text, default_value) in enumerate(metrics):
@@ -3800,6 +3801,7 @@ class FootballApp(QMainWindow):
             "defense_passes": "Select a team",
             "avg_yards_allowed": "Select a team",
             "unassigned_plays": "0",
+            "possession_coverage": "N/A",
         }
 
         if not game_id:
@@ -3944,6 +3946,11 @@ class FootballApp(QMainWindow):
                     else "N/A"
                 ),
                 "unassigned_plays": str(unassigned_plays),
+                "possession_coverage": (
+                    f"{(total - unassigned_plays) / total * 100:.1f}%"
+                    if total
+                    else "N/A"
+                ),
                 **defense_values,
             }
 
