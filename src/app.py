@@ -4424,12 +4424,13 @@ class FootballApp(QMainWindow):
         self._autosave_timer.stop()
         self._pending_autosave_rows.clear()
         self._autosave_suspended = True
-        if not hasattr(self, "_possession_team_options_cache"):
-            self._possession_team_options_cache = {}
-        self._possession_team_options_cache.pop(game_id, None)
-        self.load_possession_team_options(game_id)
 
         try:
+            if not hasattr(self, "_possession_team_options_cache"):
+                self._possession_team_options_cache = {}
+            self._possession_team_options_cache.pop(game_id, None)
+            self.load_possession_team_options(game_id)
+
             with get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -5152,6 +5153,7 @@ class FootballApp(QMainWindow):
             index = self.game_selector.findData(game_id)
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
+            self.load_game()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
