@@ -318,14 +318,14 @@ def _contextual_match_evidence(
         "staffrole", "jobtitle", "coachtitle", "recruitingrole",
     }
     if context == "staff_directory" and normalized_key in player_only_fields:
-        return False, 0.0, (
-            "This concept describes player roster data and is not eligible "
-            "for automatic mapping in a staff-directory context."
+        return None, 0.0, (
+            "This concept describes player roster data, but the context alone "
+            "is insufficient to authorize or reject a field mapping."
         )
     if context == "college_roster" and normalized_key in staff_only_fields:
-        return False, 0.0, (
-            "This concept describes staff-directory data and is not eligible "
-            "for automatic mapping in a player-roster context."
+        return None, 0.0, (
+            "This concept describes staff-directory data, but the context alone "
+            "is insufficient to authorize or reject a field mapping."
         )
 
     header_match = any(
