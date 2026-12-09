@@ -70,11 +70,12 @@ def _resolve_manual_data_origin(cur, table_name):
 
 
 class GameStatisticsEntryDialog(QDialog):
-    def __init__(self, organization_id, game_id, get_connection, parent=None):
+    def __init__(self, organization_id, game_id, get_connection, parent=None, user_id=None):
         super().__init__(parent)
         self.organization_id = organization_id
         self.game_id = game_id
         self.get_connection = get_connection
+        self.user_id = user_id
         self.game = None
         self.teams = []
         self.player_definitions = []
@@ -448,10 +449,11 @@ class GameStatisticsEntryDialog(QDialog):
                 """
                 UPDATE player_stat_credits
                 SET stat_value = %s,
+                    created_by_user_id = COALESCE(%s, created_by_user_id),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = %s AND organization_id = %s
                 """,
-                (value, existing[0][0], self.organization_id),
+                (value, self.user_id, existing[0][0], self.organization_id),
             )
             if len(existing) > 1:
                 cur.execute(
@@ -472,9 +474,10 @@ class GameStatisticsEntryDialog(QDialog):
                     play_id,
                     stat_definition_id,
                     stat_value,
-                    data_origin
+                    data_origin,
+                    created_by_user_id
                 )
-                VALUES (%s, %s, %s, NULL, %s, %s, %s)
+                VALUES (%s, %s, %s, NULL, %s, %s, %s, %s)
                 """,
                 (
                     self.organization_id,
@@ -483,6 +486,7 @@ class GameStatisticsEntryDialog(QDialog):
                     definition_id,
                     value,
                     self.player_data_origin,
+                    self.user_id,
                 ),
             )
 
@@ -528,10 +532,11 @@ class GameStatisticsEntryDialog(QDialog):
                 """
                 UPDATE team_game_stat_records
                 SET stat_value = %s,
+                    created_by_user_id = COALESCE(%s, created_by_user_id),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = %s AND organization_id = %s
                 """,
-                (value, existing[0][0], self.organization_id),
+                (value, self.user_id, existing[0][0], self.organization_id),
             )
             if len(existing) > 1:
                 cur.execute(
@@ -551,9 +556,10 @@ class GameStatisticsEntryDialog(QDialog):
                     team_id,
                     stat_definition_id,
                     stat_value,
-                    data_origin
+                    data_origin,
+                    created_by_user_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     self.organization_id,
@@ -562,6 +568,7 @@ class GameStatisticsEntryDialog(QDialog):
                     definition_id,
                     value,
                     self.team_data_origin,
+                    self.user_id,
                 ),
             )
 

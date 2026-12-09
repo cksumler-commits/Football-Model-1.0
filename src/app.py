@@ -5197,6 +5197,10 @@ class FootballApp(QMainWindow):
                 game_id,
                 get_connection,
                 self,
+                user_id=(
+                    self.current_user.get("user_id")
+                    or self.current_user.get("id")
+                ),
             )
             dialog.exec()
             self.players_page.refresh_all()
