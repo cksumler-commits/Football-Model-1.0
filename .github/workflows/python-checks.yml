@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feature/pdf-roster-import-integration
+      - feature/player-identity-team-game-foundation
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
+      - feature/player-identity-team-game-foundation
   workflow_dispatch:
 
 permissions:
