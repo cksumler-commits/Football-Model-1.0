@@ -378,11 +378,7 @@ class GameStatisticsEntryDialog(QDialog):
             {
                 "id": participation_id,
                 "name": (
-                    f"#{jersey} — {name} ({position})"
-                    if jersey and position
-                    else f"#{jersey} — {name}"
-                    if jersey
-                    else f"{name} ({position})"
+                    f"{name} ({position})"
                     if position
                     else str(name or "Unknown")
                 ),
