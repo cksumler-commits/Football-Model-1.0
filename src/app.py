@@ -743,7 +743,8 @@ WHERE game_id = %s
                             t.name,
                             sd.stat_name,
                             sd.aggregation_method,
-                            r.stat_value
+                            r.stat_value,
+                            r.data_origin
                         FROM team_game_stat_records r
                         JOIN teams t
                           ON t.id = r.team_id
@@ -791,9 +792,11 @@ WHERE game_id = %s
                     player_rows = cur.fetchall()
 
             team_groups = {}
-            for team, stat_name, aggregation, value in team_rows:
+            for team, stat_name, aggregation, value, origin in team_rows:
                 key = (team, stat_name, aggregation)
-                team_groups.setdefault(key, []).append(float(value or 0))
+                team_groups.setdefault(key, []).append(
+                    (float(value or 0), origin)
+                )
 
             player_groups = {}
             for team, player, stat_name, aggregation, value, play_id, origin in player_rows:
@@ -820,10 +823,18 @@ WHERE game_id = %s
             if not team_groups:
                 report.append("No accepted team statistical records.")
             else:
-                for (team, stat_name, aggregation), values in sorted(team_groups.items()):
+                for (team, stat_name, aggregation), records in sorted(team_groups.items()):
+                    manual_values = [
+                        value for value, origin in records
+                        if origin == player_origin
+                    ]
+                    selected_values = (
+                        manual_values if manual_values
+                        else [value for value, _origin in records]
+                    )
                     report.append(
                         f"{team} — {stat_name}: "
-                        f"{aggregate(values, aggregation):g}"
+                        f"{aggregate(selected_values, aggregation):g}"
                     )
 
             report.extend(["", "PLAYER STATISTICS"])
