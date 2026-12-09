@@ -1,6 +1,7 @@
 """Team game and season statistics directory."""
 
 from statistics_repository import seed_global_stat_catalog
+from game_statistics_entry import _resolve_manual_data_origin
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -136,11 +137,9 @@ class TeamStatisticsDialog(QDialog):
                 sd.stat_name,
                 sd.category,
                 sd.aggregation_method,
-                COUNT(DISTINCT r.game_id),
-                SUM(r.stat_value),
-                AVG(r.stat_value),
-                MAX(r.stat_value),
-                MIN(r.stat_value)
+                r.game_id,
+                r.stat_value,
+                r.data_origin
             FROM team_game_stat_records r
             JOIN stat_definitions sd
               ON sd.id = r.stat_definition_id
@@ -159,16 +158,17 @@ class TeamStatisticsDialog(QDialog):
             query += " AND g.season = %s"
             params.append(season)
         query += """
-            GROUP BY sd.stat_code, sd.stat_name, sd.category,
-                     sd.aggregation_method
-            ORDER BY sd.category, sd.stat_name
+            ORDER BY sd.category, sd.stat_name, r.game_id, r.id
         """
 
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
+                    manual_origin = _resolve_manual_data_origin(
+                        cur, "team_game_stat_records"
+                    )
                     cur.execute(query, tuple(params))
-                    raw_rows = cur.fetchall()
+                    raw_records = cur.fetchall()
 
                     cur.execute(
                         """
@@ -212,20 +212,52 @@ class TeamStatisticsDialog(QDialog):
                     cur.execute(game_query, tuple(game_params))
                     games = cur.fetchall()
 
+            # First resolve competing sources within each game. Coach-entered
+            # game totals take precedence over imported reference values.
+            by_game_stat = {}
+            for code, name, category, aggregation, game_id, value, origin in raw_records:
+                key = (code, name, category, aggregation, game_id)
+                by_game_stat.setdefault(key, []).append((float(value or 0), origin))
+
+            by_stat = {}
+            for (code, name, category, aggregation, game_id), records in by_game_stat.items():
+                manual_values = [
+                    value for value, origin in records
+                    if origin == manual_origin
+                ]
+                chosen = (
+                    manual_values if manual_values
+                    else [value for value, _origin in records]
+                )
+                if aggregation == "max":
+                    game_value = max(chosen)
+                elif aggregation == "min":
+                    game_value = min(chosen)
+                elif aggregation == "average":
+                    game_value = sum(chosen) / len(chosen)
+                else:
+                    game_value = sum(chosen)
+
+                key = (code, name, category, aggregation)
+                by_stat.setdefault(key, []).append(game_value)
+
             raw_totals = {}
             display_rows = []
-            for code, name, category, aggregation, games_count, total, avg, maximum, minimum in raw_rows:
-                raw_totals[code] = float(total or 0)
-                value = (
-                    maximum if aggregation == "max"
-                    else minimum if aggregation == "min"
-                    else avg if aggregation == "average"
-                    else total
-                )
-                if value is not None:
-                    display_rows.append((
-                        category, name, float(value), int(games_count or 0), aggregation
-                    ))
+            games_by_code = {}
+            for (code, name, category, aggregation), game_values in by_stat.items():
+                raw_totals[code] = sum(game_values)
+                games_by_code[code] = len(game_values)
+                if aggregation == "max":
+                    total_value = max(game_values)
+                elif aggregation == "min":
+                    total_value = min(game_values)
+                elif aggregation == "average":
+                    total_value = sum(game_values) / len(game_values)
+                else:
+                    total_value = sum(game_values)
+                display_rows.append((
+                    category, name, total_value, len(game_values), aggregation
+                ))
 
             def ratio(numerator, denominator):
                 top = raw_totals.get(numerator, 0.0)
@@ -264,7 +296,8 @@ class TeamStatisticsDialog(QDialog):
                     continue
                 name, category, aggregation = derived_by_code[code]
                 display_rows.append((
-                    category, name, float(value), 0, aggregation
+                    category, name, float(value),
+                    max(games_by_code.values(), default=0), aggregation
                 ))
 
             display_rows.sort(key=lambda row: (row[0], row[1]))
