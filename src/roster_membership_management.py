@@ -18,10 +18,12 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QMessageBox,
+    QInputDialog,
 )
 
 
 from roster_pdf_reconstruction import analyze_roster_pdf
+from roster_extractor import RosterEngine
 from player_identity import resolve_player
 
 from roster_import_dialog import RosterImportDialog
@@ -372,6 +374,11 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_clipboard_roster
         )
 
+        self.import_website_button = QPushButton("Import Website Roster")
+        self.import_website_button.clicked.connect(
+            self.import_website_roster
+        )
+
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(
             self.refresh_memberships
@@ -385,6 +392,7 @@ class RosterMembershipManagementDialog(QDialog):
         button_layout.addWidget(self.archive_button)
         button_layout.addWidget(self.import_pdf_button)
         button_layout.addWidget(self.import_clipboard_button)
+        button_layout.addWidget(self.import_website_button)
         button_layout.addWidget(self.refresh_button)
         button_layout.addStretch()
         button_layout.addWidget(close_button)
@@ -983,6 +991,133 @@ class RosterMembershipManagementDialog(QDialog):
             self.import_pdf_button.setEnabled(True)
             self.import_pdf_button.setText("Import PDF Roster")
 
+    def import_website_roster(self):
+        """Extract, review, and persist a roster from a public team website."""
+        url, accepted = QInputDialog.getText(
+            self,
+            "Import Website Roster",
+            "Roster page URL:",
+        )
+        if not accepted or not url.strip():
+            return
+
+        self.import_website_button.setEnabled(False)
+        self.import_website_button.setText("Extracting Website...")
+        try:
+            extracted = RosterEngine.extract(
+                url.strip(),
+                school=self.team_name,
+                season=str(self.season),
+            )
+            normalized = []
+            for index, player in enumerate(extracted):
+                full_name = (
+                    player.get("full_name")
+                    or player.get("name")
+                    or player.get("player_name")
+                    or ""
+                )
+                normalized.append({
+                    "full_name": str(full_name).strip(),
+                    "first_name": player.get("first_name"),
+                    "last_name": player.get("last_name"),
+                    "jersey_number": player.get("jersey_number"),
+                    "position": player.get("position"),
+                    "height": player.get("height"),
+                    "weight": player.get("weight"),
+                    "classification": (
+                        player.get("classification")
+                        or player.get("class_year")
+                    ),
+                    "hometown": player.get("hometown"),
+                    "high_school": player.get("high_school"),
+                    "previous_school": player.get("previous_school"),
+                    "experience": player.get("experience"),
+                    "source_values": player.get("raw_fields") or {},
+                    "custom_fields": player.get("custom_fields") or {},
+                    "source_record_id": str(
+                        player.get("source_record_id")
+                        or player.get("source_row_index")
+                        or index + 1
+                    ),
+                    "source_confidence": player.get("confidence"),
+                    "source_confidence_score": player.get("confidence_score"),
+                    "source_url": player.get("source_url") or url.strip(),
+                    "source_title": player.get("source_title"),
+                    "retrieval_method": player.get("retrieval_method"),
+                })
+
+            review = RosterImportDialog(
+                parent=self,
+                initial_records=normalized,
+                source_label="Website",
+            )
+            if review.exec() != QDialog.DialogCode.Accepted:
+                return
+
+            ready_records = [
+                record for record in review.get_import_records()
+                if str(record.get("full_name") or "").strip()
+            ]
+            if not ready_records:
+                QMessageBox.warning(
+                    self,
+                    "Player Names Required",
+                    "No named players remain after review. No database records were changed.",
+                )
+                return
+
+            answer = QMessageBox.question(
+                self,
+                "Confirm Website Roster Import",
+                (
+                    f"Import {len(ready_records)} named player record(s) "
+                    f"into the {self.team_name} {self.season} roster?\n\n"
+                    "Existing memberships will not be overwritten. "
+                    "Ambiguous identities will be skipped for review."
+                ),
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+            result = self._save_pdf_roster_records(
+                ready_records,
+                None,
+                source_type="Website",
+                source_reference=url.strip(),
+            )
+            self.refresh_memberships()
+            QMessageBox.information(
+                self,
+                "Website Roster Import Complete",
+                (
+                    f"New roster memberships: {result['imported']}\n"
+                    f"Already on roster: {result['already_present']}\n"
+                    f"New player identities: {result['players_created']}\n"
+                    f"Existing identities reused: {result['players_reused']}\n"
+                    f"Ambiguous matches: {result['ambiguous']}\n"
+                    f"Archived identities needing review: {result['archived_review']}\n"
+                    f"Other identity review cases: {result['identity_review']}\n"
+                    f"Skipped (missing name): {result['missing_name']}"
+                ),
+            )
+            self.status_label.setText(
+                f"Website import complete: {result['imported']} new memberships."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Website Roster Import Failed",
+                f"{type(error).__name__}: {error}\n\n"
+                "No partial roster import was committed.",
+            )
+        finally:
+            self.import_website_button.setEnabled(True)
+            self.import_website_button.setText("Import Website Roster")
+
     def import_clipboard_roster(self):
         """Import reviewed clipboard records into this team's selected season."""
         dialog = RosterImportDialog(parent=self)
@@ -1024,6 +1159,7 @@ class RosterMembershipManagementDialog(QDialog):
                 ready_records,
                 None,
                 source_type="Clipboard",
+                source_reference="Clipboard",
             )
             self.refresh_memberships()
             QMessageBox.information(
@@ -1051,7 +1187,7 @@ class RosterMembershipManagementDialog(QDialog):
                 "The database transaction was rolled back.",
             )
 
-    def _save_pdf_roster_records(self, records, pdf_path=None, source_type="PDF"):
+    def _save_pdf_roster_records(self, records, pdf_path=None, source_type="PDF", source_reference=None):
         """
         Save mapped PDF records to the selected roster in one transaction.
 
@@ -1276,7 +1412,7 @@ class RosterMembershipManagementDialog(QDialog):
                                 membership_id,
                                 field_name,
                                 field_value,
-                                str(pdf_path) if pdf_path else None,
+                                source_reference or (str(pdf_path) if pdf_path else None),
                                 source_record_id,
                                 source_page,
                                 confidence,

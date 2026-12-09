@@ -129,7 +129,7 @@ class RosterImportDialog(QDialog):
         ("Social Links", "social_links"),
     ]
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, initial_records=None, source_label="Clipboard"):
         super().__init__(parent)
 
         self.setWindowTitle("Load Roster Data")
@@ -155,6 +155,27 @@ class RosterImportDialog(QDialog):
         self.player_table_columns = []
 
         self.build_ui()
+
+        if initial_records is not None:
+            self.import_result = {
+                "records": deepcopy(initial_records),
+                "analysis": {},
+                "table_rows": [],
+                "header_result": {"headers": []},
+                "column_mapping": {},
+                "source_label": source_label,
+            }
+            self.base_records = deepcopy(initial_records)
+            self.records = deepcopy(initial_records)
+            self.populate_mapping_table()
+            self.populate_player_table()
+            self.update_summary()
+            self.details_label.setText(
+                f"Loaded {len(self.records)} normalized records from {source_label}. "
+                "Review and correct the player data before importing."
+            )
+            self.use_records_button.setEnabled(bool(self.records))
+
         self.showMaximized()
 
     def open_intelligence_review(self):
