@@ -737,6 +737,9 @@ WHERE game_id = %s
                     player_origin = _resolve_manual_data_origin(
                         cur, "player_stat_credits"
                     )
+                    team_origin = _resolve_manual_data_origin(
+                        cur, "team_game_stat_records"
+                    )
                     cur.execute(
                         """
                         SELECT
@@ -826,7 +829,7 @@ WHERE game_id = %s
                 for (team, stat_name, aggregation), records in sorted(team_groups.items()):
                     manual_values = [
                         value for value, origin in records
-                        if origin == player_origin
+                        if origin == team_origin
                     ]
                     selected_values = (
                         manual_values if manual_values
