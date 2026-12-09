@@ -89,12 +89,30 @@ class NewRosterPlayerDialog(QDialog):
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
+                    external_id = (
+                        record.get("external_id")
+                        or record.get("source_player_id")
+                        or record.get("profile_id")
+                    )
+                    source_system = (
+                        record.get("source_system")
+                        or source_type.casefold()
+                    )
+                    if source_type == "Website" and source_reference:
+                        from urllib.parse import urlparse
+                        source_system = (
+                            urlparse(source_reference).netloc.casefold()
+                            or source_system
+                        )
+
                     identity = resolve_player(
                         cur=cur,
                         organization_id=self.organization_id,
                         full_name=full_name,
                         first_name=first_name,
                         last_name=last_name,
+                        external_id=external_id,
+                        source=source_system,
                         create_if_missing=True,
                     )
 
@@ -1044,6 +1062,12 @@ class RosterMembershipManagementDialog(QDialog):
                     "experience": player.get("experience"),
                     "source_values": player.get("raw_fields") or {},
                     "custom_fields": player.get("custom_fields") or {},
+                    "external_id": (
+                        player.get("external_id")
+                        or player.get("source_player_id")
+                        or player.get("profile_id")
+                    ),
+                    "source_system": player.get("source_system"),
                     "source_record_id": str(
                         player.get("source_record_id")
                         or player.get("source_row_index")
