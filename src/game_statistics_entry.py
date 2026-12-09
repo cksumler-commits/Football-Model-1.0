@@ -213,7 +213,10 @@ class GameStatisticsEntryDialog(QDialog):
             SELECT
                 c.game_player_participation_id,
                 sd.stat_code,
-                c.stat_value
+                sd.aggregation_method,
+                c.stat_value,
+                c.play_id,
+                c.data_origin
             FROM player_stat_credits c
             JOIN stat_definitions sd
               ON sd.id = c.stat_definition_id
@@ -223,43 +226,94 @@ class GameStatisticsEntryDialog(QDialog):
             WHERE c.organization_id = %s
               AND c.game_id = %s
               AND gp.team_id = %s
-              AND c.play_id IS NULL
-              AND c.data_origin = %s
               AND c.record_status = 'accepted'
             """,
-            (
-                self.organization_id,
-                self.game_id,
-                team_id,
-                self.player_data_origin,
-            ),
+            (self.organization_id, self.game_id, team_id),
         )
+        grouped = {}
+        for participation_id, code, aggregation, value, play_id, origin in cur.fetchall():
+            key = (participation_id, code)
+            grouped.setdefault(key, []).append(
+                (float(value or 0), play_id, origin, aggregation)
+            )
+
         values = {}
-        for participation_id, code, stat_value in cur.fetchall():
-            values.setdefault(participation_id, {})[code] = stat_value
+        for (participation_id, code), records in grouped.items():
+            aggregation = records[0][3]
+            manual_game = [
+                value for value, play_id, origin, _method in records
+                if play_id is None and origin == self.player_data_origin
+            ]
+            play_values = [
+                value for value, play_id, _origin, _method in records
+                if play_id is not None
+            ]
+            other_game = [
+                value for value, play_id, origin, _method in records
+                if play_id is None and origin != self.player_data_origin
+            ]
+            selected = (
+                manual_game if manual_game
+                else play_values if play_values
+                else other_game
+            )
+            if not selected:
+                continue
+            if aggregation == "max":
+                result = max(selected)
+            elif aggregation == "min":
+                result = min(selected)
+            elif aggregation == "average":
+                result = sum(selected) / len(selected)
+            else:
+                result = sum(selected)
+            values.setdefault(participation_id, {})[code] = result
         return values
 
     def _load_team_values(self, cur, team_id):
         cur.execute(
             """
-            SELECT sd.stat_code, r.stat_value
+            SELECT
+                sd.stat_code,
+                sd.aggregation_method,
+                r.stat_value,
+                r.data_origin
             FROM team_game_stat_records r
             JOIN stat_definitions sd
               ON sd.id = r.stat_definition_id
             WHERE r.organization_id = %s
               AND r.game_id = %s
               AND r.team_id = %s
-              AND r.data_origin = %s
               AND r.record_status = 'accepted'
             """,
-            (
-                self.organization_id,
-                self.game_id,
-                team_id,
-                self.team_data_origin,
-            ),
+            (self.organization_id, self.game_id, team_id),
         )
-        return {code: value for code, value in cur.fetchall()}
+        grouped = {}
+        for code, aggregation, value, origin in cur.fetchall():
+            grouped.setdefault((code, aggregation), []).append(
+                (float(value or 0), origin)
+            )
+
+        values = {}
+        for (code, aggregation), records in grouped.items():
+            manual = [
+                value for value, origin in records
+                if origin == self.team_data_origin
+            ]
+            selected = (
+                manual if manual
+                else [value for value, _origin in records]
+            )
+            if aggregation == "max":
+                result = max(selected)
+            elif aggregation == "min":
+                result = min(selected)
+            elif aggregation == "average":
+                result = sum(selected) / len(selected)
+            else:
+                result = sum(selected)
+            values[code] = result
+        return values
 
     @staticmethod
     def _build_category_grids(tabs, definitions, entities, entity_label, scope):
@@ -348,7 +402,7 @@ class GameStatisticsEntryDialog(QDialog):
         self.status_label.setText(
             f"{len(players)} game-available player(s) loaded for "
             f"{self.team_selector.currentText()}. "
-            "Existing manual game totals are prefilled."
+            "Existing accepted game totals are prefilled; coach-entered values take precedence."
         )
 
     def _save_player_entry(self, cur, participation_id, code, value):
