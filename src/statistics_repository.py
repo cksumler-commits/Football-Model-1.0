@@ -152,24 +152,34 @@ def load_stat_definitions(
         raise ValueError("Stat scope must be 'player' or 'team'.")
 
     sql = """
-        SELECT
-            id, organization_id, stat_code, stat_name, category, scope,
-            unit, aggregation_method, is_derived, display_order, description
-        FROM stat_definitions
-        WHERE (organization_id IS NULL OR organization_id = %s)
-          AND scope = %s
+        WITH candidates AS (
+            SELECT
+                id, organization_id, stat_code, stat_name, category, scope,
+                unit, aggregation_method, is_derived, display_order,
+                description,
+                ROW_NUMBER() OVER (
+                    PARTITION BY stat_code
+                    ORDER BY
+                        CASE WHEN organization_id = %s THEN 0 ELSE 1 END,
+                        id
+                ) AS preference
+            FROM stat_definitions
+            WHERE (organization_id IS NULL OR organization_id = %s)
+              AND scope = %s
     """
-    params = [organization_id, scope]
+    params = [organization_id, organization_id, scope]
     if not include_derived:
         sql += " AND is_derived = FALSE"
     if not include_inactive:
         sql += " AND is_active = TRUE"
     sql += """
-        ORDER BY
-            CASE WHEN organization_id IS NULL THEN 0 ELSE 1 END,
-            display_order,
-            category,
-            stat_name
+        )
+        SELECT
+            id, organization_id, stat_code, stat_name, category, scope,
+            unit, aggregation_method, is_derived, display_order, description
+        FROM candidates
+        WHERE preference = 1
+        ORDER BY display_order, category, stat_name
     """
     with connection.cursor() as cursor:
         cursor.execute(sql, tuple(params))
