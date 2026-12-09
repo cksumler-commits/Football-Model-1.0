@@ -131,6 +131,20 @@ class PlayerStatisticsPage(QWidget):
         self.roster_history_table.setAlternatingRowColors(True)
         right_layout.addWidget(self.roster_history_table)
 
+        imported_fields_label = QLabel("Additional Imported Player Information")
+        imported_fields_label.setStyleSheet("font-weight: bold;")
+        right_layout.addWidget(imported_fields_label)
+
+        self.imported_fields_table = QTableWidget(0, 4)
+        self.imported_fields_table.setHorizontalHeaderLabels([
+            "Team", "Season", "Field", "Imported Value"
+        ])
+        self.imported_fields_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.imported_fields_table.setAlternatingRowColors(True)
+        right_layout.addWidget(self.imported_fields_table)
+
         category_row = QHBoxLayout()
         category_row.addWidget(QLabel("Stat Category:"))
         self.category_filter = QComboBox()
@@ -455,6 +469,37 @@ class PlayerStatisticsPage(QWidget):
                     )
                     roster_history = cur.fetchall()
 
+                    cur.execute(
+                        "SELECT to_regclass('roster_membership_import_fields')"
+                    )
+                    import_fields_table_exists = cur.fetchone()[0] is not None
+                    imported_fields = []
+                    if import_fields_table_exists:
+                        cur.execute(
+                            """
+                            SELECT
+                                t.name,
+                                tr.season,
+                                f.field_name,
+                                f.field_value
+                            FROM roster_membership_import_fields f
+                            JOIN roster_memberships rm
+                              ON rm.id = f.membership_id
+                             AND rm.organization_id = f.organization_id
+                            JOIN team_rosters tr
+                              ON tr.id = rm.roster_id
+                             AND tr.organization_id = rm.organization_id
+                            JOIN teams t
+                              ON t.id = tr.team_id
+                             AND t.organization_id = tr.organization_id
+                            WHERE f.organization_id = %s
+                              AND rm.player_id = %s
+                            ORDER BY tr.season DESC, t.name, f.field_name
+                            """,
+                            (self.organization_id, self.selected_player_id),
+                        )
+                        imported_fields = cur.fetchall()
+
             full_name, first_name, middle_name, last_name, suffix, preferred_name = player
             self.profile_title.setText(preferred_name or full_name or "Player")
             identity_parts = [
@@ -492,6 +537,21 @@ class PlayerStatisticsPage(QWidget):
                         row_index, column, QTableWidgetItem(value)
                     )
             self.roster_history_table.resizeColumnsToContents()
+
+            self.imported_fields_table.setRowCount(len(imported_fields))
+            for row_index, record in enumerate(imported_fields):
+                team, season, field_name, field_value = record
+                values = [
+                    str(team or "—"),
+                    str(season or "—"),
+                    str(field_name or "—"),
+                    str(field_value or "—"),
+                ]
+                for column, value in enumerate(values):
+                    self.imported_fields_table.setItem(
+                        row_index, column, QTableWidgetItem(value)
+                    )
+            self.imported_fields_table.resizeColumnsToContents()
             self._refresh_categories()
             self.refresh_player_stats()
         except Exception as error:
@@ -924,6 +984,7 @@ class PlayerStatisticsPage(QWidget):
         )
         self.identity_details.setText("No player selected.")
         self.roster_history_table.setRowCount(0)
+        self.imported_fields_table.setRowCount(0)
         self.stat_table.setRowCount(0)
         self.game_table.setRowCount(0)
         self.category_filter.clear()
