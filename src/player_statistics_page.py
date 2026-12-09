@@ -100,11 +100,29 @@ class PlayerStatisticsPage(QWidget):
         right_layout.addWidget(self.profile_title)
 
         self.profile_summary = QLabel(
-            "Select a player to view game participation and statistical production."
+            "Select a player to view identity, roster history, participation, and statistical production."
         )
         self.profile_summary.setWordWrap(True)
         self.profile_summary.setStyleSheet("color: gray;")
         right_layout.addWidget(self.profile_summary)
+
+        identity_label = QLabel("Player Identity & Roster History")
+        identity_label.setStyleSheet("font-weight: bold;")
+        right_layout.addWidget(identity_label)
+
+        self.identity_details = QLabel("No player selected.")
+        self.identity_details.setWordWrap(True)
+        right_layout.addWidget(self.identity_details)
+
+        self.roster_history_table = QTableWidget(0, 7)
+        self.roster_history_table.setHorizontalHeaderLabels([
+            "Team", "Season", "Jersey", "Height", "Weight", "Class", "School"
+        ])
+        self.roster_history_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.roster_history_table.setAlternatingRowColors(True)
+        right_layout.addWidget(self.roster_history_table)
 
         category_row = QHBoxLayout()
         category_row.addWidget(QLabel("Stat Category:"))
@@ -290,7 +308,13 @@ class PlayerStatisticsPage(QWidget):
                 with conn.cursor() as cur:
                     cur.execute(
                         """
-                        SELECT full_name
+                        SELECT
+                            full_name,
+                            first_name,
+                            middle_name,
+                            last_name,
+                            suffix,
+                            preferred_name
                         FROM players
                         WHERE id = %s AND organization_id = %s
                         """,
@@ -320,12 +344,68 @@ class PlayerStatisticsPage(QWidget):
                     )
                     summary = cur.fetchone()
 
-            self.profile_title.setText(player[0] or "Player")
+                    cur.execute(
+                        """
+                        SELECT
+                            t.name,
+                            tr.season,
+                            rm.jersey_number,
+                            rm.height_inches,
+                            rm.weight_lbs,
+                            rm.classification,
+                            rm.high_school
+                        FROM roster_memberships rm
+                        JOIN team_rosters tr
+                          ON tr.id = rm.roster_id
+                         AND tr.organization_id = rm.organization_id
+                        JOIN teams t
+                          ON t.id = tr.team_id
+                         AND t.organization_id = tr.organization_id
+                        WHERE rm.organization_id = %s
+                          AND rm.player_id = %s
+                        ORDER BY tr.season DESC, t.name
+                        """,
+                        (self.organization_id, self.selected_player_id),
+                    )
+                    roster_history = cur.fetchall()
+
+            full_name, first_name, middle_name, last_name, suffix, preferred_name = player
+            self.profile_title.setText(preferred_name or full_name or "Player")
+            identity_parts = [
+                value for value in (first_name, middle_name, last_name, suffix)
+                if value
+            ]
+            identity_text = " ".join(identity_parts) or full_name or "Not recorded"
+            if preferred_name and preferred_name != full_name:
+                identity_text += f"  |  Preferred: {preferred_name}"
+            self.identity_details.setText(identity_text)
+
             self.profile_summary.setText(
                 f"Games listed: {summary[0] or 0}  |  "
                 f"Active participation records: {summary[1] or 0}  |  "
                 f"Team history: {summary[2] or 'Not recorded'}"
             )
+
+            self.roster_history_table.setRowCount(len(roster_history))
+            for row_index, record in enumerate(roster_history):
+                team, season, jersey, height, weight, classification, high_school = record
+                height_text = (
+                    f"{int(height) // 12}'{int(height) % 12}\"" if height is not None else "—"
+                )
+                values = [
+                    str(team or "—"),
+                    str(season or "—"),
+                    str(jersey or "—"),
+                    height_text,
+                    f"{weight} lbs" if weight is not None else "—",
+                    str(classification or "—"),
+                    str(high_school or "—"),
+                ]
+                for column, value in enumerate(values):
+                    self.roster_history_table.setItem(
+                        row_index, column, QTableWidgetItem(value)
+                    )
+            self.roster_history_table.resizeColumnsToContents()
             self._refresh_categories()
             self.refresh_player_stats()
         except Exception as error:
@@ -507,8 +587,10 @@ class PlayerStatisticsPage(QWidget):
         self.selected_player_id = None
         self.profile_title.setText("Select a player")
         self.profile_summary.setText(
-            "Select a player to view game participation and statistical production."
+            "Select a player to view identity, roster history, participation, and statistical production."
         )
+        self.identity_details.setText("No player selected.")
+        self.roster_history_table.setRowCount(0)
         self.stat_table.setRowCount(0)
         self.game_table.setRowCount(0)
         self.category_filter.clear()
