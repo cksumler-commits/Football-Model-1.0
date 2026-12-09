@@ -53,18 +53,25 @@ def _resolve_manual_data_origin(cur, table_name):
     if not definitions:
         return "manual"
 
-    constrained_values = set()
-    for definition in definitions:
-        constrained_values.update(re.findall(r"'([^']+)'", definition))
+    allowed_sets = [
+        set(re.findall(r"'([^']+)'", definition))
+        for definition in definitions
+    ]
+    if any(not values for values in allowed_sets):
+        raise ValueError(
+            f"Could not safely interpret the {table_name}.data_origin "
+            "constraint. No statistics were saved."
+        )
 
+    allowed_values = set.intersection(*allowed_sets)
     for candidate in _ORIGIN_CANDIDATES:
-        if candidate in constrained_values:
+        if candidate in allowed_values:
             return candidate
 
     raise ValueError(
-        f"The {table_name}.data_origin constraint does not allow a recognized "
-        f"manual-entry value. Allowed values found: "
-        f"{', '.join(sorted(constrained_values)) or 'could not be parsed'}. "
+        f"The {table_name}.data_origin constraints do not share a recognized "
+        f"manual-entry value. Compatible values found: "
+        f"{', '.join(sorted(allowed_values)) or 'none'}. "
         "No statistics were saved."
     )
 
