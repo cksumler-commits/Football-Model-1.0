@@ -295,6 +295,7 @@ def _contextual_match_evidence(
     nearby_headers,
     sample_values,
     structural_context,
+    alias_context=None,
 ):
     headers = {
         normalize_label(value)
@@ -317,12 +318,20 @@ def _contextual_match_evidence(
     staff_only_fields = {
         "staffrole", "jobtitle", "coachtitle", "recruitingrole",
     }
-    if context == "staff_directory" and normalized_key in player_only_fields:
+    if (
+        alias_context is None
+        and context == "staff_directory"
+        and normalized_key in player_only_fields
+    ):
         return None, 0.0, (
             "This concept describes player roster data, but the context alone "
             "is insufficient to authorize or reject a field mapping."
         )
-    if context == "college_roster" and normalized_key in staff_only_fields:
+    if (
+        alias_context is None
+        and context == "college_roster"
+        and normalized_key in staff_only_fields
+    ):
         return None, 0.0, (
             "This concept describes staff-directory data, but the context alone "
             "is insufficient to authorize or reject a field mapping."
@@ -452,6 +461,7 @@ def interpret_field(request: FieldInterpretationRequest):
                     request.nearby_headers,
                     request.sample_values,
                     request.structural_context,
+                    match[4],
                 )
                 evaluated.append((match, supported, score, reason))
 
