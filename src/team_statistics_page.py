@@ -91,14 +91,11 @@ class TeamStatisticsDialog(QDialog):
                     teams = cur.fetchall()
                     cur.execute(
                         """
-                        SELECT DISTINCT g.season
-                        FROM team_game_stat_records r
-                        JOIN games g
-                          ON g.id = r.game_id
-                         AND g.organization_id = r.organization_id
-                        WHERE r.organization_id = %s
-                          AND g.season IS NOT NULL
-                        ORDER BY g.season DESC
+                        SELECT DISTINCT season
+                        FROM games
+                        WHERE organization_id = %s
+                          AND season IS NOT NULL
+                        ORDER BY season DESC
                         """,
                         (self.organization_id,),
                     )
@@ -193,19 +190,20 @@ class TeamStatisticsDialog(QDialog):
 
                     game_query = """
                         SELECT g.name, g.game_date, t.name, COUNT(r.id)
-                        FROM team_game_stat_records r
-                        JOIN games g
-                          ON g.id = r.game_id
-                         AND g.organization_id = r.organization_id
+                        FROM games g
                         JOIN teams t
-                          ON t.id = r.team_id
-                         AND t.organization_id = r.organization_id
-                        WHERE r.organization_id = %s
-                          AND r.record_status = 'accepted'
+                          ON t.organization_id = g.organization_id
+                         AND t.id IN (g.home_team_id, g.away_team_id)
+                        LEFT JOIN team_game_stat_records r
+                          ON r.organization_id = g.organization_id
+                         AND r.game_id = g.id
+                         AND r.team_id = t.id
+                         AND r.record_status = 'accepted'
+                        WHERE g.organization_id = %s
                     """
                     game_params = [self.organization_id]
                     if team_id is not None:
-                        game_query += " AND r.team_id = %s"
+                        game_query += " AND t.id = %s"
                         game_params.append(team_id)
                     if season is not None:
                         game_query += " AND g.season = %s"
