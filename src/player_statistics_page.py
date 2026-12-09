@@ -472,11 +472,43 @@ class PlayerStatisticsPage(QWidget):
                     roster_history = cur.fetchall()
 
                     cur.execute(
+                        "SELECT to_regclass('roster_membership_import_evidence')"
+                    )
+                    evidence_table_exists = cur.fetchone()[0] is not None
+                    cur.execute(
                         "SELECT to_regclass('roster_membership_import_fields')"
                     )
                     import_fields_table_exists = cur.fetchone()[0] is not None
                     imported_fields = []
-                    if import_fields_table_exists:
+
+                    if evidence_table_exists:
+                        cur.execute(
+                            """
+                            SELECT
+                                t.name,
+                                tr.season,
+                                evidence.field_name,
+                                evidence.field_value,
+                                evidence.source_type,
+                                evidence.source_reference
+                            FROM roster_membership_import_evidence evidence
+                            JOIN roster_memberships rm
+                              ON rm.id = evidence.membership_id
+                             AND rm.organization_id = evidence.organization_id
+                            JOIN team_rosters tr
+                              ON tr.id = rm.roster_id
+                             AND tr.organization_id = rm.organization_id
+                            JOIN teams t
+                              ON t.id = tr.team_id
+                             AND t.organization_id = tr.organization_id
+                            WHERE evidence.organization_id = %s
+                              AND rm.player_id = %s
+                            ORDER BY evidence.created_at DESC, t.name, evidence.field_name
+                            """,
+                            (self.organization_id, self.selected_player_id),
+                        )
+                        imported_fields = cur.fetchall()
+                    elif import_fields_table_exists:
                         cur.execute(
                             """
                             SELECT COUNT(*)
