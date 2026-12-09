@@ -72,6 +72,37 @@ def sync_game_roster_participants(cur, organization_id, game_id):
             "Resolve the team membership conflict before entering statistics."
         )
 
+    cur.execute(
+        """
+        SELECT DISTINCT
+            gp.player_id,
+            gp.team_id,
+            tr.team_id
+        FROM team_rosters tr
+        JOIN roster_memberships rm
+          ON rm.organization_id = tr.organization_id
+         AND rm.roster_id = tr.id
+        JOIN game_player_participation gp
+          ON gp.organization_id = rm.organization_id
+         AND gp.game_id = %s
+         AND gp.player_id = rm.player_id
+        WHERE tr.organization_id = %s
+          AND tr.team_id = ANY(%s)
+          AND tr.season = %s
+          AND tr.status = 'active'
+          AND rm.archived_at IS NULL
+          AND gp.team_id <> tr.team_id
+        """,
+        (game_id, organization_id, team_ids, season),
+    )
+    mismatched_participants = cur.fetchall()
+    if mismatched_participants:
+        raise ValueError(
+            "One or more existing game participants are assigned to a team "
+            "that conflicts with their active seasonal roster. Resolve those "
+            f"records before syncing: {mismatched_participants}."
+        )
+
     inserted = 0
 
     for team_id in team_ids:
