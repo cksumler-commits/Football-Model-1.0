@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QLineEdit,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -44,6 +45,13 @@ class PlayerStatisticsPage(QWidget):
         root.addWidget(subtitle)
 
         filters = QHBoxLayout()
+        filters.addWidget(QLabel("Search:"))
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search player name...")
+        self.search_input.textChanged.connect(self.refresh_players)
+        self.search_input.setMinimumWidth(190)
+        filters.addWidget(self.search_input)
+
         filters.addWidget(QLabel("Team:"))
         self.team_filter = QComboBox()
         self.team_filter.addItem("All Teams", None)
@@ -217,6 +225,10 @@ class PlayerStatisticsPage(QWidget):
         if season is not None:
             query += " AND g.season = %s"
             params.append(season)
+        search_text = self.search_input.text().strip()
+        if search_text:
+            query += " AND p.full_name ILIKE %s"
+            params.append(f"%{search_text}%")
         query += """
             GROUP BY p.id, p.full_name
             ORDER BY p.full_name
