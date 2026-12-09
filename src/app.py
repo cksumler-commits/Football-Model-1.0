@@ -52,6 +52,7 @@ from database import get_connection
 from backup_manager import create_backup
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
+from game_participation import GameParticipationDialog
 from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 
@@ -2445,6 +2446,12 @@ class FootballApp(QMainWindow):
         load_button.clicked.connect(self.load_game)
         game_layout.addWidget(load_button)
 
+        manage_game_roster_button = QPushButton("Manage Game Roster")
+        manage_game_roster_button.clicked.connect(
+            self.manage_game_participation
+        )
+        game_layout.addWidget(manage_game_roster_button)
+
         create_game_button = QPushButton("Create Game")
         create_game_button.clicked.connect(self.create_game)
         game_layout.addWidget(create_game_button)
@@ -4783,6 +4790,32 @@ class FootballApp(QMainWindow):
             return None
 
         return int(game_id)
+
+
+    def manage_game_participation(self):
+        game_id = self.get_selected_game_id()
+        if game_id is None:
+            QMessageBox.warning(
+                self,
+                "No Game Selected",
+                "Select a game before managing its participants.",
+            )
+            return
+
+        try:
+            dialog = GameParticipationDialog(
+                self.organization_id,
+                game_id,
+                get_connection,
+                self,
+            )
+            dialog.exec()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Game Participation Error",
+                f"Could not open the game roster.\\n\\n{error}",
+            )
 
 
 
