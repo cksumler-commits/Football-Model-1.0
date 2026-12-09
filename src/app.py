@@ -52,7 +52,10 @@ from database import get_connection
 from backup_manager import create_backup
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
-from game_participation import GameParticipationDialog
+from game_participation import (
+    GameParticipationDialog,
+    sync_game_roster_participants,
+)
 from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from player_statistics_page import PlayerStatisticsPage
@@ -4890,6 +4893,12 @@ class FootballApp(QMainWindow):
                     created_game = cur.fetchone()
                     if created_game is None:
                         raise ValueError("A game with that name already exists.")
+
+                    # Immediately make the active seasonal rosters for both
+                    # assigned teams available in this game.
+                    sync_game_roster_participants(
+                        cur, self.organization_id, created_game[0]
+                    )
 
             self.refresh_team_perspectives()
             self.refresh_games()
