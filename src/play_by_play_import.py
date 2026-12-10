@@ -782,16 +782,17 @@ def create_import_batch(
                         """
                         INSERT INTO play_import_participant_candidates (
                             organization_id, game_id, source_record_id,
-                            source_jersey_number, source_player_name,
+                            source_jersey_number, source_player_name, participant_yards,
                             role_guess, side_of_ball, match_status, confidence,
                             game_player_participation_id, player_id, team_id, notes
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             organization_id, game_id, source_ids[index],
                             candidate["source_jersey_number"],
                             candidate["source_player_name"],
+                            candidate["participant_yards"],
                             candidate["role_guess"], candidate["side_of_ball"],
                             candidate["match_status"], candidate["confidence"],
                             candidate["game_player_participation_id"],
@@ -1259,7 +1260,7 @@ def apply_reconciliation_decision(
                             cur.execute(
                                 """
                                 SELECT game_player_participation_id, role_guess,
-                                       side_of_ball
+                                       side_of_ball, participant_yards
                                 FROM play_import_participant_candidates
                                 WHERE organization_id = %s
                                   AND source_record_id = %s
@@ -1271,7 +1272,7 @@ def apply_reconciliation_decision(
                                 (organization_id, source_record_id),
                             )
                             seed_global_stat_catalog(connection)
-                            for participation_id, role_guess, side in cur.fetchall():
+                            for participation_id, role_guess, side, participant_yards in cur.fetchall():
                                 save_play_participant(
                                     cur,
                                     organization_id,
@@ -1282,6 +1283,9 @@ def apply_reconciliation_decision(
                                     side_of_ball=side,
                                     notes="Imported from reviewed play-by-play source.",
                                 )
+                                participant_event = dict(event)
+                                if participant_yards is not None:
+                                    participant_event["yards_gained"] = participant_yards
                                 _persist_participant_stat_credits(
                                     cur,
                                     organization_id,
@@ -1289,7 +1293,7 @@ def apply_reconciliation_decision(
                                     play_id,
                                     participation_id,
                                     source_record_id,
-                                    event,
+                                    participant_event,
                                     role_guess,
                                     reviewer_user_id,
                                 )
