@@ -2610,10 +2610,28 @@ def create_missing_player_from_candidate(
                     create_aliases=False,
                 )
                 if resolved["status"] == "ambiguous":
-                    raise ValueError(
-                        "Multiple existing player identities match this source name. "
-                        "Resolve the identity in Player Management instead of creating another."
+                    reason = resolved.get("reason") or (
+                        "This source name may match an existing player identity."
                     )
+                    cur.execute(
+                        """
+                        UPDATE play_import_participant_candidates
+                        SET match_status = 'ambiguous',
+                            confidence = 0.35,
+                            notes = %s
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (
+                            reason,
+                            participant_candidate_id,
+                            organization_id,
+                        ),
+                    )
+                    return {
+                        "status": "ambiguous",
+                        "reason": reason,
+                        "candidate_id": participant_candidate_id,
+                    }
                 player_id = resolved.get("player_id")
                 if player_id is None:
                     raise ValueError("The player identity could not be resolved.")
