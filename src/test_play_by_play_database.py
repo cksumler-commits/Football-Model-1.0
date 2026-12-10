@@ -5,7 +5,10 @@ import unittest
 from database import get_connection
 from football_participant_roles import save_play_participant
 from game_participation import sync_game_roster_participants
-from play_by_play_import import create_import_batch
+from play_by_play_import import (
+    apply_reconciliation_decision,
+    create_import_batch,
+)
 
 
 class PlayByPlayDatabaseTests(unittest.TestCase):
@@ -113,6 +116,143 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, game_id),
                 )
                 self.assertEqual(cursor.fetchone()[0], 2)
+
+    def test_reimport_replaces_old_pbp_credits_without_double_counting(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-reimport-idempotence-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Role Test Team", "RTT"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Taylor Runner", "Taylor", "Runner"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2026, 'active')
+                    RETURNING id
+                    """,
+                    (organization_id, team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "PBP reimport game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+
+        source_records = [{
+            "description": "#21 T.Runner rush middle for 5 yards",
+            "quarter": 1,
+            "game_time": "12:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "Role Test Team",
+        }]
+        batch_ids = []
+        for _ in range(2):
+            batch_id = create_import_batch(
+                get_connection,
+                organization_id,
+                game_id,
+                "clipboard",
+                source_records,
+            )
+            batch_ids.append(batch_id)
+            with get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT id
+                        FROM play_import_reconciliations
+                        WHERE organization_id = %s
+                          AND import_batch_id = %s
+                          AND decision_status = 'pending'
+                        """,
+                        (organization_id, batch_id),
+                    )
+                    reconciliation_id = cursor.fetchone()[0]
+            apply_reconciliation_decision(
+                get_connection,
+                organization_id,
+                reconciliation_id,
+                "accepted",
+                apply_participants=True,
+            )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM plays
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                play_ids = [row[0] for row in cursor.fetchall()]
+                self.assertEqual(len(play_ids), 1)
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM player_stat_credits
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 2)
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_participants
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
 
     def test_pbp_role_import_does_not_overwrite_coach_owned_role(self):
         with get_connection() as connection:
