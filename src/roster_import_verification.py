@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from roster_field_normalization import (
+    normalize_custom_field_data_type,
     normalize_roster_import_record,
     standard_roster_field_for_label,
 )
