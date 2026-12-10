@@ -1619,10 +1619,11 @@ def _insert_imported_play(
         INSERT INTO plays (
             game_name, series_number, play_number, quarter, game_time,
             down, distance, hash, rpn, yards_gained, result_reason,
-            yardline, organization_id, game_id, event_type, possession_team_id
+            yardline, organization_id, game_id, event_type, possession_team_id,
+            down_origin, distance_origin, yards_gained_origin
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s, %s,
-                %s, NULL, %s, %s, %s, %s)
+                %s, NULL, %s, %s, %s, %s, 'source', 'source', 'source')
         RETURNING id
         """,
         (
@@ -1767,10 +1768,18 @@ def _apply_split_correction(
                 SET quarter = %s, game_time = %s, down = %s,
                     distance = %s, rpn = %s, yards_gained = %s,
                     result_reason = %s, event_type = %s,
-                    possession_team_id = %s
+                    possession_team_id = %s,
+                    down_origin = CASE WHEN %s THEN 'source' ELSE down_origin END,
+                    distance_origin = CASE WHEN %s THEN 'source' ELSE distance_origin END,
+                    yards_gained_origin = CASE WHEN %s THEN 'source' ELSE yards_gained_origin END
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 """,
-                tuple(merged) + (existing_play_id, organization_id, game_id),
+                tuple(merged) + (
+                    values['down'] is not None and (overwrite_existing or current[2] in (None, '')),
+                    values['distance'] is not None and (overwrite_existing or current[3] in (None, '')),
+                    values['yards_gained'] is not None and (overwrite_existing or current[5] in (None, '')),
+                    existing_play_id, organization_id, game_id,
+                ),
             )
             play_id = existing_play_id
         else:
@@ -2052,10 +2061,11 @@ def apply_reconciliation_decision(
                             game_name, series_number, play_number, quarter,
                             game_time, down, distance, hash, rpn, yards_gained,
                             result_reason, yardline, organization_id, game_id,
-                            event_type, possession_team_id
+                            event_type, possession_team_id,
+                            down_origin, distance_origin, yards_gained_origin
                         )
                         VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
-                                %s, NULL, %s, %s, %s, %s)
+                                %s, NULL, %s, %s, %s, %s, 'source', 'source', 'source')
                         RETURNING id
                         """,
                         (
@@ -2113,10 +2123,18 @@ def apply_reconciliation_decision(
                         SET quarter = %s, game_time = %s, down = %s,
                             distance = %s, rpn = %s, yards_gained = %s,
                             result_reason = %s, event_type = %s,
-                            possession_team_id = %s
+                            possession_team_id = %s,
+                            down_origin = CASE WHEN %s THEN 'source' ELSE down_origin END,
+                            distance_origin = CASE WHEN %s THEN 'source' ELSE distance_origin END,
+                            yards_gained_origin = CASE WHEN %s THEN 'source' ELSE yards_gained_origin END
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         """,
-                        tuple(merged[:9]) + (play_id, organization_id, game_id),
+                        tuple(merged[:9]) + (
+                            values['down'] is not None and (overwrite_existing or existing[2] in (None, '')),
+                            values['distance'] is not None and (overwrite_existing or existing[3] in (None, '')),
+                            values['yards_gained'] is not None and (overwrite_existing or existing[5] in (None, '')),
+                            play_id, organization_id, game_id,
+                        ),
                     )
 
                 cur.execute(
