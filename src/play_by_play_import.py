@@ -819,6 +819,26 @@ def _opponent_team_id(team_id: int | None, teams: list[Mapping[str, Any]]):
     return other_ids[0] if len(other_ids) == 1 else None
 
 
+def _detect_source_team_prefix(description: str, teams: list[Mapping[str, Any]]):
+    """Recognize a team explicitly labeling the start of a source play row."""
+    text = str(description or "")
+    for team in teams:
+        values = [team.get("name"), team.get("abbreviation"), *(team.get("aliases") or [])]
+        for value in values:
+            alias = _clean(value)
+            if not alias:
+                continue
+            pattern = (
+                r"^\\s*" + re.escape(alias)
+                + r"\\s*(?::|\\||—|-)?\\s+"
+                + r"(?=(?:[1-4](?:st|nd|rd|th)\\b|Q[1-4]\\b|#\\d{1,2}\\b|"
+                  r"\\d{1,2}:[0-5]\\d\\b))"
+            )
+            if re.search(pattern, text, re.I):
+                return team
+    return None
+
+
 def _infer_event_possession_team(
     cur,
     organization_id: int,
@@ -829,6 +849,9 @@ def _infer_event_possession_team(
 ):
     team_ids = [item["id"] for item in teams]
     explicit_name = event.possession_team_name
+    if not explicit_name:
+        prefixed_team = _detect_source_team_prefix(event.description, teams)
+        explicit_name = prefixed_team["name"] if prefixed_team else None
     if explicit_name:
         resolution = resolve_team(
             cur, organization_id, explicit_name, allowed_team_ids=team_ids
@@ -1393,6 +1416,12 @@ def create_import_batch(
 
                 participant_cache[index] = candidates
                 event_payload = _event_payload(event)
+                if not event.possession_team_name:
+                    prefixed_team = _detect_source_team_prefix(
+                        event.description, game_teams
+                    )
+                    if prefixed_team is not None:
+                        event_payload["possession_team_name"] = prefixed_team["name"]
                 if possession_team is not None:
                     event_payload["possession_team_name"] = possession_team["name"]
                     event_payload["possession_team_id"] = possession_team["id"]
