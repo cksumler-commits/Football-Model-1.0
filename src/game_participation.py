@@ -258,6 +258,13 @@ class GameParticipationDialog(QDialog):
         self.resize(1050, 700)
 
         self._load_game_context()
+        # A roster may have been imported after this game was created.
+        # Sync on entry so newly available seasonal players appear immediately.
+        with self.get_connection() as connection:
+            with connection.cursor() as cursor:
+                sync_game_roster_participants(
+                    cursor, self.organization_id, self.game_id
+                )
         self._build_ui()
         self._load_team_roster_options()
         self.refresh_participants()

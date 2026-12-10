@@ -5186,6 +5186,7 @@ class FootballApp(QMainWindow):
             index = self.game_selector.findData(created_game[0])
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
+            self.load_game()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
@@ -5870,6 +5871,7 @@ class FootballApp(QMainWindow):
                         """
                         UPDATE plays
                         SET series_number = %s,
+                            quarter = COALESCE(%s, quarter),
                             drive_ended = FALSE,
                             drive_end_reason = NULL
                         WHERE game_id = %s AND organization_id = %s
@@ -5881,7 +5883,7 @@ class FootballApp(QMainWindow):
                           AND possession_team_id IS NULL
                         RETURNING play_number
                         """,
-                        (next_series, game_id, self.organization_id, last_number),
+                        (next_series, quarter, game_id, self.organization_id, last_number),
                     )
                     blank_rows = cur.fetchall()
                     if blank_rows:

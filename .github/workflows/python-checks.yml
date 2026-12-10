@@ -91,6 +91,22 @@ jobs:
           python src/roster_pdf_diagnostics.py --help
 
 
+      - name: Test statistics catalog and participant roles
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_football_stat_catalog
+          python -m unittest test_football_participant_roles
+
+      - name: Test player names and roster reconstruction
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_player_names
+          python -m unittest test_roster_mapping
+          python -m unittest test_roster_page_intelligence
+          python -m unittest test_roster_pdf
+
       - name: Test football stat entry validation
         env:
           PYTHONPATH: src
@@ -163,6 +179,27 @@ jobs:
                       )
                   """)
                   cursor.execute("""
+                      CREATE TABLE IF NOT EXISTS team_rosters (
+                          id SERIAL PRIMARY KEY,
+                          organization_id INTEGER NOT NULL
+                              REFERENCES organizations(id),
+                          team_id INTEGER NOT NULL REFERENCES teams(id),
+                          season INTEGER NOT NULL,
+                          status TEXT NOT NULL DEFAULT 'active'
+                      )
+                  """)
+                  cursor.execute("""
+                      CREATE TABLE IF NOT EXISTS roster_memberships (
+                          id SERIAL PRIMARY KEY,
+                          organization_id INTEGER NOT NULL
+                              REFERENCES organizations(id),
+                          roster_id INTEGER NOT NULL REFERENCES team_rosters(id),
+                          player_id INTEGER NOT NULL REFERENCES players(id),
+                          jersey_number VARCHAR(20),
+                          archived_at TIMESTAMPTZ
+                      )
+                  """)
+                  cursor.execute("""
                       CREATE TABLE IF NOT EXISTS games (
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
@@ -181,7 +218,19 @@ jobs:
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
                               REFERENCES organizations(id),
-                          game_id INTEGER NOT NULL REFERENCES games(id)
+                          game_id INTEGER NOT NULL REFERENCES games(id),
+                          game_name TEXT,
+                          series_number INTEGER,
+                          play_number INTEGER,
+                          quarter INTEGER,
+                          game_time TEXT,
+                          down INTEGER,
+                          distance INTEGER,
+                          hash TEXT,
+                          rpn TEXT,
+                          yards_gained INTEGER,
+                          result_reason TEXT,
+                          yardline TEXT
                       )
                   """)
 
@@ -285,8 +334,42 @@ jobs:
                   if cursor.fetchone()[0] != 1:
                       raise SystemExit("Ownership transfer did not preserve one owner")
 
-          print("Desktop schema, migration idempotence, and membership rules passed")
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute("""
+                      SELECT table_name, column_name
+                      FROM information_schema.columns
+                      WHERE table_schema = current_schema()
+                        AND table_name IN ('plays', 'teams')
+                  """)
+                  actual_columns = set(cursor.fetchall())
+          required_columns = {
+              ('plays', 'yards_gained_origin'),
+              ('plays', 'down_origin'),
+              ('plays', 'distance_origin'),
+              ('plays', 'drive_ended'),
+              ('plays', 'drive_end_reason'),
+              ('teams', 'archived_at'),
+          }
+          missing_columns = required_columns - actual_columns
+          if missing_columns:
+              raise SystemExit(
+                  'Missing Play Log/team lifecycle columns: '
+                  + repr(sorted(missing_columns))
+              )
+
+          print("Desktop schema, migration idempotence, Play Log fields, and membership rules passed")
           PY
+
+      - name: Test database-backed play-by-play staging
+        env:
+          PYTHONPATH: src
+          FOOTBALL_DB_NAME: football_intelligence_test
+          FOOTBALL_DB_USER: postgres
+          FOOTBALL_DB_PASSWORD: postgres
+          FOOTBALL_DB_HOST: localhost
+          FOOTBALL_DB_PORT: 5432
+        run: python -m unittest test_play_by_play_database
 
       - name: Apply intelligence database migrations
         run: python -m intelligence_service.migrate

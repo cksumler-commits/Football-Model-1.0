@@ -12,7 +12,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from football_stat_catalog import categories, stats_for_category
+from football_stat_catalog import (
+    SIGNED_YARDAGE_STAT_CODES,
+    categories,
+    stats_for_category,
+)
 
 
 @dataclass(frozen=True)
@@ -169,8 +173,7 @@ class StatEntryGrid(QWidget):
             numeric = float(raw_value)
         except (TypeError, ValueError):
             raise ValueError(f"{stat.label} must be numeric.")
-        negative_allowed = stat.unit == "yards" or stat.unit.startswith("yards_per")
-        if numeric < 0 and not negative_allowed:
+        if numeric < 0 and stat.code not in SIGNED_YARDAGE_STAT_CODES:
             raise ValueError(f"{stat.label} cannot be negative.")
         if stat.unit in {"count", "seconds"} and not numeric.is_integer():
             raise ValueError(f"{stat.label} must be a whole number.")
