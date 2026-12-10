@@ -185,7 +185,10 @@ class PlayerStatisticsPage(QWidget):
 
     def open_team_statistics(self):
         dialog = TeamStatisticsDialog(
-            self.organization_id, self.get_connection, self
+            self.organization_id,
+            self.get_connection,
+            self,
+            initial_team_id=self.team_filter.currentData(),
         )
         dialog.exec()
 
