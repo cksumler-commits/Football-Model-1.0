@@ -15,7 +15,10 @@ def resolve_team(cur, organization_id, value, allowed_team_ids=None, include_arc
     if not key:
         return {"status": "missing", "team_id": None, "candidates": []}
 
+    restrict_to_allowed = allowed_team_ids is not None
     allowed = list(dict.fromkeys(int(item) for item in (allowed_team_ids or []) if item is not None))
+    if restrict_to_allowed and not allowed:
+        return {"status": "unmatched", "team_id": None, "candidates": []}
     cur.execute(
         """
         SELECT id
@@ -42,9 +45,9 @@ def resolve_team(cur, organization_id, value, allowed_team_ids=None, include_arc
         """,
         (
             organization_id, include_archived, key, key,
-            bool(allowed), allowed,
+            restrict_to_allowed, allowed,
             organization_id, key, include_archived,
-            bool(allowed), allowed,
+            restrict_to_allowed, allowed,
         ),
     )
     matches = [row[0] for row in cur.fetchall()]
