@@ -2821,7 +2821,7 @@ def apply_reconciliation_decision(
                         ):
                             merged[index] = proposed_value
                     possession_team_id = _resolve_possession_team_id(
-                        cur, organization_id, event.get("possession_team_name")
+                        cur, organization_id, event.get("possession_team_name"), game_id
                     )
                     if possession_team_id is not None and (
                         overwrite_existing or existing_values[8] is None
