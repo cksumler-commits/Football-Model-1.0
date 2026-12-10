@@ -5954,7 +5954,7 @@ class FootballApp(QMainWindow):
                 cur.execute(
                     """
                     SELECT
-                        id, series_number, down, distance, yardline,
+                        id, series_number, down, distance, yardline, yardline_origin,
                         yards_gained, possession_team_id, event_type, rpn,
                         result_reason, drive_ended, down_origin, distance_origin,
                         yards_gained_origin
@@ -5972,6 +5972,7 @@ class FootballApp(QMainWindow):
                     allowed = {
                         "yards_gained", "yards_gained_origin",
                         "down", "down_origin", "distance", "distance_origin",
+                        "yardline", "yardline_origin",
                     }
                     if not set(changes).issubset(allowed):
                         raise ValueError("Calculation engine returned an unsupported field.")
@@ -5997,7 +5998,7 @@ class FootballApp(QMainWindow):
                         row_by_id[int(self.cell_text(row, 12))] = row
                     except (TypeError, ValueError):
                         continue
-                columns = {"down": 4, "distance": 5, "yards_gained": 9}
+                columns = {"down": 4, "distance": 5, "yards_gained": 9, "yardline": 7}
                 for play_id, changes in changes_by_id.items():
                     row = row_by_id.get(play_id)
                     if row is None:
@@ -6386,7 +6387,8 @@ class FootballApp(QMainWindow):
                                 game_id = %s,
                                 yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
                                 down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
-                                distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END
+                                distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END,
+                                yardline_origin = CASE WHEN %s THEN 'manual' ELSE yardline_origin END
                             WHERE id = %s
                               AND organization_id = %s
                             """,
@@ -6395,6 +6397,7 @@ class FootballApp(QMainWindow):
                                     9 in self._pending_autosave_columns.get(row, set()),
                                     4 in self._pending_autosave_columns.get(row, set()),
                                     5 in self._pending_autosave_columns.get(row, set()),
+                                    7 in self._pending_autosave_columns.get(row, set()),
                                     db_id,
                                     self.organization_id,
                              ),
@@ -6427,11 +6430,13 @@ class FootballApp(QMainWindow):
                                 game_id,
                                 down_origin,
                                 distance_origin,
-                                yards_gained_origin
+                                yards_gained_origin,
+                                yardline_origin
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s, %s,
                                 %s, %s, %s, %s, %s, %s, %s, %s,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END,
                                 CASE WHEN %s THEN 'manual' ELSE 'unset' END,
                                 CASE WHEN %s THEN 'manual' ELSE 'unset' END,
                                 CASE WHEN %s THEN 'manual' ELSE 'unset' END
@@ -6444,6 +6449,7 @@ class FootballApp(QMainWindow):
                                     4 in self._pending_autosave_columns.get(row, set()),
                                     5 in self._pending_autosave_columns.get(row, set()),
                                     9 in self._pending_autosave_columns.get(row, set()),
+                                    7 in self._pending_autosave_columns.get(row, set()),
                                 ),
                             )
 
@@ -6496,7 +6502,7 @@ class FootballApp(QMainWindow):
 
     # Remember which game this row belongs to.
         self._pending_autosave_rows[row] = (game_id, game_name)
-        if column in (4, 5, 9):
+        if column in (4, 5, 7, 9):
             self._pending_autosave_columns.setdefault(row, set()).add(column)
 
     # Restart the timer after each edit.
@@ -6664,7 +6670,8 @@ class FootballApp(QMainWindow):
                             game_id = %s,
                             yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
                             down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
-                            distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END
+                            distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END,
+                            yardline_origin = CASE WHEN %s THEN 'manual' ELSE yardline_origin END
                         WHERE id = %s
                           AND organization_id = %s
                           AND game_id = %s
@@ -6674,6 +6681,7 @@ class FootballApp(QMainWindow):
                                 9 in edited_columns,
                                 4 in edited_columns,
                                 5 in edited_columns,
+                                7 in edited_columns,
                                 db_id,
                                 self.organization_id,
                                 game_id,
@@ -6706,11 +6714,13 @@ class FootballApp(QMainWindow):
                             game_id,
                             down_origin,
                             distance_origin,
-                            yards_gained_origin
+                            yards_gained_origin,
+                            yardline_origin
                         )
                         VALUES (
                             %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s, %s,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END,
                             CASE WHEN %s THEN 'manual' ELSE 'unset' END,
                             CASE WHEN %s THEN 'manual' ELSE 'unset' END,
                             CASE WHEN %s THEN 'manual' ELSE 'unset' END
@@ -6723,6 +6733,7 @@ class FootballApp(QMainWindow):
                                 4 in edited_columns,
                                 5 in edited_columns,
                                 9 in edited_columns,
+                                7 in edited_columns,
                             ),
                         )
 
