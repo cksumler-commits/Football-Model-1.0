@@ -3904,6 +3904,8 @@ class FootballApp(QMainWindow):
                     )
             self.refresh_team_perspectives()
             self.refresh_main_team_setting()
+            self.refresh_games()
+            self.update_dashboard()
             QMessageBox.information(
                 self,
                 "Primary Team Updated",
@@ -3931,6 +3933,8 @@ class FootballApp(QMainWindow):
                     )
             self.refresh_team_perspectives()
             self.refresh_main_team_setting()
+            self.refresh_games()
+            self.update_dashboard()
             QMessageBox.information(
                 self,
                 "Primary Team Cleared",
@@ -3952,6 +3956,7 @@ class FootballApp(QMainWindow):
         dialog.exec()
         previous = self.team_perspective_selector.currentData()
         self.refresh_team_perspectives()
+        self.refresh_main_team_setting()
         index = self.team_perspective_selector.findData(previous)
         if index >= 0:
             self.team_perspective_selector.setCurrentIndex(index)
