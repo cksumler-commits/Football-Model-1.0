@@ -81,6 +81,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -c "import app; print('Desktop application imports passed')"
 
+      # Run the game lifecycle cascade check before unrelated UI regression suites.
       - name: Test desktop database migrations
         env:
           PYTHONPATH: src
