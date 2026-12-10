@@ -433,6 +433,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn(("54", "forced_fumble"), roles)
         self.assertIn(("53", "fumble_recovery"), roles)
         self.assertIn(("53", "defensive_returner"), roles)
+        recovery_candidate = next(
+            item for item in candidates
+            if item["source_jersey_number"] == "53"
+            and item["role_guess"] == "fumble_recovery"
+        )
+        self.assertEqual(recovery_candidate["team_reference"], "AMU")
         self.assertIn(("13", "lateral_receiver"), roles)
 
         returner = next(
