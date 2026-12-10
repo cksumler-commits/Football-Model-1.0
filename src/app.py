@@ -6012,7 +6012,14 @@ class FootballApp(QMainWindow):
                 changes_by_id = calculate_play_log_updates(
                     records, edited_fields_by_play=edited_fields_by_play
                 )
-                yardline_conflicts = find_yardline_gain_conflicts(records)
+                reconciled_records = []
+                for record in records:
+                    reconciled = dict(record)
+                    reconciled.update(changes_by_id.get(int(record["id"]), {}))
+                    reconciled_records.append(reconciled)
+                yardline_conflicts = find_yardline_gain_conflicts(
+                    reconciled_records
+                )
 
                 for play_id, changes in changes_by_id.items():
                     allowed = {
