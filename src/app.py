@@ -3753,16 +3753,6 @@ class FootballApp(QMainWindow):
 
 
 
-    def open_team_management(self):
-        dialog = TeamManagementDialog(
-            self.organization_id,
-            get_connection,
-            self
-        )
-
-        dialog.exec()
-
-
     def open_organization_membership(self):
         dialog = OrganizationMembershipDialog(
             self.organization_id,
