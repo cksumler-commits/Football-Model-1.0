@@ -4258,7 +4258,7 @@ class FootballApp(QMainWindow):
             "g.organization_id = c.organization_id",
             "c.record_status = 'accepted'",
         ]
-        params = [self.organization_id, self.organization_id, self.organization_id]
+        params = [self.organization_id, self.organization_id]
         if game_id is not None:
             filters.append("c.game_id = %s")
             params.append(game_id)
@@ -4275,13 +4275,7 @@ class FootballApp(QMainWindow):
             f"""
             WITH definitions AS (
                 SELECT
-                    id, stat_code, stat_name, category, aggregation_method,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY stat_code
-                        ORDER BY
-                            CASE WHEN organization_id = %s THEN 0 ELSE 1 END,
-                            id
-                    ) AS preference
+                    id, stat_code, stat_name, category, aggregation_method
                 FROM stat_definitions
                 WHERE (organization_id IS NULL OR organization_id = %s)
                   AND scope = 'player'
@@ -4310,7 +4304,6 @@ class FootballApp(QMainWindow):
              AND t.organization_id = gp.organization_id
             JOIN definitions sd
               ON sd.id = c.stat_definition_id
-             AND sd.preference = 1
             WHERE {' AND '.join(filters)}
             ORDER BY c.updated_at DESC, c.id DESC
             """,
@@ -4369,7 +4362,6 @@ class FootballApp(QMainWindow):
              AND t.organization_id = r.organization_id
             JOIN definitions sd
               ON sd.id = r.stat_definition_id
-             AND sd.preference = 1
             WHERE {' AND '.join(filters)}
             ORDER BY r.updated_at DESC, r.id DESC
             """,
