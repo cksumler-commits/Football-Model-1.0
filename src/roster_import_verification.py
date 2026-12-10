@@ -172,9 +172,13 @@ class RosterImportVerificationDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText(
             "Confirm & Import Roster"
         )
-        buttons.accepted.connect(self.accept)
+        buttons.accepted.connect(self._accept_mappings)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+
+    def _accept_mappings(self):
+        self._apply_mapping_to_records()
+        self.accept()
 
     def _apply_mapping_to_records(self):
         mapped_records = deepcopy(self.original_records)
@@ -201,13 +205,18 @@ class RosterImportVerificationDialog(QDialog):
                 target = combo.currentData() if combo is not None else "custom"
                 detected = standard_roster_field_for_label(label)
 
+                if detected and target != detected:
+                    fields_to_clear = {
+                        "height": ("height", "height_inches"),
+                        "weight": ("weight", "weight_lbs"),
+                    }.get(detected, (detected,))
+                    for field_name in fields_to_clear:
+                        if str(record.get(field_name) or "") == str(value):
+                            record[field_name] = None
+
                 if target == "ignore":
-                    if detected and str(record.get(detected) or "") == str(value):
-                        record[detected] = None
                     retained_source_values[f"Ignored source: {label}"] = value
                 elif target == "custom":
-                    if detected and str(record.get(detected) or "") == str(value):
-                        record[detected] = None
                     custom_fields[label] = value
                     retained_source_values[f"Source: {label}"] = value
                 else:
