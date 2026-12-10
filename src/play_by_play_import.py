@@ -232,6 +232,7 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
             record["source_line_end"] = nonempty[row_index][0]
             record["record_kind"] = "event"
             record["extraction_status"] = "extracted"
+            record["source_document_text"] = source
             records.append(record)
         if not records:
             raise ValueError("A table header was found, but it contained no data rows.")
@@ -325,6 +326,9 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
     if not records:
         raise ValueError("No play-by-play records could be read from the text.")
 
+    for record in records:
+        record["source_document_text"] = source
+
     covered = sum(
         int(record.get("source_line_end", 0)) - int(record.get("source_line_start", 0)) + 1
         for record in records
@@ -392,9 +396,10 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
             "records": records,
             "source_text": source_text,
             "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
-            "covered_line_count": len(records),
+            "covered_line_count": len([line for line in source_text.splitlines() if line.strip()]),
             "ignored_lines": [],
             "coverage_complete": True,
+            "source_retained": True,
             "extraction_mode": "html_tables",
         }
 
