@@ -1795,6 +1795,13 @@ def _apply_split_correction(
                     or (index == 5 and current_origins[2] == "auto")
                 )
 
+            def split_field_is_manual(index):
+                return (
+                    (index == 2 and current_origins[0] == "manual")
+                    or (index == 3 and current_origins[1] == "manual")
+                    or (index == 5 and current_origins[2] == "manual")
+                )
+
             if not overwrite_existing and any(
                 old not in (None, "")
                 and new not in (None, "")
@@ -1808,7 +1815,11 @@ def _apply_split_correction(
                 )
             merged = [
                 new if new is not None and (
-                    overwrite_existing or old in (None, "") or split_field_is_auto(index)
+                    overwrite_existing
+                    or (
+                        not split_field_is_manual(index)
+                        and (old in (None, "") or split_field_is_auto(index))
+                    )
                 ) else old
                 for index, (old, new) in enumerate(zip(current_values, proposed))
             ]
@@ -1825,9 +1836,24 @@ def _apply_split_correction(
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 """,
                 tuple(merged) + (
-                    values["down"] is not None and (overwrite_existing or current_values[2] in (None, "") or current_origins[0] == "auto"),
-                    values["distance"] is not None and (overwrite_existing or current_values[3] in (None, "") or current_origins[1] == "auto"),
-                    values["yards_gained"] is not None and (overwrite_existing or current_values[5] in (None, "") or current_origins[2] == "auto"),
+                    values["down"] is not None and (
+                        overwrite_existing
+                        or (current_origins[0] != "manual" and (
+                            current_values[2] in (None, "") or current_origins[0] == "auto"
+                        ))
+                    ),
+                    values["distance"] is not None and (
+                        overwrite_existing
+                        or (current_origins[1] != "manual" and (
+                            current_values[3] in (None, "") or current_origins[1] == "auto"
+                        ))
+                    ),
+                    values["yards_gained"] is not None and (
+                        overwrite_existing
+                        or (current_origins[2] != "manual" and (
+                            current_values[5] in (None, "") or current_origins[2] == "auto"
+                        ))
+                    ),
                     existing_play_id, organization_id, game_id,
                 ),
             )
@@ -2171,10 +2197,17 @@ def apply_reconciliation_decision(
                             or (index == 3 and existing_origins[1] == "auto")
                             or (index == 5 and existing_origins[2] == "auto")
                         )
+                        manual_owned = (
+                            (index == 2 and existing_origins[0] == "manual")
+                            or (index == 3 and existing_origins[1] == "manual")
+                            or (index == 5 and existing_origins[2] == "manual")
+                        )
                         if (
                             overwrite_existing
-                            or current_value in (None, "")
-                            or auto_owned
+                            or (
+                                not manual_owned
+                                and (current_value in (None, "") or auto_owned)
+                            )
                         ):
                             merged[index] = proposed_value
                     possession_team_id = _resolve_possession_team_id(
@@ -2197,9 +2230,24 @@ def apply_reconciliation_decision(
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         """,
                         tuple(merged[:9]) + (
-                            values["down"] is not None and (overwrite_existing or existing_values[2] in (None, "") or existing_origins[0] == "auto"),
-                            values["distance"] is not None and (overwrite_existing or existing_values[3] in (None, "") or existing_origins[1] == "auto"),
-                            values["yards_gained"] is not None and (overwrite_existing or existing_values[5] in (None, "") or existing_origins[2] == "auto"),
+                            values["down"] is not None and (
+                                overwrite_existing
+                                or (existing_origins[0] != "manual" and (
+                                    existing_values[2] in (None, "") or existing_origins[0] == "auto"
+                                ))
+                            ),
+                            values["distance"] is not None and (
+                                overwrite_existing
+                                or (existing_origins[1] != "manual" and (
+                                    existing_values[3] in (None, "") or existing_origins[1] == "auto"
+                                ))
+                            ),
+                            values["yards_gained"] is not None and (
+                                overwrite_existing
+                                or (existing_origins[2] != "manual" and (
+                                    existing_values[5] in (None, "") or existing_origins[2] == "auto"
+                                ))
+                            ),
                             play_id, organization_id, game_id,
                         ),
                     )
