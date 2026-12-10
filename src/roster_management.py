@@ -1,3 +1,5 @@
+import traceback
+
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -218,6 +220,7 @@ class RosterManagementDialog(QDialog):
                 self.refresh_rosters()
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Team Load Error",
@@ -293,6 +296,7 @@ class RosterManagementDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Roster Load Error",
@@ -345,6 +349,7 @@ class RosterManagementDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.warning(
                 self,
                 "Roster Creation Error",
@@ -427,6 +432,7 @@ class RosterManagementDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Roster Archive Error",
@@ -582,6 +588,7 @@ class RosterManagementDialog(QDialog):
                 f"Permanently deleted the archived {season} roster. Player and staff identities were retained."
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Roster Deletion Failed",
