@@ -80,8 +80,12 @@ _HEADER_ALIASES = {
     "yards gained": "yards_gained",
     "gain": "yards_gained",
     "team": "possession_team_name",
+    "team name": "possession_team_name",
     "offense": "possession_team_name",
+    "offensive team": "possession_team_name",
+    "offense team": "possession_team_name",
     "possession": "possession_team_name",
+    "possession team": "possession_team_name",
     "play type": "play_type",
     "type": "event_type",
     "sequence": "source_sequence",
@@ -2201,26 +2205,36 @@ def _recalculate_team_game_stats(
                 )
 
 
-def _resolve_possession_team_id(cur, organization_id: int, team_name: str | None):
+def _resolve_possession_team_id(
+    cur,
+    organization_id: int,
+    team_name: str | None,
+    game_id: int | None = None,
+):
     name = _clean(team_name)
     if not name:
         return None
-    cur.execute(
-        """
-        SELECT id
-        FROM teams
-        WHERE organization_id = %s
-          AND (
-              LOWER(name) = LOWER(%s)
-              OR LOWER(COALESCE(abbreviation, '')) = LOWER(%s)
-          )
-        ORDER BY id
-        LIMIT 2
-        """,
-        (organization_id, name, name),
+    allowed_team_ids = None
+    if game_id is not None:
+        cur.execute(
+            """
+            SELECT home_team_id, away_team_id
+            FROM games
+            WHERE organization_id = %s AND id = %s
+            """,
+            (organization_id, game_id),
+        )
+        game = cur.fetchone()
+        if game is None:
+            return None
+        allowed_team_ids = [team_id for team_id in game if team_id is not None]
+    resolution = resolve_team(
+        cur,
+        organization_id,
+        name,
+        allowed_team_ids=allowed_team_ids,
     )
-    matches = cur.fetchall()
-    return matches[0][0] if len(matches) == 1 else None
+    return resolution["team_id"] if resolution["status"] == "matched" else None
 
 
 def _insert_imported_play(
@@ -2234,7 +2248,7 @@ def _insert_imported_play(
 ):
     values = _event_to_play_values(event, game_name)
     possession_team_id = _resolve_possession_team_id(
-        cur, organization_id, event.get("possession_team_name")
+        cur, organization_id, event.get("possession_team_name"), game_id
     )
     cur.execute(
         """
@@ -2392,7 +2406,7 @@ def _apply_split_correction(
                 values["distance"], values["rpn"], values["yards_gained"],
                 values["result_reason"], values["event_type"],
                 _resolve_possession_team_id(
-                    cur, organization_id, event.get("possession_team_name")
+                    cur, organization_id, event.get("possession_team_name"), game_id
                 ),
             ]
             def split_field_is_auto(index):
@@ -2724,21 +2738,10 @@ def apply_reconciliation_decision(
                         (organization_id, game_id),
                     )
                     next_play_number = cur.fetchone()[0]
-                    possession_team_id = None
-                    possession_name = _clean(event.get("possession_team_name"))
-                    if possession_name:
-                        cur.execute(
-                            """
-                            SELECT id FROM teams
-                            WHERE organization_id = %s
-                              AND LOWER(name) = LOWER(%s)
-                            ORDER BY id LIMIT 2
-                            """,
-                            (organization_id, possession_name),
-                        )
-                        team_matches = cur.fetchall()
-                        if len(team_matches) == 1:
-                            possession_team_id = team_matches[0][0]
+                    possession_team_id = _resolve_possession_team_id(
+                        cur, organization_id,
+                        event.get("possession_team_name"), game_id
+                    )
                     cur.execute(
                         """
                         INSERT INTO plays (
