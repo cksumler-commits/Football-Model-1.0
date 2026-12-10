@@ -886,6 +886,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
             self.assertEqual(carrier["player_id"], 11, reference)
             self.assertIsNone(carrier["source_jersey_number"], reference)
 
+        full_name_actions = _extract_action_sequence(
+            "Thomas Carter rush middle for 4 yards"
+        )
+        self.assertEqual(full_name_actions[0]["source_player_name"], "Thomas Carter")
+        self.assertEqual(full_name_actions[0]["action_type"], "rush_or_ball_advance")
+
     def test_duplicate_player_names_are_resolved_by_possession_team_context(self):
         participants = [
             {
