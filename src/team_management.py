@@ -242,6 +242,11 @@ class TeamManagementDialog(QDialog):
     def save_team(self):
         name = self.name_input.text().strip()
         abbreviation = self.abbreviation_input.text().strip() or None
+        if normalize_team_name(name) in {
+            "uapb", "goldenlions", "universityofarkansasatpinebluff"
+        }:
+            name = "University of Arkansas at Pine Bluff"
+            abbreviation = abbreviation or "UAPB"
         conference = self.conference_input.text().strip() or None
         division = self.division_input.text().strip() or None
         alias_values = [
