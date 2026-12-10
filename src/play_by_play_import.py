@@ -2718,6 +2718,100 @@ def create_missing_player_from_candidate(
                 }
 
 
+
+def resolve_existing_player_candidate(
+    connection_factory,
+    organization_id: int,
+    participant_candidate_id: int,
+    player_id: int,
+    team_id: int,
+    reviewer_user_id: int | None = None,
+):
+    """Manually bind an ambiguous source mention to an existing player identity."""
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        game_id, source_player_name, source_jersey_number,
+                        match_status, notes
+                    FROM play_import_participant_candidates
+                    WHERE id = %s AND organization_id = %s
+                    FOR UPDATE
+                    """,
+                    (participant_candidate_id, organization_id),
+                )
+                candidate = cur.fetchone()
+                if candidate is None:
+                    raise ValueError("The player candidate was not found.")
+                game_id, source_name, jersey, match_status, previous_notes = candidate
+                if match_status not in {"ambiguous", "unmatched"}:
+                    raise ValueError(
+                        "Only unresolved or ambiguous player candidates can be manually bound."
+                    )
+
+                result = _ensure_import_player_membership(
+                    cur,
+                    organization_id,
+                    game_id,
+                    source_name,
+                    jersey,
+                    team_id,
+                    candidate_player_id=player_id,
+                    reviewer_user_id=reviewer_user_id,
+                )
+                if result.get("status") not in {"created", "matched"}:
+                    raise ValueError(
+                        result.get("reason")
+                        or "The selected player could not be associated with this game team."
+                    )
+
+                note = (
+                    "Manually resolved to an existing player identity by the reviewer."
+                )
+                if previous_notes:
+                    note += f" Previous automated review: {previous_notes}"
+                cur.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET match_status = 'confirmed',
+                        confidence = 1.0,
+                        game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        notes = %s
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        result["participation_id"],
+                        result["player_id"],
+                        result["team_id"],
+                        reviewer_user_id,
+                        note,
+                        participant_candidate_id,
+                        organization_id,
+                    ),
+                )
+                cur.execute(
+                    """
+                    SELECT name
+                    FROM teams
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (result["team_id"], organization_id),
+                )
+                team_row = cur.fetchone()
+                return {
+                    **result,
+                    "team_name": team_row[0] if team_row else None,
+                    "manually_resolved": True,
+                }
+
+
+
 def _event_to_play_values(event: Mapping[str, Any], game_name: str):
     event_type = _clean(event.get("event_type")) or EVENT_UNKNOWN
     description = _clean(event.get("description"))
