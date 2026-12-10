@@ -68,6 +68,7 @@ from play_log_calculations import (
 )
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
+from statistics_repository import seed_global_stat_catalog
 
 
 
@@ -6968,6 +6969,11 @@ if __name__ == "__main__":
 
     try:
         apply_database_migrations()
+        # Seed the shared football statistic catalog after its schema exists.
+        # This is idempotent and keeps new/updated built-in stats available
+        # without requiring a separate administrator action.
+        with get_connection() as connection:
+            seed_global_stat_catalog(connection)
     except Exception as error:
         QMessageBox.critical(
             None,
