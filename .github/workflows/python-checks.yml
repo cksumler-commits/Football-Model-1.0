@@ -281,6 +281,16 @@ jobs:
           print("Desktop schema, migration idempotence, and membership rules passed")
           PY
 
+      - name: Test database-backed play-by-play staging
+        env:
+          PYTHONPATH: src
+          FOOTBALL_DB_NAME: football_intelligence_test
+          FOOTBALL_DB_USER: postgres
+          FOOTBALL_DB_PASSWORD: postgres
+          FOOTBALL_DB_HOST: localhost
+          FOOTBALL_DB_PORT: 5432
+        run: python -m unittest test_play_by_play_database
+
       - name: Apply intelligence database migrations
         run: python -m intelligence_service.migrate
 
