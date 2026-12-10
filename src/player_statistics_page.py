@@ -291,6 +291,7 @@ class PlayerStatisticsPage(QWidget):
                 JOIN games g
                   ON g.id = gp.game_id
                  AND g.organization_id = gp.organization_id
+                 AND gp.team_id IN (g.home_team_id, g.away_team_id)
                 WHERE gp.organization_id = p.organization_id
                   AND gp.player_id = p.id
                   AND (%s IS NULL OR gp.team_id = %s)
@@ -372,6 +373,7 @@ class PlayerStatisticsPage(QWidget):
                         JOIN games g
                           ON g.id = gp.game_id
                          AND g.organization_id = gp.organization_id
+                         AND gp.team_id IN (g.home_team_id, g.away_team_id)
                         WHERE gp.organization_id = p.organization_id
                           AND gp.player_id = p.id
                           AND g.season = %s
@@ -708,6 +710,7 @@ class PlayerStatisticsPage(QWidget):
             JOIN games g
               ON g.id = c.game_id
              AND g.organization_id = c.organization_id
+             AND gp.team_id IN (g.home_team_id, g.away_team_id)
             WHERE c.organization_id = %s
               AND gp.player_id = %s
               AND c.record_status = 'accepted'
