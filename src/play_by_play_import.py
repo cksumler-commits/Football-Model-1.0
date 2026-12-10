@@ -644,8 +644,8 @@ def _event_payload(event: NormalizedPbpEvent) -> dict[str, Any]:
 
 
 _PLAYER_MENTION = re.compile(
-    r"#(?P<jersey>\d{1,2})\s*(?P<name>(?:[A-Z]\.\s*)?"
-    r"[A-Z][A-Za-z'’-]+(?:\s+[A-Z][A-Za-z'’-]+){0,2})"
+    r"#(?P<jersey>\d{1,2})\s*(?P<name>(?:[A-Z]\.?\s*)?"
+    r"[A-Z][A-Za-z'’-]+(?:\s+(?:[A-Z]\.?|[A-Z][A-Za-z'’-]+)){0,2})"
 )
 
 
