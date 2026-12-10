@@ -49,6 +49,8 @@ def _is_source_metadata_field(display_name):
     label = str(display_name or "").strip().casefold()
     if label == "profile url":
         return False
+    if label in {"table index", "table row", "title"}:
+        return True
     prefixes = (
         "source:", "source ", "website source:", "pdf source:",
         "clipboard source:", "website import status", "pdf import status",
@@ -601,6 +603,7 @@ class RosterMembershipManagementDialog(QDialog):
             QTableWidget.EditTrigger.NoEditTriggers
     )
         self.membership_table.setAlternatingRowColors(True)
+        self.membership_table.verticalHeader().setVisible(False)
         self.membership_table.setShowGrid(True)
         self.membership_table.setWordWrap(False)
         self.membership_table.setMinimumHeight(0)
@@ -663,6 +666,7 @@ class RosterMembershipManagementDialog(QDialog):
         ]
         self.roster_sheet_table.setHorizontalHeaderLabels(self.roster_sheet_columns)
         self.roster_sheet_table.setAlternatingRowColors(True)
+        self.roster_sheet_table.verticalHeader().setVisible(False)
         self.roster_sheet_table.setShowGrid(True)
         self.roster_sheet_table.setWordWrap(False)
         self.roster_sheet_table.setSelectionMode(
@@ -2312,9 +2316,9 @@ class RosterMembershipManagementDialog(QDialog):
             if not field_key:
                 continue
             custom_field_types = record.get("custom_field_types") or {}
-            data_type = str(custom_field_types.get(display_name) or "text").casefold()
-            if data_type not in {"text", "number", "boolean", "dropdown", "multi_select", "url"}:
-                data_type = "text"
+            data_type = normalize_custom_field_data_type(
+                custom_field_types.get(display_name)
+            )
             cur.execute(
                 """
                 INSERT INTO organization_roster_custom_fields (
