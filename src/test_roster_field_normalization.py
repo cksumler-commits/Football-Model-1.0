@@ -13,6 +13,7 @@ class RosterFieldNormalizationTests(unittest.TestCase):
         self.assertEqual(parse_height_inches("6-2"), 74)
         self.assertEqual(parse_height_inches("6 ft 2 in"), 74)
         self.assertEqual(parse_height_inches("74 in"), 74)
+        self.assertEqual(parse_height_inches("74"), 74)
         self.assertIsNone(parse_height_inches("6-12"))
 
     def test_weight_formats(self):
