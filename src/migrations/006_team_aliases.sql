@@ -1,4 +1,7 @@
 -- Organization-scoped aliases for canonical team records.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_id_organization_unique
+    ON teams (id, organization_id);
+
 CREATE TABLE IF NOT EXISTS team_aliases (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
