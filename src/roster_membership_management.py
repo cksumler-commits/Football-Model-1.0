@@ -2,7 +2,6 @@
 import json
 import re
 from pathlib import Path
-from turtle import title
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, QEventLoop
