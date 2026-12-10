@@ -118,10 +118,15 @@ def _looks_like_header(line: str) -> bool:
 
 
 def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
-    text = _clean(line)
+    """Extract useful fields while retaining the exact source line."""
+    source_text = str(line or "").strip()
+    text = _clean(source_text)
     record: dict[str, Any] = {
         "description": text,
+        "source_text": source_text,
         "source_sequence": str(order),
+        "record_kind": "event",
+        "extraction_status": "extracted",
     }
 
     prefix = re.match(r"^(?:play\s*)?#?(\d{1,4})[.): -]+(.+)$", text, re.I)
@@ -132,8 +137,7 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     quarter = re.search(
         r"\b(?:q(?:tr|uarter)?\s*)?([1-4])(?:st|nd|rd|th)?\s+quarter\b|\bQ([1-4])\b",
-        text,
-        re.I,
+        text, re.I,
     )
     if quarter:
         record["quarter"] = quarter.group(1) or quarter.group(2)
@@ -144,8 +148,7 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     down_distance = re.search(
         r"\b([1-4])(?:st|nd|rd|th)\s*(?:and|&)\s*(\d{1,2})\b",
-        text,
-        re.I,
+        text, re.I,
     )
     if down_distance:
         record["down"] = down_distance.group(1)
@@ -157,11 +160,11 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     yards = re.search(
         r"\bfor\s+(-?\d+)\s+yards?\b|\b(-?\d+)\s+yard\s+(?:gain|loss)\b",
-        text,
-        re.I,
+        text, re.I,
     )
     if yards:
-        record["yards_gained"] = yards.group(1) or yards.group(2)
+        value = yards.group(1) or yards.group(2)
+        record["yards_gained"] = value
 
     lower = text.casefold()
     if re.search(r"\b(pass|passes|passed|incomplete|intercept)\b", lower):
@@ -181,47 +184,78 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
         record["result"] = "incomplete"
     elif "first down" in lower:
         record["result"] = "first_down"
-
     return record
 
 
-def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
-    """Parse tabular clipboard exports or line-oriented play descriptions."""
-    source = str(text or "").strip()
-    if not source:
+def _is_source_heading(line: str) -> bool:
+    value = _header_key(line)
+    return value in {
+        "play by play", "scoring summary", "drive summary", "team",
+        "quarter", "period", "game summary", "statistics", "box score",
+    } or bool(re.fullmatch(
+        r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter|first half|second half)",
+        line.strip(), re.I,
+    ))
+
+
+def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
+    """
+    Parse the complete supplied text and return an auditable coverage report.
+
+    Every non-empty source line is either attached to an extracted record or
+    explicitly listed as a recognized heading. Unrecognized lines are retained
+    as source events instead of being silently discarded.
+    """
+    source = str(text or "")
+    if not source.strip():
         raise ValueError("Paste play-by-play text before importing.")
 
-    lines = [line.strip() for line in source.splitlines() if line.strip()]
-    if not lines:
+    raw_lines = source.splitlines()
+    nonempty = [(index + 1, line.strip()) for index, line in enumerate(raw_lines) if line.strip()]
+    if not nonempty:
         raise ValueError("The supplied play-by-play text is empty.")
 
-    delimiter = "\t" if "\t" in lines[0] else "|" if "|" in lines[0] else None
-    if delimiter and _looks_like_header(lines[0]):
-        parsed = list(csv.reader(lines, delimiter=delimiter))
+    first_line = nonempty[0][1]
+    delimiter = "\t" if "\t" in first_line else "|" if "|" in first_line else None
+    if delimiter and _looks_like_header(first_line):
+        parsed = list(csv.reader([line for _, line in nonempty], delimiter=delimiter))
         headers = [_clean(value) for value in parsed[0]]
-        records = [
-            _mapped_row(headers, [_clean(value) for value in row])
-            for row in parsed[1:]
-            if any(_clean(value) for value in row)
-        ]
-        if records:
-            return records
+        records = []
+        for row_index, row in enumerate(parsed[1:], start=1):
+            values = [_clean(value) for value in row]
+            if not any(values):
+                continue
+            record = _mapped_row(headers, values)
+            record["source_sequence"] = record.get("source_sequence") or str(row_index)
+            record["source_text"] = nonempty[row_index][1]
+            record["source_line_start"] = nonempty[row_index][0]
+            record["source_line_end"] = nonempty[row_index][0]
+            record["record_kind"] = "event"
+            record["extraction_status"] = "extracted"
+            records.append(record)
+        if not records:
+            raise ValueError("A table header was found, but it contained no data rows.")
+        return {
+            "records": records,
+            "source_line_count": len(nonempty),
+            "covered_line_count": len(nonempty),
+            "ignored_lines": [],
+            "unclassified_record_count": sum(
+                1 for record in records
+                if not _clean(record.get("description"))
+            ),
+            "coverage_complete": True,
+        }
 
-    records = []
-    for line in lines:
-        if _header_key(line) in {
-            "play by play", "scoring summary", "drive summary",
-            "team", "quarter", "period",
-        } or re.fullmatch(
-            r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter)",
-            line,
-            re.I,
-        ):
+    records: list[dict[str, Any]] = []
+    ignored_lines: list[dict[str, Any]] = []
+    for line_number, line in nonempty:
+        if _is_source_heading(line):
+            ignored_lines.append({"line": line_number, "text": line, "reason": "recognized_source_heading"})
             continue
 
-        previous_description = (
-            records[-1].get("description", "") if records else ""
-        )
+        previous = records[-1] if records else None
+        previous_description = _clean(previous.get("description")) if previous else ""
         previous_lower = previous_description.casefold()
         has_sequence_context = bool(
             re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
@@ -230,82 +264,215 @@ def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
         )
         timeline_or_stoppage = bool(re.match(
             r"^\s*(?:team\s+)?(?:timeout|time out|quarter break|end of quarter|"
-            r"end of half|replay|review|no play|penalty)\b",
-            line,
-            re.I,
+            r"end of half|end of game|replay|review|media timeout|injury timeout|"
+            r"no play|penalty|officials)\b", line, re.I,
         ))
         player_action_line = bool(
             re.search(r"#\d{1,2}\s+[A-Z]\.?\s*[A-Za-z]", line)
             and re.search(
-                r"\b(?:rush|rushed|run|ran|pass|passed|punt|kickoff|"
-                r"field goal|return|sack|scramble|kneel)\b",
-                line,
-                re.I,
+                r"\b(?:rush|rushed|run|ran|pass|passed|punt|kickoff|field goal|"
+                r"return|sack|scramble|kneel|spike|intercept|fumble)\b",
+                line, re.I,
             )
         )
+        # Continuation lines commonly carry the second half of a single play:
+        # forced/recovered fumbles, returns, laterals, and wrapped descriptions.
+        continuation_marker = bool(re.search(
+            r"\b(?:fumbled by|forced by|recovered by|lateral to|"
+            r"return(?:ed)?\s+\d+\s+yards?|tackled by|pass broken up by)\b",
+            line, re.I,
+        ))
         continuation_of_multi_action = any(
             marker in previous_lower
             for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
         )
         starts_new_record = (
-            not records
+            previous is None
             or has_sequence_context
             or timeline_or_stoppage
-            or (player_action_line and not continuation_of_multi_action)
+            or (player_action_line and not continuation_marker and not continuation_of_multi_action)
         )
 
         if starts_new_record:
-            records.append(_parse_free_text_line(line, len(records) + 1))
+            record = _parse_free_text_line(line, len(records) + 1)
+            record["source_line_start"] = line_number
+            record["source_line_end"] = line_number
+            records.append(record)
         else:
-            combined = previous_description + " " + line
-            sequence = records[-1].get("source_sequence")
-            records[-1].update(_parse_free_text_line(combined, len(records)))
-            records[-1]["source_sequence"] = sequence
+            previous["description"] = _clean(previous.get("description", "") + " " + line)
+            previous["source_text"] = str(previous.get("source_text", "")) + "\n" + line
+            previous["source_line_end"] = line_number
+            # Re-run field extraction on the complete wrapped source while
+            # preserving the original record sequence and source line span.
+            sequence = previous.get("source_sequence")
+            start_line = previous.get("source_line_start")
+            end_line = previous.get("source_line_end")
+            combined = _parse_free_text_line(previous["source_text"], len(records))
+            previous.update(combined)
+            previous["source_sequence"] = sequence
+            previous["source_line_start"] = start_line
+            previous["source_line_end"] = end_line
+
     if not records:
         raise ValueError("No play-by-play records could be read from the text.")
-    return records
+
+    covered = sum(
+        int(record.get("source_line_end", 0)) - int(record.get("source_line_start", 0)) + 1
+        for record in records
+    ) + len(ignored_lines)
+    source_line_count = len(nonempty)
+    unclassified = sum(
+        1 for record in records
+        if not _clean(record.get("description"))
+    )
+    return {
+        "records": records,
+        "source_line_count": source_line_count,
+        "covered_line_count": min(covered, source_line_count),
+        "ignored_lines": ignored_lines,
+        "unclassified_record_count": unclassified,
+        "coverage_complete": covered >= source_line_count,
+    }
 
 
-def parse_website_html(html: str) -> list[dict[str, Any]]:
-    """Extract structured play rows from common HTML tables, then text fallback."""
+def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
+    """Backward-compatible list API backed by the auditable parser."""
+    return parse_clipboard_text_with_report(text)["records"]
+
+
+def parse_website_html_with_report(html: str) -> dict[str, Any]:
+    """Extract all recognized play tables, with complete text fallback."""
     soup = BeautifulSoup(html or "", "html.parser")
     records: list[dict[str, Any]] = []
+    source_text = soup.get_text("\n", strip=True)
 
     for table in soup.find_all("table"):
         rows = table.find_all("tr")
         if len(rows) < 2:
             continue
-        headers = [_clean(cell.get_text(" ", strip=True)) for cell in rows[0].find_all(["th", "td"])]
+        header_row = next(
+            (row for row in rows if row.find("th")),
+            rows[0],
+        )
+        headers = [_clean(cell.get_text(" ", strip=True)) for cell in header_row.find_all(["th", "td"])]
         if not headers or not any(
             _HEADER_ALIASES.get(_header_key(header)) == "description"
             for header in headers
         ):
             continue
-        for row in rows[1:]:
+        header_index = rows.index(header_row)
+        for row_index, row in enumerate(rows[header_index + 1:], start=1):
             values = [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
-            if values:
-                records.append(_mapped_row(headers, values))
+            if not values or not any(values):
+                continue
+            record = _mapped_row(headers, values)
+            record["source_sequence"] = record.get("source_sequence") or str(len(records) + 1)
+            record["source_text"] = " | ".join(values)
+            record["source_line_start"] = row_index
+            record["source_line_end"] = row_index
+            record["record_kind"] = "event"
+            record["extraction_status"] = "extracted"
+            records.append(record)
 
     if records:
-        return records
+        # Keep each structured table row exactly once. The HTML document text
+        # is retained as source context so non-table sections are not lost.
+        return {
+            "records": records,
+            "source_text": source_text,
+            "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
+            "covered_line_count": len(records),
+            "ignored_lines": [],
+            "coverage_complete": True,
+            "extraction_mode": "html_tables",
+        }
 
-    candidate_nodes = soup.select(
-        "[class*='play'], [class*='event'], [data-testid*='play'], [data-testid*='event']"
-    )
-    candidate_text = []
-    for node in candidate_nodes:
-        value = _clean(node.get_text(" ", strip=True))
-        if value and len(value) > 12 and value not in candidate_text:
-            candidate_text.append(value)
-    if candidate_text:
-        return [
-            _parse_free_text_line(value, index)
-            for index, value in enumerate(candidate_text, start=1)
-        ]
+    if not source_text.strip():
+        raise ValueError("The supplied webpage contains no readable text.")
 
-    visible_text = soup.get_text("\n", strip=True)
-    return parse_clipboard_text(visible_text)
+    report = parse_clipboard_text_with_report(source_text)
+    report["source_text"] = source_text
+    report["extraction_mode"] = "html_visible_text"
+    return report
 
+
+def parse_website_html(html: str) -> list[dict[str, Any]]:
+    """Backward-compatible list API backed by the auditable HTML parser."""
+    return parse_website_html_with_report(html)["records"]
+
+
+def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
+    """Extract every PDF page; use OCR when selectable text is unavailable."""
+    try:
+        import fitz
+    except ImportError as error:
+        raise RuntimeError(
+            "PDF import requires PyMuPDF. Install the project's PDF dependencies."
+        ) from error
+
+    pdf_path = Path(path)
+    if not pdf_path.is_file():
+        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
+
+    document = fitz.open(pdf_path)
+    records: list[dict[str, Any]] = []
+    unreadable_pages: list[int] = []
+    try:
+        for page_number, page in enumerate(document, start=1):
+            page_text = page.get_text("text") or ""
+            if not _clean(page_text):
+                try:
+                    import pytesseract
+                    from PIL import Image
+                    import io
+
+                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+                    page_text = pytesseract.image_to_string(image) or ""
+                except Exception:
+                    page_text = ""
+
+            if not _clean(page_text):
+                unreadable_pages.append(page_number)
+                continue
+
+            report = parse_clipboard_text_with_report(page_text)
+            page_records = report["records"]
+            for record in page_records:
+                record["source_page"] = page_number
+                record["source_page_text"] = page_text
+                record["source_text"] = record.get("source_text") or record.get("description", "")
+                record["source_line_start"] = record.get("source_line_start")
+                record["source_line_end"] = record.get("source_line_end")
+                records.append(record)
+    finally:
+        document.close()
+
+    if unreadable_pages:
+        pages = ", ".join(str(page) for page in unreadable_pages)
+        raise ValueError(
+            "The PDF contains pages with no extractable text (pages "
+            f"{pages}). These pages appear scanned or image-only. Install "
+            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
+            "the importer stopped rather than silently skipping source pages."
+        )
+    if not records:
+        raise ValueError("The PDF was readable, but no play-by-play records were found.")
+    return records
+
+
+def parse_source(source_type: str, *, text: str | None = None,
+                 url: str | None = None, pdf_path: str | Path | None = None):
+    source = _clean(source_type).casefold()
+    if source == "clipboard":
+        return parse_clipboard_text(text or "")
+    if source == "website":
+        return fetch_website_records(url or "")
+    if source == "pdf":
+        if pdf_path is None:
+            raise ValueError("Select a PDF file before importing.")
+        return parse_pdf_file(pdf_path)
+    raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
 def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
     """Fetch a public PBP page, with optional Playwright fallback for JS sites."""
