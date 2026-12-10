@@ -284,6 +284,10 @@ class TeamManagementDialog(QDialog):
             if alias_key not in seen_alias_keys:
                 aliases.append((alias, alias_key))
                 seen_alias_keys.add(alias_key)
+        if normalize_team_name(name) == "universityofarkansasatpinebluff":
+            if "goldenlions" not in seen_alias_keys:
+                aliases.append(("Golden Lions", "goldenlions"))
+                seen_alias_keys.add("goldenlions")
         if not name:
             QMessageBox.warning(
                 self, "Team Name Required",
