@@ -169,7 +169,8 @@ class StatEntryGrid(QWidget):
             numeric = float(raw_value)
         except (TypeError, ValueError):
             raise ValueError(f"{stat.label} must be numeric.")
-        if numeric < 0:
+        negative_allowed = stat.unit == "yards" or stat.unit.startswith("yards_per")
+        if numeric < 0 and not negative_allowed:
             raise ValueError(f"{stat.label} cannot be negative.")
         if stat.unit in {"count", "seconds"} and not numeric.is_integer():
             raise ValueError(f"{stat.label} must be a whole number.")
