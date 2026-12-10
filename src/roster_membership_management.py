@@ -1585,7 +1585,12 @@ class RosterMembershipManagementDialog(QDialog):
             if not imported_value:
                 continue
             current_value = existing_values.get(str(display_name))
-            if current_value is None or str(current_value) == imported_value:
+            if current_value is None or not str(current_value).strip():
+                record.setdefault("accepted_updates", {})[
+                    f"custom_field::{display_name}"
+                ] = imported_value
+                continue
+            if str(current_value) == imported_value:
                 continue
             changes.append({
                 "record_index": record_index,
@@ -1637,16 +1642,19 @@ class RosterMembershipManagementDialog(QDialog):
                                 current_role = staff_matches[0][1]
                                 incoming_role = str(record.get("staff_role") or "").strip()
                                 if incoming_role and incoming_role != str(current_role or ""):
-                                    changes.append({
-                                        "record_index": record_index,
-                                        "membership_id": staff_matches[0][0],
-                                        "player_name": full_name,
-                                        "field_name": "role_title",
-                                        "field_label": "Staff Role / Title",
-                                        "current_value": str(current_role or ""),
-                                        "imported_value": incoming_role,
-                                        "imported_value_raw": incoming_role,
-                                    })
+                                    if current_role is None or not str(current_role).strip():
+                                        records[record_index].setdefault("accepted_updates", {})["role_title"] = incoming_role
+                                    else:
+                                        changes.append({
+                                            "record_index": record_index,
+                                            "membership_id": staff_matches[0][0],
+                                            "player_name": full_name,
+                                            "field_name": "role_title",
+                                            "field_label": "Staff Role / Title",
+                                            "current_value": str(current_role or ""),
+                                            "imported_value": incoming_role,
+                                            "imported_value_raw": incoming_role,
+                                        })
                                 self._append_custom_field_update_candidates(
                                     cur, record, record_index, full_name,
                                     staff_matches[0][0], True, changes,
@@ -1714,6 +1722,9 @@ class RosterMembershipManagementDialog(QDialog):
                                 continue
                             current_value = existing.get(field_name)
                             if str(current_value or "") == str(imported_value):
+                                continue
+                            if current_value is None or not str(current_value).strip():
+                                records[record_index].setdefault("accepted_updates", {})[field_name] = imported_value
                                 continue
                             if field_name == "height_inches":
                                 current_display = (
