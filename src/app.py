@@ -69,6 +69,7 @@ from play_log_calculations import (
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
+from team_identity import resolve_team
 
 
 
@@ -3880,26 +3881,48 @@ class FootballApp(QMainWindow):
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, name
-                    FROM teams
-                    WHERE organization_id = %s
-                      AND archived_at IS NULL
-                    ORDER BY name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias_value, ' / ' ORDER BY a.alias_value)
+                            FROM team_identity_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                              AND a.verification_status = 'verified'
+                        ), '')
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                      AND t.archived_at IS NULL
+                    ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                teams = cur.fetchall()
+                teams = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
 
                 cur.execute(
                     """
-                    SELECT id, name
-                    FROM teams
-                    WHERE organization_id = %s
-                    ORDER BY name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias_value, ' / ' ORDER BY a.alias_value)
+                            FROM team_identity_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                              AND a.verification_status = 'verified'
+                        ), '')
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                    ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                all_teams = cur.fetchall()
+                all_teams = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
 
                 cur.execute(
                     """
@@ -3939,14 +3962,25 @@ class FootballApp(QMainWindow):
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT t.id, t.name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias_value, ' / ' ORDER BY a.alias_value)
+                            FROM team_identity_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                              AND a.verification_status = 'verified'
+                        ), '')
                     FROM teams t
                     WHERE t.organization_id = %s
                     ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                rows = cur.fetchall()
+                rows = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
                 cur.execute(
                     "SELECT main_team_id FROM organizations WHERE id = %s",
                     (self.organization_id,),
@@ -4074,43 +4108,25 @@ class FootballApp(QMainWindow):
         if not name:
             return None
 
-        cur.execute(
-            """
-            SELECT id
-            FROM teams
-            WHERE organization_id = %s
-              AND archived_at IS NULL
-              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
-            ORDER BY id
-            LIMIT 2
-            """,
-            (self.organization_id, name),
-        )
-        matches = cur.fetchall()
-        if len(matches) > 1:
+        resolution = resolve_team(cur, self.organization_id, name)
+        if resolution["status"] == "matched":
+            return resolution["team_id"]
+        if resolution["status"] == "ambiguous":
             raise ValueError(
-                f"More than one team matches '{name}'. Resolve the duplicate team records first."
+                f"'{name}' matches more than one team or alternate name. "
+                "Resolve the duplicate team identities in Team Management."
             )
-        if matches:
-            return matches[0][0]
-
-        cur.execute(
-            """
-            SELECT id
-            FROM teams
-            WHERE organization_id = %s
-              AND archived_at IS NOT NULL
-              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
-            ORDER BY id
-            LIMIT 1
-            """,
-            (self.organization_id, name),
+        archived_resolution = resolve_team(
+            cur, self.organization_id, name, include_archived=True
         )
-        archived_match = cur.fetchone()
-        if archived_match:
+        if archived_resolution["status"] == "matched":
             raise ValueError(
-                f"'{name}' is archived. Restore that team in Team Management "
-                "or choose a different name before creating this game."
+                f"'{name}' belongs to an archived team. Restore that team in "
+                "Team Management before assigning it to a new game."
+            )
+        if archived_resolution["status"] == "ambiguous":
+            raise ValueError(
+                f"'{name}' matches multiple archived team identities. Resolve them first."
             )
 
         cur.execute(
