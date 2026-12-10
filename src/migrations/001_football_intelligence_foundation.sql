@@ -182,8 +182,8 @@ CREATE TABLE IF NOT EXISTS player_stat_credits (
     organization_id INTEGER NOT NULL REFERENCES organizations(id),
     game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
     game_player_participation_id BIGINT NOT NULL
-        REFERENCES game_player_participation(id),
-    play_id INTEGER REFERENCES plays(id) ON DELETE SET NULL,
+        REFERENCES game_player_participation(id) ON DELETE CASCADE,
+    play_id INTEGER REFERENCES plays(id) ON DELETE CASCADE,
     stat_definition_id BIGINT NOT NULL REFERENCES stat_definitions(id),
     stat_value NUMERIC(14, 3) NOT NULL,
     data_origin VARCHAR(32) NOT NULL DEFAULT 'manual',
