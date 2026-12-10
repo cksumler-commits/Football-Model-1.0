@@ -10,6 +10,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_teams_organization_id_id
     ON teams (organization_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_games_organization_id_id
     ON games (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_plays_organization_id_id
+    ON plays (organization_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_plays_organization_game_id
     ON plays (organization_id, game_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_players_organization_id_id
@@ -108,8 +110,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'play_participants_participation_same_org_fkey') THEN
         ALTER TABLE play_participants
             ADD CONSTRAINT play_participants_participation_same_org_fkey
-            FOREIGN KEY (organization_id, game_player_participation_id)
-            REFERENCES game_player_participation (organization_id, id)
+            FOREIGN KEY (organization_id, game_id, game_player_participation_id)
+            REFERENCES game_player_participation (organization_id, game_id, id)
             NOT VALID;
     END IF;
 
@@ -180,8 +182,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'play_import_candidates_play_same_org_fkey') THEN
         ALTER TABLE play_import_participant_candidates
             ADD CONSTRAINT play_import_candidates_play_same_org_fkey
-            FOREIGN KEY (organization_id, play_id)
-            REFERENCES plays (organization_id, id)
+            FOREIGN KEY (organization_id, game_id, play_id)
+            REFERENCES plays (organization_id, game_id, id)
             NOT VALID;
     END IF;
 
