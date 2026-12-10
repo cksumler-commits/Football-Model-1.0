@@ -520,9 +520,9 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         # the rendered-page fallback instead of being accepted as a full import.
         recognizable_static_event = any(
             re.search(
-                r"\\b(?:rush|rushed|run|ran|pass|passed|incomplete|intercept|"
+                r"\b(?:rush|rushed|run|ran|pass|passed|incomplete|intercept|"
                 r"fumble|punt|kickoff|field goal|timeout|no play|penalty|"
-                r"return|sack|touchdown)\\b",
+                r"return|sack|touchdown)\b",
                 _clean(record.get("description")), re.I,
             )
             for record in static_records
