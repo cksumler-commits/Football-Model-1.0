@@ -109,6 +109,23 @@ jobs:
                       )
                   """)
                   cursor.execute("""
+                      CREATE TABLE IF NOT EXISTS app_users (
+                          id SERIAL PRIMARY KEY,
+                          username TEXT NOT NULL,
+                          password_hash TEXT NOT NULL
+                      )
+                  """)
+                  cursor.execute("""
+                      CREATE TABLE IF NOT EXISTS organization_members (
+                          organization_id INTEGER NOT NULL
+                              REFERENCES organizations(id),
+                          user_id INTEGER NOT NULL REFERENCES app_users(id),
+                          role VARCHAR(32) NOT NULL,
+                          PRIMARY KEY (organization_id, user_id),
+                          UNIQUE (user_id)
+                      )
+                  """)
+                  cursor.execute("""
                       CREATE TABLE IF NOT EXISTS teams (
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
@@ -159,6 +176,7 @@ jobs:
               )
 
           required = {
+              "organization_membership_events",
               "game_player_participation",
               "player_identity_aliases",
               "stat_definitions",
