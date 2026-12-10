@@ -1889,6 +1889,33 @@ def create_import_batch(
                             candidate["team_id"] = _opponent_team_id(
                                 possession_team_id, game_teams
                             )
+
+                    if candidate.get("role_guess") == "fumble_recovery":
+                        # If the same player is also described as returning the
+                        # recovered ball, reuse that participant's supported
+                        # team evidence instead of leaving the recovery detached.
+                        related_return = next(
+                            (
+                                item for item in candidates
+                                if item.get("source_jersey_number") == candidate.get("source_jersey_number")
+                                and _source_names_compatible(
+                                    item.get("source_player_name", ""),
+                                    candidate.get("source_player_name", ""),
+                                )
+                                and item.get("role_guess") == "defensive_returner"
+                                and item.get("team_id") is not None
+                            ),
+                            None,
+                        )
+                        if candidate.get("team_id") is None and related_return:
+                            candidate["team_id"] = related_return["team_id"]
+                        if candidate.get("team_id") is not None and possession_team_id is not None:
+                            candidate["side_of_ball"] = (
+                                "offense"
+                                if candidate["team_id"] == possession_team_id
+                                else "defense"
+                            )
+
                     expected_team_id = (
                         possession_team_id
                         if candidate.get("side_of_ball") == "offense"
