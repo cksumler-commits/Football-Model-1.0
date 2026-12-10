@@ -1271,6 +1271,120 @@ def _persist_participant_stat_credits(
     return inserted
 
 
+def _recalculate_team_game_stats(
+    connection,
+    cur,
+    organization_id: int,
+    game_id: int,
+    created_by_user_id: int | None,
+    batch_id: int,
+):
+    """Refresh calculated team totals from accepted plays without touching coach entries."""
+    seed_global_stat_catalog(connection)
+    cur.execute(
+        """
+        SELECT
+            possession_team_id,
+            COUNT(*) FILTER (
+                WHERE COALESCE(event_type, 'scrimmage') = 'scrimmage'
+                  AND COALESCE(rpn, '') IN ('R', 'P', '')
+            ) AS team_plays,
+            COALESCE(SUM(yards_gained) FILTER (
+                WHERE COALESCE(event_type, 'scrimmage') = 'scrimmage'
+                  AND COALESCE(rpn, '') IN ('R', 'P', '')
+            ), 0) AS team_total_yards,
+            COALESCE(SUM(yards_gained) FILTER (
+                WHERE COALESCE(event_type, 'scrimmage') = 'scrimmage'
+                  AND rpn = 'R'
+            ), 0) AS team_rush_yards,
+            COALESCE(SUM(yards_gained) FILTER (
+                WHERE COALESCE(event_type, 'scrimmage') = 'scrimmage'
+                  AND rpn = 'P'
+            ), 0) AS team_pass_yards
+        FROM plays
+        WHERE organization_id = %s
+          AND game_id = %s
+          AND possession_team_id IS NOT NULL
+        GROUP BY possession_team_id
+        """,
+        (organization_id, game_id),
+    )
+    team_totals = cur.fetchall()
+    metrics = (
+        "team_plays",
+        "team_total_yards",
+        "team_rush_yards",
+        "team_pass_yards",
+    )
+    for team_id, *values in team_totals:
+        for stat_code, stat_value in zip(metrics, values):
+            cur.execute(
+                """
+                SELECT id
+                FROM stat_definitions
+                WHERE stat_code = %s
+                  AND (organization_id = %s OR organization_id IS NULL)
+                  AND scope = 'team'
+                  AND is_active = TRUE
+                ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
+                LIMIT 1
+                """,
+                (stat_code, organization_id, organization_id),
+            )
+            definition = cur.fetchone()
+            if definition is None:
+                continue
+            stat_definition_id = definition[0]
+            cur.execute(
+                """
+                SELECT id
+                FROM team_game_stat_records
+                WHERE organization_id = %s
+                  AND game_id = %s
+                  AND team_id = %s
+                  AND stat_definition_id = %s
+                  AND data_origin = 'calculated'
+                ORDER BY id
+                LIMIT 1
+                """,
+                (organization_id, game_id, team_id, stat_definition_id),
+            )
+            existing = cur.fetchone()
+            if existing:
+                cur.execute(
+                    """
+                    UPDATE team_game_stat_records
+                    SET stat_value = %s,
+                        record_status = 'accepted',
+                        created_by_user_id = %s,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        stat_value, created_by_user_id,
+                        f"Calculated from accepted play records; latest batch #{batch_id}.",
+                        existing[0], organization_id,
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO team_game_stat_records (
+                        organization_id, game_id, team_id, stat_definition_id,
+                        stat_value, data_origin, record_status,
+                        created_by_user_id, notes
+                    )
+                    VALUES (%s, %s, %s, %s, %s, 'calculated', 'accepted', %s, %s)
+                    """,
+                    (
+                        organization_id, game_id, team_id, stat_definition_id,
+                        stat_value, created_by_user_id,
+                        f"Calculated from accepted play records; batch #{batch_id}.",
+                    ),
+                )
+
+
 def apply_reconciliation_decision(
     connection_factory,
     organization_id: int,
@@ -1569,4 +1683,22 @@ def apply_reconciliation_decision(
                     """,
                     (batch_id, organization_id),
                 )
+                cur.execute(
+                    """
+                    SELECT import_status
+                    FROM play_import_batches
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                batch_status = cur.fetchone()[0]
+                if batch_status == "accepted":
+                    _recalculate_team_game_stats(
+                        connection,
+                        cur,
+                        organization_id,
+                        game_id,
+                        reviewer_user_id,
+                        batch_id,
+                    )
                 return play_id
