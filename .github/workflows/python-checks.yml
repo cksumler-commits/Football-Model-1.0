@@ -202,7 +202,72 @@ jobs:
               raise SystemExit(
                   "Missing desktop tables: " + ", ".join(sorted(missing))
               )
-          print("Desktop schema and migration idempotence passed")
+          from user_store import (
+              remove_organization_member,
+              transfer_organization_ownership,
+          )
+
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute("""
+                      INSERT INTO app_users (username, password_hash)
+                      VALUES ('owner-check', 'test'), ('member-check', 'test')
+                      RETURNING id
+                  """)
+                  owner_id, member_id = [row[0] for row in cursor.fetchall()]
+                  cursor.execute("""
+                      INSERT INTO organizations (name)
+                      VALUES ('membership-check')
+                      RETURNING id
+                  """)
+                  membership_org_id = cursor.fetchone()[0]
+                  cursor.execute("""
+                      INSERT INTO organization_members (
+                          organization_id, user_id, role, membership_status
+                      )
+                      VALUES
+                          (%s, %s, 'owner', 'active'),
+                          (%s, %s, 'member', 'active')
+                  """, (membership_org_id, owner_id, membership_org_id, member_id))
+
+          try:
+              remove_organization_member(
+                  membership_org_id, owner_id, actor_user_id=owner_id
+              )
+          except ValueError as error:
+              if "sole organization owner" not in str(error):
+                  raise
+          else:
+              raise SystemExit("Sole-owner removal was not blocked")
+
+          transfer_organization_ownership(
+              membership_org_id, owner_id, member_id, actor_user_id=owner_id
+          )
+          remove_organization_member(
+              membership_org_id, owner_id, actor_user_id=member_id
+          )
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute(
+                      "SELECT COUNT(*) FROM app_users WHERE id = %s",
+                      (owner_id,),
+                  )
+                  if cursor.fetchone()[0] != 1:
+                      raise SystemExit("Membership removal deleted the user account")
+                  cursor.execute(
+                      """
+                      SELECT COUNT(*)
+                      FROM organization_members
+                      WHERE organization_id = %s
+                        AND membership_status = 'active'
+                        AND role = 'owner'
+                      """,
+                      (membership_org_id,),
+                  )
+                  if cursor.fetchone()[0] != 1:
+                      raise SystemExit("Ownership transfer did not preserve one owner")
+
+          print("Desktop schema, migration idempotence, and membership rules passed")
           PY
 
       - name: Apply intelligence database migrations
