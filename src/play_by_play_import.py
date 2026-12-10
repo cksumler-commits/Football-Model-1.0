@@ -1371,11 +1371,12 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
             values["punt_return_yards"] = int(yards)
         if touchdown:
             values["punt_return_touchdowns"] = 1
-    elif role == "defensive_returner" and yards is not None:
-        if "intercept" in description:
-            values["interception_return_yards"] = int(yards)
-        else:
-            values["fumble_return_yards"] = int(yards)
+    elif role == "defensive_returner":
+        if yards is not None:
+            if "intercept" in description:
+                values["interception_return_yards"] = int(yards)
+            else:
+                values["fumble_return_yards"] = int(yards)
         if touchdown:
             values["defensive_touchdowns"] = 1
     return values
