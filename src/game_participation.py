@@ -47,6 +47,8 @@ def sync_game_roster_participants(cur, organization_id, game_id):
         team_id for team_id in (home_team_id, away_team_id)
         if team_id is not None
     ))
+    if not team_ids:
+        return 0
     cur.execute(
         """
         SELECT rm.player_id
