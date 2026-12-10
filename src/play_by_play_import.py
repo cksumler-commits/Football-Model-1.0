@@ -801,12 +801,9 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
             mentions[index + 1]["start"]
             if index + 1 < len(mentions) else len(text)
         )
+        previous_end = mentions[index - 1]["end"] if index > 0 else 0
         prefix = text[max(0, start - 100):start]
-        previous_mentions = list(re.finditer(r"#\d{1,2}", prefix))
-        action_prefix = (
-            prefix[previous_mentions[-1].end():]
-            if previous_mentions else prefix
-        ).casefold()
+        action_prefix = text[previous_end:start].casefold()
         segment = text[end:next_start]
         role, side = _infer_participant_role(text, start, end, next_start)
         if role is None:
@@ -922,13 +919,12 @@ def _infer_participant_role(
     description: str, start: int, end: int, context_end: int | None = None
 ):
     raw_prefix = description[max(0, start - 100):start].casefold()
-    previous_mentions = list(re.finditer(r"#\d{1,2}", raw_prefix))
-    # Interpret only the text after the immediately preceding player mention.
-    # Otherwise an earlier "recovered by" or "forced by" can leak onto a
-    # later player who merely returns or receives a lateral.
+    # Use all recognized player references, not only jersey-tagged references,
+    # so action verbs do not leak across unnumbered names.
+    prior_mentions = _collect_player_mentions(description[:start], [])
     prefix = (
-        raw_prefix[previous_mentions[-1].end():]
-        if previous_mentions else raw_prefix
+        description[prior_mentions[-1]["end"]:start].casefold()
+        if prior_mentions else raw_prefix
     )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
     # A fumble recovery is a distinct action even when the same player
