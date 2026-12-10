@@ -252,7 +252,7 @@ class PlaySequenceCalculationTests(unittest.TestCase):
                 yards_gained_origin="manual",
             ),
             self.make_play(
-                2, 1, down=2, distance=5, yardline=34,
+                2, 1, down=3, distance=5, yardline=34,
                 down_origin="manual", distance_origin="manual",
                 yardline_origin="manual",
             ),
