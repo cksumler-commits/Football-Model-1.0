@@ -2116,6 +2116,7 @@ def create_import_batch(
 
             participant_cache = {}
             event_payloads = {}
+            unresolved_team_references = set()
             for index, event in enumerate(events):
                 candidates = (
                     []
@@ -2147,9 +2148,16 @@ def create_import_batch(
                             candidate["team_id"] = referenced_team_id
                             candidate["team_name"] = team_resolution["team_name"]
                     elif team_resolution["status"] == "ambiguous":
+                        unresolved_team_references.add(team_reference)
                         candidate["match_status"] = "ambiguous"
                         candidate["notes"] = (
                             "The recovery-team label matches multiple teams in this game."
+                        )
+                    else:
+                        unresolved_team_references.add(team_reference)
+                        candidate["notes"] = (
+                            f"Source identifies the recovery team as '{team_reference}', "
+                            "but that label is not mapped to a team in this game."
                         )
 
                 possession_team_id, possession_confidence = _infer_event_possession_team(
@@ -2158,6 +2166,11 @@ def create_import_batch(
                 _resolve_candidate_team_context(
                     candidates, possession_team_id, game_teams
                 )
+                source_possession_label = _clean(
+                    getattr(event, "possession_team_name", None)
+                )
+                if source_possession_label and possession_team_id is None:
+                    unresolved_team_references.add(source_possession_label)
                 possession_team = next(
                     (team for team in game_teams if team["id"] == possession_team_id),
                     None,
@@ -2513,6 +2526,26 @@ def create_import_batch(
                         organization_id, batch_id, missing["existing_play_id"],
                         missing["conflict_type"],
                         json.dumps(missing["before_payload"], default=str),
+                    ),
+                )
+
+            if unresolved_team_references:
+                cur.execute(
+                    """
+                    UPDATE play_import_batches
+                    SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                        || %s::jsonb
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        json.dumps({
+                            "unresolved_team_references": sorted(
+                                unresolved_team_references,
+                                key=str.casefold,
+                            )
+                        }),
+                        batch_id,
+                        organization_id,
                     ),
                 )
 
