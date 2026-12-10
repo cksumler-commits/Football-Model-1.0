@@ -103,6 +103,9 @@ PLAYER_STATS = (
     _stat("forced_fumbles", "Forced Fumbles", "Defense"),
     _stat("fumble_recoveries", "Fumble Recoveries", "Defense"),
     _stat("fumble_return_yards", "Fumble Return Yards", "Defense", "yards"),
+    # Fumble advancement remains distinct until the recovering side is known.
+    _stat("fumble_recovery_advancement_yards", "Fumble Recovery Advancement Yards", "Ball Advancement", "yards"),
+    _stat("fumble_recovery_touchdowns", "Fumble Recovery Advancement TD", "Ball Advancement"),
     # Source-reported lateral advancement is tracked separately from official
     # rushing/receiving totals until the source or coach confirms stat treatment.
     _stat("lateral_advances", "Lateral Advances", "Ball Advancement"),
