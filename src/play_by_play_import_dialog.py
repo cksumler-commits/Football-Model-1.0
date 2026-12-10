@@ -400,7 +400,7 @@ class PlayByPlayImportDialog(QDialog):
                         FROM play_import_participant_candidates
                         WHERE organization_id = %s
                           AND source_record_id = %s
-                          AND match_status IN ('unmatched', 'ambiguous')
+                          AND match_status = 'unmatched'
                         ORDER BY id
                         """,
                         (self.organization_id, source_record_id),
@@ -423,7 +423,7 @@ class PlayByPlayImportDialog(QDialog):
             if not candidates:
                 QMessageBox.information(
                     self, "No Unresolved Players",
-                    "This event has no unmatched or ambiguous player candidates.",
+                    "No clearly unmatched player candidates are available. Ambiguous jersey/name matches must be resolved against the existing roster first.",
                 )
                 return
             if not teams:
