@@ -499,6 +499,40 @@ def parse_source(source_type: str, *, text: str | None = None,
         return parse_pdf_file(pdf_path)
     raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
+def _merge_website_record_sets(
+    static_records: list[dict[str, Any]],
+    rendered_records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge static and rendered table rows without duplicating the same play."""
+    merged = {}
+    for record in [*rendered_records, *static_records]:
+        key = tuple(
+            _clean(record.get(field)).casefold()
+            for field in (
+                "quarter", "clock", "down", "distance",
+                "possession_team_name", "description",
+            )
+        )
+        if not any(key):
+            continue
+        if key not in merged:
+            merged[key] = record
+            continue
+        existing = merged[key]
+        # Prefer the rendered row when it carries richer page provenance.
+        if len(_clean(record.get("source_document_text"))) > len(
+            _clean(existing.get("source_document_text"))
+        ):
+            merged[key] = record
+
+    records = list(merged.values())
+    try:
+        records.sort(key=lambda item: int(item.get("source_sequence") or 0))
+    except (TypeError, ValueError):
+        pass
+    return records
+
+
 def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
     """Fetch a public PBP page, with optional Playwright fallback for JS sites."""
     normalized_url = _clean(url)
@@ -508,6 +542,7 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
     request_error = None
     static_records: list[dict[str, Any]] = []
     static_parse_error = None
+    recognizable_static_event = False
     html = None
     try:
         response = requests.get(
@@ -538,8 +573,6 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             )
             for record in static_records
         )
-        if static_records and recognizable_static_event:
-            return static_records
 
     # Many athletics and live-stat pages render their tables client-side.
     # Playwright is optional; static text is retained as a fallback if browser
@@ -547,7 +580,7 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
-        if static_records:
+        if static_records and recognizable_static_event:
             return static_records
         detail = (
             f" The static request also failed: {request_error}"
@@ -573,18 +606,20 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             )
             page.wait_for_timeout(1200)
             rendered_html = page.content()
-            records = parse_website_html(rendered_html)
-            if records:
-                return records
-            if static_records:
+            rendered_records = parse_website_html(rendered_html)
+            if rendered_records:
+                return _merge_website_record_sets(static_records, rendered_records)
+            if static_records and recognizable_static_event:
                 return static_records
             raise ValueError(
                 "The rendered page did not contain recognizable play-by-play rows."
             )
     except Exception as error:
-        if isinstance(error, ValueError) and not static_records:
+        if isinstance(error, ValueError) and not (
+            static_records and recognizable_static_event
+        ):
             raise
-        if static_records:
+        if static_records and recognizable_static_event:
             return static_records
         raise ValueError(
             "Could not read the website with either the static HTML or browser "
