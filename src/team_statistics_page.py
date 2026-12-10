@@ -205,6 +205,7 @@ class TeamStatisticsDialog(QDialog):
             WHERE r.organization_id = %s
               AND r.record_status = 'accepted'
               AND sd.is_derived = FALSE
+              AND r.team_id IN (g.home_team_id, g.away_team_id)
         """
         params = [self.organization_id]
         if team_id is not None:
