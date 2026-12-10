@@ -2192,6 +2192,72 @@ def apply_reconciliation_decision(
                                 "split" if proposed_action == "split" else "matched",
                             ),
                         )
+                        if decision == "corrected":
+                            corrected_candidates = _participant_candidates(
+                                event.get("description", ""),
+                                _load_game_participants(
+                                    cur, organization_id, game_id
+                                ),
+                            )
+                            cur.execute(
+                                """
+                                DELETE FROM play_import_participant_candidates
+                                WHERE organization_id = %s
+                                  AND source_record_id = %s
+                                """,
+                                (organization_id, source_record_id),
+                            )
+                            for candidate in corrected_candidates:
+                                cur.execute(
+                                    """
+                                    INSERT INTO play_import_participant_candidates (
+                                        organization_id, game_id, source_record_id,
+                                        play_id, source_jersey_number,
+                                        source_player_name, role_guess, side_of_ball,
+                                        match_status, confidence,
+                                        game_player_participation_id, player_id,
+                                        team_id, team_name, notes
+                                    )
+                                    VALUES (
+                                        %s, %s, %s, %s, %s, %s, %s, %s,
+                                        %s, %s, %s, %s, %s, %s, %s
+                                    )
+                                    """,
+                                    (
+                                        organization_id, game_id, source_record_id,
+                                        play_id,
+                                        candidate.get("source_jersey_number"),
+                                        candidate.get("source_player_name"),
+                                        candidate.get("role_guess"),
+                                        candidate.get("side_of_ball"),
+                                        candidate.get("match_status"),
+                                        candidate.get("confidence"),
+                                        candidate.get("game_player_participation_id"),
+                                        candidate.get("player_id"),
+                                        candidate.get("team_id"),
+                                        candidate.get("team_name"),
+                                        candidate.get("notes"),
+                                    ),
+                                )
+                            if not apply_participants:
+                                cur.execute(
+                                    """
+                                    DELETE FROM player_stat_credits
+                                    WHERE organization_id = %s AND game_id = %s
+                                      AND play_id = %s
+                                      AND data_origin = 'play_by_play_import'
+                                    """,
+                                    (organization_id, game_id, play_id),
+                                )
+                                cur.execute(
+                                    """
+                                    DELETE FROM play_participants
+                                    WHERE organization_id = %s AND game_id = %s
+                                      AND play_id = %s
+                                      AND data_origin = 'play_by_play_import'
+                                    """,
+                                    (organization_id, game_id, play_id),
+                                )
                         if apply_participants:
                             # Replace only prior PBP-derived assignments and
                             # credits for this play; coach-owned records survive.
