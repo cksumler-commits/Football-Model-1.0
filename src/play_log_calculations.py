@@ -196,10 +196,83 @@ def calculate_play_log_updates(
         updates.setdefault(int(play_id), {})[field] = value
         updates[int(play_id)][f"{field}_origin"] = "auto"
 
-    # Explicit edits establish which side of a gain/yardline pair is the
-    # source of truth for this save. This is intentionally separate from the
-    # default conservative behavior, which preserves pre-existing manual data.
+    # Explicit edits establish which side of the sequence is authoritative.
+    # First, an edited starting yardline recalculates the preceding play's gain.
+    # Then any edited gain/yardline propagates forward through the rest of the
+    # same drive, updating derived yardlines and situations as one sequence.
     explicit_edits = edited_fields_by_play or {}
+    propagation_starts = set()
+    for index, current in enumerate(working):
+        current_id = current.get("id")
+        if current_id is None:
+            continue
+        current_edits = set(explicit_edits.get(int(current_id), set()))
+        if "yards_gained" in current_edits or "yardline" in current_edits:
+            propagation_starts.add(index)
+
+        if "yardline" not in current_edits or index == 0:
+            continue
+        previous = working[index - 1]
+        if (
+            previous.get("id") is None
+            or bool(previous.get("drive_ended"))
+            or previous.get("series_number") is None
+            or previous.get("series_number") != current.get("series_number")
+            or not _is_calculable_scrimmage(previous)
+            or not _is_calculable_scrimmage(current)
+            or (
+                previous.get("possession_team_id") is not None
+                and current.get("possession_team_id") is not None
+                and previous.get("possession_team_id") != current.get("possession_team_id")
+            )
+        ):
+            continue
+        derived_gain = calculate_yards_gained(
+            previous.get("yardline"), current.get("yardline")
+        )
+        if derived_gain is not None:
+            write_auto(previous, "yards_gained", derived_gain)
+            if "down" not in current_edits:
+                current["down_origin"] = "auto"
+            if "distance" not in current_edits:
+                current["distance_origin"] = "auto"
+
+    for start_index in sorted(propagation_starts):
+        for index in range(start_index, len(working) - 1):
+            current = working[index]
+            next_play = working[index + 1]
+            if (
+                current.get("id") is None
+                or next_play.get("id") is None
+                or bool(current.get("drive_ended"))
+                or current.get("series_number") is None
+                or current.get("series_number") != next_play.get("series_number")
+                or not _is_calculable_scrimmage(current)
+                or not _is_calculable_scrimmage(next_play)
+                or (
+                    current.get("possession_team_id") is not None
+                    and next_play.get("possession_team_id") is not None
+                    and current.get("possession_team_id") != next_play.get("possession_team_id")
+                )
+            ):
+                break
+            gain = current.get("yards_gained")
+            if gain is None:
+                continue
+            derived_yardline = advance_yardline(
+                current.get("yardline"), gain
+            )
+            if derived_yardline is None:
+                continue
+            write_auto(next_play, "yardline", derived_yardline)
+            next_edits = set(
+                explicit_edits.get(int(next_play["id"]), set())
+            )
+            if "down" not in next_edits:
+                next_play["down_origin"] = "auto"
+            if "distance" not in next_edits:
+                next_play["distance_origin"] = "auto"
+
     for index, current in enumerate(working):
         if index + 1 >= len(working):
             continue
