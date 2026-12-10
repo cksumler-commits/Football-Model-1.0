@@ -173,6 +173,14 @@ BEGIN
             NOT VALID;
     END IF;
 
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'play_import_source_records_matched_play_same_org_fkey') THEN
+        ALTER TABLE play_import_source_records
+            ADD CONSTRAINT play_import_source_records_matched_play_same_org_fkey
+            FOREIGN KEY (organization_id, matched_play_id)
+            REFERENCES plays (organization_id, id)
+            NOT VALID;
+    END IF;
+
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'play_import_candidates_game_same_org_fkey') THEN
         ALTER TABLE play_import_participant_candidates
             ADD CONSTRAINT play_import_candidates_game_same_org_fkey
