@@ -1681,7 +1681,14 @@ def _participant_candidates(
         )
         if recovery_team_match:
             candidate_team_label = _clean(recovery_team_match.group(1)).strip(" ,;:-")
-            if candidate_team_label and not re.match(r"^#?\d", candidate_team_label):
+            candidate_team_label = re.sub(
+                r"(?<=[A-Za-z])\d{1,2}$", "", candidate_team_label
+            )
+            if (
+                candidate_team_label
+                and not re.match(r"^#?\d", candidate_team_label)
+                and not re.search(r"#\d", candidate_team_label)
+            ):
                 team_reference = candidate_team_label
         if role == "defensive_returner" and (
             "intercepted by" in prefix or "interception by" in prefix
