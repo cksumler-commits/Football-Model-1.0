@@ -445,6 +445,7 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
     try:
         for page_number, page in enumerate(document, start=1):
             page_text = page.get_text("text") or ""
+            page_extraction_mode = "pdf_text"
             if not _clean(page_text):
                 try:
                     import pytesseract
@@ -454,6 +455,8 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
                     pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
                     image = Image.open(io.BytesIO(pixmap.tobytes("png")))
                     page_text = pytesseract.image_to_string(image) or ""
+                    if _clean(page_text):
+                        page_extraction_mode = "pdf_ocr"
                 except Exception:
                     page_text = ""
 
@@ -466,6 +469,7 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
             page_records = report["records"]
             for record in page_records:
                 record["source_page"] = page_number
+                record["source_extraction_mode"] = page_extraction_mode
                 record["source_page_text"] = page_text
                 record["source_document_text"] = page_text
                 record["source_text"] = record.get("source_text") or record.get("description", "")
