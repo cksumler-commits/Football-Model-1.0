@@ -3,7 +3,11 @@
 
 ALTER TABLE games
     ADD COLUMN IF NOT EXISTS home_team_id INTEGER,
-    ADD COLUMN IF NOT EXISTS away_team_id INTEGER;
+    ADD COLUMN IF NOT EXISTS away_team_id INTEGER,
+    ADD COLUMN IF NOT EXISTS venue TEXT;
+
+ALTER TABLE organizations
+    ADD COLUMN IF NOT EXISTS main_team_id INTEGER;
 
 DO $$
 BEGIN
@@ -25,7 +29,16 @@ BEGIN
             ADD CONSTRAINT games_away_team_id_fkey
             FOREIGN KEY (away_team_id) REFERENCES teams(id);
     END IF;
-END $$;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'organizations_main_team_id_fkey'
+          AND conrelid = 'organizations'::regclass
+    ) THEN
+        ALTER TABLE organizations
+            ADD CONSTRAINT organizations_main_team_id_fkey
+            FOREIGN KEY (main_team_id) REFERENCES teams(id);
+    END IF;
+END $;
 
 CREATE TABLE IF NOT EXISTS game_player_participation (
     id BIGSERIAL PRIMARY KEY,
