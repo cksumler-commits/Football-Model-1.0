@@ -940,8 +940,12 @@ def create_missing_player_from_candidate(
                 if row is None:
                     raise ValueError("The unresolved player candidate was not found.")
                 game_id, source_name, jersey, match_status, season, home_id, away_id = row
-                if match_status in {"confirmed", "rejected"}:
-                    raise ValueError("This player candidate has already been reviewed.")
+                if match_status != "unmatched":
+                    raise ValueError(
+                        "Only a clearly unmatched player can be auto-created. "
+                        "Ambiguous jersey/name matches must be resolved against the "
+                        "existing roster first."
+                    )
                 if team_id not in {home_id, away_id}:
                     raise ValueError(
                         "Assign the player to one of the two teams in this game."
