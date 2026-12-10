@@ -2692,7 +2692,7 @@ class FootballApp(QMainWindow):
         game_layout.addWidget(QLabel("Game:"))
 
         self.game_selector = QComboBox()
-        self.game_selector.setEditable(True)
+        self.game_selector.setEditable(False)
         self.game_selector.setMinimumWidth(300)
         game_layout.addWidget(self.game_selector)
         self.team_perspective_selector.currentIndexChanged.connect(
@@ -3093,12 +3093,15 @@ class FootballApp(QMainWindow):
         self.analytics_value_labels = {}
 
         metrics = [
-                ("total", "Plays / Team Offense Plays", "0"),
-                ("runs", "Run Plays", "0"),
-                ("passes", "Pass Plays", "0"),
-                ("run_pct", "Run Percentage", "N/A"),
-                ("pass_pct", "Pass Percentage", "N/A"),
-                ("avg_yards", "Average Yards Gained", "N/A"),
+                ("total", "Total Game Plays", "0"),
+                ("runs", "Game-wide Run Plays", "0"),
+                ("passes", "Game-wide Pass Plays", "0"),
+                ("run_pct", "Run Percentage (Classified)", "N/A"),
+                ("pass_pct", "Pass Percentage (Classified)", "N/A"),
+                ("avg_yards", "Average Yards (Known)", "N/A"),
+                ("team_offense_plays", "Team-attributed Offensive Snaps", "Select a team"),
+                ("team_offense_runs", "Team-attributed Run Plays", "Select a team"),
+                ("team_offense_passes", "Team-attributed Pass Plays", "Select a team"),
                 ("defense_plays", "Defensive Snaps", "Select a team"),
                 ("defense_runs", "Opponent Run Plays", "Select a team"),
                 ("defense_passes", "Opponent Pass Plays", "Select a team"),
@@ -3208,6 +3211,55 @@ class FootballApp(QMainWindow):
 
         analytics_layout.addWidget(self.analytics_situation_table)
 
+        player_stats_title = QLabel("Player Statistical Production")
+        player_stats_title.setStyleSheet(
+            "font-size: 16px; font-weight: bold; margin-top: 18px;"
+        )
+        analytics_layout.addWidget(player_stats_title)
+        player_stats_description = QLabel(
+            "Accepted game-level and play-level player credits. Manual game "
+            "totals take precedence over play-level totals for the same "
+            "player/statistic; official box-score references are excluded."
+        )
+        player_stats_description.setWordWrap(True)
+        player_stats_description.setStyleSheet("color: gray;")
+        analytics_layout.addWidget(player_stats_description)
+
+        self.game_player_statistics_table = QTableWidget(0, 7)
+        self.game_player_statistics_table.setHorizontalHeaderLabels([
+            "Player", "No.", "Team", "Category", "Statistic", "Value", "Basis"
+        ])
+        self.game_player_statistics_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.game_player_statistics_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.game_player_statistics_table.setAlternatingRowColors(True)
+        self.game_player_statistics_table.horizontalHeader().setStretchLastSection(True)
+        self.game_player_statistics_table.setMinimumHeight(180)
+        analytics_layout.addWidget(self.game_player_statistics_table)
+
+        team_stats_title = QLabel("Team Statistical Production")
+        team_stats_title.setStyleSheet(
+            "font-size: 16px; font-weight: bold; margin-top: 18px;"
+        )
+        analytics_layout.addWidget(team_stats_title)
+        self.game_team_statistics_table = QTableWidget(0, 5)
+        self.game_team_statistics_table.setHorizontalHeaderLabels([
+            "Team", "Category", "Statistic", "Value", "Basis"
+        ])
+        self.game_team_statistics_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.game_team_statistics_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.game_team_statistics_table.setAlternatingRowColors(True)
+        self.game_team_statistics_table.horizontalHeader().setStretchLastSection(True)
+        self.game_team_statistics_table.setMinimumHeight(150)
+        analytics_layout.addWidget(self.game_team_statistics_table)
+
         analytics_layout.addStretch()
 
         self.game_tabs.addTab(analytics_page, "Game Analytics")
@@ -3219,6 +3271,9 @@ class FootballApp(QMainWindow):
         self.game_selector.currentTextChanged.connect(
         self.update_down_distance_preview
             )
+        self.game_selector.currentIndexChanged.connect(
+            lambda _index: self.load_game()
+        )
 
         self.update_game_analytics()
         self.update_down_distance_preview()
@@ -3363,7 +3418,7 @@ class FootballApp(QMainWindow):
 
         metrics = [
             ("games", "Games Scouted", "0"),
-            ("plays", "Offensive Plays", "0"),
+            ("plays", "Recorded Plays", "0"),
             ("runs", "Run Plays", "0"),
             ("passes", "Pass Plays", "0"),
             ("run_pct", "Run Percentage", "N/A"),
@@ -3499,30 +3554,56 @@ class FootballApp(QMainWindow):
         )
         layout.addWidget(player_title)
 
-        player_frame = QFrame()
-        player_frame.setFrameShape(QFrame.Shape.StyledPanel)
-        player_frame.setStyleSheet("""
-            QFrame {
-            border: 1px dashed #777;
-            border-radius: 8px;
-            background-color: palette(base);
-        }
-        """)
-
-        player_layout = QVBoxLayout(player_frame)
-
         player_description = QLabel(
-            "Individual player statistics, performance comparisons, "
-            "and player-specific tendencies will be available "
-            "when player tracking is implemented."
+            "Season player production from accepted game and play credits. "
+            "Manual game totals take precedence over play-level credits for "
+            "the same player/statistic. Official box-score references are excluded."
         )
         player_description.setWordWrap(True)
-        player_description.setStyleSheet(
-            "color: gray; padding: 10px;"
-        )
+        player_description.setStyleSheet("color: gray;")
+        layout.addWidget(player_description)
 
-        player_layout.addWidget(player_description)
-        layout.addWidget(player_frame)
+        self.season_player_stats_table = QTableWidget(0, 6)
+        self.season_player_stats_table.setHorizontalHeaderLabels([
+            "Player", "Team", "Category", "Statistic", "Season Value", "Games"
+        ])
+        self.season_player_stats_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.season_player_stats_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.season_player_stats_table.setAlternatingRowColors(True)
+        self.season_player_stats_table.horizontalHeader().setStretchLastSection(True)
+        self.season_player_stats_table.setMinimumHeight(220)
+        layout.addWidget(self.season_player_stats_table)
+
+        team_analysis_title = QLabel("Team Statistical Production")
+        team_analysis_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        layout.addWidget(team_analysis_title)
+        team_analysis_description = QLabel(
+            "Season team totals from accepted team-game statistical records."
+        )
+        team_analysis_description.setWordWrap(True)
+        team_analysis_description.setStyleSheet("color: gray;")
+        layout.addWidget(team_analysis_description)
+
+        self.season_team_stats_table = QTableWidget(0, 5)
+        self.season_team_stats_table.setHorizontalHeaderLabels([
+            "Team", "Category", "Statistic", "Season Value", "Games"
+        ])
+        self.season_team_stats_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.season_team_stats_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.season_team_stats_table.setAlternatingRowColors(True)
+        self.season_team_stats_table.horizontalHeader().setStretchLastSection(True)
+        self.season_team_stats_table.setMinimumHeight(180)
+        layout.addWidget(self.season_team_stats_table)
 
         layout.addStretch()
 
@@ -4145,6 +4226,412 @@ class FootballApp(QMainWindow):
         )
         return cur.fetchone()[0]
 
+    @staticmethod
+    def _format_stat_analysis_value(value):
+        if value is None:
+            return "N/A"
+        numeric = float(value)
+        if abs(numeric - round(numeric)) < 0.0005:
+            return str(int(round(numeric)))
+        return f"{numeric:,.1f}"
+
+    @staticmethod
+    def _aggregate_stat_analysis_values(values, aggregation):
+        numeric_values = [float(value) for value in values if value is not None]
+        if not numeric_values:
+            return None
+        if aggregation == "max":
+            return max(numeric_values)
+        if aggregation == "min":
+            return min(numeric_values)
+        if aggregation == "average":
+            return sum(numeric_values) / len(numeric_values)
+        return sum(numeric_values)
+
+    def _fetch_player_stat_analysis_rows(
+        self, cur, game_id=None, season=None, team_id=None
+    ):
+        filters = [
+            "c.organization_id = %s",
+            "g.organization_id = c.organization_id",
+            "c.record_status = 'accepted'",
+        ]
+        params = [self.organization_id, self.organization_id, self.organization_id]
+        if game_id is not None:
+            filters.append("c.game_id = %s")
+            params.append(game_id)
+        if season == "unassigned":
+            filters.append("g.season IS NULL")
+        elif season not in (None, "all"):
+            filters.append("g.season = %s")
+            params.append(season)
+        if team_id is not None:
+            filters.append("gp.team_id = %s")
+            params.append(team_id)
+
+        cur.execute(
+            f"""
+            WITH definitions AS (
+                SELECT
+                    id, stat_code, stat_name, category, aggregation_method,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY stat_code
+                        ORDER BY
+                            CASE WHEN organization_id = %s THEN 0 ELSE 1 END,
+                            id
+                    ) AS preference
+                FROM stat_definitions
+                WHERE (organization_id IS NULL OR organization_id = %s)
+                  AND scope = 'player'
+                  AND is_active = TRUE
+                  AND is_derived = FALSE
+            )
+            SELECT
+                c.game_id, gp.id, gp.player_id, gp.team_id,
+                CONCAT_WS(' ', p.first_name, p.last_name),
+                gp.jersey_number_snapshot, t.name,
+                sd.stat_code, sd.stat_name, sd.category,
+                sd.aggregation_method, c.stat_value, c.play_id, c.data_origin
+            FROM player_stat_credits c
+            JOIN games g
+              ON g.id = c.game_id
+             AND g.organization_id = c.organization_id
+            JOIN game_player_participation gp
+              ON gp.id = c.game_player_participation_id
+             AND gp.organization_id = c.organization_id
+             AND gp.game_id = c.game_id
+            JOIN players p
+              ON p.id = gp.player_id
+             AND p.organization_id = gp.organization_id
+            JOIN teams t
+              ON t.id = gp.team_id
+             AND t.organization_id = gp.organization_id
+            JOIN definitions sd
+              ON sd.id = c.stat_definition_id
+             AND sd.preference = 1
+            WHERE {' AND '.join(filters)}
+            ORDER BY c.updated_at DESC, c.id DESC
+            """,
+            tuple(params),
+        )
+        return cur.fetchall()
+
+    def _fetch_team_stat_analysis_rows(
+        self, cur, game_id=None, season=None, team_id=None
+    ):
+        filters = [
+            "r.organization_id = %s",
+            "g.organization_id = r.organization_id",
+            "r.record_status = 'accepted'",
+        ]
+        params = [self.organization_id, self.organization_id, self.organization_id]
+        if game_id is not None:
+            filters.append("r.game_id = %s")
+            params.append(game_id)
+        if season == "unassigned":
+            filters.append("g.season IS NULL")
+        elif season not in (None, "all"):
+            filters.append("g.season = %s")
+            params.append(season)
+        if team_id is not None:
+            filters.append("r.team_id = %s")
+            params.append(team_id)
+
+        cur.execute(
+            f"""
+            WITH definitions AS (
+                SELECT
+                    id, stat_code, stat_name, category, aggregation_method,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY stat_code
+                        ORDER BY
+                            CASE WHEN organization_id = %s THEN 0 ELSE 1 END,
+                            id
+                    ) AS preference
+                FROM stat_definitions
+                WHERE (organization_id IS NULL OR organization_id = %s)
+                  AND scope = 'team'
+                  AND is_active = TRUE
+                  AND is_derived = FALSE
+            )
+            SELECT
+                r.game_id, r.team_id, t.name,
+                sd.stat_code, sd.stat_name, sd.category,
+                sd.aggregation_method, r.stat_value, r.data_origin
+            FROM team_game_stat_records r
+            JOIN games g
+              ON g.id = r.game_id
+             AND g.organization_id = r.organization_id
+            JOIN teams t
+              ON t.id = r.team_id
+             AND t.organization_id = r.organization_id
+            JOIN definitions sd
+              ON sd.id = r.stat_definition_id
+             AND sd.preference = 1
+            WHERE {' AND '.join(filters)}
+            ORDER BY r.updated_at DESC, r.id DESC
+            """,
+            tuple(params),
+        )
+        return cur.fetchall()
+
+    def _select_player_stat_analysis_values(self, rows, manual_origin):
+        reference_only = {
+            "official_box_score", "box_score", "external_reference",
+            "source_reported",
+        }
+        grouped = {}
+        for row in rows:
+            grouped.setdefault((row[0], row[1], row[7]), []).append(row)
+
+        selected = []
+        for records in grouped.values():
+            first = records[0]
+            manual = [
+                row for row in records
+                if row[12] is None and row[13] == manual_origin
+            ]
+            play_credits = [row for row in records if row[12] is not None]
+            other_game = [
+                row for row in records
+                if row[12] is None
+                and row[13] != manual_origin
+                and row[13] not in reference_only
+            ]
+            chosen = manual[:1] if manual else (
+                play_credits if play_credits else other_game[:1]
+            )
+            if chosen:
+                value = self._aggregate_stat_analysis_values(
+                    [row[11] for row in chosen], first[10]
+                )
+                basis = (
+                    "Game entry" if manual else
+                    "Play credits" if play_credits else
+                    other_game[0][13]
+                )
+                selected.append((first, value, basis))
+        return selected
+
+    def _select_team_stat_analysis_values(self, rows, manual_origin):
+        reference_only = {
+            "official_box_score", "box_score", "external_reference",
+            "source_reported",
+        }
+        grouped = {}
+        for row in rows:
+            grouped.setdefault((row[0], row[1], row[3]), []).append(row)
+
+        selected = []
+        for records in grouped.values():
+            first = records[0]
+            manual = [row for row in records if row[8] == manual_origin]
+            other = [
+                row for row in records
+                if row[8] != manual_origin and row[8] not in reference_only
+            ]
+            chosen = manual[:1] if manual else other[:1]
+            if chosen:
+                selected.append((
+                    first, float(chosen[0][7]),
+                    "Game entry" if manual else chosen[0][8]
+                ))
+        return selected
+
+    @staticmethod
+    def _set_analysis_table_message(table, message):
+        table.setRowCount(1)
+        table.setSpan(0, 0, 1, table.columnCount())
+        table.setItem(0, 0, QTableWidgetItem(message))
+
+    def refresh_game_stat_analysis(self):
+        player_table = getattr(self, "game_player_statistics_table", None)
+        team_table = getattr(self, "game_team_statistics_table", None)
+        if player_table is None or team_table is None:
+            return
+        player_table.clearSpans()
+        team_table.clearSpans()
+        player_table.setRowCount(0)
+        team_table.setRowCount(0)
+        game_id = self.get_selected_game_id()
+        if game_id is None:
+            self._set_analysis_table_message(
+                player_table, "Select a game to view player statistics."
+            )
+            self._set_analysis_table_message(
+                team_table, "Select a game to view team statistics."
+            )
+            return
+
+        team_id = self.team_perspective_selector.currentData()
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    player_origin = _resolve_manual_data_origin(cur, "player_stat_credits")
+                    team_origin = _resolve_manual_data_origin(cur, "team_game_stat_records")
+                    player_rows = self._fetch_player_stat_analysis_rows(
+                        cur, game_id=game_id, team_id=team_id
+                    )
+                    team_rows = self._fetch_team_stat_analysis_rows(
+                        cur, game_id=game_id, team_id=team_id
+                    )
+
+            player_values = self._select_player_stat_analysis_values(
+                player_rows, player_origin
+            )
+            player_values.sort(
+                key=lambda item: (
+                    item[0][9] or "", item[0][8] or "",
+                    item[0][4] or "", item[0][5] or ""
+                )
+            )
+            if player_values:
+                player_table.setRowCount(len(player_values))
+                for row_index, (record, value, basis) in enumerate(player_values):
+                    values = [
+                        record[4] or "Unknown player", record[5] or "—",
+                        record[6] or "—", record[9] or "Other",
+                        record[8] or record[7],
+                        self._format_stat_analysis_value(value), basis,
+                    ]
+                    for column, text in enumerate(values):
+                        player_table.setItem(row_index, column, QTableWidgetItem(str(text)))
+            else:
+                self._set_analysis_table_message(
+                    player_table,
+                    "No accepted player statistics recorded for this game yet. "
+                    "Use Enter Game Statistics to enter game totals.",
+                )
+
+            team_values = self._select_team_stat_analysis_values(team_rows, team_origin)
+            team_values.sort(
+                key=lambda item: (item[0][5] or "", item[0][4] or "", item[0][2] or "")
+            )
+            if team_values:
+                team_table.setRowCount(len(team_values))
+                for row_index, (record, value, basis) in enumerate(team_values):
+                    values = [
+                        record[2] or "Unknown team", record[5] or "Other",
+                        record[4] or record[3],
+                        self._format_stat_analysis_value(value), basis,
+                    ]
+                    for column, text in enumerate(values):
+                        team_table.setItem(row_index, column, QTableWidgetItem(str(text)))
+            else:
+                self._set_analysis_table_message(
+                    team_table,
+                    "No accepted team statistics recorded for this game yet. "
+                    "Use Enter Game Statistics to enter team totals.",
+                )
+        except Exception as error:
+            traceback.print_exc()
+            self._set_analysis_table_message(
+                player_table, f"Could not load player statistics: {error}"
+            )
+            self._set_analysis_table_message(
+                team_table, f"Could not load team statistics: {error}"
+            )
+
+    def refresh_season_stat_analysis(self):
+        player_table = getattr(self, "season_player_stats_table", None)
+        team_table = getattr(self, "season_team_stats_table", None)
+        if player_table is None or team_table is None:
+            return
+        player_table.clearSpans()
+        team_table.clearSpans()
+        player_table.setRowCount(0)
+        team_table.setRowCount(0)
+        season = self.season_selector.currentData()
+        team_id = self.team_perspective_selector.currentData()
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    player_origin = _resolve_manual_data_origin(cur, "player_stat_credits")
+                    team_origin = _resolve_manual_data_origin(cur, "team_game_stat_records")
+                    player_rows = self._fetch_player_stat_analysis_rows(
+                        cur, season=season, team_id=team_id
+                    )
+                    team_rows = self._fetch_team_stat_analysis_rows(
+                        cur, season=season, team_id=team_id
+                    )
+
+            player_game_values = self._select_player_stat_analysis_values(
+                player_rows, player_origin
+            )
+            player_groups = {}
+            for record, value, _basis in player_game_values:
+                player_groups.setdefault(
+                    (record[2], record[3], record[7]), []
+                ).append((record, value))
+            player_results = []
+            for records in player_groups.values():
+                first = records[0][0]
+                season_value = self._aggregate_stat_analysis_values(
+                    [value for _record, value in records], first[10]
+                )
+                player_results.append((
+                    first[4], first[6], first[9], first[8],
+                    season_value, len(records)
+                ))
+            player_results.sort(
+                key=lambda row: (row[2] or "", row[3] or "", row[0] or "")
+            )
+            if player_results:
+                player_table.setRowCount(len(player_results))
+                for row_index, record in enumerate(player_results):
+                    values = [
+                        record[0] or "Unknown player", record[1] or "—",
+                        record[2] or "Other", record[3],
+                        self._format_stat_analysis_value(record[4]), str(record[5]),
+                    ]
+                    for column, text in enumerate(values):
+                        player_table.setItem(row_index, column, QTableWidgetItem(str(text)))
+            else:
+                self._set_analysis_table_message(
+                    player_table,
+                    "No accepted player statistics recorded for this season yet.",
+                )
+
+            team_game_values = self._select_team_stat_analysis_values(team_rows, team_origin)
+            team_groups = {}
+            for record, value, _basis in team_game_values:
+                team_groups.setdefault((record[1], record[3]), []).append((record, value))
+            team_results = []
+            for records in team_groups.values():
+                first = records[0][0]
+                season_value = self._aggregate_stat_analysis_values(
+                    [value for _record, value in records], first[6]
+                )
+                team_results.append((
+                    first[2], first[5], first[4], season_value, len(records)
+                ))
+            team_results.sort(
+                key=lambda row: (row[1] or "", row[2] or "", row[0] or "")
+            )
+            if team_results:
+                team_table.setRowCount(len(team_results))
+                for row_index, record in enumerate(team_results):
+                    values = [
+                        record[0] or "Unknown team", record[1] or "Other",
+                        record[2], self._format_stat_analysis_value(record[3]),
+                        str(record[4]),
+                    ]
+                    for column, text in enumerate(values):
+                        team_table.setItem(row_index, column, QTableWidgetItem(str(text)))
+            else:
+                self._set_analysis_table_message(
+                    team_table,
+                    "No accepted team statistics recorded for this season yet.",
+                )
+        except Exception as error:
+            traceback.print_exc()
+            self._set_analysis_table_message(
+                player_table, f"Could not load season player statistics: {error}"
+            )
+            self._set_analysis_table_message(
+                team_table, f"Could not load season team statistics: {error}"
+            )
+
     def refresh_games(self, *_):
         current_game_id = self.game_selector.currentData()
         perspective_team_id = self.team_perspective_selector.currentData()
@@ -4205,6 +4692,15 @@ class FootballApp(QMainWindow):
             self.game_selector.setCurrentIndex(0)
         self.game_selector.blockSignals(False)
 
+        if self.game_selector.count():
+            self.load_game()
+        else:
+            self.table.setRowCount(0)
+            self.status_label.setText("No games are available for this team perspective.")
+            self.update_game_analytics()
+            self.update_down_distance_preview()
+            self.refresh_game_stat_analysis()
+
         if hasattr(self, "analytics_value_labels"):
             self.update_game_analytics()
 
@@ -4243,6 +4739,9 @@ class FootballApp(QMainWindow):
             "run_pct": "N/A",
             "pass_pct": "N/A",
             "avg_yards": "N/A",
+            "team_offense_plays": "Select a team",
+            "team_offense_runs": "Select a team",
+            "team_offense_passes": "Select a team",
             "defense_plays": "Select a team",
             "defense_runs": "Select a team",
             "defense_passes": "Select a team",
@@ -4345,12 +4844,17 @@ class FootballApp(QMainWindow):
                         unassigned_plays,
                     ) = cur.fetchone()
 
+            run_pass_total = all_runs + all_passes
+            runs = all_runs
+            passes = all_passes
+            displayed_total = total
+            avg_yards = all_avg_yards
             if selected_team_id is None:
-                run_pass_total = all_runs + all_passes
-                runs = all_runs
-                passes = all_passes
-                displayed_total = total
-                avg_yards = all_avg_yards
+                team_offense_values = {
+                    "team_offense_plays": "Select a team",
+                    "team_offense_runs": "Select a team",
+                    "team_offense_passes": "Select a team",
+                }
                 defense_values = {
                     "defense_plays": "Select a team",
                     "defense_runs": "Select a team",
@@ -4358,11 +4862,11 @@ class FootballApp(QMainWindow):
                     "avg_yards_allowed": "Select a team",
                 }
             else:
-                run_pass_total = offense_runs + offense_passes
-                runs = offense_runs
-                passes = offense_passes
-                displayed_total = offense_plays
-                avg_yards = offense_avg_yards
+                team_offense_values = {
+                    "team_offense_plays": str(offense_plays),
+                    "team_offense_runs": str(offense_runs),
+                    "team_offense_passes": str(offense_passes),
+                }
                 defense_values = {
                     "defense_plays": str(defense_plays),
                     "defense_runs": str(defense_runs),
@@ -4398,6 +4902,7 @@ class FootballApp(QMainWindow):
                     if total
                     else "N/A"
                 ),
+                **team_offense_values,
                 **defense_values,
             }
 
@@ -4893,9 +5398,6 @@ class FootballApp(QMainWindow):
         team_filter = ""
         play_team_filter = ""
         params = []
-        if team_id is not None:
-            play_team_filter = "AND p.possession_team_id = %s"
-            params.append(team_id)
         params.append(self.organization_id)
         if team_id is not None:
             team_filter = "AND (g.home_team_id = %s OR g.away_team_id = %s)"
@@ -4934,7 +5436,6 @@ class FootballApp(QMainWindow):
                 LEFT JOIN plays p
                     ON p.game_id = g.id
                    AND p.organization_id = g.organization_id
-                   {play_team_filter}
 
                 WHERE g.organization_id = %s
                 {team_filter}
@@ -4991,6 +5492,7 @@ class FootballApp(QMainWindow):
 
         self.update_season_tendencies()
         self.update_season_game_comparison()
+        self.refresh_season_stat_analysis()
 
 
 
@@ -5073,6 +5575,9 @@ class FootballApp(QMainWindow):
             self.status_label.setText(
                 f"Loaded {len(records)} plays for {game}."
             )
+            self.update_game_analytics()
+            self.update_down_distance_preview()
+            self.refresh_game_stat_analysis()
 
         except Exception as error:
             traceback.print_exc()
@@ -5086,111 +5591,113 @@ class FootballApp(QMainWindow):
 
     def delete_game(self):
         game_id = self.get_selected_game_id()
-
-        if not game_id:
+        if game_id is None:
             QMessageBox.warning(
-                self,
-                "No Game Selected",
-                "Select a game before deleting it."
+                self, "No Game Selected", "Select a game before deleting it."
             )
             return
 
         try:
             with get_connection() as conn:
                 with conn.cursor() as cur:
-                # Retrieve game name and number of associated plays
                     cur.execute(
-                    """
-                    SELECT
-                        g.name,
-                        COUNT(p.id)
-                    FROM games AS g
-                    LEFT JOIN plays AS p
-                        ON p.game_id = g.id
-                       AND p.organization_id = g.organization_id
-                    WHERE g.id = %s
-                      AND g.organization_id = %s
-                    GROUP BY g.id, g.name
-                    """,
-                        (game_id, self.organization_id)
-                )
+                        """
+                        SELECT
+                            g.name,
+                            (SELECT COUNT(*) FROM plays p
+                             WHERE p.organization_id = g.organization_id
+                               AND p.game_id = g.id),
+                            (SELECT COUNT(*) FROM game_player_participation gp
+                             WHERE gp.organization_id = g.organization_id
+                               AND gp.game_id = g.id),
+                            (SELECT COUNT(*) FROM player_stat_credits c
+                             WHERE c.organization_id = g.organization_id
+                               AND c.game_id = g.id),
+                            (SELECT COUNT(*) FROM team_game_stat_records r
+                             WHERE r.organization_id = g.organization_id
+                               AND r.game_id = g.id)
+                        FROM games g
+                        WHERE g.id = %s
+                          AND g.organization_id = %s
+                        """,
+                        (game_id, self.organization_id),
+                    )
+                    game_record = cur.fetchone()
 
-                    result = cur.fetchone()
-
-            if result is None:
+            if game_record is None:
                 QMessageBox.warning(
-                    self,
-                    "Game Not Found",
+                    self, "Game Not Found",
                     "The selected game could not be found."
                 )
                 self.refresh_games()
                 return
 
-            game_name, play_count = result
-
-        # Require explicit confirmation
+            game_name, play_count, roster_count, player_credit_count, team_credit_count = game_record
             answer = QMessageBox.warning(
                 self,
                 "Confirm Game Deletion",
-            (
-                f'Are you sure you want to delete "{game_name}"?\n\n'
-                f"This will permanently delete {play_count} "
-                f"associated play(s).\n\n"
-                "This action cannot be undone."
-            ),
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No
+                (
+                    f'Delete "{game_name}" permanently?\n\n'
+                    f"Plays: {play_count}\n"
+                    f"Game-roster associations: {roster_count}\n"
+                    f"Player stat credits: {player_credit_count}\n"
+                    f"Team stat records: {team_credit_count}\n\n"
+                    "All game-specific imports, reconciliations, participation "
+                    "records, plays, and statistics will be deleted. Player "
+                    "identities, seasonal roster memberships, and records from "
+                    "other games will remain. This cannot be undone."
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-
             if answer != QMessageBox.StandardButton.Yes:
                 return
 
-        # Delete the game. Associated plays are deleted by ON DELETE CASCADE.
+            # Migration 008 changes every FK that directly references games to
+            # ON DELETE CASCADE. PostgreSQL performs the full dependent-row
+            # deletion inside this single transaction. Player identities and
+            # seasonal roster memberships are not delete targets.
             with get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
-                    """
-                    DELETE FROM games
-                    WHERE id = %s
-                      AND organization_id = %s
-                    RETURNING id
-                    """,
-                        (game_id, self.organization_id)
+                        """
+                        DELETE FROM games
+                        WHERE id = %s
+                          AND organization_id = %s
+                        RETURNING id
+                        """,
+                        (game_id, self.organization_id),
                     )
+                    if cur.fetchone() is None:
+                        raise RuntimeError(
+                            "The game was no longer available for deletion."
+                        )
 
-                    deleted_game = cur.fetchone()
-
-            if deleted_game is None:
-                QMessageBox.warning(
-                    self,
-                    "Deletion Failed",
-                    "The game could not be deleted."
-                )
-                return
-
+            if hasattr(self, "_possession_team_options_cache"):
+                self._possession_team_options_cache.pop(game_id, None)
             self.refresh_games()
-
-        # Clear the play table after deletion
-            self.table.setRowCount(0)
+            self.refresh_season_selector()
+            self.refresh_central_report_games()
+            self.refresh_central_report_seasons()
+            self.update_dashboard()
+            if hasattr(self.players_page, "refresh_all"):
+                self.players_page.refresh_all()
 
             QMessageBox.information(
                 self,
                 "Game Deleted",
                 (
-                f'"{game_name}" and its {play_count} '
-                "associated play(s) were deleted."
-                )
+                    f'"{game_name}" and its game-specific records were deleted. '
+                    "Player identities, seasonal rosters, and other games were preserved."
+                ),
             )
-
         except Exception as error:
             traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Delete Game",
-                f"An error occurred while deleting the game:\n{error}"
+                f"The game and its dependent records were not deleted:\n{error}",
             )
-
 
 
 
@@ -5546,6 +6053,8 @@ class FootballApp(QMainWindow):
             )
             dialog.exec()
             self.players_page.refresh_all()
+            self.refresh_game_stat_analysis()
+            self.update_season_analysis()
         except Exception as error:
             traceback.print_exc()
             QMessageBox.critical(
