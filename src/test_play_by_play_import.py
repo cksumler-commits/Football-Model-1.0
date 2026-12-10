@@ -760,6 +760,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "lateral",
                 "lateral_reception",
             ],
+            [
+                (item["action_type"], item["participant_reference"], item["participant_role"])
+                for item in actions
+            ],
         )
         self.assertEqual(actions[0]["yards"], 1)
         self.assertEqual(actions[4]["yards"], 61)
