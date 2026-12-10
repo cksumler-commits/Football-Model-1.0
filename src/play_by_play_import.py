@@ -1634,9 +1634,9 @@ def _insert_imported_play(
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s, %s,
                 %s, NULL, %s, %s, %s, %s,
-                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
-                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
-                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END)
+                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                CASE WHEN %s THEN 'unset' ELSE 'source' END)
         RETURNING id
         """,
         (
@@ -1644,7 +1644,7 @@ def _insert_imported_play(
             values["down"], values["distance"], values["rpn"],
             values["yards_gained"], values["result_reason"],
             organization_id, game_id, values["event_type"], possession_team_id,
-            values["down"], values["distance"], values["yards_gained"],
+            values["down"] is None, values["distance"] is None, values["yards_gained"] is None,
         ),
     )
     return cur.fetchone()[0]
@@ -2095,9 +2095,9 @@ def apply_reconciliation_decision(
                         )
                         VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
                                 %s, NULL, %s, %s, %s, %s,
-                                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
-                                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
-                                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END)
+                                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                                CASE WHEN %s THEN 'unset' ELSE 'source' END)
                         RETURNING id
                         """,
                         (
@@ -2106,7 +2106,7 @@ def apply_reconciliation_decision(
                             values["rpn"], values["yards_gained"],
                             values["result_reason"], organization_id, game_id,
                             values["event_type"], possession_team_id,
-                            values["down"], values["distance"], values["yards_gained"],
+                            values["down"] is None, values["distance"] is None, values["yards_gained"] is None,
                         ),
                     )
                     play_id = cur.fetchone()[0]
