@@ -348,6 +348,31 @@ def resolve_player(
 
     if len(canonical_matches) == 1:
         player = canonical_matches[0]
+        source_tokens = re.findall(r"[a-z]+", source_name.casefold())
+        if len(source_tokens) >= 2 and len(source_tokens[0]) == 1:
+            abbreviated_variants = _find_weak_player_identity_candidates(
+                cur, organization_id, source_name
+            )
+            if abbreviated_variants:
+                return {
+                    "status": "ambiguous",
+                    "player_id": None,
+                    "player": None,
+                    "candidates": [
+                        {
+                            "player_id": player[0],
+                            "full_name": player[1],
+                            "first_name": player[2],
+                            "last_name": player[3],
+                        },
+                        *abbreviated_variants,
+                    ],
+                    "reason": (
+                        "The abbreviated source name exactly matches one record but "
+                        "could also refer to another player with the same first initial "
+                        "and surname. Confirm the identity before applying statistics."
+                    ),
+                }
         if player[4] is not None:
             return {
                 "status": "archived_review",
