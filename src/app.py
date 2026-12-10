@@ -4382,6 +4382,7 @@ class FootballApp(QMainWindow):
             "official_box_score", "box_score", "external_reference",
             "source_reported",
         }
+        rows = [row for row in rows if row[13] not in reference_only]
         grouped = {}
         for row in rows:
             grouped.setdefault((row[0], row[1], row[7]), []).append(row)
@@ -4420,6 +4421,7 @@ class FootballApp(QMainWindow):
             "official_box_score", "box_score", "external_reference",
             "source_reported",
         }
+        rows = [row for row in rows if row[8] not in reference_only]
         grouped = {}
         for row in rows:
             grouped.setdefault((row[0], row[1], row[3]), []).append(row)
