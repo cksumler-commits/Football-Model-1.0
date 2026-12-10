@@ -1096,7 +1096,7 @@ def _ensure_import_player_membership(
                 roster_membership_id, participation_status, is_starter,
                 jersey_number_snapshot, notes
             )
-            VALUES (%s, %s, %s, %s, %s, 'played', FALSE, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, 'unknown', FALSE, %s, %s)
             RETURNING id
             """,
             (
@@ -1572,7 +1572,11 @@ def create_import_batch(
                                 ),
                             })
                         elif resolved_player:
-                            candidate["match_status"] = "ambiguous"
+                            candidate["match_status"] = (
+                                "ambiguous"
+                                if resolved_player.get("status") == "ambiguous"
+                                else "unmatched"
+                            )
                             candidate["notes"] = resolved_player.get("reason")
                         cur.execute(
                             """
