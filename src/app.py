@@ -65,6 +65,7 @@ from game_participation import (
 from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from player_statistics_page import PlayerStatisticsPage
+from play_by_play_import_dialog import PlayByPlayImportDialog
 
 
 
@@ -2680,6 +2681,10 @@ class FootballApp(QMainWindow):
         )
         game_layout.addWidget(enter_game_stats_button)
 
+        import_pbp_button = QPushButton("Import Play-by-Play")
+        import_pbp_button.clicked.connect(self.open_play_by_play_import)
+        game_layout.addWidget(import_pbp_button)
+
         create_game_button = QPushButton("Create Game")
         create_game_button.clicked.connect(self.create_game)
         game_layout.addWidget(create_game_button)
@@ -5263,6 +5268,38 @@ class FootballApp(QMainWindow):
                 "Game Statistics Error",
                 f"Could not open game statistics entry.\n\n{error}",
             )
+
+    def open_play_by_play_import(self):
+        game_id = self.get_selected_game_id()
+        if game_id is None:
+            QMessageBox.warning(
+                self,
+                "No Game Selected",
+                "Select a game before importing play-by-play.",
+            )
+            return
+
+        try:
+            dialog = PlayByPlayImportDialog(
+                self.organization_id,
+                game_id,
+                get_connection,
+                self,
+                user_id=(
+                    self.current_user.get("user_id")
+                    or self.current_user.get("id")
+                ),
+            )
+            dialog.exec()
+            self.load_game()
+            self.update_game_analytics()
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Play-by-Play Import Error",
+                f"Could not open the import workflow.\\n\\n{error}",
+            )
+
 
     def manage_game_participation(self):
         game_id = self.get_selected_game_id()
