@@ -3978,26 +3978,60 @@ class FootballApp(QMainWindow):
         if resolution["status"] == "matched":
             team_id = resolution["team_id"]
         else:
-            archived = resolve_team(
-                cur, self.organization_id, "UAPB", include_archived=True
+            nickname_resolution = resolve_team(
+                cur, self.organization_id, "Golden Lions"
             )
-            if archived["status"] == "matched":
+            if nickname_resolution["status"] == "ambiguous":
                 return None
-            if archived["status"] == "ambiguous":
-                return None
+            if nickname_resolution["status"] == "matched":
+                team_id = nickname_resolution["team_id"]
+            else:
+                archived = resolve_team(
+                    cur, self.organization_id, "UAPB", include_archived=True
+                )
+                if archived["status"] == "matched":
+                    return None
+                if archived["status"] == "ambiguous":
+                    return None
+                cur.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        self.organization_id,
+                        "University of Arkansas at Pine Bluff",
+                        "UAPB",
+                    ),
+                )
+                team_id = cur.fetchone()[0]
+
+        cur.execute(
+            """
+            SELECT name, COALESCE(abbreviation, '')
+            FROM teams
+            WHERE id = %s AND organization_id = %s
+            """,
+            (team_id, self.organization_id),
+        )
+        canonical_row = cur.fetchone()
+        if canonical_row and normalize_team_name(canonical_row[0]) in {
+            "uapb", "goldenlions"
+        }:
             cur.execute(
                 """
-                INSERT INTO teams (organization_id, name, abbreviation)
-                VALUES (%s, %s, %s)
-                RETURNING id
+                UPDATE teams
+                SET name = %s,
+                    abbreviation = COALESCE(NULLIF(abbreviation, ''), 'UAPB')
+                WHERE id = %s AND organization_id = %s
                 """,
                 (
-                    self.organization_id,
                     "University of Arkansas at Pine Bluff",
-                    "UAPB",
+                    team_id,
+                    self.organization_id,
                 ),
             )
-            team_id = cur.fetchone()[0]
         try:
             save_team_alias(
                 cur, self.organization_id, team_id, "Golden Lions",
