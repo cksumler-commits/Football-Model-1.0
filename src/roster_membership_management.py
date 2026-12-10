@@ -2676,7 +2676,9 @@ class RosterMembershipManagementDialog(QDialog):
 
                     cur.execute(
                         """
-                        SELECT id
+                        SELECT
+                            id, jersey_number, position, height_inches, weight_lbs,
+                            classification, major, hometown, high_school, previous_school
                         FROM roster_memberships
                         WHERE organization_id = %s
                           AND roster_id = %s
@@ -2756,17 +2758,44 @@ class RosterMembershipManagementDialog(QDialog):
                     else:
                         membership_id = existing_membership[0]
                         counts["already_present"] += 1
-                        accepted_updates = record.get("accepted_updates") or {}
                         allowed_update_fields = {
                             "jersey_number", "position", "height_inches", "weight_lbs",
                             "classification", "major", "hometown",
                             "high_school", "previous_school",
                         }
+                        existing_values = dict(zip(
+                            (
+                                "jersey_number", "position", "height_inches", "weight_lbs",
+                                "classification", "major", "hometown",
+                                "high_school", "previous_school",
+                            ),
+                            existing_membership[1:],
+                        ))
+                        imported_values = {
+                            "jersey_number": str(record.get("jersey_number") or "").strip().lstrip("#").strip() or None,
+                            "position": str(record.get("position") or "").strip() or None,
+                            "height_inches": height_inches,
+                            "weight_lbs": weight_lbs,
+                            "classification": str(record.get("classification") or "").strip() or None,
+                            "major": str(record.get("major") or "").strip() or None,
+                            "hometown": str(record.get("hometown") or "").strip() or None,
+                            "high_school": str(record.get("high_school") or "").strip() or None,
+                            "previous_school": str(record.get("previous_school") or "").strip() or None,
+                        }
+                        # Populate missing membership fields automatically, but never
+                        # replace a coach-entered value without explicit approval.
                         safe_updates = {
+                            field: value
+                            for field, value in imported_values.items()
+                            if value not in (None, "")
+                            and existing_values.get(field) in (None, "")
+                        }
+                        accepted_updates = record.get("accepted_updates") or {}
+                        safe_updates.update({
                             field: value
                             for field, value in accepted_updates.items()
                             if field in allowed_update_fields
-                        }
+                        })
                         if safe_updates:
                             assignments = ", ".join(
                                 f"{field} = %s" for field in safe_updates
