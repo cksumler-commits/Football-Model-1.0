@@ -250,6 +250,7 @@ CREATE TABLE IF NOT EXISTS play_import_participant_candidates (
         REFERENCES play_import_source_records(id) ON DELETE CASCADE,
     source_jersey_number VARCHAR(12),
     source_player_name TEXT NOT NULL,
+    participant_yards NUMERIC(10, 2),
     role_guess VARCHAR(64),
     side_of_ball VARCHAR(24) NOT NULL DEFAULT 'unknown',
     match_status VARCHAR(24) NOT NULL DEFAULT 'unmatched',
