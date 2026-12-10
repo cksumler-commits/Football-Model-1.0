@@ -9,6 +9,10 @@ ALTER TABLE games
 ALTER TABLE organizations
     ADD COLUMN IF NOT EXISTS main_team_id INTEGER;
 
+ALTER TABLE plays
+    ADD COLUMN IF NOT EXISTS event_type VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS possession_team_id INTEGER;
+
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -259,7 +263,7 @@ CREATE TABLE IF NOT EXISTS play_import_reconciliations (
     organization_id INTEGER NOT NULL REFERENCES organizations(id),
     import_batch_id BIGINT NOT NULL
         REFERENCES play_import_batches(id) ON DELETE CASCADE,
-    source_record_id BIGINT NOT NULL
+    source_record_id BIGINT
         REFERENCES play_import_source_records(id) ON DELETE CASCADE,
     existing_play_id INTEGER REFERENCES plays(id) ON DELETE SET NULL,
     proposed_action VARCHAR(24) NOT NULL,
