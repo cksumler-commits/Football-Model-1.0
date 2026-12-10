@@ -306,6 +306,11 @@ jobs:
                               f"{table_name} is missing columns: "
                               + ", ".join(sorted(absent))
                           )
+                  cursor.execute("SELECT to_regclass('org_members')")
+                  if cursor.fetchone()[0] is not None:
+                      raise SystemExit(
+                          "Legacy org_members table was not normalized."
+                      )
                   cursor.execute(
                       """
                       SELECT indexdef
