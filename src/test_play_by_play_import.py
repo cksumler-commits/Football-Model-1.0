@@ -208,6 +208,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(_source_names_compatible("Thomas A. Carter", "T.Carter"))
         self.assertFalse(_source_names_compatible("T.Carter", "D.Williams"))
 
+    def test_middle_initials_match_full_roster_identity_with_jersey(self):
+        participants = [{
+            "participation_id": 1,
+            "player_id": 101,
+            "team_id": 7,
+            "jersey_number_snapshot": "22",
+            "full_name": "Thomas Carter",
+            "first_name": "Thomas",
+            "last_name": "Carter",
+            "team_name": "UAPB",
+        }]
+        candidates = _participant_candidates(
+            "#22 Thomas A Carter rush middle for 6 yards",
+            participants,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["match_status"], "matched")
+        self.assertEqual(candidates[0]["player_id"], 101)
+
     def test_player_name_match_does_not_override_conflicting_roster_jersey(self):
         participants = [{
             "participation_id": 1,
