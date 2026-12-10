@@ -3942,22 +3942,27 @@ class FootballApp(QMainWindow):
             self.team_perspective_selector.setCurrentIndex(index)
         self.refresh_games()
 
-    def _resolve_game_team(self, cur, team_id, team_name):
-        """Resolve a selected team or create a newly typed team name."""
+    def _resolve_game_team(
+        self, cur, team_id, team_name, allow_archived_team_id=None
+    ):
+        """Resolve a selected team, preserving an unchanged archived game team."""
         if team_id is not None:
             cur.execute(
                 """
-                SELECT id
+                SELECT id, archived_at
                 FROM teams
-                WHERE id = %s
-                  AND organization_id = %s
-                  AND archived_at IS NULL
+                WHERE id = %s AND organization_id = %s
                 """,
                 (team_id, self.organization_id),
             )
             row = cur.fetchone()
             if row is None:
                 raise ValueError("The selected team is no longer available.")
+            if row[1] is not None and team_id != allow_archived_team_id:
+                raise ValueError(
+                    "Archived teams cannot be assigned to a different game. "
+                    "Restore the team first if it should be used again."
+                )
             return row[0]
 
         name = str(team_name or "").strip()
@@ -5612,7 +5617,9 @@ class FootballApp(QMainWindow):
             dialog = GameSetupDialog(
                 self,
                 game_data=game_data,
-                teams=self._team_options,
+                # Include archived entries so an existing historical matchup
+                # remains selected while editing unrelated game details.
+                teams=self._all_team_options,
             )
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -5632,11 +5639,13 @@ class FootballApp(QMainWindow):
                         cur,
                         updated_data["home_team_id"],
                         updated_data["home_team_name"],
+                        allow_archived_team_id=game_data["home_team_id"],
                     )
                     away_team_id = self._resolve_game_team(
                         cur,
                         updated_data["away_team_id"],
                         updated_data["away_team_name"],
+                        allow_archived_team_id=game_data["away_team_id"],
                     )
                     if home_team_id is not None and home_team_id == away_team_id:
                         raise ValueError("Home Team and Away Team must be different.")
