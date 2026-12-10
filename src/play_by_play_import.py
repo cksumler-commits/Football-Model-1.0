@@ -1505,7 +1505,7 @@ def create_import_batch(
                 source_documents = [
                     event.description for event in events if event.description
                 ]
-            source_document_text = "\\n".join(source_documents)
+            source_document_text = "\n".join(source_documents)
             detected_team_ids = detect_team_mentions(source_document_text, game_teams)
             detected_teams = [
                 team for team in game_teams if team["id"] in detected_team_ids
