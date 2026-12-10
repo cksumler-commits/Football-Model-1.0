@@ -4533,6 +4533,7 @@ class RosterMembershipManagementDialog(QDialog):
                         jersey_number = str(
                             record.get("jersey_number") or ""
                         ).strip().lstrip("#").strip() or None
+                        position = str(record.get("position") or "").strip() or None
                         classification = str(
                             record.get("classification") or ""
                         ).strip() or None
