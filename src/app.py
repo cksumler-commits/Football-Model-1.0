@@ -5004,11 +5004,8 @@ class FootballApp(QMainWindow):
             season_filter = "AND g.season = %s"
             params.append(selected_season)
         if team_id is not None:
-            team_filter = (
-                "AND (g.home_team_id = %s OR g.away_team_id = %s) "
-                "AND p.possession_team_id = %s"
-            )
-            params.extend([team_id, team_id, team_id])
+            team_filter = "AND (g.home_team_id = %s OR g.away_team_id = %s)"
+            params.extend([team_id, team_id])
 
         with get_connection() as conn:
             with conn.cursor() as cur:
@@ -5163,12 +5160,7 @@ class FootballApp(QMainWindow):
 
         season_filter = ""
         team_filter = ""
-        play_team_filter = ""
-        params = []
-        if team_id is not None:
-            play_team_filter = "AND p.possession_team_id = %s"
-            params.append(team_id)
-        params.append(self.organization_id)
+        params = [self.organization_id]
         if team_id is not None:
             team_filter = "AND (g.home_team_id = %s OR g.away_team_id = %s)"
             params.extend([team_id, team_id])
@@ -5209,7 +5201,6 @@ class FootballApp(QMainWindow):
                 LEFT JOIN plays p
                     ON p.game_id = g.id
                    AND p.organization_id = g.organization_id
-                    {play_team_filter}
 
                 WHERE g.organization_id = %s
                     {team_filter}
