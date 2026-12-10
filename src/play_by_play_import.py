@@ -1045,6 +1045,27 @@ def create_missing_player_from_candidate(
                 else:
                     roster_id = roster[0]
 
+                if jersey:
+                    cur.execute(
+                        """
+                        SELECT player_id
+                        FROM roster_memberships
+                        WHERE organization_id = %s
+                          AND roster_id = %s
+                          AND jersey_number = %s
+                          AND archived_at IS NULL
+                          AND player_id <> %s
+                        LIMIT 1
+                        """,
+                        (organization_id, roster_id, jersey, player_id),
+                    )
+                    jersey_conflict = cur.fetchone()
+                    if jersey_conflict:
+                        raise ValueError(
+                            f"Jersey #{jersey} is already assigned to player "
+                            f"#{jersey_conflict[0]} on this seasonal roster."
+                        )
+
                 cur.execute(
                     """
                     SELECT id
