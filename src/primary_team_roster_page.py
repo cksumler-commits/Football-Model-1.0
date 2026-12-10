@@ -460,6 +460,10 @@ class PrimaryTeamRosterPage(QWidget):
         dialog = RosterManagementDialog(
             self.organization_id, self.get_connection, self
         )
+        if self.primary_team_id is not None:
+            primary_index = dialog.team_selector.findData(self.primary_team_id)
+            if primary_index >= 0:
+                dialog.team_selector.setCurrentIndex(primary_index)
         dialog.exec()
         self.refresh_all()
 
