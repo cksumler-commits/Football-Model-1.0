@@ -419,8 +419,6 @@ class TeamManagementDialog(QDialog):
                              WHERE organization_id = %s AND possession_team_id = %s),
                             (SELECT COUNT(*) FROM game_player_participation
                              WHERE organization_id = %s AND team_id = %s),
-                            (SELECT COUNT(*) FROM play_participants
-                             WHERE organization_id = %s AND team_id = %s),
                             (SELECT COUNT(*) FROM play_import_participant_candidates
                              WHERE organization_id = %s AND team_id = %s),
                             (SELECT COUNT(*) FROM team_game_stat_records
@@ -441,7 +439,7 @@ class TeamManagementDialog(QDialog):
                     labels = [
                         "seasonal rosters", "home/away game records",
                         "play possession records", "game participation records",
-                        "play participant records", "import participant evidence",
+                        "import participant evidence",
                         "team game statistics", "organization main-team settings",
                     ]
                     references = [
