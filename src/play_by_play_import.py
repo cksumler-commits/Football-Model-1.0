@@ -1347,7 +1347,7 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
         values["field_goal_attempts"] = 1
         if "blocked" in description:
             values["field_goals_blocked"] = 1
-        elif re.search(r"\b(?:no good|missed|wide|short)\b", description):
+        elif re.search(r"\b(?:no good|not good|miss(?:ed|es)?|wide|short)\b", description):
             values["field_goals_missed"] = 1
         elif re.search(r"\b(?:good|made|successful)\b", description):
             values["field_goals_made"] = 1
@@ -1355,7 +1355,7 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
         values["extra_point_attempts"] = 1
         if "blocked" in description:
             values["extra_points_blocked"] = 1
-        elif re.search(r"\b(?:no good|missed|wide|short)\b", description):
+        elif re.search(r"\b(?:no good|not good|miss(?:ed|es)?|wide|short)\b", description):
             values["extra_points_missed"] = 1
         elif re.search(r"\b(?:good|made|successful)\b", description):
             values["extra_points_made"] = 1
