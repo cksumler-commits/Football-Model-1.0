@@ -495,6 +495,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         raise ValueError("Enter a complete http:// or https:// play-by-play URL.")
 
     request_error = None
+    static_records: list[dict[str, Any]] = []
+    static_parse_error = None
     html = None
     try:
         response = requests.get(
@@ -508,18 +510,39 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         request_error = error
 
     if html is not None:
-        records = parse_website_html(html)
-        if records:
-            return records
+        try:
+            static_records = parse_website_html(html)
+        except ValueError as error:
+            static_parse_error = error
+
+        # Static pages with actual football events do not need a browser.
+        # Metadata-only shells and empty JavaScript app roots must continue to
+        # the rendered-page fallback instead of being accepted as a full import.
+        recognizable_static_event = any(
+            re.search(
+                r"\\b(?:rush|rushed|run|ran|pass|passed|incomplete|intercept|"
+                r"fumble|punt|kickoff|field goal|timeout|no play|penalty|"
+                r"return|sack|touchdown)\\b",
+                _clean(record.get("description")), re.I,
+            )
+            for record in static_records
+        )
+        if static_records and recognizable_static_event:
+            return static_records
 
     # Many athletics and live-stat pages render their tables client-side.
-    # Playwright is optional; static HTML import remains available without it.
+    # Playwright is optional; static text is retained as a fallback if browser
+    # support is not installed or the dynamic page cannot be rendered.
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
+        if static_records:
+            return static_records
         detail = (
             f" The static request also failed: {request_error}"
-            if request_error is not None else ""
+            if request_error is not None else
+            f" Static HTML contained no readable play records: {static_parse_error}"
+            if static_parse_error is not None else ""
         )
         raise ValueError(
             "No play records were found in the static page HTML. This site may "
@@ -540,14 +563,18 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             page.wait_for_timeout(1200)
             rendered_html = page.content()
             records = parse_website_html(rendered_html)
-            if not records:
-                raise ValueError(
-                    "The rendered page did not contain recognizable play-by-play rows."
-                )
-            return records
+            if records:
+                return records
+            if static_records:
+                return static_records
+            raise ValueError(
+                "The rendered page did not contain recognizable play-by-play rows."
+            )
     except Exception as error:
-        if isinstance(error, ValueError):
+        if isinstance(error, ValueError) and not static_records:
             raise
+        if static_records:
+            return static_records
         raise ValueError(
             "Could not read the website with either the static HTML or browser "
             f"importer: {error}"
