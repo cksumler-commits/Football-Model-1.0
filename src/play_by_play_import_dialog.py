@@ -25,6 +25,7 @@ from play_by_play_core import normalize_event
 from play_by_play_import import (
     apply_reconciliation_decision,
     create_import_batch,
+    create_missing_player_from_candidate,
     parse_source,
 )
 
@@ -137,15 +138,17 @@ class PlayByPlayImportDialog(QDialog):
         self.reject_button = QPushButton("Reject Selected")
         self.correct_button = QPushButton("Correct Selected")
         self.refresh_button = QPushButton("Refresh Review")
+        self.resolve_player_button = QPushButton("Resolve / Create Missing Player")
         self.close_button = QPushButton("Close")
         self.accept_button.clicked.connect(lambda: self._apply_selected("accepted"))
         self.reject_button.clicked.connect(lambda: self._apply_selected("rejected"))
         self.correct_button.clicked.connect(self._correct_selected)
         self.refresh_button.clicked.connect(self.refresh_review)
+        self.resolve_player_button.clicked.connect(self._resolve_selected_player)
         self.close_button.clicked.connect(self.accept)
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
-            self.refresh_button,
+            self.refresh_button, self.resolve_player_button,
         ):
             review_row.addWidget(button)
         review_row.addStretch()
@@ -364,6 +367,115 @@ class PlayByPlayImportDialog(QDialog):
             QMessageBox.warning(
                 self, "Some Items Need More Review",
                 "\\n\\n".join(errors[:5]),
+            )
+
+    def _resolve_selected_player(self):
+        selected = self._selected_reconciliation_ids()
+        if len(selected) != 1:
+            QMessageBox.information(
+                self, "Select One Event",
+                "Select one play-by-play event containing an unresolved player.",
+            )
+            return
+        try:
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_record_id
+                        FROM play_import_reconciliations
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (selected[0], self.organization_id),
+                    )
+                    source_row = cursor.fetchone()
+                    if source_row is None or source_row[0] is None:
+                        raise ValueError("This review item has no source player records.")
+                    source_record_id = source_row[0]
+                    cursor.execute(
+                        """
+                        SELECT id, source_jersey_number, source_player_name,
+                               role_guess, match_status, notes
+                        FROM play_import_participant_candidates
+                        WHERE organization_id = %s
+                          AND source_record_id = %s
+                          AND match_status IN ('unmatched', 'ambiguous')
+                        ORDER BY id
+                        """,
+                        (self.organization_id, source_record_id),
+                    )
+                    candidates = cursor.fetchall()
+                    cursor.execute(
+                        """
+                        SELECT t.id, t.name
+                        FROM games g
+                        JOIN teams t
+                          ON t.organization_id = g.organization_id
+                         AND t.id IN (g.home_team_id, g.away_team_id)
+                        WHERE g.organization_id = %s AND g.id = %s
+                        ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
+                        """,
+                        (self.organization_id, self.game_id),
+                    )
+                    teams = cursor.fetchall()
+
+            if not candidates:
+                QMessageBox.information(
+                    self, "No Unresolved Players",
+                    "This event has no unmatched or ambiguous player candidates.",
+                )
+                return
+            if not teams:
+                raise ValueError(
+                    "Assign both teams to the game before adding imported players."
+                )
+
+            candidate_labels = [
+                f"#{row[1] or '?'} {row[2]} — {row[3] or 'role unknown'} "
+                f"({row[4]})"
+                for row in candidates
+            ]
+            candidate_label, accepted = QInputDialog.getItem(
+                self, "Select Player Candidate",
+                "Choose the unresolved player to add to a team:",
+                candidate_labels, 0, False,
+            )
+            if not accepted:
+                return
+            candidate = candidates[candidate_labels.index(candidate_label)]
+
+            team_labels = [row[1] for row in teams]
+            team_label, accepted = QInputDialog.getItem(
+                self, "Assign Player to Team",
+                "Choose which game team this player belongs to:",
+                team_labels, 0, False,
+            )
+            if not accepted:
+                return
+            team_id = teams[team_labels.index(team_label)][0]
+
+            result = create_missing_player_from_candidate(
+                self.get_connection,
+                self.organization_id,
+                candidate[0],
+                team_id,
+                reviewer_user_id=self.user_id,
+            )
+            message = (
+                f"Player added to {result['team_name']} and this game's participant list."
+            )
+            if result["created_new_identity"]:
+                message += (
+                    "\n\nA new player identity was created and flagged for verification. "
+                    "Confirm the player's full name and roster details in Player Management."
+                )
+            QMessageBox.information(self, "Player Added", message)
+            self.refresh_review()
+            self._show_selected_detail()
+        except Exception as error:
+            QMessageBox.warning(
+                self, "Player Resolution Error",
+                f"Could not resolve this imported player.\\n\\n{error}",
             )
 
     def _correct_selected(self):
