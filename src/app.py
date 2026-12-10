@@ -3977,6 +3977,10 @@ class FootballApp(QMainWindow):
             "Arkansas-Pine Bluff",
             "University of Arkansas-Pine Bluff",
         )
+        lookup_labels = (
+            "University of Arkansas at Pine Bluff",
+            *alias_labels,
+        )
         uapb_keys = {
             "uapb",
             "goldenlions",
@@ -3992,7 +3996,7 @@ class FootballApp(QMainWindow):
             team_id = resolution["team_id"]
         else:
             matched_ids = set()
-            for alias in alias_labels:
+            for alias in lookup_labels:
                 alias_resolution = resolve_team(
                     cur, self.organization_id, alias
                 )
@@ -4005,7 +4009,7 @@ class FootballApp(QMainWindow):
             if matched_ids:
                 team_id = next(iter(matched_ids))
             else:
-                for alias in ("UAPB", *alias_labels):
+                for alias in ("UAPB", *lookup_labels):
                     archived = resolve_team(
                         cur,
                         self.organization_id,
