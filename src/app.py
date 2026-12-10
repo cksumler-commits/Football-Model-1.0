@@ -4231,7 +4231,7 @@ class FootballApp(QMainWindow):
     def _resolve_game_team(
         self, cur, team_id, team_name, allow_archived_team_id=None
     ):
-        """Resolve a selected team, preserving an unchanged archived game team."""
+        """Resolve canonical names and aliases without creating duplicate team identities."""
         if team_id is not None:
             cur.execute(
                 """
@@ -4255,54 +4255,50 @@ class FootballApp(QMainWindow):
         if not name:
             return None
 
-        normalized_name = "".join(
-            character for character in name.casefold() if character in "abcdefghijklmnopqrstuvwxyz0123456789"
-        )
-        if not normalized_name:
-            raise ValueError("Enter a valid team name, abbreviation, or alias.")
-
-        cur.execute(
-            """
-            SELECT DISTINCT t.id, t.archived_at, t.name
-            FROM teams t
-            LEFT JOIN team_aliases a
-              ON a.team_id = t.id
-             AND a.organization_id = t.organization_id
-            WHERE t.organization_id = %s
-              AND (
-                    regexp_replace(LOWER(t.name), '[^a-z0-9]', '', 'g') = %s
-                 OR regexp_replace(LOWER(COALESCE(t.abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
-                 OR a.alias_key = %s
-              )
-            ORDER BY t.id
-            """,
-            (self.organization_id, normalized_name, normalized_name, normalized_name),
-        )
-        matches = cur.fetchall()
-        if len(matches) > 1:
-            names = ", ".join(row[2] for row in matches)
+        resolution = resolve_team(cur, self.organization_id, name)
+        if resolution["status"] == "matched":
+            return resolution["team_id"]
+        if resolution["status"] == "ambiguous":
             raise ValueError(
-                f"'{name}' matches multiple team records ({names}). "
-                "Resolve the conflicting team names, abbreviations, or aliases in Team Management."
+                f"'{name}' matches multiple team identities. Resolve the conflicting "
+                "team names, abbreviations, or aliases in Team Management."
             )
-        if matches:
-            matched_id, archived_at, canonical_name = matches[0]
-            if archived_at is not None:
-                raise ValueError(
-                    f"'{name}' resolves to archived team '{canonical_name}'. "
-                    "Restore that team in Team Management before assigning it to a new game."
-                )
-            return matched_id
 
+        archived = resolve_team(
+            cur, self.organization_id, name, include_archived=True
+        )
+        if archived["status"] == "matched":
+            raise ValueError(
+                f"'{name}' belongs to an archived team. Restore that team in "
+                "Team Management before assigning it to a new game."
+            )
+        if archived["status"] == "ambiguous":
+            raise ValueError(
+                f"'{name}' matches multiple archived team identities. Resolve them first."
+            )
+
+        is_uapb = normalize_team_name(name) in {
+            "uapb", "goldenlions", "universityofarkansasatpinebluff"
+        }
+        canonical_name = (
+            "University of Arkansas at Pine Bluff" if is_uapb else name
+        )
+        abbreviation = "UAPB" if is_uapb else None
         cur.execute(
             """
-            INSERT INTO teams (organization_id, name)
-            VALUES (%s, %s)
+            INSERT INTO teams (organization_id, name, abbreviation)
+            VALUES (%s, %s, %s)
             RETURNING id
             """,
-            (self.organization_id, name),
+            (self.organization_id, canonical_name, abbreviation),
         )
-        return cur.fetchone()[0]
+        created_team_id = cur.fetchone()[0]
+        if is_uapb:
+            save_team_alias(
+                cur, self.organization_id, created_team_id, "Golden Lions",
+                alias_type="nickname",
+            )
+        return created_team_id
 
     @staticmethod
     def _format_stat_analysis_value(value):
