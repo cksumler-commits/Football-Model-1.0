@@ -1,0 +1,358 @@
+"""Desktop UI for importing and reconciling play-by-play sources."""
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+)
+
+from play_by_play_core import normalize_event
+from play_by_play_import import (
+    apply_reconciliation_decision,
+    create_import_batch,
+    parse_source,
+)
+
+
+class PlayByPlayImportDialog(QDialog):
+    """Stage source records, review alignment issues, and apply selected changes."""
+
+    def __init__(
+        self,
+        organization_id,
+        game_id,
+        get_connection,
+        parent=None,
+        user_id=None,
+    ):
+        super().__init__(parent)
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.get_connection = get_connection
+        self.user_id = user_id
+        self.batch_id = None
+        self.pdf_path = None
+
+        self.setWindowTitle("Import and Reconcile Play-by-Play")
+        self.resize(1180, 760)
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "Import website, clipboard, or PDF play-by-play. Original source "
+            "records are retained; proposed changes are not applied until reviewed."
+        ))
+
+        source_row = QHBoxLayout()
+        source_row.addWidget(QLabel("Source:"))
+        self.source_selector = QComboBox()
+        self.source_selector.addItem("Website", "website")
+        self.source_selector.addItem("Clipboard", "clipboard")
+        self.source_selector.addItem("PDF", "pdf")
+        self.source_selector.currentIndexChanged.connect(self._update_source_controls)
+        source_row.addWidget(self.source_selector)
+        source_row.addStretch()
+        layout.addLayout(source_row)
+
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("Paste the public play-by-play page URL")
+        layout.addWidget(self.url_input)
+
+        self.clipboard_input = QTextEdit()
+        self.clipboard_input.setPlaceholderText(
+            "Paste play-by-play rows or descriptions here..."
+        )
+        self.clipboard_input.setMinimumHeight(130)
+        layout.addWidget(self.clipboard_input)
+
+        pdf_row = QHBoxLayout()
+        self.pdf_label = QLabel("No PDF selected")
+        self.pdf_button = QPushButton("Choose PDF")
+        self.pdf_button.clicked.connect(self._choose_pdf)
+        pdf_row.addWidget(self.pdf_label, 1)
+        pdf_row.addWidget(self.pdf_button)
+        layout.addLayout(pdf_row)
+
+        action_row = QHBoxLayout()
+        self.parse_button = QPushButton("Parse and Stage Import")
+        self.parse_button.clicked.connect(self._parse_and_stage)
+        action_row.addWidget(self.parse_button)
+        self.batch_label = QLabel("No import staged")
+        action_row.addWidget(self.batch_label, 1)
+        layout.addLayout(action_row)
+
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels([
+            "Source #", "Event", "Description", "Proposed Action",
+            "Issue", "Existing Play", "Decision",
+        ])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(2, 430)
+        layout.addWidget(self.table, 1)
+
+        review_row = QHBoxLayout()
+        self.accept_button = QPushButton("Accept Selected")
+        self.reject_button = QPushButton("Reject Selected")
+        self.correct_button = QPushButton("Correct Selected")
+        self.refresh_button = QPushButton("Refresh Review")
+        self.close_button = QPushButton("Close")
+        self.accept_button.clicked.connect(lambda: self._apply_selected("accepted"))
+        self.reject_button.clicked.connect(lambda: self._apply_selected("rejected"))
+        self.correct_button.clicked.connect(self._correct_selected)
+        self.refresh_button.clicked.connect(self.refresh_review)
+        self.close_button.clicked.connect(self.accept)
+        for button in (
+            self.accept_button, self.reject_button, self.correct_button,
+            self.refresh_button,
+        ):
+            review_row.addWidget(button)
+        review_row.addStretch()
+        review_row.addWidget(self.close_button)
+        layout.addLayout(review_row)
+
+        self.status_label = QLabel("Ready.")
+        layout.addWidget(self.status_label)
+        self._update_source_controls()
+
+    def _update_source_controls(self, *_):
+        source = self.source_selector.currentData()
+        self.url_input.setVisible(source == "website")
+        self.clipboard_input.setVisible(source == "clipboard")
+        self.pdf_button.setVisible(source == "pdf")
+        self.pdf_label.setVisible(source == "pdf")
+
+    def _choose_pdf(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select Play-by-Play PDF", "", "PDF files (*.pdf)"
+        )
+        if path:
+            self.pdf_path = path
+            self.pdf_label.setText(Path(path).name)
+
+    def _parse_and_stage(self):
+        source_type = self.source_selector.currentData()
+        try:
+            if source_type == "website":
+                url = self.url_input.text().strip()
+                records = parse_source("website", url=url)
+                source_reference = url
+                source_url = url
+                source_file_name = None
+            elif source_type == "clipboard":
+                pasted = self.clipboard_input.toPlainText()
+                records = parse_source("clipboard", text=pasted)
+                source_reference = "clipboard paste"
+                source_url = None
+                source_file_name = None
+            else:
+                if not self.pdf_path:
+                    raise ValueError("Choose a PDF file first.")
+                records = parse_source("pdf", pdf_path=self.pdf_path)
+                source_reference = self.pdf_path
+                source_url = None
+                source_file_name = Path(self.pdf_path).name
+
+            self.batch_id = create_import_batch(
+                self.get_connection,
+                self.organization_id,
+                self.game_id,
+                source_type,
+                records,
+                source_reference=source_reference,
+                source_url=source_url,
+                source_file_name=source_file_name,
+                created_by_user_id=self.user_id,
+            )
+            self.batch_label.setText(
+                f"Import #{self.batch_id} — {len(records)} source records staged"
+            )
+            self.refresh_review()
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Play-by-Play Import Error",
+                f"Could not stage this source.\\n\\n{error}",
+            )
+
+    def refresh_review(self):
+        if self.batch_id is None:
+            return
+        try:
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            r.id,
+                            s.source_sequence,
+                            s.normalized_event_type,
+                            s.source_text,
+                            r.proposed_action,
+                            r.conflict_type,
+                            r.existing_play_id,
+                            r.decision_status,
+                            r.proposed_payload
+                        FROM play_import_reconciliations r
+                        LEFT JOIN play_import_source_records s
+                          ON s.id = r.source_record_id
+                         AND s.organization_id = r.organization_id
+                        WHERE r.organization_id = %s
+                          AND r.import_batch_id = %s
+                        ORDER BY
+                            s.source_sequence NULLS LAST,
+                            r.id
+                        """,
+                        (self.organization_id, self.batch_id),
+                    )
+                    rows = cursor.fetchall()
+
+            self.table.setRowCount(len(rows))
+            pending = 0
+            for row_index, row in enumerate(rows):
+                (
+                    reconciliation_id, source_sequence, event_type,
+                    description, action, issue, existing_play_id,
+                    decision, proposed_payload,
+                ) = row
+                if decision == "pending":
+                    pending += 1
+                values = [
+                    str(source_sequence or "—"),
+                    str(event_type or "missing source"),
+                    str(description or "Existing play not found in source"),
+                    str(action),
+                    str(issue or "—"),
+                    str(existing_play_id or "—"),
+                    str(decision),
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, reconciliation_id)
+                    if column == 2:
+                        item.setToolTip(value)
+                    self.table.setItem(row_index, column, item)
+
+            self.batch_label.setText(
+                f"Import #{self.batch_id} — {len(rows)} review items; {pending} pending"
+            )
+            self.status_label.setText("Review loaded.")
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Review Error",
+                f"Could not load reconciliation items.\\n\\n{error}",
+            )
+
+    def _selected_reconciliation_ids(self):
+        rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
+        selected = []
+        for row in rows:
+            item = self.table.item(row, 0)
+            if item is not None:
+                value = item.data(Qt.ItemDataRole.UserRole)
+                if value is not None:
+                    selected.append(int(value))
+        return selected
+
+    def _apply_selected(self, decision):
+        selected = self._selected_reconciliation_ids()
+        if not selected:
+            QMessageBox.information(
+                self, "Nothing Selected", "Select one or more review rows first."
+            )
+            return
+        applied = 0
+        errors = []
+        for reconciliation_id in selected:
+            try:
+                apply_reconciliation_decision(
+                    self.get_connection,
+                    self.organization_id,
+                    reconciliation_id,
+                    decision,
+                    reviewer_user_id=self.user_id,
+                )
+                applied += 1
+            except Exception as error:
+                errors.append(str(error))
+        self.refresh_review()
+        self.status_label.setText(
+            f"{applied} item(s) {decision}; {len(errors)} need additional review."
+        )
+        if errors:
+            QMessageBox.warning(
+                self, "Some Items Need More Review",
+                "\\n\\n".join(errors[:5]),
+            )
+
+    def _correct_selected(self):
+        selected = self._selected_reconciliation_ids()
+        if len(selected) != 1:
+            QMessageBox.information(
+                self, "Select One Item",
+                "Correct one source record at a time.",
+            )
+            return
+        reconciliation_id = selected[0]
+        with self.get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT proposed_payload
+                    FROM play_import_reconciliations
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (reconciliation_id, self.organization_id),
+                )
+                row = cursor.fetchone()
+        if row is None:
+            return
+        payload = row[0] or {}
+        original = str(payload.get("description") or "")
+        corrected, accepted = QInputDialog.getMultiLineText(
+            self,
+            "Correct Source Event",
+            "Edit the event description. The original source text remains preserved:",
+            original,
+        )
+        if not accepted or not corrected.strip():
+            return
+        corrected_event = normalize_event({
+            **payload,
+            "description": corrected.strip(),
+        }).to_dict()
+        try:
+            apply_reconciliation_decision(
+                self.get_connection,
+                self.organization_id,
+                reconciliation_id,
+                "corrected",
+                reviewer_user_id=self.user_id,
+                corrected_event=corrected_event,
+                overwrite_existing=True,
+            )
+            self.refresh_review()
+            self.status_label.setText("Corrected event applied.")
+        except Exception as error:
+            QMessageBox.warning(
+                self, "Correction Not Applied",
+                f"This item still needs a valid correction.\\n\\n{error}",
+            )
