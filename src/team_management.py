@@ -516,6 +516,7 @@ class TeamManagementDialog(QDialog):
                             self.organization_id, team_id,
                             self.organization_id, team_id,
                             self.organization_id, team_id,
+                            self.organization_id, team_id,
                         ),
                     )
                     counts = cur.fetchone()
