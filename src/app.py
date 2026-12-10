@@ -3898,10 +3898,15 @@ class FootballApp(QMainWindow):
             "Golden Lions",
             "University of Arkansas at Pine Bluff",
         ):
-            save_team_alias(
-                cur, self.organization_id, team_id,
-                alias, alias_type="nickname",
-            )
+            try:
+                save_team_alias(
+                    cur, self.organization_id, team_id,
+                    alias, alias_type="nickname",
+                )
+            except ValueError:
+                # Never steal an alternate name from a different historical
+                # team record; leave the collision visible for team cleanup.
+                continue
 
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
