@@ -373,12 +373,12 @@ def transfer_organization_ownership(
                     event_type, previous_role, new_role, notes
                 )
                 VALUES
-                    (%s, %s, %s, 'owner_transferred', 'admin', 'owner', %s),
+                    (%s, %s, %s, 'owner_transferred', %s, 'owner', %s),
                     (%s, %s, %s, 'role_changed', 'owner', 'admin', %s)
                 """,
                 (
                     organization_id, new_owner_user_id, actor_user_id,
-                    "Organization ownership transferred.",
+                    target[0], "Organization ownership transferred.",
                     organization_id, current_owner_user_id, actor_user_id,
                     "Ownership transferred to another active member.",
                 ),
