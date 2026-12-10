@@ -5880,6 +5880,67 @@ class FootballApp(QMainWindow):
                             (self.organization_id, game_id),
                         )
 
+                    # Preserve the identity of each side's game data when the
+                    # matchup is corrected. Possession and team-stat records
+                    # belong to the home/away side for this game, not to the
+                    # stale team ID that was previously assigned to that side.
+                    old_home_id = game_data["home_team_id"]
+                    old_away_id = game_data["away_team_id"]
+                    if old_home_id != home_team_id or old_away_id != away_team_id:
+                        cur.execute(
+                            """
+                            UPDATE plays
+                            SET possession_team_id = CASE
+                                WHEN possession_team_id = %s THEN %s
+                                WHEN possession_team_id = %s THEN %s
+                                ELSE possession_team_id
+                            END
+                            WHERE organization_id = %s
+                              AND game_id = %s
+                              AND possession_team_id IN (%s, %s)
+                            """,
+                            (
+                                old_home_id, home_team_id,
+                                old_away_id, away_team_id,
+                                self.organization_id, game_id,
+                                old_home_id, old_away_id,
+                            ),
+                        )
+
+                        stat_team_mappings = [
+                            (old_id, new_id)
+                            for old_id, new_id in (
+                                (old_home_id, home_team_id),
+                                (old_away_id, away_team_id),
+                            )
+                            if old_id is not None and new_id is not None and old_id != new_id
+                        ]
+                        if stat_team_mappings:
+                            case_sql = " ".join(
+                                "WHEN team_id = %s THEN %s"
+                                for _old_id, _new_id in stat_team_mappings
+                            )
+                            old_team_ids = [old_id for old_id, _new_id in stat_team_mappings]
+                            team_id_placeholders = ", ".join(
+                                "%s" for _ in old_team_ids
+                            )
+                            stat_params = []
+                            for old_id, new_id in stat_team_mappings:
+                                stat_params.extend((old_id, new_id))
+                            stat_params.extend((
+                                self.organization_id, game_id, *old_team_ids
+                            ))
+                            cur.execute(
+                                f"""
+                                UPDATE team_game_stat_records
+                                SET team_id = CASE {case_sql} ELSE team_id END
+                                WHERE organization_id = %s
+                                  AND game_id = %s
+                                  AND team_id IN ({team_id_placeholders})
+                                """,
+                                tuple(stat_params),
+                            )
+
                     cur.execute(
                         """
                         UPDATE games
@@ -5925,12 +5986,26 @@ class FootballApp(QMainWindow):
                         cur, self.organization_id, game_id
                     )
 
+            previous_perspective_id = self.team_perspective_selector.currentData()
             self.refresh_team_perspectives()
+            perspective_replacement = None
+            if previous_perspective_id == game_data["home_team_id"] and previous_perspective_id != home_team_id:
+                perspective_replacement = home_team_id
+            elif previous_perspective_id == game_data["away_team_id"] and previous_perspective_id != away_team_id:
+                perspective_replacement = away_team_id
+            if perspective_replacement is not None:
+                replacement_index = self.team_perspective_selector.findData(
+                    perspective_replacement
+                )
+                if replacement_index >= 0:
+                    self.team_perspective_selector.setCurrentIndex(replacement_index)
             self.refresh_games()
             index = self.game_selector.findData(game_id)
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
             self.load_game()
+            self.update_game_analytics()
+            self.update_season_analysis()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
