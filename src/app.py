@@ -5199,10 +5199,10 @@ class FootballApp(QMainWindow):
                         cur.execute(
                             """
                             INSERT INTO plays (
-                                game_name, series_number, play_number,
+                                game_name, series_number, play_number, quarter,
                                 organization_id, game_id
                             )
-                            SELECT %s, 1, generated.play_number, %s, %s
+                            SELECT %s, 1, generated.play_number, 1, %s, %s
                             FROM generate_series(1, %s) AS generated(play_number)
                             """,
                             (

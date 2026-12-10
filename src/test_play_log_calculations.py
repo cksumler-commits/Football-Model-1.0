@@ -66,6 +66,26 @@ class PlaySequenceCalculationTests(unittest.TestCase):
         self.assertEqual(updates[2]["down"], 2)
         self.assertEqual(updates[2]["distance"], 4)
 
+    def test_manual_gain_derives_next_down_and_distance_without_next_yardline(self):
+        plays = [
+            self.make_play(1, 1, 2, 5, 40, yards=5),
+            self.make_play(2, 1),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertEqual(updates[2]["down"], 1)
+        self.assertEqual(updates[2]["distance"], 10)
+
+    def test_source_reported_gain_is_not_replaced(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=7,
+                yards_gained_origin="source"
+            ),
+            self.make_play(2, 1, yardline=46),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertNotIn("yards_gained", updates.get(1, {}))
+
     def test_does_not_overwrite_manual_values(self):
         plays = [
             self.make_play(1, 1, 1, 10, 40, yards=7),
