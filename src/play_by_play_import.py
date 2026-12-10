@@ -1490,6 +1490,22 @@ def _recalculate_team_game_stats(
         "team_rush_yards",
         "team_pass_yards",
     )
+    # Reset only importer-calculated records before rebuilding the current
+    # picture. Coach-entered and source-reference records are never touched.
+    cur.execute(
+        """
+        UPDATE team_game_stat_records AS record
+        SET stat_value = 0,
+            updated_at = CURRENT_TIMESTAMP
+        FROM stat_definitions AS definition
+        WHERE record.stat_definition_id = definition.id
+          AND record.organization_id = %s
+          AND record.game_id = %s
+          AND record.data_origin = 'calculated'
+          AND definition.stat_code = ANY(%s)
+        """,
+        (organization_id, game_id, list(metrics)),
+    )
     for team_id, *values in team_totals:
         for stat_code, stat_value in zip(metrics, values):
             cur.execute(
@@ -1533,12 +1549,16 @@ def _recalculate_team_game_stats(
                         created_by_user_id = %s,
                         notes = %s,
                         updated_at = CURRENT_TIMESTAMP
-                    WHERE id = %s AND organization_id = %s
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND team_id = %s
+                      AND stat_definition_id = %s
+                      AND data_origin = 'calculated'
                     """,
                     (
                         stat_value, created_by_user_id,
                         f"Calculated from accepted play records; latest batch #{batch_id}.",
-                        existing[0], organization_id,
+                        organization_id, game_id, team_id, stat_definition_id,
                     ),
                 )
             else:
