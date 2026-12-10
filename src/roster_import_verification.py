@@ -80,7 +80,7 @@ class RosterImportVerificationDialog(QDialog):
     def _collect_source_labels(self):
         labels = []
         for record in self.original_records:
-            for source_key in ("source_values", "raw_fields", "mapped_custom_fields"):
+            for source_key in ("source_values", "raw_fields", "mapped_custom_fields", "custom_fields"):
                 values = record.get(source_key)
                 if not isinstance(values, dict):
                     continue
@@ -118,7 +118,7 @@ class RosterImportVerificationDialog(QDialog):
 
             sample = ""
             for record in self.original_records:
-                for source_key in ("source_values", "raw_fields", "mapped_custom_fields"):
+                for source_key in ("source_values", "raw_fields", "mapped_custom_fields", "custom_fields"):
                     values = record.get(source_key)
                     if isinstance(values, dict) and values.get(label) not in (None, ""):
                         sample = str(values[label])
@@ -185,7 +185,8 @@ class RosterImportVerificationDialog(QDialog):
         for record in mapped_records:
             source_values = dict(record.get("source_values") or {})
             raw_fields = dict(record.get("raw_fields") or {})
-            original_custom = dict(record.get("mapped_custom_fields") or {})
+            original_custom = dict(record.get("custom_fields") or {})
+            original_custom.update(record.get("mapped_custom_fields") or {})
             custom_fields = {
                 key: value for key, value in original_custom.items()
                 if key not in self.source_labels
@@ -239,6 +240,8 @@ class RosterImportVerificationDialog(QDialog):
                     retained_source_values[label] = value
             record["source_values"] = retained_source_values
             record["mapped_custom_fields"] = custom_fields
+            record["custom_fields"] = {}
+            record["raw_fields"] = {}
             record["force_custom_fields"] = forced_custom_fields
             record.update({
                 key: value for key, value in raw_fields.items()
