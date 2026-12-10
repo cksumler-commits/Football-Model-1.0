@@ -123,9 +123,9 @@ class PlayByPlayImportDialog(QDialog):
         layout.addWidget(self.detail_preview)
 
         self.apply_participants_check = QCheckBox(
-            "Apply high-confidence player-role matches when accepting events"
+            "Apply matched player roles and stat credits when accepting events"
         )
-        self.apply_participants_check.setChecked(False)
+        self.apply_participants_check.setChecked(True)
         layout.addWidget(self.apply_participants_check)
 
         self.overwrite_check = QCheckBox(
