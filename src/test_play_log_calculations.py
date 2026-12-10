@@ -5,6 +5,7 @@ from play_log_calculations import (
     calculate_next_down_distance,
     calculate_play_log_updates,
     calculate_yards_gained,
+    find_yardline_gain_conflicts,
     yardline_progress,
 )
 
@@ -156,6 +157,21 @@ class PlaySequenceCalculationTests(unittest.TestCase):
         updates = calculate_play_log_updates(plays)
         self.assertEqual(updates[2]["yardline"], 30)
         self.assertEqual(updates[3]["yardline"], 25)
+
+    def test_fixed_manual_gain_and_yardline_mismatch_is_reported(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=7,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, yardline=35, yardline_origin="manual",
+            ),
+        ]
+        conflicts = find_yardline_gain_conflicts(plays)
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["entered_gain"], 7)
+        self.assertEqual(conflicts[0]["yardline_gain"], 5)
 
     def test_manual_or_source_yardline_is_never_overwritten(self):
         for origin in ("manual", "source"):
