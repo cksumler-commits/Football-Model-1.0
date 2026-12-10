@@ -377,6 +377,8 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
     if records:
         # Keep each structured table row exactly once. The HTML document text
         # is retained as source context so non-table sections are not lost.
+        for record in records:
+            record["source_document_text"] = source_text
         return {
             "records": records,
             "source_text": source_text,
@@ -393,6 +395,8 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
     report = parse_clipboard_text_with_report(source_text)
     report["source_text"] = source_text
     report["extraction_mode"] = "html_visible_text"
+    for record in report["records"]:
+        record["source_document_text"] = source_text
     return report
 
 
@@ -441,6 +445,7 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
             for record in page_records:
                 record["source_page"] = page_number
                 record["source_page_text"] = page_text
+                record["source_document_text"] = page_text
                 record["source_text"] = record.get("source_text") or record.get("description", "")
                 record["source_line_start"] = record.get("source_line_start")
                 record["source_line_end"] = record.get("source_line_end")
@@ -538,57 +543,6 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             "Could not read the website with either the static HTML or browser "
             f"importer: {error}"
         ) from error
-
-
-def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
-    """Extract page-aware play-by-play text from a PDF without changing it."""
-    try:
-        import fitz
-    except ImportError as error:
-        raise RuntimeError(
-            "PDF import requires PyMuPDF. Install the project's PDF dependencies."
-        ) from error
-
-    pdf_path = Path(path)
-    if not pdf_path.is_file():
-        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
-    document = fitz.open(pdf_path)
-    records: list[dict[str, Any]] = []
-    try:
-        for page_number, page in enumerate(document, start=1):
-            page_text = page.get_text("text")
-            if not _clean(page_text):
-                continue
-            try:
-                page_records = parse_clipboard_text(page_text)
-            except ValueError:
-                continue
-            for record in page_records:
-                record["source_page"] = page_number
-                record["source_page_text"] = record.get("description", "")
-                records.append(record)
-    finally:
-        document.close()
-
-    if not records:
-        raise ValueError(
-            "No selectable play-by-play text was found in the PDF. "
-            "This PDF may be scanned and require OCR before import."
-        )
-    return records
-
-def parse_source(source_type: str, *, text: str | None = None,
-                 url: str | None = None, pdf_path: str | Path | None = None):
-    source = _clean(source_type).casefold()
-    if source == "clipboard":
-        return parse_clipboard_text(text or "")
-    if source == "website":
-        return fetch_website_records(url or "")
-    if source == "pdf":
-        if pdf_path is None:
-            raise ValueError("Select a PDF file before importing.")
-        return parse_pdf_file(pdf_path)
-    raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
 
 def _is_combined_event(description: str) -> bool:
