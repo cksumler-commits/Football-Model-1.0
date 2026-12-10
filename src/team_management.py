@@ -17,149 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 
-def normalize_team_name(value):
-    """Normalize a team label using the same ASCII key as team_aliases.alias_key."""
-    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    return re.sub(r"[^a-z0-9]", "", text)
 
-
-def resolve_team(cur, organization_id, value, allowed_team_ids=None, include_archived=False):
-    """Resolve one canonical organization team through its name, abbreviation, or alias."""
-    key = normalize_team_name(value)
-    if not key:
-        return {"status": "missing", "team_id": None, "candidates": []}
-
-    restricted = allowed_team_ids is not None
-    allowed = list(dict.fromkeys(
-        int(item) for item in (allowed_team_ids or []) if item is not None
-    ))
-    if restricted and not allowed:
-        return {"status": "unmatched", "team_id": None, "candidates": []}
-
-    cur.execute(
-        """
-        SELECT id
-        FROM teams
-        WHERE organization_id = %s
-          AND (%s OR archived_at IS NULL)
-          AND (
-              REGEXP_REPLACE(LOWER(name), '[^a-z0-9]', '', 'g') = %s
-              OR REGEXP_REPLACE(LOWER(COALESCE(abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
-          )
-          AND (%s = FALSE OR id = ANY(%s))
-        UNION
-        SELECT a.team_id
-        FROM team_aliases a
-        JOIN teams t
-          ON t.id = a.team_id
-         AND t.organization_id = a.organization_id
-        WHERE a.organization_id = %s
-          AND a.alias_key = %s
-          AND (%s OR t.archived_at IS NULL)
-          AND (%s = FALSE OR a.team_id = ANY(%s))
-        ORDER BY id
-        """,
-        (
-            organization_id, include_archived, key, key,
-            restricted, allowed,
-            organization_id, key, include_archived,
-            restricted, allowed,
-        ),
-    )
-    matches = [row[0] for row in cur.fetchall()]
-    if len(matches) == 1:
-        return {"status": "matched", "team_id": matches[0], "candidates": matches}
-    if len(matches) > 1:
-        return {"status": "ambiguous", "team_id": None, "candidates": matches}
-    return {"status": "unmatched", "team_id": None, "candidates": []}
-
-
-def save_team_alias(cur, organization_id, team_id, alias_value, alias_type="nickname"):
-    """Save an alias in the existing team_aliases table without stealing another team's label."""
-    value = str(alias_value or "").strip()
-    key = normalize_team_name(value)
-    if not key:
-        return None
-
-    cur.execute(
-        """
-        SELECT name, COALESCE(abbreviation, '')
-        FROM teams
-        WHERE id = %s AND organization_id = %s
-        """,
-        (team_id, organization_id),
-    )
-    team = cur.fetchone()
-    if team is None:
-        raise ValueError("The selected team does not belong to this organization.")
-
-    if key in {normalize_team_name(team[0]), normalize_team_name(team[1])}:
-        return None
-
-    cur.execute(
-        """
-        SELECT id, name
-        FROM teams
-        WHERE organization_id = %s
-          AND id <> %s
-          AND (
-              REGEXP_REPLACE(LOWER(name), '[^a-z0-9]', '', 'g') = %s
-              OR REGEXP_REPLACE(LOWER(COALESCE(abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
-          )
-        LIMIT 1
-        """,
-        (organization_id, team_id, key, key),
-    )
-    canonical_conflict = cur.fetchone()
-    if canonical_conflict:
-        raise ValueError(
-            f"Team alias '{value}' is already the canonical name or abbreviation "
-            f"of another team ({canonical_conflict[1]})."
-        )
-
-    cur.execute(
-        """
-        INSERT INTO team_aliases (organization_id, team_id, alias, alias_key)
-        VALUES (%s, %s, %s, %s)
-        ON CONFLICT (organization_id, alias_key)
-        DO UPDATE SET alias = EXCLUDED.alias
-        WHERE team_aliases.team_id = EXCLUDED.team_id
-        RETURNING id
-        """,
-        (organization_id, team_id, value, key),
-    )
-    row = cur.fetchone()
-    if row is None:
-        raise ValueError(f"Team alias '{value}' is already assigned to another team.")
-    return row[0]
-
-
-def detect_team_mentions(text, teams):
-    """Return unique game-team IDs explicitly named in source text or yardline labels."""
-    source = str(text or "")
-    matches = set()
-    for team in teams:
-        labels = [
-            team.get("name"),
-            team.get("abbreviation"),
-            *(team.get("aliases") or []),
-        ]
-        for label in labels:
-            words = re.findall(r"[a-z0-9]+", normalize_team_name(label))
-            if not words:
-                continue
-            # Allow provider yardline suffixes such as AMU02 and PVU37.
-            pattern = (
-                r"(?<![a-z0-9])"
-                + r"[^a-z0-9]*".join(re.escape(word) for word in words)
-                + r"(?:\\s*\\d{1,2})?(?![a-z0-9])"
-            )
-            if re.search(pattern, source, re.I):
-                matches.add(team["id"])
-                break
-    return sorted(matches)
-
-
+from player_identity import normalize_team_name, resolve_team, save_team_alias, detect_team_mentions
 
 class TeamManagementDialog(QDialog):
     """Organization-scoped team management with archive and safe purge."""
@@ -402,6 +261,11 @@ class TeamManagementDialog(QDialog):
     def save_team(self):
         name = self.name_input.text().strip()
         abbreviation = self.abbreviation_input.text().strip() or None
+        if normalize_team_name(name) in {
+            "uapb", "goldenlions", "universityofarkansasatpinebluff"
+        }:
+            name = "University of Arkansas at Pine Bluff"
+            abbreviation = abbreviation or "UAPB"
         conference = self.conference_input.text().strip() or None
         division = self.division_input.text().strip() or None
         aliases = []
