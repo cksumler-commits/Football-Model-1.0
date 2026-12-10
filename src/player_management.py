@@ -1,3 +1,5 @@
+import traceback
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
@@ -52,9 +54,9 @@ class PlayerManagementDialog(QDialog):
         search_layout.addWidget(self.show_archived_checkbox)
         main_layout.addLayout(search_layout)
 
-        self.player_table = QTableWidget(0, 4)
+        self.player_table = QTableWidget(0, 5)
         self.player_table.setHorizontalHeaderLabels(
-            ["Player ID", "Roster Display Name", "Legal Full Name", "Status"]
+            ["Player ID", "Roster Display Name", "Legal Full Name", "Status", "Identity Review"]
         )
         self.player_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -95,13 +97,16 @@ class PlayerManagementDialog(QDialog):
         self.save_button.clicked.connect(self.save_player)
         self.archive_button = QPushButton("Archive Selected Player")
         self.archive_button.clicked.connect(self.archive_or_restore_player)
+        self.verify_button = QPushButton("Mark Identity Verified")
+        self.verify_button.setEnabled(False)
+        self.verify_button.clicked.connect(self.mark_identity_verified)
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.clicked.connect(self.refresh_players)
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
         for button in (
             self.new_button, self.save_button, self.archive_button,
-            self.refresh_button,
+            self.verify_button, self.refresh_button,
         ):
             button_layout.addWidget(button)
         button_layout.addStretch()
@@ -135,7 +140,8 @@ class PlayerManagementDialog(QDialog):
                 with conn.cursor() as cur:
                     query = """
                         SELECT id, full_name, first_name, middle_name,
-                               last_name, suffix, preferred_name, archived_at
+                               last_name, suffix, preferred_name, archived_at,
+                               needs_identity_review, identity_review_notes
                         FROM players
                         WHERE organization_id = %s
                     """
@@ -162,16 +168,18 @@ class PlayerManagementDialog(QDialog):
                 (
                     player_id, full_name, first_name, middle_name,
                     last_name, suffix, preferred_name, archived_at,
+                    needs_identity_review, identity_review_notes,
                 ) = player
                 display_name = format_player_name(
                     full_name, first_name, middle_name, last_name,
                     suffix, preferred_name,
                 )
                 status = "Archived" if archived_at is not None else "Active"
+                review_status = "Needs Review" if needs_identity_review else "Verified"
                 row = self.player_table.rowCount()
                 self.player_table.insertRow(row)
                 for column, value in enumerate(
-                    (str(player_id), display_name, full_name, status)
+                    (str(player_id), display_name, full_name, status, review_status)
                 ):
                     item = QTableWidgetItem(str(value or ""))
                     if column == 0:
@@ -188,6 +196,7 @@ class PlayerManagementDialog(QDialog):
                         break
             self.status_label.setText(f"{len(players)} player(s) loaded.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Load Error",
                 f"Could not load players:\\n\\n{error}",
@@ -206,7 +215,8 @@ class PlayerManagementDialog(QDialog):
                     cur.execute(
                         """
                         SELECT full_name, first_name, middle_name, last_name,
-                               suffix, preferred_name, archived_at
+                               suffix, preferred_name, archived_at,
+                               needs_identity_review, identity_review_notes
                         FROM players
                         WHERE id = %s AND organization_id = %s
                         """,
@@ -216,6 +226,7 @@ class PlayerManagementDialog(QDialog):
             if player is None:
                 return
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Load Error",
                 f"Could not load selected player:\\n\\n{error}",
@@ -226,6 +237,7 @@ class PlayerManagementDialog(QDialog):
         (
             full_name, first_name, middle_name, last_name,
             suffix, preferred_name, archived_at,
+            needs_identity_review, identity_review_notes,
         ) = player
         self.full_name_input.setText(full_name or "")
         self.first_name_input.setText(first_name or "")
@@ -238,10 +250,18 @@ class PlayerManagementDialog(QDialog):
             if archived_at is not None
             else "Archive Selected Player"
         )
-        self.status_label.setText(f"Editing player ID {player_id}.")
+        self.verify_button.setEnabled(bool(needs_identity_review))
+        review_note = (
+            f" Identity note: {identity_review_notes}"
+            if needs_identity_review and identity_review_notes else ""
+        )
+        self.status_label.setText(
+            f"Editing player ID {player_id}.{review_note}"
+        )
 
     def clear_form(self):
         self.selected_player_id = None
+        self.verify_button.setEnabled(False)
         self.player_table.clearSelection()
         for field in (
             self.full_name_input, self.first_name_input,
@@ -254,6 +274,39 @@ class PlayerManagementDialog(QDialog):
         self.status_label.setText(
             "New player. Enter identity information and save."
         )
+
+    def mark_identity_verified(self):
+        if self.selected_player_id is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Verify Player Identity",
+            "Confirm that this player's legal name and identity have been reviewed?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE players
+                        SET needs_identity_review = FALSE,
+                            identity_review_notes = NULL
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (self.selected_player_id, self.organization_id),
+                    )
+            selected_id = self.selected_player_id
+            self.refresh_players(select_player_id=selected_id)
+            self.status_label.setText("Player identity marked as verified.")
+        except Exception as error:
+            traceback.print_exc()
+            QMessageBox.warning(
+                self,
+                "Identity Verification Error",
+                f"Could not update the identity review status.\\n\\n{error}",
+            )
 
     def save_player(self):
         identity = self._identity_from_form()
@@ -322,6 +375,7 @@ class PlayerManagementDialog(QDialog):
             self.refresh_players(select_player_id=player_id)
             self.status_label.setText(message)
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Save Error",
                 f"Could not save player:\\n\\n{error}",
@@ -380,6 +434,7 @@ class PlayerManagementDialog(QDialog):
             self.refresh_players()
             self.status_label.setText(f"{player_name} {action}d.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Update Error",
                 f"Could not {action} player:\\n\\n{error}",

@@ -1,0 +1,1263 @@
+"""Database-backed play-by-play staging regressions; run against the CI test DB."""
+
+import unittest
+
+from database import get_connection
+from football_participant_roles import save_play_participant
+from game_participation import sync_game_roster_participants
+from statistics_repository import (
+    create_custom_stat_definition,
+    load_stat_definitions,
+    set_custom_stat_active,
+)
+from player_identity import save_team_alias
+from play_by_play_import import (
+    _insert_imported_play,
+    apply_reconciliation_decision,
+    create_import_batch,
+    resolve_existing_player_candidate,
+)
+
+
+class PlayByPlayDatabaseTests(unittest.TestCase):
+    def test_custom_stat_definitions_are_organization_scoped_and_toggleable(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("custom-stat-org-one",),
+                )
+                organization_one = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("custom-stat-org-two",),
+                )
+                organization_two = cursor.fetchone()[0]
+            stat_id = create_custom_stat_definition(
+                connection,
+                organization_one,
+                "explosive_plays",
+                "Explosive Plays",
+                "Offense",
+                "player",
+                unit="count",
+                aggregation_method="sum",
+            )
+            self.assertGreater(stat_id, 0)
+            create_custom_stat_definition(
+                connection,
+                organization_two,
+                "explosive_plays",
+                "Explosive Plays Allowed",
+                "Defense",
+                "team",
+                unit="count",
+                aggregation_method="sum",
+            )
+            active_stats = load_stat_definitions(
+                connection, organization_one, "player"
+            )
+            self.assertIn("explosive_plays", {row[2] for row in active_stats})
+            set_custom_stat_active(
+                connection, organization_one, "explosive_plays", False
+            )
+            inactive_hidden = load_stat_definitions(
+                connection, organization_one, "player"
+            )
+            self.assertNotIn(
+                "explosive_plays", {row[2] for row in inactive_hidden}
+            )
+            inactive_visible = load_stat_definitions(
+                connection,
+                organization_one,
+                "player",
+                include_inactive=True,
+            )
+            self.assertIn(
+                "explosive_plays", {row[2] for row in inactive_visible}
+            )
+
+    def test_archived_season_roster_still_populates_historical_game(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("archived-season-roster-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO teams (organization_id, name) VALUES (%s, %s) RETURNING id",
+                    (organization_id, "Historical Team"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Historic Player", "Historic", "Player"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2024, 'archived')
+                    RETURNING id
+                    """,
+                    (organization_id, team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id,
+                        jersey_number, archived_at
+                    )
+                    VALUES (%s, %s, %s, '44', CURRENT_TIMESTAMP)
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2024, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Historical roster game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted, 1)
+
+    def test_game_roster_sync_includes_players_imported_after_game_creation(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("late-roster-sync-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s), (%s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Home", organization_id, "Away"),
+                )
+                home_team_id, away_team_id = [
+                    row[0] for row in cursor.fetchall()
+                ]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s), (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Home Player", "Home", "Player",
+                        organization_id, "Away Player", "Away", "Player",
+                    ),
+                )
+                home_player_id, away_player_id = [
+                    row[0] for row in cursor.fetchall()
+                ]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2026, 'active'),
+                           (%s, %s, 2026, 'active')
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, home_team_id,
+                        organization_id, away_team_id,
+                    ),
+                )
+                home_roster_id, away_roster_id = [
+                    row[0] for row in cursor.fetchall()
+                ]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '11'), (%s, %s, %s, '22')
+                    """,
+                    (
+                        organization_id, home_roster_id, home_player_id,
+                        organization_id, away_roster_id, away_player_id,
+                    ),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Late roster sync game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted, 2)
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted_again = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted_again, 0)
+
+        # A later roster transfer must not rewrite this game's historical team.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE team_rosters SET status = 'archived' WHERE id = %s",
+                    (home_roster_id,),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '11')
+                    """,
+                    (organization_id, away_roster_id, home_player_id),
+                )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted_after_transfer = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted_after_transfer, 0)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT team_id
+                    FROM game_player_participation
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND player_id = %s
+                    """,
+                    (organization_id, game_id, home_player_id),
+                )
+                self.assertEqual(cursor.fetchone()[0], home_team_id)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM game_player_participation
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                self.assertEqual(cursor.fetchone()[0], 2)
+
+    def test_reimport_replaces_old_pbp_credits_without_double_counting(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-reimport-idempotence-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Role Test Team", "RTT"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Taylor Runner", "Taylor", "Runner"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2026, 'active')
+                    RETURNING id
+                    """,
+                    (organization_id, team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "PBP reimport game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+
+        source_records = [{
+            "description": "#21 T.Runner rush middle for 5 yards",
+            "quarter": 1,
+            "game_time": "12:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "Role Test Team",
+        }]
+        batch_ids = []
+        for _ in range(2):
+            batch_id = create_import_batch(
+                get_connection,
+                organization_id,
+                game_id,
+                "clipboard",
+                source_records,
+            )
+            batch_ids.append(batch_id)
+            with get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT id
+                        FROM play_import_reconciliations
+                        WHERE organization_id = %s
+                          AND import_batch_id = %s
+                          AND decision_status = 'pending'
+                        """,
+                        (organization_id, batch_id),
+                    )
+                    reconciliation_id = cursor.fetchone()[0]
+            apply_reconciliation_decision(
+                get_connection,
+                organization_id,
+                reconciliation_id,
+                "accepted",
+                apply_participants=True,
+            )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM plays
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                play_ids = [row[0] for row in cursor.fetchall()]
+                self.assertEqual(len(play_ids), 1)
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM player_stat_credits
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 2)
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_participants
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+
+    def test_pbp_role_import_does_not_overwrite_coach_owned_role(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("participant-origin-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO teams (organization_id, name) VALUES (%s, %s) RETURNING id",
+                    (organization_id, "Role Test Team"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Taylor Runner", "Taylor", "Runner"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Participant origin game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO game_player_participation (
+                        organization_id, game_id, team_id, player_id,
+                        participation_status, jersey_number_snapshot
+                    )
+                    VALUES (%s, %s, %s, %s, 'unknown', '21')
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, team_id, player_id),
+                )
+                participation_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, play_number,
+                        event_type, result_reason
+                    )
+                    VALUES (%s, %s, %s, 1, 'scrimmage', 'Rush middle')
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, "Participant origin game"),
+                )
+                play_id = cursor.fetchone()[0]
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                save_play_participant(
+                    cursor, organization_id, game_id, play_id,
+                    participation_id, "ball_carrier",
+                    side_of_ball="offense", notes="Coach-owned role",
+                )
+                save_play_participant(
+                    cursor, organization_id, game_id, play_id,
+                    participation_id, "ball_carrier",
+                    side_of_ball="offense", notes="Imported role",
+                    data_origin="play_by_play_import",
+                )
+                save_play_participant(
+                    cursor, organization_id, game_id, play_id,
+                    participation_id, "tackler",
+                    side_of_ball="defense", notes="Imported tackler",
+                    data_origin="play_by_play_import",
+                )
+                cursor.execute(
+                    """
+                    SELECT participation_role, data_origin, notes
+                    FROM play_participants
+                    WHERE organization_id = %s AND game_id = %s AND play_id = %s
+                    ORDER BY participation_role
+                    """,
+                    (organization_id, game_id, play_id),
+                )
+                records = cursor.fetchall()
+
+        by_role = {role: (origin, notes) for role, origin, notes in records}
+        self.assertEqual(by_role["ball_carrier"], ("manual", "Coach-owned role"))
+        self.assertEqual(
+            by_role["tackler"],
+            ("play_by_play_import", "Imported tackler"),
+        )
+
+    def test_imported_missing_fields_remain_eligible_for_auto_calculation(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-origin-provenance-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Neutral', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Imported origin provenance test"),
+                )
+                game_id = cursor.fetchone()[0]
+
+                reported_play_id = _insert_imported_play(
+                    cursor,
+                    organization_id,
+                    game_id,
+                    "Imported origin provenance test",
+                    {
+                        "event_type": "scrimmage",
+                        "description": "First down rush",
+                        "quarter": 1,
+                        "down": 1,
+                        "distance": 10,
+                        "yards_gained": None,
+                        "play_type": "run",
+                    },
+                    1,
+                    series_number=1,
+                )
+                missing_play_id = _insert_imported_play(
+                    cursor,
+                    organization_id,
+                    game_id,
+                    "Imported origin provenance test",
+                    {
+                        "event_type": "scrimmage",
+                        "description": "Rush with no reported situation or gain",
+                        "quarter": 1,
+                        "down": None,
+                        "distance": None,
+                        "yards_gained": None,
+                        "play_type": "run",
+                    },
+                    2,
+                    series_number=1,
+                )
+                cursor.execute(
+                    """
+                    SELECT id, down_origin, distance_origin, yards_gained_origin
+                    FROM plays
+                    WHERE organization_id = %s
+                      AND id IN (%s, %s)
+                    ORDER BY play_number
+                    """,
+                    (organization_id, reported_play_id, missing_play_id),
+                )
+                origins = cursor.fetchall()
+
+        self.assertEqual(
+            origins,
+            [
+                (reported_play_id, "source", "source", "unset"),
+                (missing_play_id, "unset", "unset", "unset"),
+            ],
+        )
+
+    def test_reviewed_source_replaces_auto_values_without_overwriting_manual_values(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-auto-source-precedence-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Precedence Team", "PCT"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Source precedence game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, series_number,
+                        play_number, quarter, game_time, down, distance,
+                        rpn, yards_gained, result_reason, event_type,
+                        possession_team_id, down_origin, distance_origin,
+                        yards_gained_origin
+                    )
+                    VALUES (
+                        %s, %s, %s, 1, 1, 1, '12:00', 1, 10,
+                        'R', 4, 'Rush middle', 'scrimmage', %s,
+                        'auto', 'auto', 'auto'
+                    )
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, "Source precedence game", team_id),
+                )
+                play_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "source_sequence": "1",
+                "description": "Rush middle",
+                "quarter": 1,
+                "game_time": "12:00",
+                "down": 1,
+                "distance": 10,
+                "yards_gained": 6,
+                "play_type": "run",
+                "possession_team_name": "Precedence Team",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, existing_play_id
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                reconciliation = cursor.fetchone()
+        self.assertIsNotNone(reconciliation)
+        reconciliation_id, existing_play_id = reconciliation
+        self.assertEqual(existing_play_id, play_id)
+
+        apply_reconciliation_decision(
+            get_connection, organization_id, reconciliation_id, "accepted"
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT down, distance, yards_gained,
+                           down_origin, distance_origin, yards_gained_origin
+                    FROM plays
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, play_id),
+                )
+                values = cursor.fetchone()
+        self.assertEqual(
+            values,
+            (1, 10, 6, "source", "source", "source"),
+        )
+
+    def test_reviewed_source_does_not_fill_a_manually_cleared_field(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-manual-blank-precedence-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Manual Blank Team", "MBT"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Manual blank precedence game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, series_number,
+                        play_number, quarter, game_time, down, distance,
+                        rpn, yards_gained, result_reason, event_type,
+                        possession_team_id, down_origin, distance_origin,
+                        yards_gained_origin
+                    )
+                    VALUES (
+                        %s, %s, %s, 1, 1, 1, '12:00', 1, 10,
+                        'R', NULL, 'Rush middle', 'scrimmage', %s,
+                        'manual', 'manual', 'manual'
+                    )
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, "Manual blank precedence game", team_id),
+                )
+                play_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "source_sequence": "1",
+                "description": "Rush middle",
+                "quarter": 1,
+                "game_time": "12:00",
+                "down": 1,
+                "distance": 10,
+                "yards_gained": 6,
+                "play_type": "run",
+                "possession_team_name": "Manual Blank Team",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, existing_play_id
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                reconciliation = cursor.fetchone()
+        self.assertIsNotNone(reconciliation)
+        reconciliation_id, existing_play_id = reconciliation
+        self.assertEqual(existing_play_id, play_id)
+
+        apply_reconciliation_decision(
+            get_connection, organization_id, reconciliation_id, "accepted"
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT down, distance, yards_gained,
+                           down_origin, distance_origin, yards_gained_origin
+                    FROM plays
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, play_id),
+                )
+                values = cursor.fetchone()
+        self.assertEqual(
+            values,
+            (1, 10, None, "manual", "manual", "manual"),
+        )
+
+    def test_timeline_only_batch_is_completed_without_manual_review(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-timeline-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, opponent, season,
+                        location, scouting_focus, general_notes
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Timeline-only import test",
+                        "Opponent", 2026, "Neutral", "All", "",
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{"description": "Team timeout"}],
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT import_status, completed_at
+                    FROM play_import_batches
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                status, completed_at = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT record_status
+                    FROM play_import_source_records
+                    WHERE import_batch_id = %s
+                    """,
+                    (batch_id,),
+                )
+                source_status = cursor.fetchone()[0]
+
+        self.assertEqual(status, "accepted")
+        self.assertIsNotNone(completed_at)
+        self.assertEqual(source_status, "ignored")
+
+
+    def test_import_auto_creates_unmatched_player_and_adds_detected_team_roster(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-auto-player-team-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "University of Arkansas at Pine Bluff", "UAPB"),
+                )
+                uapb_team_id = cursor.fetchone()[0]
+                save_team_alias(
+                    cursor, organization_id, uapb_team_id, "Golden Lions", "nickname"
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Alcorn State", "ALCN"),
+                )
+                opponent_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "PBP automatic identity test",
+                        uapb_team_id, opponent_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "#21 T.Carter rush middle for 5 yards",
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+                "possession_team_name": "Golden Lions",
+            }],
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT source_metadata -> 'detected_team_names'
+                    FROM play_import_batches
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                detected_team_names = cursor.fetchone()[0]
+                self.assertIn("University of Arkansas at Pine Bluff", detected_team_names)
+
+                cursor.execute(
+                    """
+                    SELECT c.match_status, c.player_id, c.team_id,
+                           c.game_player_participation_id, p.full_name,
+                           p.needs_identity_review, gp.participation_status
+                    FROM play_import_participant_candidates c
+                    JOIN players p
+                      ON p.id = c.player_id
+                     AND p.organization_id = c.organization_id
+                    JOIN game_player_participation gp
+                      ON gp.id = c.game_player_participation_id
+                     AND gp.organization_id = c.organization_id
+                    WHERE c.organization_id = %s
+                      AND c.game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                candidate = cursor.fetchone()
+                self.assertIsNotNone(candidate)
+                self.assertEqual(candidate[0], "confirmed")
+                self.assertEqual(candidate[2], uapb_team_id)
+                self.assertEqual(candidate[4], "T.Carter")
+                self.assertTrue(candidate[5])
+                self.assertEqual(candidate[6], "unknown")
+
+                cursor.execute(
+                    """
+                    SELECT tr.id, rm.jersey_number
+                    FROM team_rosters tr
+                    JOIN roster_memberships rm
+                      ON rm.organization_id = tr.organization_id
+                     AND rm.roster_id = tr.id
+                    WHERE tr.organization_id = %s
+                      AND tr.team_id = %s
+                      AND tr.season = 2026
+                      AND rm.player_id = %s
+                    """,
+                    (organization_id, uapb_team_id, candidate[1]),
+                )
+                membership = cursor.fetchone()
+                self.assertIsNotNone(membership)
+                self.assertEqual(membership[1], "21")
+
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                reconciliation_id = cursor.fetchone()[0]
+
+        apply_reconciliation_decision(
+            get_connection,
+            organization_id,
+            reconciliation_id,
+            "accepted",
+            apply_participants=True,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT gp.participation_status, COUNT(pp.id),
+                           COUNT(credits.id)
+                    FROM game_player_participation gp
+                    LEFT JOIN play_participants pp
+                      ON pp.organization_id = gp.organization_id
+                     AND pp.game_id = gp.game_id
+                     AND pp.game_player_participation_id = gp.id
+                    LEFT JOIN player_stat_credits credits
+                      ON credits.organization_id = gp.organization_id
+                     AND credits.game_id = gp.game_id
+                     AND credits.game_player_participation_id = gp.id
+                     AND credits.data_origin = 'play_by_play_import'
+                    WHERE gp.organization_id = %s
+                      AND gp.game_id = %s
+                    GROUP BY gp.id, gp.participation_status
+                    """,
+                    (organization_id, game_id),
+                )
+                result = cursor.fetchone()
+                self.assertEqual(result[0], "played")
+                self.assertGreaterEqual(result[1], 1)
+                self.assertGreaterEqual(result[2], 1)
+
+
+    def test_source_possession_conflict_does_not_credit_player_to_wrong_team(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-player-team-conflict-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Home Team"),
+                )
+                home_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Away Team"),
+                )
+                away_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Taylor Carter", "Taylor", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2026, 'active')
+                    RETURNING id
+                    """,
+                    (organization_id, away_team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "PBP team conflict game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "#21 T.Carter rush middle for 5 yards",
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+                "possession_team_name": "Home Team",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT match_status, player_id, team_id, notes
+                    FROM play_import_participant_candidates
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                candidate = cursor.fetchone()
+                self.assertEqual(candidate[0], "ambiguous")
+                self.assertEqual(candidate[1], player_id)
+                self.assertEqual(candidate[2], away_team_id)
+                self.assertIn("conflicts", candidate[3])
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM players
+                    WHERE organization_id = %s
+                    """,
+                    (organization_id,),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+
+
+    def test_manual_resolution_binds_ambiguous_candidate_to_existing_player(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("manual-pbp-player-resolution-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s), (%s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Manual Resolution Home",
+                        organization_id, "Manual Resolution Away",
+                    ),
+                )
+                home_team_id, away_team_id = [row[0] for row in cursor.fetchall()]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Thomas Carter", "Thomas", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Manual player resolution game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_import_batches (
+                        organization_id, game_id, source_type, import_status
+                    )
+                    VALUES (%s, %s, 'clipboard', 'parsed')
+                    RETURNING id
+                    """,
+                    (organization_id, game_id),
+                )
+                batch_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_import_source_records (
+                        organization_id, import_batch_id, source_sequence,
+                        source_text, normalized_event_type
+                    )
+                    VALUES (%s, %s, 1, %s, 'scrimmage')
+                    RETURNING id
+                    """,
+                    (organization_id, batch_id, "#21 T.Carter rush middle"),
+                )
+                source_record_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_import_participant_candidates (
+                        organization_id, game_id, source_record_id,
+                        source_jersey_number, source_player_name, role_guess,
+                        side_of_ball, match_status, confidence, notes
+                    )
+                    VALUES (
+                        %s, %s, %s, '21', 'Thomas Carter', 'ball_carrier',
+                        'offense', 'ambiguous', 0.5, 'Duplicate roster identity.'
+                    )
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, source_record_id),
+                )
+                candidate_id = cursor.fetchone()[0]
+
+        result = resolve_existing_player_candidate(
+            get_connection,
+            organization_id,
+            candidate_id,
+            player_id,
+            home_team_id,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT match_status, player_id, team_id,
+                           game_player_participation_id, confidence
+                    FROM play_import_participant_candidates
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (candidate_id, organization_id),
+                )
+                candidate = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM players
+                    WHERE organization_id = %s
+                      AND full_name = 'Thomas Carter'
+                    """,
+                    (organization_id,),
+                )
+                identity_count = cursor.fetchone()[0]
+
+        self.assertEqual(candidate[0], "confirmed")
+        self.assertEqual(candidate[1], player_id)
+        self.assertEqual(candidate[2], home_team_id)
+        self.assertIsNotNone(candidate[3])
+        self.assertEqual(float(candidate[4]), 1.0)
+        self.assertEqual(identity_count, 1)
+        self.assertTrue(result["manually_resolved"])
+
+
+if __name__ == "__main__":
+    unittest.main()

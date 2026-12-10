@@ -4,7 +4,6 @@ import re
 import sys
 import traceback
 from copy import deepcopy
-from turtle import window_height
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence
