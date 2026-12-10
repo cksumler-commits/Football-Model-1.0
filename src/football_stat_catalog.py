@@ -236,7 +236,7 @@ SIGNED_YARDAGE_STAT_CODES = {
     "team_total_yards",
     "team_rush_yards",
     "team_pass_yards",
-    "net_punt_yards",
+    "punt_net_yards",
     "net_punt_yards_team",
     "yards_per_attempt",
     "yards_per_completion",
