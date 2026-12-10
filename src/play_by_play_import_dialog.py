@@ -330,6 +330,7 @@ class PlayByPlayImportDialog(QDialog):
                             r.decision_status,
                             r.before_payload,
                             r.proposed_payload,
+                            r.source_record_id,
                             s.source_sequence,
                             s.source_text,
                             s.normalized_event_type,
@@ -356,9 +357,10 @@ class PlayByPlayImportDialog(QDialog):
                 self.detail_preview.clear()
                 return
             (
-                conflict, decision, before, proposed, source_sequence, source_text,
-                normalized_type, fingerprint, raw_payload, source_type,
-                source_reference, source_url, source_file_name, imported_at,
+                conflict, decision, before, proposed, source_record_id,
+                source_sequence, source_text, normalized_type, fingerprint,
+                raw_payload, source_type, source_reference, source_url,
+                source_file_name, imported_at,
             ) = row
             if isinstance(raw_payload, str):
                 try:
@@ -368,7 +370,43 @@ class PlayByPlayImportDialog(QDialog):
             raw_payload = raw_payload or {}
             if not isinstance(raw_payload, dict):
                 raw_payload = {"raw_value": raw_payload}
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            source_jersey_number,
+                            source_player_name,
+                            role_guess,
+                            side_of_ball,
+                            match_status,
+                            confidence,
+                            player_id,
+                            team_id,
+                            notes
+                        FROM play_import_participant_candidates
+                        WHERE organization_id = %s
+                          AND source_record_id = %s
+                        ORDER BY id
+                        """,
+                        (self.organization_id, source_record_id),
+                    )
+                    current_candidates = cursor.fetchall()
             source_detail = {
+                "current_player_resolutions": [
+                    {
+                        "source_jersey_number": item[0],
+                        "source_player_name": item[1],
+                        "role": item[2],
+                        "side_of_ball": item[3],
+                        "match_status": item[4],
+                        "confidence": float(item[5]),
+                        "player_id": item[6],
+                        "team_id": item[7],
+                        "notes": item[8],
+                    }
+                    for item in current_candidates
+                ],
                 "import_source": {
                     "type": source_type,
                     "reference": source_reference,
