@@ -176,6 +176,41 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(credits["fumble_return_yards"], 61)
 
+    def test_standard_pass_complete_to_identifies_receiver(self):
+        description = (
+            "#7 J.Smith pass complete to #21 A.Brown for 12 yards"
+        )
+        participants = [
+            {
+                "participation_id": 7, "player_id": 107, "team_id": 1,
+                "jersey_number_snapshot": "7", "full_name": "John Smith",
+                "first_name": "John", "last_name": "Smith", "team_name": "PVU",
+            },
+            {
+                "participation_id": 21, "player_id": 121, "team_id": 1,
+                "jersey_number_snapshot": "21", "full_name": "Aaron Brown",
+                "first_name": "Aaron", "last_name": "Brown", "team_name": "PVU",
+            },
+        ]
+        candidates = _participant_candidates(description, participants)
+        passer = next(c for c in candidates if c["source_jersey_number"] == "7")
+        receiver = next(c for c in candidates if c["source_jersey_number"] == "21")
+        self.assertEqual(passer["role_guess"], "passer")
+        self.assertEqual(receiver["role_guess"], "receiver")
+        self.assertEqual(receiver["participant_yards"], "12")
+        credits = _stat_values_for_participant(
+            {
+                "event_type": EVENT_SCRIMMAGE,
+                "description": description,
+                "yards_gained": 12,
+                "result": "complete",
+            },
+            receiver["role_guess"],
+        )
+        self.assertEqual(credits["targets"], 1)
+        self.assertEqual(credits["receptions"], 1)
+        self.assertEqual(credits["receiving_yards"], 12)
+
     def test_combined_description_is_flagged_for_human_review(self):
         events = normalize_events([{
             "description": (
