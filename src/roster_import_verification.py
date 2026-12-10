@@ -86,6 +86,8 @@ class RosterImportVerificationDialog(QDialog):
                     continue
                 for label in values:
                     label = str(label or "").strip()
+                    if label.casefold().startswith("import review:"):
+                        continue
                     if label and label not in labels:
                         labels.append(label)
         return labels
