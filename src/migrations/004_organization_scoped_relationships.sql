@@ -190,8 +190,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'play_import_candidates_participation_same_org_fkey') THEN
         ALTER TABLE play_import_participant_candidates
             ADD CONSTRAINT play_import_candidates_participation_same_org_fkey
-            FOREIGN KEY (organization_id, game_player_participation_id)
-            REFERENCES game_player_participation (organization_id, id)
+            FOREIGN KEY (organization_id, game_id, game_player_participation_id)
+            REFERENCES game_player_participation (organization_id, game_id, id)
             NOT VALID;
     END IF;
 
