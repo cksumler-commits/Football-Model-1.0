@@ -1,5 +1,7 @@
 """Primary-team roster spreadsheet workspace and player-statistics workspace."""
 
+import traceback
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -14,6 +16,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+def _is_source_metadata_field(display_name):
+    label = str(display_name or "").strip().casefold()
+    if label == "profile url":
+        return False
+    return label.startswith((
+        "source:", "source ", "website source:", "pdf source:",
+        "clipboard source:", "website import status", "pdf import status",
+        "clipboard import status", "import review:",
+    ))
 
 from player_statistics_page import PlayerStatisticsPage
 from roster_field_normalization import parse_height_inches, parse_weight_lbs
@@ -181,6 +193,7 @@ class PrimaryTeamRosterPage(QWidget):
 
             self.load_roster_sheet()
         except Exception as error:
+            traceback.print_exc()
             self.table.setRowCount(0)
             self.save_button.setEnabled(False)
             self.add_row_button.setEnabled(False)
@@ -246,7 +259,10 @@ class PrimaryTeamRosterPage(QWidget):
                         """,
                         (self.organization_id,),
                     )
-                    self.custom_field_definitions = cur.fetchall()
+                    self.custom_field_definitions = [
+                        field for field in cur.fetchall()
+                        if not _is_source_metadata_field(field[1])
+                    ]
 
                     cur.execute(
                         """
@@ -349,6 +365,7 @@ class PrimaryTeamRosterPage(QWidget):
                    "Paste tab-delimited rows into the selected cell, then save.")
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Primary Roster Load Error",
                 f"Could not load the selected primary-team roster:\n\n{error}",
@@ -565,6 +582,7 @@ class PrimaryTeamRosterPage(QWidget):
                 f"Saved {saved} roster row(s). Existing player identities and historical statistics were retained.",
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Roster Save Failed",
                 f"No roster-sheet changes were committed.\n\n{type(error).__name__}: {error}",
