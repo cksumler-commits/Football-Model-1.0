@@ -1754,6 +1754,23 @@ def apply_reconciliation_decision(
                         )
                     return None
 
+                if proposed_action == "split" and decision == "corrected":
+                    return _apply_split_correction(
+                        connection,
+                        cur,
+                        organization_id,
+                        game_id,
+                        game_name,
+                        batch_id,
+                        source_record_id,
+                        reconciliation_id,
+                        existing_play_id,
+                        corrected_event,
+                        reviewer_user_id,
+                        overwrite_existing,
+                        apply_participants,
+                    )
+
                 event = dict(corrected_event) if decision == "corrected" else (
                     normalized_payload or proposed_payload or {}
                 )
@@ -1901,6 +1918,17 @@ def apply_reconciliation_decision(
                             ),
                         )
                         if apply_participants:
+                            cur.execute(
+                                """
+                                UPDATE play_import_participant_candidates
+                                SET play_id = %s
+                                WHERE organization_id = %s
+                                  AND source_record_id = %s
+                                  AND play_id IS NULL
+                                  AND match_status IN ('matched', 'confirmed')
+                                """,
+                                (play_id, organization_id, source_record_id),
+                            )
                             cur.execute(
                                 """
                                 SELECT game_player_participation_id, role_guess,
