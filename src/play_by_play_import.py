@@ -1732,7 +1732,8 @@ def _apply_split_correction(
             cur.execute(
                 """
                 SELECT quarter, game_time, down, distance, rpn,
-                       yards_gained, result_reason, event_type, possession_team_id
+                       yards_gained, result_reason, event_type, possession_team_id,
+                       down_origin, distance_origin, yards_gained_origin
                 FROM plays
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 FOR UPDATE
@@ -1742,6 +1743,8 @@ def _apply_split_correction(
             current = cur.fetchone()
             if current is None:
                 raise ValueError("The existing play selected for splitting no longer exists.")
+            current_values = current[:9]
+            current_origins = current[9:12]
             proposed = [
                 values["quarter"], values["game_time"], values["down"],
                 values["distance"], values["rpn"], values["yards_gained"],
@@ -1752,7 +1755,7 @@ def _apply_split_correction(
             ]
             if not overwrite_existing and any(
                 old not in (None, "") and new not in (None, "") and old != new
-                for old, new in zip(current, proposed)
+                for old, new in zip(current_values, proposed)
             ):
                 raise ValueError(
                     "Splitting this event would replace populated play fields. "
@@ -1760,7 +1763,7 @@ def _apply_split_correction(
                 )
             merged = [
                 new if new is not None and (overwrite_existing or old in (None, "")) else old
-                for old, new in zip(current, proposed)
+                for old, new in zip(current_values, proposed)
             ]
             cur.execute(
                 """
@@ -1775,9 +1778,9 @@ def _apply_split_correction(
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 """,
                 tuple(merged) + (
-                    values['down'] is not None and (overwrite_existing or current[2] in (None, '')),
-                    values['distance'] is not None and (overwrite_existing or current[3] in (None, '')),
-                    values['yards_gained'] is not None and (overwrite_existing or current[5] in (None, '')),
+                    values["down"] is not None and (overwrite_existing or current_values[2] in (None, "") or current_origins[0] == "auto"),
+                    values["distance"] is not None and (overwrite_existing or current_values[3] in (None, "") or current_origins[1] == "auto"),
+                    values["yards_gained"] is not None and (overwrite_existing or current_values[5] in (None, "") or current_origins[2] == "auto"),
                     existing_play_id, organization_id, game_id,
                 ),
             )
@@ -2084,7 +2087,8 @@ def apply_reconciliation_decision(
                         """
                         SELECT quarter, game_time, down, distance, rpn,
                                yards_gained, result_reason, event_type,
-                               possession_team_id
+                               possession_team_id, down_origin, distance_origin,
+                               yards_gained_origin
                         FROM plays
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         FOR UPDATE
@@ -2094,11 +2098,13 @@ def apply_reconciliation_decision(
                     existing = cur.fetchone()
                     if existing is None:
                         raise ValueError("The matched play no longer exists.")
+                    existing_values = existing[:9]
+                    existing_origins = existing[9:12]
                     fields = [
                         "quarter", "game_time", "down", "distance", "rpn",
                         "yards_gained", "result_reason", "event_type",
                     ]
-                    merged = list(existing)
+                    merged = list(existing_values)
                     proposed_values = [
                         values["quarter"], values["game_time"], values["down"],
                         values["distance"], values["rpn"], values["yards_gained"],
@@ -2107,14 +2113,14 @@ def apply_reconciliation_decision(
                     for index, proposed_value in enumerate(proposed_values):
                         if proposed_value is None:
                             continue
-                        current_value = existing[index]
+                        current_value = existing_values[index]
                         if overwrite_existing or current_value in (None, ""):
                             merged[index] = proposed_value
                     possession_team_id = _resolve_possession_team_id(
                         cur, organization_id, event.get("possession_team_name")
                     )
                     if possession_team_id is not None and (
-                        overwrite_existing or existing[8] is None
+                        overwrite_existing or existing_values[8] is None
                     ):
                         merged[8] = possession_team_id
                     cur.execute(
@@ -2130,9 +2136,9 @@ def apply_reconciliation_decision(
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         """,
                         tuple(merged[:9]) + (
-                            values['down'] is not None and (overwrite_existing or existing[2] in (None, '')),
-                            values['distance'] is not None and (overwrite_existing or existing[3] in (None, '')),
-                            values['yards_gained'] is not None and (overwrite_existing or existing[5] in (None, '')),
+                            values["down"] is not None and (overwrite_existing or existing_values[2] in (None, "") or existing_origins[0] == "auto"),
+                            values["distance"] is not None and (overwrite_existing or existing_values[3] in (None, "") or existing_origins[1] == "auto"),
+                            values["yards_gained"] is not None and (overwrite_existing or existing_values[5] in (None, "") or existing_origins[2] == "auto"),
                             play_id, organization_id, game_id,
                         ),
                     )
