@@ -13,36 +13,20 @@ ALTER TABLE plays
     ADD COLUMN IF NOT EXISTS event_type VARCHAR(32),
     ADD COLUMN IF NOT EXISTS possession_team_id INTEGER;
 
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conname = 'games_home_team_id_fkey'
-          AND conrelid = 'games'::regclass
-    ) THEN
-        ALTER TABLE games
-            ADD CONSTRAINT games_home_team_id_fkey
-            FOREIGN KEY (home_team_id) REFERENCES teams(id);
-    END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conname = 'games_away_team_id_fkey'
-          AND conrelid = 'games'::regclass
-    ) THEN
-        ALTER TABLE games
-            ADD CONSTRAINT games_away_team_id_fkey
-            FOREIGN KEY (away_team_id) REFERENCES teams(id);
-    END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint
-        WHERE conname = 'organizations_main_team_id_fkey'
-          AND conrelid = 'organizations'::regclass
-    ) THEN
-        ALTER TABLE organizations
-            ADD CONSTRAINT organizations_main_team_id_fkey
-            FOREIGN KEY (main_team_id) REFERENCES teams(id);
-    END IF;
-END $;
+ALTER TABLE games
+    ADD CONSTRAINT games_home_team_id_fkey
+        FOREIGN KEY (home_team_id) REFERENCES teams(id);
+ALTER TABLE games
+    ADD CONSTRAINT games_away_team_id_fkey
+        FOREIGN KEY (away_team_id) REFERENCES teams(id);
+ALTER TABLE organizations
+    ADD CONSTRAINT organizations_main_team_id_fkey
+        FOREIGN KEY (main_team_id) REFERENCES teams(id);
+ALTER TABLE plays
+    ADD CONSTRAINT plays_possession_team_id_fkey
+        FOREIGN KEY (possession_team_id) REFERENCES teams(id);
+
+
 
 CREATE TABLE IF NOT EXISTS game_player_participation (
     id BIGSERIAL PRIMARY KEY,
