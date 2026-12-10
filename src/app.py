@@ -358,10 +358,16 @@ class GameSetupDialog(QDialog):
 
     @staticmethod
     def _team_value(combo):
-        team_id = combo.currentData()
         team_name = combo.currentText().strip()
         if not team_name or team_name == "Unassigned":
             return None, None
+        index = combo.currentIndex()
+        selected_text = combo.itemText(index) if index >= 0 else ""
+        team_id = (
+            combo.itemData(index)
+            if selected_text.casefold() == team_name.casefold()
+            else None
+        )
         return team_id, team_name
 
     def _validate_and_accept(self):
@@ -7055,9 +7061,9 @@ def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
     if issubclass(exc_type, KeyboardInterrupt):
         sys.__excepthook__(exc_type, exc_value, exc_traceback)
         return
-    print("\\n========== UNHANDLED APPLICATION EXCEPTION =========", file=sys.stderr)
+    print("\n========== UNHANDLED APPLICATION EXCEPTION =========", file=sys.stderr)
     traceback.print_exception(exc_type, exc_value, exc_traceback, file=sys.stderr)
-    print("=====================================================\\n", file=sys.stderr)
+    print("=====================================================\n", file=sys.stderr)
     sys.stderr.flush()
 
 
