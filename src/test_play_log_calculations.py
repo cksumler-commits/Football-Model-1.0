@@ -152,6 +152,30 @@ class PlaySequenceCalculationTests(unittest.TestCase):
         ]
         self.assertEqual(calculate_play_log_updates(plays), {})
 
+    def test_clears_auto_down_distance_when_drive_boundary_is_added(self):
+        plays = [
+            self.make_play(1, 1, 1, 10, 40, drive_ended=True),
+            self.make_play(
+                2, 2, down=2, distance=4,
+                down_origin="auto", distance_origin="auto",
+            ),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertIsNone(updates[2]["down"])
+        self.assertIsNone(updates[2]["distance"])
+
+    def test_clears_auto_situation_after_possession_changes(self):
+        plays = [
+            self.make_play(1, 1, 1, 10, 40, possession=1),
+            self.make_play(
+                2, 1, down=2, distance=4, yardline=34, possession=2,
+                down_origin="auto", distance_origin="auto",
+            ),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertIsNone(updates[2]["down"])
+        self.assertIsNone(updates[2]["distance"])
+
     def test_recalculates_auto_fields_but_not_manual_fields(self):
         plays = [
             self.make_play(
