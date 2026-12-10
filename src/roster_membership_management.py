@@ -3744,7 +3744,7 @@ class RosterMembershipManagementDialog(QDialog):
                             continue
                         cur.execute(
                             """
-                            SELECT rm.id, rm.jersey_number, rm.height_inches,
+                            SELECT rm.id, rm.jersey_number, rm.position, rm.height_inches,
                                    rm.weight_lbs, rm.classification, rm.major,
                                    rm.hometown, rm.high_school, rm.previous_school
                             FROM players p
@@ -3768,18 +3768,20 @@ class RosterMembershipManagementDialog(QDialog):
                         membership_id = membership[0]
                         existing = {
                             "jersey_number": membership[1],
-                            "height_inches": membership[2],
-                            "weight_lbs": membership[3],
-                            "classification": membership[4],
-                            "major": membership[5],
-                            "hometown": membership[6],
-                            "high_school": membership[7],
-                            "previous_school": membership[8],
+                            "position": membership[2],
+                            "height_inches": membership[3],
+                            "weight_lbs": membership[4],
+                            "classification": membership[5],
+                            "major": membership[6],
+                            "hometown": membership[7],
+                            "high_school": membership[8],
+                            "previous_school": membership[9],
                         }
                         incoming = {
                             "jersey_number": str(record.get("jersey_number") or "").strip() or None,
-                            "height_inches": self._parse_pdf_height_inches(record.get("height")),
-                            "weight_lbs": self._parse_pdf_weight(record.get("weight")),
+                            "position": str(record.get("position") or "").strip() or None,
+                            "height_inches": self._parse_pdf_height_inches(record.get("height") or record.get("height_inches")),
+                            "weight_lbs": self._parse_pdf_weight(record.get("weight") or record.get("weight_lbs")),
                             "classification": str(record.get("classification") or "").strip() or None,
                             "major": str(record.get("major") or "").strip() or None,
                             "hometown": str(record.get("hometown") or "").strip() or None,
@@ -3788,6 +3790,7 @@ class RosterMembershipManagementDialog(QDialog):
                         }
                         labels = {
                             "jersey_number": "Jersey Number",
+                            "position": "Position",
                             "height_inches": "Height",
                             "weight_lbs": "Weight",
                             "classification": "Classification",
@@ -4527,10 +4530,10 @@ class RosterMembershipManagementDialog(QDialog):
                     existing_membership = cur.fetchone()
                     is_new_membership = existing_membership is None
                     height_inches = self._parse_pdf_height_inches(
-                        record.get("height")
+                        record.get("height") or record.get("height_inches")
                     )
                     weight_lbs = self._parse_pdf_weight(
-                        record.get("weight")
+                        record.get("weight") or record.get("weight_lbs")
                     )
 
                     if is_new_membership:
@@ -4593,7 +4596,7 @@ class RosterMembershipManagementDialog(QDialog):
                         counts["already_present"] += 1
                         accepted_updates = record.get("accepted_updates") or {}
                         allowed_update_fields = {
-                            "jersey_number", "height_inches", "weight_lbs",
+                            "jersey_number", "position", "height_inches", "weight_lbs",
                             "classification", "major", "hometown",
                             "high_school", "previous_school",
                         }
