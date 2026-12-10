@@ -66,6 +66,7 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from player_statistics_page import PlayerStatisticsPage
 from play_by_play_import_dialog import PlayByPlayImportDialog
+from organization_membership_dialog import OrganizationMembershipDialog
 
 
 
@@ -3687,6 +3688,22 @@ class FootballApp(QMainWindow):
         layout.addWidget(team_management_title)
         layout.addWidget(team_management_description)
         layout.addWidget(team_management_button)
+
+        membership_title = QLabel("Organization Membership")
+        membership_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        membership_description = QLabel(
+            "Manage active members, preserve account history, and transfer ownership safely."
+        )
+        membership_description.setStyleSheet("font-size: 14px; color: gray;")
+        membership_button = QPushButton("Manage Organization Members")
+        membership_button.setFixedWidth(240)
+        membership_button.clicked.connect(self.open_organization_membership)
+        layout.addWidget(membership_title)
+        layout.addWidget(membership_description)
+        layout.addWidget(membership_button)
+
             # Roster Management
         roster_management_title = QLabel("Roster Management")
         roster_management_title.setStyleSheet(
@@ -3745,6 +3762,15 @@ class FootballApp(QMainWindow):
 
         dialog.exec()
 
+
+    def open_organization_membership(self):
+        dialog = OrganizationMembershipDialog(
+            self.organization_id,
+            self.current_user.get("id"),
+            get_connection,
+            self,
+        )
+        dialog.exec()
 
     def open_roster_management(self):
         dialog = RosterManagementDialog(
