@@ -17,6 +17,7 @@ on:
       - integration/complete-football-intelligence-platform-v2
       - feature/play-log-workflow-completion
       - feature/presentation-readiness-fixes
+      - feature/game-lifecycle-statistics-analysis
   workflow_dispatch:
 
 permissions:
