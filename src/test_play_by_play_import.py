@@ -527,7 +527,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             document = fitz.open()
             for page_text in (
                 "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards",
-                "Conference football — 2026 season administrative page",
+                "Box Score",
                 "2nd and 6 at PVU39 Q1 11:20 QB pass complete for 8 yards",
             ):
                 page = document.new_page()
@@ -544,7 +544,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_document_page_count"], 3)
         self.assertEqual(records[0]["source_pages_without_records"], [2])
         self.assertIn(
-            "Conference football — 2026 season administrative page",
+            "Box Score",
             records[0]["source_document_text"],
         )
 
