@@ -202,6 +202,8 @@ def add_organization_member(
                 previous = cur.fetchone()
                 previous_role = previous[0] if previous else None
                 previous_status = previous[1] if previous else None
+                if previous_status == "active" and previous_role == role:
+                    return
 
                 cur.execute(
                     """
@@ -220,11 +222,12 @@ def add_organization_member(
                     """,
                     (organization_id, user_id, role),
                 )
-                event_type = (
-                    "reinstated"
-                    if previous_status in {"removed", "suspended"}
-                    else "joined"
-                )
+                if previous_status == "active":
+                    event_type = "role_changed"
+                elif previous_status in {"removed", "suspended"}:
+                    event_type = "reinstated"
+                else:
+                    event_type = "joined"
                 cur.execute(
                     """
                     INSERT INTO organization_membership_events (
