@@ -195,6 +195,7 @@ class TeamManagementDialog(QDialog):
             if select_team_id is None:
                 self.clear_form()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Team Load Error",
                 f"Could not load teams:\n\n{error}",
@@ -338,6 +339,7 @@ class TeamManagementDialog(QDialog):
             self.refresh_teams(select_team_id=team_id)
             self.status_label.setText(message)
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Team Save Error",
                 (
@@ -391,6 +393,7 @@ class TeamManagementDialog(QDialog):
             self.refresh_teams(select_team_id=self.selected_team_id)
             self.status_label.setText(f"Archived team: {team_name}")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Team Archive Error",
                 f"Could not archive the team:\n\n{error}",
@@ -420,6 +423,7 @@ class TeamManagementDialog(QDialog):
             self.refresh_teams(select_team_id=self.selected_team_id)
             self.status_label.setText(f"Restored team: {team_name}")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Team Restore Error",
                 f"Could not restore the team:\n\n{error}",
@@ -536,6 +540,7 @@ class TeamManagementDialog(QDialog):
             self.refresh_teams()
             self.status_label.setText(f"Permanently deleted archived team: {team_name}")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.warning(
                 self, "Team Could Not Be Deleted",
                 str(error),
