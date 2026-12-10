@@ -1617,7 +1617,7 @@ def _collect_player_mentions(
     # Initial + surname is sufficiently structured to stage even when the
     # player is not yet in the roster. Such a new identity remains review-flagged.
     initial_pattern = re.compile(
-        r"(?<![A-Za-z])(?P<name>[A-Z]\.?\s*[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
+        r"(?<![A-Za-z])(?P<name>(?:[A-Z]\.\s*|[A-Z]\s+)[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
     )
     for match in initial_pattern.finditer(text):
         add(match.start(), match.end(), None, match.group("name"), "initial_name")
