@@ -291,6 +291,7 @@ CREATE TABLE IF NOT EXISTS play_import_participant_candidates (
     game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
     source_record_id BIGINT NOT NULL
         REFERENCES play_import_source_records(id) ON DELETE CASCADE,
+    play_id INTEGER REFERENCES plays(id) ON DELETE CASCADE,
     source_jersey_number VARCHAR(12),
     source_player_name TEXT NOT NULL,
     participant_yards NUMERIC(10, 2),
