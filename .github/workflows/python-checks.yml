@@ -83,6 +83,11 @@ jobs:
           python src/roster_pdf_diagnostics.py --help
 
 
+      - name: Test football stat entry validation
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_stat_entry_grid
+
       - name: Test play-by-play source parsing and reconciliation
         env:
           PYTHONPATH: src
