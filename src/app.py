@@ -2428,8 +2428,8 @@ class FootballApp(QMainWindow):
             self.games_button,
             self.analysis_button,
             self.reports_button,
-            self.settings_button,
             self.players_button,
+            self.settings_button,
         ]
 
         for button in self.nav_buttons:
@@ -2459,8 +2459,8 @@ class FootballApp(QMainWindow):
         self.pages.addWidget(self.games_page)
         self.pages.addWidget(self.analysis_page)
         self.pages.addWidget(self.reports_page)
-        self.pages.addWidget(self.settings_page)
         self.pages.addWidget(self.players_page)
+        self.pages.addWidget(self.settings_page)
 
     # Navigation connections
         self.dashboard_button.clicked.connect(
@@ -2475,10 +2475,10 @@ class FootballApp(QMainWindow):
         self.reports_button.clicked.connect(
             lambda: self.show_page(3)
     )
-        self.settings_button.clicked.connect(
-            lambda: self.show_page(4)
-    )
         self.players_button.clicked.connect(
+            lambda: self.show_page(4)
+        )
+        self.settings_button.clicked.connect(
             lambda: self.show_page(5)
         )
 
@@ -2629,7 +2629,7 @@ class FootballApp(QMainWindow):
         for index, button in enumerate(self.nav_buttons):
             button.setChecked(index == page_index)
 
-        if page_index == 5:
+        if page_index == 4:
             self.players_page.refresh_all()
 
 
