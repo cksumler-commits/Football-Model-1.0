@@ -732,7 +732,7 @@ def _source_names_compatible(first_name: str, second_name: str) -> bool:
             return {
                 "full_name": value,
                 "first_name": parts[0].replace(".", ""),
-                "last_name": " ".join(parts[1:]),
+                "last_name": parts[-1],
             }
         return {"full_name": value, "first_name": None, "last_name": None}
 
