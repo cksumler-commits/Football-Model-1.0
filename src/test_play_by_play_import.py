@@ -172,6 +172,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
 
+    def test_website_fetcher_parses_text_only_html_sources(self):
+        html = """
+        <html><body>
+          <div>1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards</div>
+          <div>2nd and 5 at UAPB40 Q1 11:20 Pass incomplete</div>
+        </body></html>
+        """
+        response = Mock()
+        response.text = html
+        response.raise_for_status.return_value = None
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records("https://example.test/text-pbp")
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
+        self.assertIn("1st and 10", records[0]["source_document_text"])
+        self.assertIn("T.Carter", records[0]["description"])
+
     def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
         static_html = """
         <table>
