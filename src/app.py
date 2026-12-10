@@ -4327,6 +4327,7 @@ class FootballApp(QMainWindow):
         if not name:
             return None
 
+        self._ensure_uapb_team_option(cur)
         resolution = resolve_team(cur, self.organization_id, name)
         if resolution["status"] == "matched":
             return resolution["team_id"]
@@ -4350,7 +4351,11 @@ class FootballApp(QMainWindow):
             )
 
         is_uapb = normalize_team_name(name) in {
-            "uapb", "goldenlions", "universityofarkansasatpinebluff"
+            "uapb",
+            "goldenlions",
+            "arkansaspinebluff",
+            "universityofarkansasatpinebluff",
+            "universityofarkansaspinebluff",
         }
         canonical_name = (
             "University of Arkansas at Pine Bluff" if is_uapb else name
@@ -4366,10 +4371,21 @@ class FootballApp(QMainWindow):
         )
         created_team_id = cur.fetchone()[0]
         if is_uapb:
-            save_team_alias(
-                cur, self.organization_id, created_team_id, "Golden Lions",
-                alias_type="nickname",
-            )
+            for alias in (
+                "Golden Lions",
+                "Arkansas-Pine Bluff",
+                "University of Arkansas-Pine Bluff",
+            ):
+                try:
+                    save_team_alias(
+                        cur,
+                        self.organization_id,
+                        created_team_id,
+                        alias,
+                        alias_type="nickname",
+                    )
+                except ValueError:
+                    pass
         return created_team_id
 
     @staticmethod
