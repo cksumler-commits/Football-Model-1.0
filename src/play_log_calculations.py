@@ -1,9 +1,9 @@
 """Conservative automatic calculations for the manual football Play Log.
 
-Yardlines use the existing signed convention: +1..+50 are the offense's own
-half (with +50 at midfield); -49..-1 are the opponent's half (with -1 at
-the opponent goal line). Values are converted to a continuous offense-relative
-0..99 coordinate before calculating a gain. Unknown/invalid coordinates stay
+Yardlines use the existing signed convention: -1..-49 are the offense's own
+1..49 yard lines; +1..+49 are the opponent's 1..49 yard lines; +50 denotes
+midfield. Values are converted to a continuous offense-relative 1..99
+coordinate before calculating a gain. Unknown/invalid coordinates stay
 unknown rather than being guessed.
 """
 
@@ -22,7 +22,11 @@ def yardline_progress(yardline: Any) -> int | None:
         return None
     if value == 0 or not -49 <= value <= 50:
         return None
-    return value if value > 0 else 100 + value
+    if value < 0:
+        return -value
+    if value == 50:
+        return 50
+    return 100 - value
 
 
 def calculate_yards_gained(start_yardline: Any, next_yardline: Any) -> int | None:
