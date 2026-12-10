@@ -2083,6 +2083,17 @@ def create_import_batch(
             existing = _load_existing_plays(cur, organization_id, game_id)
             participants = _load_game_participants(cur, organization_id, game_id)
             game_teams = _load_game_team_context(cur, organization_id, game_id)
+            team_ids = [team["id"] for team in game_teams]
+            game_team_labels = [
+                label
+                for team in game_teams
+                for label in (
+                    team.get("name"),
+                    team.get("abbreviation"),
+                    *(team.get("aliases") or []),
+                )
+                if _clean(label)
+            ]
             source_documents = []
             for record in records:
                 for field in (
@@ -2148,7 +2159,11 @@ def create_import_batch(
                 candidates = (
                     []
                     if event.event_type == EVENT_UNKNOWN
-                    else _participant_candidates(event.description, participants)
+                    else _participant_candidates(
+                        event.description,
+                        participants,
+                        team_labels=game_team_labels,
+                    )
                 )
                 for candidate in candidates:
                     team_reference = candidate.get("team_reference")
@@ -2299,7 +2314,9 @@ def create_import_batch(
                     )
 
                 participant_cache[index] = candidates
-                event_payload = _event_payload(event)
+                event_payload = _event_payload(
+                    event, team_labels=game_team_labels
+                )
                 if not event.possession_team_name:
                     prefixed_team = _detect_source_team_prefix(
                         event.description, game_teams
@@ -2314,7 +2331,9 @@ def create_import_batch(
                     event_payload["possession_confidence"] = possession_confidence
                 event_payloads[index] = event_payload
 
-            plan = build_reconciliation_plan(events, existing)
+            plan = build_reconciliation_plan(
+                events, existing, team_labels=game_team_labels
+            )
             for proposal in plan["proposals"]:
                 proposal["proposed_payload"] = dict(
                     event_payloads[proposal["source_index"]]
