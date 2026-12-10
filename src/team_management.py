@@ -1,3 +1,6 @@
+import re
+import traceback
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
@@ -82,6 +85,14 @@ class TeamManagementDialog(QDialog):
         self.division_input = QLineEdit()
         self.division_input.setPlaceholderText("Optional")
         editor_layout.addWidget(self.division_input)
+
+        editor_layout.addWidget(QLabel("Aliases (comma-separated)"))
+        self.aliases_input = QLineEdit()
+        self.aliases_input.setPlaceholderText("e.g. UAPB, Arkansas-Pine Bluff, Golden Lions")
+        self.aliases_input.setToolTip(
+            "Alternate names used to recognize this same team when setting up games."
+        )
+        editor_layout.addWidget(self.aliases_input)
 
         editor_layout.addSpacing(12)
         self.new_button = QPushButton("New Team")
@@ -205,6 +216,18 @@ class TeamManagementDialog(QDialog):
         self.abbreviation_input.setText(self.team_table.item(row, 1).text())
         self.conference_input.setText(self.team_table.item(row, 2).text())
         self.division_input.setText(self.team_table.item(row, 3).text())
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT alias FROM team_aliases WHERE organization_id = %s AND team_id = %s ORDER BY alias",
+                        (self.organization_id, team_id),
+                    )
+                    aliases = [row[0] for row in cur.fetchall()]
+            self.aliases_input.setText(", ".join(aliases))
+        except Exception:
+            traceback.print_exc()
+            self.aliases_input.clear()
         self.status_label.setText(
             f"Editing {'archived' if self.selected_team_archived else 'active'} "
             f"team ID {team_id}."
@@ -219,6 +242,7 @@ class TeamManagementDialog(QDialog):
         self.abbreviation_input.clear()
         self.conference_input.clear()
         self.division_input.clear()
+        self.aliases_input.clear()
         self.name_input.setFocus()
         self.status_label.setText("New team. Enter its information and save.")
         self._update_lifecycle_buttons()
@@ -228,6 +252,22 @@ class TeamManagementDialog(QDialog):
         abbreviation = self.abbreviation_input.text().strip() or None
         conference = self.conference_input.text().strip() or None
         division = self.division_input.text().strip() or None
+        aliases = []
+        seen_alias_keys = set()
+        for raw_alias in self.aliases_input.text().split(","):
+            alias = raw_alias.strip()
+            if not alias:
+                continue
+            alias_key = re.sub(r"[^a-z0-9]", "", alias.casefold())
+            if not alias_key:
+                continue
+            if alias_key == re.sub(r"[^a-z0-9]", "", name.casefold()):
+                continue
+            if abbreviation and alias_key == re.sub(r"[^a-z0-9]", "", abbreviation.casefold()):
+                continue
+            if alias_key not in seen_alias_keys:
+                aliases.append((alias, alias_key))
+                seen_alias_keys.add(alias_key)
         if not name:
             QMessageBox.warning(
                 self, "Team Name Required",
@@ -281,6 +321,19 @@ class TeamManagementDialog(QDialog):
                             )
                         team_id = result[0]
                         message = f"Updated team: {name}"
+
+                    cur.execute(
+                        "DELETE FROM team_aliases WHERE organization_id = %s AND team_id = %s",
+                        (self.organization_id, team_id),
+                    )
+                    for alias, alias_key in aliases:
+                        cur.execute(
+                            """
+                            INSERT INTO team_aliases (organization_id, team_id, alias, alias_key)
+                            VALUES (%s, %s, %s, %s)
+                            """,
+                            (self.organization_id, team_id, alias, alias_key),
+                        )
 
             self.refresh_teams(select_team_id=team_id)
             self.status_label.setText(message)
