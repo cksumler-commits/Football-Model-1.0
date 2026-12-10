@@ -27,6 +27,7 @@ from play_by_play_import import (
     create_import_batch,
     create_missing_player_from_candidate,
     parse_source,
+    parse_clipboard_text,
 )
 
 
@@ -491,7 +492,7 @@ class PlayByPlayImportDialog(QDialog):
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT proposed_payload
+                    SELECT proposed_payload, proposed_action
                     FROM play_import_reconciliations
                     WHERE id = %s AND organization_id = %s
                     """,
@@ -501,19 +502,33 @@ class PlayByPlayImportDialog(QDialog):
         if row is None:
             return
         payload = row[0] or {}
+        proposed_action = row[1]
         original = str(payload.get("description") or "")
-        corrected, accepted = QInputDialog.getMultiLineText(
-            self,
-            "Correct Source Event",
-            "Edit the event description. The original source text remains preserved:",
-            original,
-        )
-        if not accepted or not corrected.strip():
-            return
-        corrected_event = normalize_event({
-            **payload,
-            "description": corrected.strip(),
-        }).to_dict()
+        if proposed_action == "split":
+            corrected, accepted = QInputDialog.getMultiLineText(
+                self,
+                "Split Combined Source Event",
+                "Enter one coached play per line. The original source record remains preserved:",
+                original,
+            )
+            if not accepted or not corrected.strip():
+                return
+            corrected_event = parse_clipboard_text(corrected)
+            if len(corrected_event) < 2:
+                raise ValueError("Enter at least two separate play descriptions, one per line.")
+        else:
+            corrected, accepted = QInputDialog.getMultiLineText(
+                self,
+                "Correct Source Event",
+                "Edit the event description. The original source text remains preserved:",
+                original,
+            )
+            if not accepted or not corrected.strip():
+                return
+            corrected_event = normalize_event({
+                **payload,
+                "description": corrected.strip(),
+            }).to_dict()
         try:
             apply_reconciliation_decision(
                 self.get_connection,
