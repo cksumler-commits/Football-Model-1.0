@@ -465,7 +465,12 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
                 continue
 
             page_texts.append((page_number, page_text))
-            report = parse_clipboard_text_with_report(page_text)
+            try:
+                report = parse_clipboard_text_with_report(page_text)
+            except ValueError:
+                # A readable PDF page can contain a title, box score, or
+                # administrative note without containing any play rows.
+                report = {"records": []}
             page_records = report["records"]
             for record in page_records:
                 record["source_page"] = page_number
