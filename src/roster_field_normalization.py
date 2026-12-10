@@ -113,7 +113,7 @@ def normalize_roster_import_record(source_record):
             key = _label_key(label)
             if not key:
                 continue
-            if source_index == 0 and key in forced_custom_labels:
+            if key in forced_custom_labels:
                 continue
             normalized_source[key] = value
         normalized_sources.append(normalized_source)
