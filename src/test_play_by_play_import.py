@@ -781,6 +781,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn("defensive_returner", roles_by_player["J.Robinson"])
         self.assertIn("lateral_passer", roles_by_player["J.Robinson"])
         self.assertIn("lateral_receiver", roles_by_player["P.Clendenin"])
+        lateral_receiver = next(
+            item for item in candidates
+            if item["source_player_name"] == "P.Clendenin"
+            and item["role_guess"] == "lateral_receiver"
+        )
+        self.assertEqual(lateral_receiver["side_of_ball"], "defense")
         self.assertNotIn("tackler", roles_by_player.get("D.McDaniel", set()))
 
     def test_multi_action_stat_credits_keep_lateral_advancement_separate(self):
