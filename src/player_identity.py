@@ -561,7 +561,7 @@ def detect_team_mentions(text, teams):
             pattern = (
                 r"(?<![a-z0-9])"
                 + r"[^a-z0-9]*".join(re.escape(word) for word in words)
-                + r"(?:\\s*\\d{1,2})?(?![a-z0-9])"
+                + r"(?:\s*\d{1,2})?(?![a-z0-9])"
             )
             if re.search(pattern, source, re.I):
                 matches.add(team["id"])
