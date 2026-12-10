@@ -16,6 +16,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_plays_organization_game_id
     ON plays (organization_id, game_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_players_organization_id_id
     ON players (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_roster_memberships_organization_id_id
+    ON roster_memberships (organization_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_game_player_participation_org_id
     ON game_player_participation (organization_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_game_player_participation_org_game_id
@@ -88,6 +90,14 @@ BEGIN
             ADD CONSTRAINT game_player_participation_player_same_org_fkey
             FOREIGN KEY (organization_id, player_id)
             REFERENCES players (organization_id, id)
+            NOT VALID;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'game_player_participation_roster_same_org_fkey') THEN
+        ALTER TABLE game_player_participation
+            ADD CONSTRAINT game_player_participation_roster_same_org_fkey
+            FOREIGN KEY (organization_id, roster_membership_id)
+            REFERENCES roster_memberships (organization_id, id)
             NOT VALID;
     END IF;
 
