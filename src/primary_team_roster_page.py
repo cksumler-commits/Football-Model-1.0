@@ -267,6 +267,7 @@ class PrimaryTeamRosterPage(QWidget):
                 self.table.setVerticalHeaderItem(row, QTableWidgetItem(str(row + 1)))
 
             self.table.resizeColumnsToContents()
+            self.table.setCurrentCell(len(records), 0)
             editable = str(self.roster_status).casefold() == "active"
             self.save_button.setEnabled(editable)
             self.add_row_button.setEnabled(editable)
