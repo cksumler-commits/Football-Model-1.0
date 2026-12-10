@@ -17,6 +17,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from game_participation import sync_game_roster_participants
+from player_identity import resolve_player
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
 
@@ -860,6 +861,237 @@ def create_import_batch(
                 ),
             )
         return batch_id
+
+
+def create_missing_player_from_candidate(
+    connection_factory,
+    organization_id: int,
+    participant_candidate_id: int,
+    team_id: int,
+    reviewer_user_id: int | None = None,
+):
+    """Create or roster-add an unresolved PBP player, flagging new identities."""
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        c.game_id, c.source_player_name, c.source_jersey_number,
+                        c.match_status, g.season, g.home_team_id, g.away_team_id
+                    FROM play_import_participant_candidates c
+                    JOIN games g
+                      ON g.id = c.game_id
+                     AND g.organization_id = c.organization_id
+                    WHERE c.id = %s AND c.organization_id = %s
+                    FOR UPDATE OF c
+                    """,
+                    (participant_candidate_id, organization_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError("The unresolved player candidate was not found.")
+                game_id, source_name, jersey, match_status, season, home_id, away_id = row
+                if match_status in {"confirmed", "rejected"}:
+                    raise ValueError("This player candidate has already been reviewed.")
+                if team_id not in {home_id, away_id}:
+                    raise ValueError(
+                        "Assign the player to one of the two teams in this game."
+                    )
+
+                cur.execute(
+                    """
+                    SELECT name
+                    FROM teams
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (team_id, organization_id),
+                )
+                team = cur.fetchone()
+                if team is None:
+                    raise ValueError("The selected team does not belong to this organization.")
+
+                source_name = _clean(source_name)
+                if not source_name:
+                    raise ValueError("The source did not provide a usable player name.")
+                compact = re.fullmatch(
+                    r"([A-Za-z])\.?\s*([A-Za-z][A-Za-z'-]*)",
+                    source_name,
+                )
+                if compact:
+                    first_name, last_name = compact.group(1), compact.group(2)
+                else:
+                    parts = source_name.split()
+                    first_name = parts[0] if parts else None
+                    last_name = " ".join(parts[1:]) if len(parts) > 1 else None
+
+                resolved = resolve_player(
+                    cur,
+                    organization_id,
+                    source_name,
+                    first_name=first_name,
+                    last_name=last_name,
+                    create_if_missing=True,
+                    create_aliases=False,
+                )
+                if resolved["status"] == "ambiguous":
+                    raise ValueError(
+                        "Multiple existing player identities match this source name. "
+                        "Resolve the identity in Player Management instead of creating another."
+                    )
+                player_id = resolved.get("player_id")
+                if player_id is None:
+                    raise ValueError("The player identity could not be resolved.")
+
+                is_new_player = resolved["status"] == "created"
+                if is_new_player:
+                    cur.execute(
+                        """
+                        UPDATE players
+                        SET needs_identity_review = TRUE,
+                            identity_review_notes = %s
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (
+                            "Created from a play-by-play import. Verify the full name, "
+                            "team, jersey number, and identity before relying on statistics.",
+                            player_id,
+                            organization_id,
+                        ),
+                    )
+
+                if season is None:
+                    raise ValueError(
+                        "Set the game's season before adding a newly identified player to a roster."
+                    )
+                cur.execute(
+                    """
+                    SELECT id
+                    FROM team_rosters
+                    WHERE organization_id = %s
+                      AND team_id = %s
+                      AND season = %s
+                      AND status = 'active'
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (organization_id, team_id, season),
+                )
+                roster = cur.fetchone()
+                if roster is None:
+                    cur.execute(
+                        """
+                        INSERT INTO team_rosters (
+                            organization_id, team_id, season, status
+                        )
+                        VALUES (%s, %s, %s, 'active')
+                        RETURNING id
+                        """,
+                        (organization_id, team_id, season),
+                    )
+                    roster_id = cur.fetchone()[0]
+                else:
+                    roster_id = roster[0]
+
+                cur.execute(
+                    """
+                    SELECT id
+                    FROM roster_memberships
+                    WHERE organization_id = %s
+                      AND roster_id = %s
+                      AND player_id = %s
+                      AND archived_at IS NULL
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                membership = cur.fetchone()
+                if membership is None:
+                    cur.execute(
+                        """
+                        INSERT INTO roster_memberships (
+                            organization_id, roster_id, player_id,
+                            jersey_number, height_inches, weight_lbs,
+                            classification, major, hometown, high_school,
+                            previous_school
+                        )
+                        VALUES (%s, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+                        RETURNING id
+                        """,
+                        (organization_id, roster_id, player_id, jersey),
+                    )
+                    membership_id = cur.fetchone()[0]
+                else:
+                    membership_id = membership[0]
+
+                cur.execute(
+                    """
+                    SELECT id, team_id
+                    FROM game_player_participation
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND player_id = %s
+                    FOR UPDATE
+                    """,
+                    (organization_id, game_id, player_id),
+                )
+                existing_participation = cur.fetchone()
+                if existing_participation:
+                    if existing_participation[1] != team_id:
+                        raise ValueError(
+                            "This player is already assigned to the other team in this game."
+                        )
+                    participation_id = existing_participation[0]
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO game_player_participation (
+                            organization_id, game_id, team_id, player_id,
+                            roster_membership_id, participation_status,
+                            is_starter, jersey_number_snapshot, notes
+                        )
+                        VALUES (%s, %s, %s, %s, %s, 'unknown', FALSE, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            organization_id, game_id, team_id, player_id,
+                            membership_id, jersey,
+                            "Added from PBP import; verify identity and game participation.",
+                        ),
+                    )
+                    participation_id = cur.fetchone()[0]
+
+                cur.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET match_status = 'confirmed',
+                        game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        notes = %s
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        participation_id, player_id, team_id, reviewer_user_id,
+                        (
+                            "New player identity created and flagged for verification."
+                            if is_new_player
+                            else "Existing player identity added to the selected seasonal roster."
+                        ),
+                        participant_candidate_id, organization_id,
+                    ),
+                )
+                return {
+                    "player_id": player_id,
+                    "participation_id": participation_id,
+                    "roster_membership_id": membership_id,
+                    "team_name": team[0],
+                    "created_new_identity": is_new_player,
+                    "needs_identity_review": is_new_player,
+                }
 
 
 def _event_to_play_values(event: Mapping[str, Any], game_name: str):
