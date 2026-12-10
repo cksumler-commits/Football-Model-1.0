@@ -175,6 +175,7 @@ class LoginDialog(QDialog):
         try:
             user = authenticate_user(username, password)
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Login Error",
@@ -357,10 +358,16 @@ class GameSetupDialog(QDialog):
 
     @staticmethod
     def _team_value(combo):
-        team_id = combo.currentData()
         team_name = combo.currentText().strip()
         if not team_name or team_name == "Unassigned":
             return None, None
+        index = combo.currentIndex()
+        selected_text = combo.itemText(index) if index >= 0 else ""
+        team_id = (
+            combo.itemData(index)
+            if selected_text.casefold() == team_name.casefold()
+            else None
+        )
         return team_id, team_name
 
     def _validate_and_accept(self):
@@ -505,6 +512,7 @@ class CreateAccountDialog(QDialog):
             )
             return
         except Exception:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Account Creation Error",
@@ -636,6 +644,7 @@ WHERE game_name = %s
                 self.value_labels[key].setText(str(value))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Statistics Error",
@@ -781,6 +790,7 @@ WHERE game_id = %s
             self.append_statistical_box_score()
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Report Error",
@@ -936,6 +946,7 @@ WHERE game_id = %s
                 existing + "\n" + "\n".join(report)
             )
         except Exception as error:
+            traceback.print_exc()
             # A report should remain usable if no statistics have been
             # recorded yet or an optional statistical source is unavailable.
             existing = self.report_text.toPlainText().rstrip()
@@ -1133,6 +1144,7 @@ WHERE game_id = %s
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Situational Report Error",
@@ -1360,6 +1372,7 @@ WHERE game_id = %s
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Offensive Report Error",
@@ -1582,6 +1595,7 @@ WHERE game_id = %s
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Defensive Report Error",
@@ -1656,6 +1670,7 @@ WHERE game_id = %s
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Export Error",
@@ -1809,6 +1824,7 @@ class SituationalAnalysisDialog(QDialog):
             self.results.setPlainText("\n".join(lines))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Analysis Error",
@@ -1907,6 +1923,7 @@ class SituationalAnalysisDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Export Error",
@@ -2173,6 +2190,7 @@ class SeasonReportsDialog(QDialog):
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Season Report Error",
@@ -2377,6 +2395,7 @@ class SeasonReportsDialog(QDialog):
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Season Tendencies Error",
@@ -2497,6 +2516,7 @@ class FootballApp(QMainWindow):
             self.update_dashboard()
             self.status_label.setText("Connected to PostgreSQL.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Database Connection Error",
@@ -3997,6 +4017,7 @@ class FootballApp(QMainWindow):
                 "The selected team is now the organization's default team.",
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Set Primary Team",
@@ -4026,6 +4047,7 @@ class FootballApp(QMainWindow):
                 "The organization no longer has a default team.",
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Clear Main Team",
@@ -4074,44 +4096,44 @@ class FootballApp(QMainWindow):
         if not name:
             return None
 
-        cur.execute(
-            """
-            SELECT id
-            FROM teams
-            WHERE organization_id = %s
-              AND archived_at IS NULL
-              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
-            ORDER BY id
-            LIMIT 2
-            """,
-            (self.organization_id, name),
+        normalized_name = "".join(
+            character for character in name.casefold() if character in "abcdefghijklmnopqrstuvwxyz0123456789"
         )
-        matches = cur.fetchall()
-        if len(matches) > 1:
-            raise ValueError(
-                f"More than one team matches '{name}'. Resolve the duplicate team records first."
-            )
-        if matches:
-            return matches[0][0]
+        if not normalized_name:
+            raise ValueError("Enter a valid team name, abbreviation, or alias.")
 
         cur.execute(
             """
-            SELECT id
-            FROM teams
-            WHERE organization_id = %s
-              AND archived_at IS NOT NULL
-              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
-            ORDER BY id
-            LIMIT 1
+            SELECT DISTINCT t.id, t.archived_at, t.name
+            FROM teams t
+            LEFT JOIN team_aliases a
+              ON a.team_id = t.id
+             AND a.organization_id = t.organization_id
+            WHERE t.organization_id = %s
+              AND (
+                    regexp_replace(LOWER(t.name), '[^a-z0-9]', '', 'g') = %s
+                 OR regexp_replace(LOWER(COALESCE(t.abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
+                 OR a.alias_key = %s
+              )
+            ORDER BY t.id
             """,
-            (self.organization_id, name),
+            (self.organization_id, normalized_name, normalized_name, normalized_name),
         )
-        archived_match = cur.fetchone()
-        if archived_match:
+        matches = cur.fetchall()
+        if len(matches) > 1:
+            names = ", ".join(row[2] for row in matches)
             raise ValueError(
-                f"'{name}' is archived. Restore that team in Team Management "
-                "or choose a different name before creating this game."
+                f"'{name}' matches multiple team records ({names}). "
+                "Resolve the conflicting team names, abbreviations, or aliases in Team Management."
             )
+        if matches:
+            matched_id, archived_at, canonical_name = matches[0]
+            if archived_at is not None:
+                raise ValueError(
+                    f"'{name}' resolves to archived team '{canonical_name}'. "
+                    "Restore that team in Team Management before assigning it to a new game."
+                )
+            return matched_id
 
         cur.execute(
             """
@@ -4383,6 +4405,7 @@ class FootballApp(QMainWindow):
                 self.analytics_value_labels[key].setText(value)
 
         except Exception as error:
+            traceback.print_exc()
             print(f"Game Analytics Error: {error}")
             for label in self.analytics_value_labels.values():
                 label.setText("Error")
@@ -4735,6 +4758,7 @@ class FootballApp(QMainWindow):
 
 
     def refresh_season_selector(self):
+        selected_season = self.season_selector.currentData()
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -4776,6 +4800,10 @@ class FootballApp(QMainWindow):
                 "unassigned"
             )
 
+        selected_index = self.season_selector.findData(selected_season)
+        self.season_selector.setCurrentIndex(
+            selected_index if selected_index >= 0 else 0
+        )
         self.season_selector.blockSignals(False)
 
         self.update_season_analysis()
@@ -5047,6 +5075,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Load Error", str(error)
             )
@@ -5155,6 +5184,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Delete Game",
@@ -5267,6 +5297,7 @@ class FootballApp(QMainWindow):
             self.analytics_situation_table.resizeColumnsToContents()
 
         except Exception as error:
+            traceback.print_exc()
             print(f"Down & Distance Analytics Error: {error}")
 
 
@@ -5383,6 +5414,7 @@ class FootballApp(QMainWindow):
                 f'{game_data["name"]} has been created successfully.',
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Create Game",
@@ -5515,6 +5547,7 @@ class FootballApp(QMainWindow):
             dialog.exec()
             self.players_page.refresh_all()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Game Statistics Error",
@@ -5550,6 +5583,7 @@ class FootballApp(QMainWindow):
             if hasattr(self, "team_statistics_page") and hasattr(self.team_statistics_page, "refresh_all"):
                 self.team_statistics_page.refresh_all()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Play-by-Play Import Error",
@@ -5576,6 +5610,7 @@ class FootballApp(QMainWindow):
             )
             dialog.exec()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Game Participation Error",
@@ -5652,6 +5687,7 @@ class FootballApp(QMainWindow):
                 )
 
         except Exception as error:
+            traceback.print_exc()
             self.dashboard_game_count.setText("—")
             self.dashboard_play_count.setText("—")
             self.dashboard_report_count.setText("—")
@@ -5849,6 +5885,67 @@ class FootballApp(QMainWindow):
                             (self.organization_id, game_id),
                         )
 
+                    # Preserve the identity of each side's game data when the
+                    # matchup is corrected. Possession and team-stat records
+                    # belong to the home/away side for this game, not to the
+                    # stale team ID that was previously assigned to that side.
+                    old_home_id = game_data["home_team_id"]
+                    old_away_id = game_data["away_team_id"]
+                    if old_home_id != home_team_id or old_away_id != away_team_id:
+                        cur.execute(
+                            """
+                            UPDATE plays
+                            SET possession_team_id = CASE
+                                WHEN possession_team_id = %s THEN %s
+                                WHEN possession_team_id = %s THEN %s
+                                ELSE possession_team_id
+                            END
+                            WHERE organization_id = %s
+                              AND game_id = %s
+                              AND possession_team_id IN (%s, %s)
+                            """,
+                            (
+                                old_home_id, home_team_id,
+                                old_away_id, away_team_id,
+                                self.organization_id, game_id,
+                                old_home_id, old_away_id,
+                            ),
+                        )
+
+                        stat_team_mappings = [
+                            (old_id, new_id)
+                            for old_id, new_id in (
+                                (old_home_id, home_team_id),
+                                (old_away_id, away_team_id),
+                            )
+                            if old_id is not None and new_id is not None and old_id != new_id
+                        ]
+                        if stat_team_mappings:
+                            case_sql = " ".join(
+                                "WHEN team_id = %s THEN %s"
+                                for _old_id, _new_id in stat_team_mappings
+                            )
+                            old_team_ids = [old_id for old_id, _new_id in stat_team_mappings]
+                            team_id_placeholders = ", ".join(
+                                "%s" for _ in old_team_ids
+                            )
+                            stat_params = []
+                            for old_id, new_id in stat_team_mappings:
+                                stat_params.extend((old_id, new_id))
+                            stat_params.extend((
+                                self.organization_id, game_id, *old_team_ids
+                            ))
+                            cur.execute(
+                                f"""
+                                UPDATE team_game_stat_records
+                                SET team_id = CASE {case_sql} ELSE team_id END
+                                WHERE organization_id = %s
+                                  AND game_id = %s
+                                  AND team_id IN ({team_id_placeholders})
+                                """,
+                                tuple(stat_params),
+                            )
+
                     cur.execute(
                         """
                         UPDATE games
@@ -5894,15 +5991,29 @@ class FootballApp(QMainWindow):
                         cur, self.organization_id, game_id
                     )
 
+            previous_perspective_id = self.team_perspective_selector.currentData()
             self.refresh_team_perspectives()
+            perspective_replacement = previous_perspective_id
+            if previous_perspective_id == game_data["home_team_id"] and previous_perspective_id != home_team_id:
+                perspective_replacement = home_team_id
+            elif previous_perspective_id == game_data["away_team_id"] and previous_perspective_id != away_team_id:
+                perspective_replacement = away_team_id
+            if perspective_replacement != previous_perspective_id:
+                replacement_index = self.team_perspective_selector.findData(
+                    perspective_replacement
+                )
+                if replacement_index >= 0:
+                    self.team_perspective_selector.setCurrentIndex(replacement_index)
             self.refresh_games()
             index = self.game_selector.findData(game_id)
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
             self.load_game()
+            self.update_game_analytics()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
+            self.update_season_analysis()
             self.update_dashboard()
 
             QMessageBox.information(
@@ -5911,6 +6022,7 @@ class FootballApp(QMainWindow):
                 f'{updated_data["name"]} has been updated successfully.',
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Update Game",
@@ -6200,6 +6312,7 @@ class FootballApp(QMainWindow):
                 + " is ready at Play " + str(next_number) + "."
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(self, "Could Not End Drive", str(error))
 
 
@@ -6568,6 +6681,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Save Error",
@@ -6863,6 +6977,7 @@ class FootballApp(QMainWindow):
             return True
 
         except Exception as error:
+            traceback.print_exc()
             self.status_label.setText(
                 f"Autosave failed for row {row + 1}: {error}"
             )
@@ -7009,6 +7124,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Delete Error", str(error)
             )
@@ -7021,7 +7137,18 @@ class FootballApp(QMainWindow):
         )
 
 
+def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_traceback)
+        return
+    print("\n========== UNHANDLED APPLICATION EXCEPTION =========", file=sys.stderr)
+    traceback.print_exception(exc_type, exc_value, exc_traceback, file=sys.stderr)
+    print("=====================================================\n", file=sys.stderr)
+    sys.stderr.flush()
+
+
 if __name__ == "__main__":
+    sys.excepthook = _log_uncaught_exception
     app = QApplication(sys.argv)
     screen_bounds_filter = ScreenBoundsFilter(app)
     app.installEventFilter(screen_bounds_filter)
@@ -7034,6 +7161,7 @@ if __name__ == "__main__":
         with get_connection() as connection:
             seed_global_stat_catalog(connection)
     except Exception as error:
+        traceback.print_exc()
         QMessageBox.critical(
             None,
             "Database Setup Error",
@@ -7068,6 +7196,6 @@ if __name__ == "__main__":
             message,
         )
 
-    window.show()
+    window.showMaximized()
 
     sys.exit(app.exec())

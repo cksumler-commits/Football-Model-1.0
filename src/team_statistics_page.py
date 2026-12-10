@@ -1,5 +1,7 @@
 """Team game and season statistics directory."""
 
+import traceback
+
 from statistics_repository import seed_global_stat_catalog
 from game_statistics_entry import _resolve_manual_data_origin
 
@@ -168,6 +170,7 @@ class TeamStatisticsDialog(QDialog):
             self.season_selector.blockSignals(False)
             self.refresh_stats()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Team Statistics Error",
                 f"Could not load team filters.\n\n{error}"
@@ -200,7 +203,6 @@ class TeamStatisticsDialog(QDialog):
             WHERE r.organization_id = %s
               AND r.record_status = 'accepted'
               AND sd.is_derived = FALSE
-              AND r.team_id IN (g.home_team_id, g.away_team_id)
         """
         params = [self.organization_id]
         if team_id is not None:
@@ -244,7 +246,17 @@ class TeamStatisticsDialog(QDialog):
                         FROM games g
                         JOIN teams t
                           ON t.organization_id = g.organization_id
-                         AND t.id IN (g.home_team_id, g.away_team_id)
+                         AND (
+                             t.id IN (g.home_team_id, g.away_team_id)
+                             OR EXISTS (
+                                 SELECT 1
+                                 FROM team_game_stat_records historical
+                                 WHERE historical.organization_id = g.organization_id
+                                   AND historical.game_id = g.id
+                                   AND historical.team_id = t.id
+                                   AND historical.record_status = 'accepted'
+                             )
+                         )
                         LEFT JOIN team_game_stat_records r
                           ON r.organization_id = g.organization_id
                          AND r.game_id = g.id
@@ -419,6 +431,7 @@ class TeamStatisticsDialog(QDialog):
                 f"{len(display_rows)} team statistics across {len(games)} game/team records."
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Team Statistics Error",
                 f"Could not load team statistics.\n\n{error}"

@@ -12,7 +12,7 @@ APP = QApplication.instance() or QApplication([])
 
 class RosterSheetPasteTests(unittest.TestCase):
     def test_pastes_multiple_tab_delimited_rows(self):
-        table = RosterSheetTable(2, 5)
+        table = RosterSheetTable(2, 6)
         table.setCurrentCell(0, 0)
         QApplication.clipboard().setText(
             "12\tJordan Example\tQB\t6'2\"\t215\n"
@@ -31,6 +31,7 @@ class RosterSheetPasteTests(unittest.TestCase):
         self.assertEqual(table.item(1, 0).text(), "13")
         self.assertEqual(table.item(1, 1).text(), "Casey Example")
         self.assertEqual(table.item(1, 4).text(), "190")
+        self.assertIsNone(table.item(1, 5))
 
     def test_paste_does_not_replace_hidden_roster_identity(self):
         table = RosterSheetTable(1, 4)

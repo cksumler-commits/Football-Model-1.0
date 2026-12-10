@@ -145,7 +145,7 @@ class PlaySequenceCalculationTests(unittest.TestCase):
     def test_manual_gain_change_recalculates_auto_yardlines_downstream(self):
         plays = [
             self.make_play(
-                1, 1, 1, 10, 40, yards=10,
+                1, 1, 1, 10, 40, yards=12,
                 yards_gained_origin="manual",
             ),
             self.make_play(
@@ -154,9 +154,11 @@ class PlaySequenceCalculationTests(unittest.TestCase):
             ),
             self.make_play(3, 1, yardline=None),
         ]
-        updates = calculate_play_log_updates(plays)
-        self.assertEqual(updates[2]["yardline"], 30)
-        self.assertEqual(updates[3]["yardline"], 25)
+        updates = calculate_play_log_updates(
+            plays, edited_fields_by_play={1: {"yards_gained"}}
+        )
+        self.assertEqual(updates[2]["yardline"], 28)
+        self.assertEqual(updates[3]["yardline"], 23)
 
     def test_fixed_manual_gain_and_yardline_mismatch_is_reported(self):
         plays = [

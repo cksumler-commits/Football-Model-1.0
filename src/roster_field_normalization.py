@@ -28,6 +28,27 @@ FIELD_ALIASES = {
     "social_links": {"sociallinks", "socialmedia"},
 }
 
+ROSTER_CUSTOM_FIELD_TYPE_ALIASES = {
+    "text": "text", "string": "text", "str": "text", "varchar": "text",
+    "char": "text", "memo": "text", "long_text": "text",
+    "number": "number", "numeric": "number", "int": "number",
+    "integer": "number", "float": "number", "decimal": "number",
+    "double": "number", "real": "number",
+    "boolean": "boolean", "bool": "boolean", "yes_no": "boolean",
+    "yes/no": "boolean", "checkbox": "boolean",
+    "dropdown": "dropdown", "choice": "dropdown", "select": "dropdown",
+    "single_select": "dropdown",
+    "multi_select": "multi_select", "multiselect": "multi_select",
+    "multi": "multi_select", "multiple": "multi_select",
+    "multiple_values": "multi_select", "tags": "multi_select",
+    "url": "url", "link": "url", "uri": "url",
+}
+
+
+def normalize_custom_field_data_type(value):
+    """Normalize imported and legacy custom-field types to supported values."""
+    key = re.sub(r"[\s-]+", "_", str(value or "text").strip().casefold())
+    return ROSTER_CUSTOM_FIELD_TYPE_ALIASES.get(key, "text")
 
 def standard_roster_field_for_label(label):
     """Return the canonical standard field for a recognized display label."""

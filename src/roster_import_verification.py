@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from roster_field_normalization import (
+    normalize_custom_field_data_type,
     normalize_roster_import_record,
     standard_roster_field_for_label,
 )
@@ -151,6 +152,7 @@ class RosterImportVerificationDialog(QDialog):
                 ("Yes / No", "boolean"),
                 ("Dropdown / Choice", "dropdown"),
                 ("Multiple Values", "multi_select"),
+                ("URL / Link", "url"),
             ):
                 type_combo.addItem(type_label, type_value)
             existing_type = next(
@@ -161,8 +163,16 @@ class RosterImportVerificationDialog(QDialog):
                 ),
                 "text",
             )
-            type_index = type_combo.findData(existing_type)
-            type_combo.setCurrentIndex(max(0, type_index))
+            normalized_type = normalize_custom_field_data_type(existing_type)
+            type_index = type_combo.findData(normalized_type)
+            if type_index < 0:
+                type_combo.setCurrentIndex(type_combo.findData("text"))
+                type_combo.setToolTip(
+                    f"Existing type '{existing_type}' is not recognized. "
+                    "It will be treated as text unless you select another supported type."
+                )
+            else:
+                type_combo.setCurrentIndex(type_index)
             type_combo.setEnabled(combo.currentData() == "custom")
             combo.currentIndexChanged.connect(
                 lambda _index, control=type_combo, target=combo:

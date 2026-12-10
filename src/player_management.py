@@ -1,3 +1,5 @@
+import traceback
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel,
@@ -194,6 +196,7 @@ class PlayerManagementDialog(QDialog):
                         break
             self.status_label.setText(f"{len(players)} player(s) loaded.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Load Error",
                 f"Could not load players:\\n\\n{error}",
@@ -223,6 +226,7 @@ class PlayerManagementDialog(QDialog):
             if player is None:
                 return
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Load Error",
                 f"Could not load selected player:\\n\\n{error}",
@@ -297,6 +301,7 @@ class PlayerManagementDialog(QDialog):
             self.refresh_players(select_player_id=selected_id)
             self.status_label.setText("Player identity marked as verified.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.warning(
                 self,
                 "Identity Verification Error",
@@ -370,6 +375,7 @@ class PlayerManagementDialog(QDialog):
             self.refresh_players(select_player_id=player_id)
             self.status_label.setText(message)
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Save Error",
                 f"Could not save player:\\n\\n{error}",
@@ -428,6 +434,7 @@ class PlayerManagementDialog(QDialog):
             self.refresh_players()
             self.status_label.setText(f"{player_name} {action}d.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Update Error",
                 f"Could not {action} player:\\n\\n{error}",
