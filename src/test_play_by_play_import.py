@@ -18,6 +18,7 @@ from play_by_play_import import (
     parse_website_html_with_report,
     parse_pdf_file,
     fetch_website_records,
+    _detect_source_team_prefix,
 )
 
 
@@ -167,6 +168,59 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
+
+    def test_source_team_prefix_recognizes_uapb_and_golden_lions_aliases(self):
+        teams = [{
+            "id": 7,
+            "name": "University of Arkansas at Pine Bluff",
+            "abbreviation": "UAPB",
+            "aliases": ["Golden Lions"],
+        }, {
+            "id": 8,
+            "name": "Alcorn State",
+            "abbreviation": "ALCN",
+            "aliases": ["Braves"],
+        }]
+        self.assertEqual(
+            _detect_source_team_prefix(
+                "UAPB 1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush",
+                teams,
+            )["id"],
+            7,
+        )
+        self.assertEqual(
+            _detect_source_team_prefix(
+                "Golden Lions: #21 T.Carter rush for 4 yards",
+                teams,
+            )["id"],
+            7,
+        )
+        self.assertIsNone(
+            _detect_source_team_prefix(
+                "Rush to UAPB35 by #21 T.Carter",
+                teams,
+            )
+        )
+
+    def test_full_player_names_with_three_tokens_are_extracted(self):
+        participants = [{
+            "participation_id": 1,
+            "player_id": 101,
+            "team_id": 7,
+            "jersey_number_snapshot": "22",
+            "full_name": "Thomas A Carter",
+            "first_name": "Thomas",
+            "last_name": "Carter",
+            "team_name": "UAPB",
+        }]
+        candidates = _participant_candidates(
+            "#22 Thomas A Carter rush middle for 6 yards",
+            participants,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["source_player_name"], "Thomas A Carter")
+        self.assertEqual(candidates[0]["player_id"], 101)
+        self.assertEqual(candidates[0]["match_status"], "matched")
 
     def test_player_mentions_support_multiple_roles_and_return_yards(self):
         description = (
