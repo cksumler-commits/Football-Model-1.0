@@ -3463,15 +3463,17 @@ class FootballApp(QMainWindow):
 
         layout.addLayout(overview_grid)
 
-        # TEAM TENDENCIES
-        tendencies_title = QLabel("Team Tendencies")
+        # GAME TENDENCIES
+        tendencies_title = QLabel("Game Tendencies")
         tendencies_title.setStyleSheet(
             "font-size: 19px; font-weight: bold; margin-top: 15px;"
         )
         layout.addWidget(tendencies_title)
 
         tendencies_description = QLabel(
-            "Review offensive tendencies across the selected season."
+            "Review run/pass and yardage tendencies across all recorded plays "
+            "in games involving the selected team. When possession is unknown, "
+            "these figures remain game-wide rather than being assigned to an offense."
         )
         tendencies_description.setStyleSheet("color: gray;")
         layout.addWidget(tendencies_description)
