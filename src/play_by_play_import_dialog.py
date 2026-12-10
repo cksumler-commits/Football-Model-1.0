@@ -231,9 +231,14 @@ class PlayByPlayImportDialog(QDialog):
                     "No team names found in the source text; player rosters "
                     "and explicit team labels will be used where available."
                 )
+            extraction_warnings = metadata.get("extraction_warnings") or []
+            warning_summary = (
+                " Extraction warning: " + " ".join(extraction_warnings)
+                if extraction_warnings else ""
+            )
             self.batch_label.setText(
                 f"Import #{self.batch_id} — {len(records)} source records staged. "
-                f"{team_summary}"
+                f"{team_summary}{warning_summary}"
             )
             self.refresh_review()
         except Exception as error:
