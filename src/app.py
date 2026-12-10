@@ -6413,17 +6413,26 @@ class FootballApp(QMainWindow):
                                 yardline,
                                 possession_team_id,
                                 organization_id,
-                                game_id
+                                game_id,
+                                down_origin,
+                                distance_origin,
+                                yards_gained_origin
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s, %s, %s, %s
+                                %s, %s, %s, %s, %s, %s, %s, %s,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END
                             )
                             RETURNING id
                             """,
                                 fields + (
                                     self.organization_id,
                                     game_id,
+                                    4 in self._pending_autosave_columns.get(row, set()),
+                                    5 in self._pending_autosave_columns.get(row, set()),
+                                    9 in self._pending_autosave_columns.get(row, set()),
                                 ),
                             )
 
@@ -6683,17 +6692,26 @@ class FootballApp(QMainWindow):
                             yardline,
                             possession_team_id,
                             organization_id,
-                            game_id
+                            game_id,
+                            down_origin,
+                            distance_origin,
+                            yards_gained_origin
                         )
                         VALUES (
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s, %s, %s,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END
                         )
                         RETURNING id
                         """,
                             fields + (
                                 self.organization_id,
                                 game_id,
+                                4 in edited_columns,
+                                5 in edited_columns,
+                                9 in edited_columns,
                             ),
                         )
 
