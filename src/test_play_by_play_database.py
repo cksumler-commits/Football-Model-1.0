@@ -3,10 +3,110 @@
 import unittest
 
 from database import get_connection
+from game_participation import sync_game_roster_participants
 from play_by_play_import import create_import_batch
 
 
 class PlayByPlayDatabaseTests(unittest.TestCase):
+    def test_game_roster_sync_includes_players_imported_after_game_creation(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("late-roster-sync-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s), (%s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Home", organization_id, "Away"),
+                )
+                home_team_id, away_team_id = [
+                    row[0] for row in cursor.fetchall()
+                ]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s), (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Home Player", "Home", "Player",
+                        organization_id, "Away Player", "Away", "Player",
+                    ),
+                )
+                home_player_id, away_player_id = [
+                    row[0] for row in cursor.fetchall()
+                ]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2026, 'active'),
+                           (%s, %s, 2026, 'active')
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, home_team_id,
+                        organization_id, away_team_id,
+                    ),
+                )
+                home_roster_id, away_roster_id = [
+                    row[0] for row in cursor.fetchall()
+                ]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '11'), (%s, %s, %s, '22')
+                    """,
+                    (
+                        organization_id, home_roster_id, home_player_id,
+                        organization_id, away_roster_id, away_player_id,
+                    ),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Late roster sync game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted, 2)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM game_player_participation
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                self.assertEqual(cursor.fetchone()[0], 2)
+
     def test_timeline_only_batch_is_completed_without_manual_review(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
