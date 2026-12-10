@@ -1717,7 +1717,7 @@ def apply_reconciliation_decision(
     reconciliation_id: int,
     decision: str,
     reviewer_user_id: int | None = None,
-    corrected_event: Mapping[str, Any] | None = None,
+    corrected_event: Mapping[str, Any] | list[Mapping[str, Any]] | None = None,
     overwrite_existing: bool = False,
     apply_participants: bool = False,
 ) -> int | None:
