@@ -382,6 +382,12 @@ def _infer_participant_role(description: str, start: int, end: int):
         return "forced_fumble", "defense"
     if "recovered by" in prefix:
         return "fumble_recovery", "defense"
+    if "fumbled by" in prefix:
+        return "ball_carrier", "offense"
+    if "return" in suffix and (
+        "fumble" in description.casefold() or "intercept" in description.casefold()
+    ):
+        return "defensive_returner", "defense"
     if "intercepted by" in prefix or "interception by" in prefix:
         return "interceptor", "defense"
     if "tackled by" in prefix or "tackle by" in prefix:
@@ -453,16 +459,37 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
 def _participant_candidates(description: str, participants: list[Mapping[str, Any]]):
     candidates = []
     seen = set()
-    for match in _PLAYER_MENTION.finditer(description or ""):
+    mentions = list(_PLAYER_MENTION.finditer(description or ""))
+    for mention_index, match in enumerate(mentions):
         jersey = match.group("jersey")
         source_name = _clean(match.group("name"))
-        key = (jersey, source_name.casefold())
-        if key in seen:
-            continue
-        seen.add(key)
         role, side = _infer_participant_role(
             description, match.start(), match.end()
         )
+        if role is None:
+            continue
+        key = (jersey, source_name.casefold(), role)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        next_start = (
+            mentions[mention_index + 1].start()
+            if mention_index + 1 < len(mentions)
+            else len(description)
+        )
+        segment = description[match.end():next_start]
+        yard_match = re.search(
+            r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
+            r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
+            segment,
+            re.I,
+        )
+        participant_yards = (
+            yard_match.group(1) or yard_match.group(2)
+            if yard_match else None
+        )
+
         jersey_matches = [
             item for item in participants
             if _clean(item.get("jersey_number_snapshot")).lstrip("0") == jersey.lstrip("0")
@@ -510,6 +537,7 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         candidates.append({
             "source_jersey_number": jersey,
             "source_player_name": source_name,
+            "participant_yards": participant_yards,
             "role_guess": role,
             "side_of_ball": side,
             "match_status": status,
@@ -523,8 +551,6 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
             "notes": notes,
         })
     return candidates
-
-
 
 def build_reconciliation_plan(
     events: list[NormalizedPbpEvent],
