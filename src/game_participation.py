@@ -63,46 +63,22 @@ def sync_game_roster_participants(cur, organization_id, game_id):
           AND rm.archived_at IS NULL
         GROUP BY rm.player_id
         HAVING COUNT(DISTINCT tr.team_id) > 1
+           AND NOT EXISTS (
+               SELECT 1
+               FROM game_player_participation existing
+               WHERE existing.organization_id = %s
+                 AND existing.game_id = %s
+                 AND existing.player_id = rm.player_id
+           )
         """,
-        (organization_id, team_ids, season),
+        (organization_id, team_ids, season, organization_id, game_id),
     )
     cross_team_conflicts = [row[0] for row in cur.fetchall()]
     if cross_team_conflicts:
         raise ValueError(
             "The same player identity appears on both teams' active rosters "
             f"for this game (player IDs: {cross_team_conflicts}). "
-            "Resolve the team membership conflict before entering statistics."
-        )
-
-    cur.execute(
-        """
-        SELECT DISTINCT
-            gp.player_id,
-            gp.team_id,
-            tr.team_id
-        FROM team_rosters tr
-        JOIN roster_memberships rm
-          ON rm.organization_id = tr.organization_id
-         AND rm.roster_id = tr.id
-        JOIN game_player_participation gp
-          ON gp.organization_id = rm.organization_id
-         AND gp.game_id = %s
-         AND gp.player_id = rm.player_id
-        WHERE tr.organization_id = %s
-          AND tr.team_id = ANY(%s)
-          AND tr.season = %s
-          AND tr.status = 'active'
-          AND rm.archived_at IS NULL
-          AND gp.team_id <> tr.team_id
-        """,
-        (game_id, organization_id, team_ids, season),
-    )
-    mismatched_participants = cur.fetchall()
-    if mismatched_participants:
-        raise ValueError(
-            "One or more existing game participants are assigned to a team "
-            "that conflicts with their active seasonal roster. Resolve those "
-            f"records before syncing: {mismatched_participants}."
+            "Resolve the team membership conflict before adding them to the game."
         )
 
     inserted = 0
