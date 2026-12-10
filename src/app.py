@@ -3921,6 +3921,9 @@ class FootballApp(QMainWindow):
             self.team_perspective_selector.addItem(team_name, team_id)
 
         target_id = current_team_id if was_initialized else main_team_id
+        available_team_ids = {team_id for team_id, _name in teams}
+        if target_id not in available_team_ids:
+            target_id = teams[0][0] if teams else None
         index = self.team_perspective_selector.findData(target_id)
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
         self._team_perspective_initialized = True
