@@ -967,6 +967,53 @@ def _ensure_import_player_membership(
     if not source_name:
         return {"status": "unmatched", "reason": "Source player name is missing."}
 
+    if jersey:
+        cur.execute(
+            """
+            SELECT rm.player_id, p.full_name, p.first_name, p.last_name
+            FROM team_rosters tr
+            JOIN roster_memberships rm
+              ON rm.organization_id = tr.organization_id
+             AND rm.roster_id = tr.id
+            JOIN players p
+              ON p.organization_id = rm.organization_id
+             AND p.id = rm.player_id
+            WHERE tr.organization_id = %s
+              AND tr.team_id = %s
+              AND tr.season = %s
+              AND tr.status = 'active'
+              AND rm.archived_at IS NULL
+              AND p.archived_at IS NULL
+              AND REGEXP_REPLACE(COALESCE(rm.jersey_number, ''), '^0+', '') =
+                  REGEXP_REPLACE(%s, '^0+', '')
+            ORDER BY rm.id
+            """,
+            (organization_id, team_id, season, jersey),
+        )
+        jersey_owners = cur.fetchall()
+        if len(jersey_owners) > 1:
+            return {
+                "status": "ambiguous",
+                "reason": f"Jersey #{jersey} is assigned to multiple players on this team-season roster.",
+            }
+        if jersey_owners:
+            jersey_owner = {
+                "player_id": jersey_owners[0][0],
+                "full_name": jersey_owners[0][1],
+                "first_name": jersey_owners[0][2],
+                "last_name": jersey_owners[0][3],
+            }
+            if candidate_player_id is None and _name_matches(source_name, jersey_owner):
+                candidate_player_id = jersey_owner["player_id"]
+            elif candidate_player_id != jersey_owner["player_id"]:
+                return {
+                    "status": "ambiguous",
+                    "reason": (
+                        f"Jersey #{jersey} already belongs to {jersey_owner['full_name']} "
+                        "on this team-season roster."
+                    ),
+                }
+
     if candidate_player_id is not None:
         cur.execute(
             """
@@ -1085,26 +1132,6 @@ def _ensure_import_player_membership(
         roster_id = cur.fetchone()[0]
     else:
         roster_id = roster[0]
-
-    if jersey:
-        cur.execute(
-            """
-            SELECT player_id
-            FROM roster_memberships
-            WHERE organization_id = %s AND roster_id = %s
-              AND REGEXP_REPLACE(COALESCE(jersey_number, ''), '^0+', '') =
-                  REGEXP_REPLACE(%s, '^0+', '')
-              AND archived_at IS NULL AND player_id <> %s
-            LIMIT 1
-            """,
-            (organization_id, roster_id, jersey, player_id),
-        )
-        conflict = cur.fetchone()
-        if conflict:
-            return {
-                "status": "ambiguous",
-                "reason": f"Jersey #{jersey} is already assigned to player #{conflict[0]} on this roster.",
-            }
 
     cur.execute(
         """
