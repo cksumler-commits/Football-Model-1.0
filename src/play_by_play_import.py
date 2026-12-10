@@ -825,6 +825,7 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
             "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
             "source_context_before": _clean(prefix),
             "source_context_after": _clean(segment[:240]),
+            "_source_offset": match.start(),
         })
     # Preserve explicit action markers even when a provider omits a named actor.
     marker_patterns = (
@@ -852,11 +853,9 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
                     "field_position": None,
                     "source_context_before": _clean(text[max(0, match.start()-100):match.start()]),
                     "source_context_after": _clean(text[match.start():match.start()+180]),
+                    "_source_offset": match.start(),
                 })
-    actions.sort(key=lambda item: (
-        text.find(item["participant_reference"]) if item["participant_reference"] else
-        text.find(item["source_context_after"][:20]) if item["source_context_after"] else len(text)
-    ))
+    actions.sort(key=lambda item: item.pop("_source_offset", len(text)))
     for sequence, action in enumerate(actions, start=1):
         action["action_sequence"] = sequence
     return actions
