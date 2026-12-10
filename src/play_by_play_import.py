@@ -3007,10 +3007,17 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
         if yards is not None:
             if "intercept" in description:
                 values["interception_return_yards"] = int(yards)
-            else:
+            elif side_of_ball == "defense":
                 values["fumble_return_yards"] = int(yards)
+            else:
+                # Do not label an uncertain/offensive fumble advancement as
+                # defensive return production before the recovering side is known.
+                values["fumble_recovery_advancement_yards"] = int(yards)
         if touchdown:
-            values["defensive_touchdowns"] = 1
+            if "intercept" in description or side_of_ball == "defense":
+                values["defensive_touchdowns"] = 1
+            else:
+                values["fumble_recovery_touchdowns"] = 1
     return values
 
 
@@ -3024,8 +3031,9 @@ def _persist_participant_stat_credits(
     event: Mapping[str, Any],
     role: str,
     created_by_user_id: int | None,
+    side_of_ball: str | None = None,
 ):
-    values = _stat_values_for_participant(event, role)
+    values = _stat_values_for_participant(event, role, side_of_ball)
     if not values:
         return 0
     inserted = 0
@@ -3576,6 +3584,7 @@ def _apply_split_correction(
                     candidate["game_player_participation_id"],
                     source_record_id, participant_event,
                     candidate["role_guess"], reviewer_user_id,
+                    side_of_ball=candidate["side_of_ball"],
                 )
 
     first_play_id = play_ids[0]
@@ -4082,6 +4091,7 @@ def apply_reconciliation_decision(
                                     participant_event,
                                     role_guess,
                                     reviewer_user_id,
+                                    side_of_ball=candidate["side_of_ball"],
                                 )
                 cur.execute(
                     """
