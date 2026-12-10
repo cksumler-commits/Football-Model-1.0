@@ -1107,5 +1107,24 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertFalse(cursor.inserted_player)
 
 
+    def test_uapb_school_and_nickname_aliases_normalize_consistently(self):
+        self.assertEqual(
+            normalize_team_name("UAPB"),
+            "uapb",
+        )
+        self.assertEqual(
+            normalize_team_name("Arkansas-Pine Bluff"),
+            "arkansaspinebluff",
+        )
+        self.assertEqual(
+            normalize_team_name("University of Arkansas-Pine Bluff"),
+            "universityofarkansaspinebluff",
+        )
+        self.assertEqual(
+            normalize_team_name("Golden Lions"),
+            "goldenlions",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
