@@ -431,6 +431,13 @@ class GameParticipationDialog(QDialog):
                       AND tr.team_id = %s
                       AND tr.season = %s
                       AND p.archived_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM game_player_participation existing
+                          WHERE existing.organization_id = rm.organization_id
+                            AND existing.game_id = %s
+                            AND existing.player_id = rm.player_id
+                      )
                     ORDER BY
                         CASE WHEN tr.status = 'active' THEN 0 ELSE 1 END,
                         CASE WHEN rm.archived_at IS NULL THEN 0 ELSE 1 END,
@@ -441,7 +448,7 @@ class GameParticipationDialog(QDialog):
                         END NULLS LAST,
                         p.full_name
                     """,
-                    (self.organization_id, team_id, self.season),
+                    (self.organization_id, team_id, self.season, self.game_id),
                 )
                 players = cur.fetchall()
 
