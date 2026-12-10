@@ -167,7 +167,11 @@ jobs:
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
                               REFERENCES organizations(id),
-                          name TEXT NOT NULL
+                          name TEXT NOT NULL,
+                          abbreviation TEXT,
+                          conference TEXT,
+                          division TEXT,
+                          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                       )
                   """)
                   cursor.execute("""
