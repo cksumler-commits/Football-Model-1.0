@@ -180,8 +180,11 @@ def add_organization_member(
     actor_user_id=None,
 ):
     """Add or reinstate an account without creating/deleting the account itself."""
-    if role not in {"owner", "admin", "member"}:
-        raise ValueError("Role must be owner, admin, or member.")
+    if role not in {"admin", "member"}:
+        raise ValueError(
+            "New memberships must be member or admin. Ownership changes "
+            "must use the ownership-transfer operation."
+        )
 
     try:
         with get_connection() as conn:
