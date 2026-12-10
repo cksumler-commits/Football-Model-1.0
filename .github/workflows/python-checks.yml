@@ -167,6 +167,8 @@ jobs:
               "team_game_stat_records",
               "play_import_batches",
               "play_import_source_records",
+              "play_import_participant_candidates",
+              "play_import_record_play_links",
               "play_import_reconciliations",
           }
           with get_connection() as connection:
