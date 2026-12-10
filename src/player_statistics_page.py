@@ -244,7 +244,13 @@ class PlayerStatisticsPage(QWidget):
                 seasons = [row[0] for row in cur.fetchall()]
 
         if not self._filters_initialized:
-            selected_team = main_team_id
+            # Default to one concrete team. "All Teams" is an explicit
+            # cross-team view, not the implicit scope for the player directory.
+            selected_team = (
+                main_team_id
+                if main_team_id is not None
+                else (teams[0][0] if teams else None)
+            )
         self.team_filter.blockSignals(True)
         self.team_filter.clear()
         self.team_filter.addItem("All Teams", None)
