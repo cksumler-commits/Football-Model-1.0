@@ -627,17 +627,17 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
             records = parse_pdf_file(path)
 
-        self.assertEqual(len(records), 2)
-        self.assertEqual([record["source_page"] for record in records], [1, 3])
+        self.assertEqual(len(records), 3)
+        self.assertEqual([record["source_page"] for record in records], [1, 2, 3])
         self.assertIn("QB rush", records[0]["source_page_text"])
-        self.assertIn("QB pass", records[1]["source_page_text"])
+        self.assertEqual(records[1]["event_type"], "unknown")
+        self.assertEqual(records[1]["record_kind"], "source_page_context")
+        self.assertIn("Box Score", records[1]["source_page_text"])
+        self.assertIn("QB pass", records[2]["source_page_text"])
         self.assertEqual(records[0]["source_extraction_mode"], "pdf_text")
         self.assertEqual(records[0]["source_document_page_count"], 3)
         self.assertEqual(records[0]["source_pages_without_records"], [2])
-        self.assertIn(
-            "Box Score",
-            records[0]["source_document_text"],
-        )
+        self.assertIn("Box Score", records[0]["source_document_text"])
 
     def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
         try:
