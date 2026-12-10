@@ -5988,12 +5988,12 @@ class FootballApp(QMainWindow):
 
             previous_perspective_id = self.team_perspective_selector.currentData()
             self.refresh_team_perspectives()
-            perspective_replacement = None
+            perspective_replacement = previous_perspective_id
             if previous_perspective_id == game_data["home_team_id"] and previous_perspective_id != home_team_id:
                 perspective_replacement = home_team_id
             elif previous_perspective_id == game_data["away_team_id"] and previous_perspective_id != away_team_id:
                 perspective_replacement = away_team_id
-            if perspective_replacement is not None:
+            if perspective_replacement != previous_perspective_id:
                 replacement_index = self.team_perspective_selector.findData(
                     perspective_replacement
                 )
@@ -6005,10 +6005,10 @@ class FootballApp(QMainWindow):
                 self.game_selector.setCurrentIndex(index)
             self.load_game()
             self.update_game_analytics()
-            self.update_season_analysis()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
+            self.update_season_analysis()
             self.update_dashboard()
 
             QMessageBox.information(
