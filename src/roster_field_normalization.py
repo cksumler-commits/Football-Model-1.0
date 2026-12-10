@@ -101,10 +101,22 @@ def normalize_roster_import_record(source_record):
         if isinstance(value, dict):
             sources.append(value)
 
-    normalized_sources = [
-        {_label_key(label): value for label, value in source.items() if _label_key(label)}
-        for source in sources
-    ]
+    forced_custom_labels = {
+        _label_key(label)
+        for label in (record.get("force_custom_fields") or [])
+        if _label_key(label)
+    }
+    normalized_sources = []
+    for source_index, source in enumerate(sources):
+        normalized_source = {}
+        for label, value in source.items():
+            key = _label_key(label)
+            if not key:
+                continue
+            if source_index == 0 and key in forced_custom_labels:
+                continue
+            normalized_source[key] = value
+        normalized_sources.append(normalized_source)
 
     for field_name, aliases in FIELD_ALIASES.items():
         current = record.get(field_name)
