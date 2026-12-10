@@ -2277,28 +2277,46 @@ class RosterMembershipManagementDialog(QDialog):
             field_key = re.sub(r"[^a-z0-9]+", "_", display_name.casefold()).strip("_")
             if not field_key:
                 continue
+            custom_field_types = record.get("custom_field_types") or {}
+            data_type = str(custom_field_types.get(display_name) or "text").casefold()
+            if data_type not in {"text", "number", "boolean", "dropdown", "multi_select"}:
+                data_type = "text"
             cur.execute(
                 """
                 INSERT INTO organization_roster_custom_fields (
                     organization_id, field_key, display_name, data_type, applies_to
-                ) VALUES (%s, %s, %s, 'text', 'both')
+                ) VALUES (%s, %s, %s, %s, 'both')
                 ON CONFLICT (organization_id, field_key)
                 DO UPDATE SET display_name = EXCLUDED.display_name,
+                              data_type = EXCLUDED.data_type,
                               updated_at = CURRENT_TIMESTAMP
                 RETURNING id
                 """,
-                (self.organization_id, field_key, display_name),
+                (self.organization_id, field_key, display_name, data_type),
             )
             field_id = cur.fetchone()[0]
             accepted_updates = record.get("accepted_updates") or {}
             custom_update_key = f"custom_field::{display_name}"
             allow_custom_update = custom_update_key in accepted_updates
+            if staff_membership_id is not None:
+                value_table = "roster_staff_custom_field_values"
+                conflict_key = "(staff_membership_id, field_id)"
+            elif membership_id is not None:
+                value_table = "roster_membership_custom_field_values"
+                conflict_key = "(membership_id, field_id)"
+            else:
+                continue
             conflict_action = (
                 "DO UPDATE SET field_value = EXCLUDED.field_value, "
                 "source_type = EXCLUDED.source_type, "
                 "source_reference = EXCLUDED.source_reference, "
                 "updated_at = CURRENT_TIMESTAMP"
-                if allow_custom_update else "DO NOTHING"
+                if allow_custom_update else
+                "DO UPDATE SET field_value = EXCLUDED.field_value, "
+                "source_type = EXCLUDED.source_type, "
+                "source_reference = EXCLUDED.source_reference, "
+                "updated_at = CURRENT_TIMESTAMP "
+                f"WHERE COALESCE(NULLIF(BTRIM({value_table}.field_value), ''), '') = ''"
             )
             if staff_membership_id is not None:
                 cur.execute(
@@ -2307,7 +2325,7 @@ class RosterMembershipManagementDialog(QDialog):
                         organization_id, roster_id, staff_membership_id,
                         field_id, field_value, source_type, source_reference
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (staff_membership_id, field_id) {conflict_action}
+                    ON CONFLICT {conflict_key} {conflict_action}
                     """,
                     (
                         self.organization_id, self.roster_id, staff_membership_id,
@@ -2321,7 +2339,7 @@ class RosterMembershipManagementDialog(QDialog):
                         organization_id, roster_id, membership_id,
                         field_id, field_value, source_type, source_reference
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (membership_id, field_id) {conflict_action}
+                    ON CONFLICT {conflict_key} {conflict_action}
                     """,
                     (
                         self.organization_id, self.roster_id, membership_id,
