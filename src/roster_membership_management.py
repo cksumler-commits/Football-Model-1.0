@@ -2897,6 +2897,8 @@ class RosterMembershipManagementDialog(QDialog):
                             **source_metadata,
                             "record_source_values": record.get("source_values") or {},
                             "record_custom_fields": record.get("custom_fields") or {},
+                            "record_mapped_custom_fields": record.get("mapped_custom_fields") or {},
+                            "record_custom_field_types": record.get("custom_field_types") or {},
                             "source_record": record.get("source_record") or {},
                         }
                         record_reference = (
