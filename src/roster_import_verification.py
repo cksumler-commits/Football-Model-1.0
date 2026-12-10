@@ -187,8 +187,16 @@ class RosterImportVerificationDialog(QDialog):
         for record in mapped_records:
             source_values = dict(record.get("source_values") or {})
             raw_fields = dict(record.get("raw_fields") or {})
-            original_custom = dict(record.get("custom_fields") or {})
-            original_custom.update(record.get("mapped_custom_fields") or {})
+            original_custom = {
+                key: value
+                for key, value in (record.get("custom_fields") or {}).items()
+                if not str(key).casefold().startswith("import review:")
+            }
+            original_custom.update({
+                key: value
+                for key, value in (record.get("mapped_custom_fields") or {}).items()
+                if not str(key).casefold().startswith("import review:")
+            })
             custom_fields = {
                 key: value for key, value in original_custom.items()
                 if key not in self.source_labels
