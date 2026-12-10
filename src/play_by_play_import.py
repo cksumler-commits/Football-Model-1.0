@@ -1634,6 +1634,16 @@ def create_import_batch(
                             team["name"] for team in detected_teams
                         ],
                         "game_team_ids": [team["id"] for team in game_teams],
+                        "extraction_warnings": sorted({
+                            _clean(record.get("extraction_warning"))
+                            for record in records
+                            if _clean(record.get("extraction_warning"))
+                        }),
+                        "source_extraction_modes": sorted({
+                            _clean(record.get("source_extraction_mode"))
+                            for record in records
+                            if _clean(record.get("source_extraction_mode"))
+                        }),
                     }),
                     batch_id, organization_id,
                 ),
