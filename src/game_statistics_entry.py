@@ -188,7 +188,19 @@ class GameStatisticsEntryDialog(QDialog):
             self._refresh_team_grids
         )
         team_row.addWidget(self.team_selector, 1)
+
+        team_row.addWidget(QLabel("Roster player:"))
+        self.roster_player_selector = QComboBox()
+        self.roster_player_selector.setMinimumWidth(300)
+        team_row.addWidget(self.roster_player_selector, 1)
+        self.add_roster_player_button = QPushButton("Add Player")
+        self.add_roster_player_button.clicked.connect(
+            self._add_roster_player_to_game
+        )
+        team_row.addWidget(self.add_roster_player_button)
         root.addLayout(team_row)
+
+        self._load_roster_player_options()
 
         self.main_tabs = QTabWidget()
         self.player_category_tabs = QTabWidget()
@@ -358,8 +370,119 @@ class GameStatisticsEntryDialog(QDialog):
             grids[category] = grid
         return grids
 
+    def _load_roster_player_options(self):
+        """Offer roster identities not yet attached to this game.
+
+        Prefer the game's season, but allow another season's roster when
+        entering or correcting statistics for a historical game.
+        """
+        team_id = self.team_selector.currentData()
+        self.roster_player_selector.clear()
+        if team_id is None:
+            self.roster_player_selector.addItem("Select a team first", None)
+            self.add_roster_player_button.setEnabled(False)
+            return
+
+        with self.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT ON (rm.player_id)
+                        rm.id, rm.player_id, rm.jersey_number,
+                        p.full_name, tr.season
+                    FROM team_rosters tr
+                    JOIN roster_memberships rm
+                      ON rm.organization_id = tr.organization_id
+                     AND rm.roster_id = tr.id
+                    JOIN players p
+                      ON p.organization_id = rm.organization_id
+                     AND p.id = rm.player_id
+                    WHERE tr.organization_id = %s
+                      AND tr.team_id = %s
+                      AND p.archived_at IS NULL
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM game_player_participation gp
+                          WHERE gp.organization_id = tr.organization_id
+                            AND gp.game_id = %s
+                            AND gp.player_id = rm.player_id
+                      )
+                    ORDER BY
+                        rm.player_id,
+                        CASE WHEN tr.season = %s THEN 0 ELSE 1 END,
+                        tr.season DESC NULLS LAST,
+                        tr.id DESC,
+                        rm.id DESC
+                    """,
+                    (
+                        self.organization_id,
+                        team_id,
+                        self.game_id,
+                        self.game[1],
+                    ),
+                )
+                options = cur.fetchall()
+
+        for membership_id, player_id, jersey, name, season in options:
+            season_label = str(season) if season is not None else "Season unknown"
+            jersey_label = f"#{jersey} " if jersey else ""
+            self.roster_player_selector.addItem(
+                f"{jersey_label}{name} — {season_label}",
+                (membership_id, player_id, jersey, name, season),
+            )
+
+        if not options:
+            self.roster_player_selector.addItem(
+                "All roster players are already available", None
+            )
+        self.add_roster_player_button.setEnabled(bool(options))
+
+    def _add_roster_player_to_game(self):
+        selected = self.roster_player_selector.currentData()
+        team_id = self.team_selector.currentData()
+        if selected is None or team_id is None:
+            return
+
+        membership_id, player_id, jersey, name, _season = selected
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO game_player_participation (
+                            organization_id, game_id, team_id, player_id,
+                            roster_membership_id, participation_status,
+                            is_starter, jersey_number_snapshot,
+                            position_snapshot, notes
+                        )
+                        VALUES (%s, %s, %s, %s, %s, 'unknown', FALSE, %s, NULL, %s)
+                        ON CONFLICT (organization_id, game_id, player_id)
+                        DO NOTHING
+                        RETURNING id
+                        """,
+                        (
+                            self.organization_id, self.game_id, team_id,
+                            player_id, membership_id, jersey,
+                            "Added from roster during game statistics entry.",
+                        ),
+                    )
+                    if cur.fetchone() is None:
+                        raise ValueError(
+                            "This player is already assigned to the game. "
+                            "Refresh the team list and use the existing player row."
+                        )
+
+            self._load_roster_player_options()
+            self._refresh_team_grids()
+            self.status_label.setText(
+                f"Added {name} to this game's player statistics entry."
+            )
+        except Exception as error:
+            QMessageBox.warning(self, "Could Not Add Roster Player", str(error))
+
     def _refresh_team_grids(self, *_):
         team_id = self.team_selector.currentData()
+        self._load_roster_player_options()
         if team_id is None:
             self._clear_tabs(self.player_category_tabs)
             self._clear_tabs(self.team_category_tabs)
