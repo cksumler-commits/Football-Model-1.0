@@ -1704,6 +1704,29 @@ def create_import_batch(
                             candidate.get("match_status") == "matched"
                             and candidate.get("game_player_participation_id") is not None
                         ):
+                            cur.execute(
+                                """
+                                SELECT full_name
+                                FROM players
+                                WHERE id = %s AND organization_id = %s
+                                """,
+                                (candidate["player_id"], organization_id),
+                            )
+                            canonical_player = cur.fetchone()
+                            if (
+                                canonical_player
+                                and _clean(canonical_player[0]).casefold()
+                                != candidate["source_player_name"].casefold()
+                            ):
+                                record_player_alias(
+                                    cur,
+                                    organization_id,
+                                    candidate["player_id"],
+                                    candidate["source_player_name"],
+                                    alias_type="name",
+                                    verification_status="pending",
+                                    notes="PBP source spelling matched by roster name and jersey evidence; verify as a player alias.",
+                                )
                             resolved_player = {
                                 "status": "matched",
                                 "player_id": candidate["player_id"],
@@ -1753,6 +1776,8 @@ def create_import_batch(
                                 else "unmatched"
                             )
                             candidate["notes"] = resolved_player.get("reason")
+                        if candidate.get("match_status") == "ambiguous":
+                            candidate["team_assignment_status"] = "needs_review"
                         cur.execute(
                             """
                             UPDATE play_import_participant_candidates
