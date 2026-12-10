@@ -498,10 +498,24 @@ def _infer_participant_role(
         return "ball_carrier", "offense"
     if "intercepted by" in prefix or "interception by" in prefix:
         return "interceptor", "defense"
+    if "sacked by" in prefix:
+        return "sack_player", "defense"
+    if "assisted by" in prefix:
+        return "assisted_tackler", "defense"
+    if "pass broken up by" in prefix or "pass defended by" in prefix:
+        return "pass_defender", "defense"
     if "tackled by" in prefix or "tackle by" in prefix:
         return "tackler", "defense"
     if "lateral to" in prefix:
         return "lateral_receiver", "offense"
+    if "field goal" in suffix or "extra point" in suffix:
+        return "kicker", "special_teams"
+    if re.search(r"\b(?:punt|punts|punting)\b", suffix):
+        return "punter", "special_teams"
+    if "long snapper" in prefix:
+        return "long_snapper", "special_teams"
+    if "holder" in prefix:
+        return "holder", "special_teams"
     if "lateral" in prefix and "to" in suffix:
         return "lateral_passer", "offense"
     if "caught by" in prefix or "reception by" in prefix:
@@ -1300,6 +1314,12 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
                 values["receiving_touchdowns"] = 1
     elif role == "tackler":
         values["tackles_solo"] = 1
+    elif role == "sack_player":
+        values["sacks"] = 1
+        if yards is not None:
+            values["sack_yards_lost"] = abs(int(yards))
+    elif role == "pass_defender":
+        values["passes_defended"] = 1
     elif role == "assisted_tackler":
         values["tackles_assisted"] = 1
     elif role == "forced_fumble":
@@ -1308,6 +1328,18 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
         values["fumble_recoveries"] = 1
     elif role == "interceptor":
         values["interceptions"] = 1
+    elif role == "kicker" and event_type == EVENT_FIELD_GOAL:
+        values["field_goal_attempts"] = 1
+        if re.search(r"\b(?:good|made|successful)\b", description):
+            values["field_goal_makes"] = 1
+    elif role == "kicker" and event_type == EVENT_TRY:
+        values["extra_point_attempts"] = 1
+        if re.search(r"\b(?:good|made|successful)\b", description):
+            values["extra_points_made"] = 1
+    elif role == "punter" and event_type == EVENT_PUNT:
+        values["punt_attempts"] = 1
+        if yards is not None:
+            values["punt_yards"] = abs(int(yards))
     elif role in {"returner", "kick_returner"} and event_type == EVENT_KICKOFF:
         values["kick_returns"] = 1
         if yards is not None:
