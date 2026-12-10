@@ -60,8 +60,8 @@ class RosterFieldNormalizationTests(unittest.TestCase):
 
     def test_forced_custom_field_is_not_promoted_from_any_source_bucket(self):
         record = normalize_roster_import_record({
-            "custom_fields": {"Height": "6'2\\""},
-            "source_values": {"Height": "6'2\\""},
+            "custom_fields": {"Height": "6'2\""},
+            "source_values": {"Height": "6'2\""},
             "force_custom_fields": ["Height"],
         })
         self.assertIsNone(record.get("height"))
