@@ -166,10 +166,13 @@ CREATE TABLE IF NOT EXISTS play_participants (
         REFERENCES game_player_participation(id) ON DELETE CASCADE,
     participation_role VARCHAR(64) NOT NULL,
     side_of_ball VARCHAR(24) NOT NULL DEFAULT 'unknown',
+    data_origin VARCHAR(32) NOT NULL DEFAULT 'manual',
     notes TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT play_participants_side_check
         CHECK (side_of_ball IN ('offense', 'defense', 'special_teams', 'unknown')),
+    CONSTRAINT play_participants_origin_check
+        CHECK (data_origin IN ('manual', 'play_by_play_import', 'coach_adjusted')),
     CONSTRAINT play_participants_play_player_role_key
         UNIQUE (play_id, game_player_participation_id, participation_role)
 );
