@@ -38,6 +38,18 @@ class RosterFieldNormalizationTests(unittest.TestCase):
         self.assertEqual(record["previous_school"], "Central College")
         self.assertEqual(record["high_school"], "Central HS")
 
+    def test_height_and_weight_unit_headers_are_recognized(self):
+        record = normalize_roster_import_record({
+            "mapped_custom_fields": {
+                "Height (in)": "6'1\\"",
+                "Weight (lbs)": "225",
+                "Position": "QB",
+            },
+        })
+        self.assertEqual(record["height_inches"], 73)
+        self.assertEqual(record["weight_lbs"], 225)
+        self.assertEqual(record["position"], "QB")
+
     def test_source_labels_are_used_when_canonical_field_is_missing(self):
         record = normalize_roster_import_record({
             "source_values": {
