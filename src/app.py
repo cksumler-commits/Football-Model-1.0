@@ -3875,8 +3875,7 @@ class FootballApp(QMainWindow):
         selector.addItem("No primary team selected", None)
         for team_id, team_name in rows:
             selector.addItem(team_name, team_id)
-        target_id = main_team_id if main_team_id is not None else current
-        index = selector.findData(target_id)
+        index = selector.findData(main_team_id)
         selector.setCurrentIndex(index if index >= 0 else 0)
         selector.blockSignals(False)
 
