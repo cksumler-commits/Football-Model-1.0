@@ -43,11 +43,12 @@ class FootballStatCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "whole number"):
             validate_stat_value("rush_attempts", "1.5")
 
-    def test_unknown_and_negative_values_are_rejected(self):
+    def test_signed_yardage_is_allowed_but_non_signed_yardage_is_rejected(self):
+        self.assertEqual(validate_stat_value("rush_yards", -1), -1)
+        with self.assertRaisesRegex(ValueError, "negative"):
+            validate_stat_value("sack_yards_lost", -1)
         with self.assertRaises(KeyError):
             validate_stat_value("made_up_stat", 1)
-        with self.assertRaisesRegex(ValueError, "negative"):
-            validate_stat_value("rush_yards", -1)
 
 
 if __name__ == "__main__":
