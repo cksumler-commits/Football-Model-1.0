@@ -1763,17 +1763,29 @@ def _apply_split_correction(
                     cur, organization_id, event.get("possession_team_name")
                 ),
             ]
+            def split_field_is_auto(index):
+                return (
+                    (index == 2 and current_origins[0] == "auto")
+                    or (index == 3 and current_origins[1] == "auto")
+                    or (index == 5 and current_origins[2] == "auto")
+                )
+
             if not overwrite_existing and any(
-                old not in (None, "") and new not in (None, "") and old != new
-                for old, new in zip(current_values, proposed)
+                old not in (None, "")
+                and new not in (None, "")
+                and old != new
+                and not split_field_is_auto(index)
+                for index, (old, new) in enumerate(zip(current_values, proposed))
             ):
                 raise ValueError(
-                    "Splitting this event would replace populated play fields. "
+                    "Splitting this event would replace populated manual/source play fields. "
                     "Enable the explicit overwrite option and try again."
                 )
             merged = [
-                new if new is not None and (overwrite_existing or old in (None, "")) else old
-                for old, new in zip(current_values, proposed)
+                new if new is not None and (
+                    overwrite_existing or old in (None, "") or split_field_is_auto(index)
+                ) else old
+                for index, (old, new) in enumerate(zip(current_values, proposed))
             ]
             cur.execute(
                 """
@@ -2124,7 +2136,16 @@ def apply_reconciliation_decision(
                         if proposed_value is None:
                             continue
                         current_value = existing_values[index]
-                        if overwrite_existing or current_value in (None, ""):
+                        auto_owned = (
+                            (index == 2 and existing_origins[0] == "auto")
+                            or (index == 3 and existing_origins[1] == "auto")
+                            or (index == 5 and existing_origins[2] == "auto")
+                        )
+                        if (
+                            overwrite_existing
+                            or current_value in (None, "")
+                            or auto_owned
+                        ):
                             merged[index] = proposed_value
                     possession_team_id = _resolve_possession_team_id(
                         cur, organization_id, event.get("possession_team_name")
