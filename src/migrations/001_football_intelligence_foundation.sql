@@ -34,6 +34,36 @@ ALTER TABLE plays
 
 
 -- Membership is historical state, not account existence. Removed users remain accounts.
+-- Older application databases used org_members(org_id, user_id).
+-- Normalize that legacy name before applying the current membership model.
+DO $compat$
+BEGIN
+    IF to_regclass('organization_members') IS NULL
+       AND to_regclass('org_members') IS NOT NULL THEN
+        ALTER TABLE org_members RENAME TO organization_members;
+    END IF;
+
+    IF to_regclass('organization_members') IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'organization_members'
+             AND column_name = 'org_id'
+       )
+       AND NOT EXISTS (
+           SELECT 1
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'organization_members'
+             AND column_name = 'organization_id'
+       ) THEN
+        ALTER TABLE organization_members
+            RENAME COLUMN org_id TO organization_id;
+    END IF;
+END
+$compat$;
+
 ALTER TABLE organization_members
     ADD COLUMN IF NOT EXISTS membership_status VARCHAR(20) NOT NULL DEFAULT 'active',
     ADD COLUMN IF NOT EXISTS joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
