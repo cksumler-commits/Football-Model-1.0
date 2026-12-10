@@ -1557,6 +1557,31 @@ def create_import_batch(
                             candidate["team_id"] = _opponent_team_id(
                                 possession_team_id, game_teams
                             )
+                    expected_team_id = (
+                        possession_team_id
+                        if candidate.get("side_of_ball") == "offense"
+                        else _opponent_team_id(possession_team_id, game_teams)
+                        if candidate.get("side_of_ball") == "defense"
+                        else None
+                    )
+                    if (
+                        possession_team_id is not None
+                        and candidate.get("team_id") is not None
+                        and expected_team_id is not None
+                        and candidate["team_id"] != expected_team_id
+                        and candidate.get("match_status") in {"matched", "confirmed"}
+                    ):
+                        candidate["match_status"] = "ambiguous"
+                        candidate["notes"] = (
+                            "The matched roster team conflicts with the source's "
+                            "possession team and inferred side of the ball."
+                        )
+                    elif possession_confidence == "conflicting_roster_evidence":
+                        candidate["match_status"] = "ambiguous"
+                        candidate["notes"] = (
+                            "Players in this event imply conflicting possession teams; "
+                            "review the team assignments before applying statistics."
+                        )
                     assigned = next(
                         (team for team in game_teams if team["id"] == candidate.get("team_id")),
                         None,
