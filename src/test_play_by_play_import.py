@@ -757,11 +757,13 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "fumble_recovery",
                 "fumble_or_interception_return",
                 "lateral",
+                "lateral_reception",
             ],
         )
         self.assertEqual(actions[0]["yards"], 1)
         self.assertEqual(actions[4]["yards"], 61)
-        self.assertEqual(actions[5]["yards"], 35)
+        self.assertIsNone(actions[5]["yards"])
+        self.assertEqual(actions[6]["yards"], 35)
         self.assertEqual(
             [item["action_sequence"] for item in actions],
             list(range(1, len(actions) + 1)),
@@ -777,6 +779,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn("forced_fumble", roles_by_player["D.Williams"])
         self.assertIn("fumble_recovery", roles_by_player["J.Robinson"])
         self.assertIn("defensive_returner", roles_by_player["J.Robinson"])
+        self.assertIn("lateral_passer", roles_by_player["J.Robinson"])
         self.assertIn("lateral_receiver", roles_by_player["P.Clendenin"])
         self.assertNotIn("tackler", roles_by_player.get("D.McDaniel", set()))
 
