@@ -24,6 +24,7 @@ from play_by_play_import import (
     _source_names_compatible,
     _merge_website_record_sets,
     _extract_action_sequence,
+    _resolve_candidate_team_context,
 )
 from player_identity import detect_team_mentions, normalize_team_name
 
@@ -858,6 +859,136 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(len(report["records"]), 1)
         self.assertEqual(report["records"][0]["source_html"], html)
         self.assertIn("Provider note", report["records"][0]["source_document_text"])
+
+
+    def test_unnumbered_player_name_variants_use_existing_game_identities(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            }
+        ]
+        for reference in ("T. Carter", "T.Carter", "Thomas Carter", "Carter"):
+            candidates = _participant_candidates(
+                f"{reference} rush middle for 5 yards",
+                participants,
+            )
+            carrier = next(
+                item for item in candidates if item["role_guess"] == "ball_carrier"
+            )
+            self.assertEqual(carrier["match_status"], "matched", reference)
+            self.assertEqual(carrier["player_id"], 11, reference)
+            self.assertIsNone(carrier["source_jersey_number"], reference)
+
+    def test_duplicate_player_names_are_resolved_by_possession_team_context(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            },
+            {
+                "participation_id": 202,
+                "player_id": 22,
+                "team_id": 4,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "Prairie View",
+            },
+        ]
+        teams = [
+            {"id": 2, "name": "UAPB"},
+            {"id": 4, "name": "Prairie View"},
+        ]
+        candidates = _participant_candidates(
+            "T. Carter rush middle for 5 yards",
+            participants,
+        )
+        carrier = next(
+            item for item in candidates if item["role_guess"] == "ball_carrier"
+        )
+        self.assertEqual(carrier["match_status"], "ambiguous")
+        _resolve_candidate_team_context(candidates, 2, teams)
+        self.assertEqual(carrier["match_status"], "matched")
+        self.assertEqual(carrier["player_id"], 11)
+        self.assertEqual(carrier["team_id"], 2)
+
+    def test_jersey_only_player_reference_requires_team_context(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            },
+            {
+                "participation_id": 202,
+                "player_id": 22,
+                "team_id": 4,
+                "jersey_number_snapshot": "21",
+                "full_name": "Jordan Smith",
+                "first_name": "Jordan",
+                "last_name": "Smith",
+                "team_name": "Prairie View",
+            },
+        ]
+        teams = [
+            {"id": 2, "name": "UAPB"},
+            {"id": 4, "name": "Prairie View"},
+        ]
+        candidates = _participant_candidates("#21 rush middle", participants)
+        carrier = next(
+            item for item in candidates if item["role_guess"] == "ball_carrier"
+        )
+        self.assertEqual(carrier["match_status"], "ambiguous")
+        self.assertIsNone(carrier["player_id"])
+        _resolve_candidate_team_context(candidates, 2, teams)
+        self.assertEqual(carrier["match_status"], "matched")
+        self.assertEqual(carrier["player_id"], 11)
+        self.assertEqual(carrier["team_id"], 2)
+
+    def test_same_surname_is_not_treated_as_a_unique_player_reference(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            },
+            {
+                "participation_id": 202,
+                "player_id": 22,
+                "team_id": 4,
+                "jersey_number_snapshot": "22",
+                "full_name": "Jordan Carter",
+                "first_name": "Jordan",
+                "last_name": "Carter",
+                "team_name": "Prairie View",
+            },
+        ]
+        candidates = _participant_candidates("Carter rush middle", participants)
+        self.assertEqual(candidates, [])
 
 
 if __name__ == "__main__":
