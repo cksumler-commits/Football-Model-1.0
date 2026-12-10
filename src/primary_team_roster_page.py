@@ -38,6 +38,7 @@ class PrimaryTeamRosterPage(QWidget):
         self.primary_team_name = None
         self.roster_id = None
         self.roster_status = None
+        self.custom_field_definitions = []
         self._build_ui()
         self.refresh_all()
 
@@ -204,6 +205,51 @@ class PrimaryTeamRosterPage(QWidget):
                     )
                     cur.execute(
                         """
+                        CREATE TABLE IF NOT EXISTS organization_roster_custom_fields (
+                            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                            organization_id INTEGER NOT NULL REFERENCES organizations(id),
+                            field_key TEXT NOT NULL,
+                            display_name TEXT NOT NULL,
+                            data_type TEXT NOT NULL DEFAULT 'text',
+                            applies_to TEXT NOT NULL DEFAULT 'both',
+                            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            UNIQUE (organization_id, field_key)
+                        )
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS roster_membership_custom_field_values (
+                            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                            organization_id INTEGER NOT NULL,
+                            roster_id INTEGER NOT NULL,
+                            membership_id INTEGER NOT NULL REFERENCES roster_memberships(id),
+                            field_id BIGINT NOT NULL REFERENCES organization_roster_custom_fields(id),
+                            field_value TEXT,
+                            source_type TEXT,
+                            source_reference TEXT,
+                            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            UNIQUE (membership_id, field_id)
+                        )
+                        """
+                    )
+                    cur.execute(
+                        """
+                        SELECT id, display_name, data_type
+                        FROM organization_roster_custom_fields
+                        WHERE organization_id = %s
+                          AND is_active = TRUE
+                          AND applies_to IN ('player', 'both')
+                        ORDER BY display_name, id
+                        """,
+                        (self.organization_id,),
+                    )
+                    self.custom_field_definitions = cur.fetchall()
+
+                    cur.execute(
+                        """
                         SELECT rm.id, rm.player_id, rm.jersey_number, p.full_name,
                                rm.position, rm.height_inches, rm.weight_lbs,
                                rm.classification, rm.hometown, rm.high_school,
@@ -221,7 +267,29 @@ class PrimaryTeamRosterPage(QWidget):
                         (self.organization_id, self.roster_id),
                     )
                     records = cur.fetchall()
+                    custom_values = {}
+                    if records and self.custom_field_definitions:
+                        membership_ids = [record[0] for record in records]
+                        cur.execute(
+                            """
+                            SELECT membership_id, field_id, field_value
+                            FROM roster_membership_custom_field_values
+                            WHERE organization_id = %s
+                              AND roster_id = %s
+                              AND membership_id = ANY(%s)
+                            """,
+                            (self.organization_id, self.roster_id, membership_ids),
+                        )
+                        for membership_id, field_id, field_value in cur.fetchall():
+                            custom_values.setdefault(membership_id, {})[field_id] = field_value
 
+            headers = (
+                self.COLUMNS[:-1]
+                + [definition[1] for definition in self.custom_field_definitions]
+                + [self.COLUMNS[-1]]
+            )
+            self.table.setColumnCount(len(headers))
+            self.table.setHorizontalHeaderLabels(headers)
             self.table.setRowCount(len(records) + 5)
             for row, record in enumerate(records):
                 (
@@ -237,11 +305,18 @@ class PrimaryTeamRosterPage(QWidget):
                     jersey or "", full_name or "", position or "", height,
                     weight or "", classification or "", hometown or "",
                     high_school or "", previous_school or "", major or "",
-                    "Archived" if archived_at else "Active",
                 ]
+                membership_custom_values = custom_values.get(membership_id, {})
+                values.extend(
+                    membership_custom_values.get(field_id) or ""
+                    for field_id, _display_name, _data_type
+                    in self.custom_field_definitions
+                )
+                values.append("Archived" if archived_at else "Active")
+                status_column = len(values) - 1
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
-                    if column == 10:
+                    if column == status_column:
                         item.setFlags(
                             Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
                         )
@@ -251,14 +326,15 @@ class PrimaryTeamRosterPage(QWidget):
                 header.setData(Qt.ItemDataRole.UserRole + 1, player_id)
                 self.table.setVerticalHeaderItem(row, header)
 
+            status_column = self.table.columnCount() - 1
             for row in range(len(records), self.table.rowCount()):
-                for column in range(10):
+                for column in range(status_column):
                     self.table.setItem(row, column, QTableWidgetItem(""))
                 status = QTableWidgetItem("")
                 status.setFlags(
                     Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
                 )
-                self.table.setItem(row, 10, status)
+                self.table.setItem(row, status_column, status)
                 self.table.setVerticalHeaderItem(row, QTableWidgetItem(str(row + 1)))
 
             self.table.resizeColumnsToContents()
@@ -281,9 +357,9 @@ class PrimaryTeamRosterPage(QWidget):
     def add_blank_row(self):
         row = self.table.rowCount()
         self.table.insertRow(row)
-        for column in range(10):
+        for column in range(self.table.columnCount() - 1):
             self.table.setItem(row, column, QTableWidgetItem(""))
-        self.table.setItem(row, 10, QTableWidgetItem(""))
+        self.table.setItem(row, self.table.columnCount() - 1, QTableWidgetItem(""))
         self.table.setVerticalHeaderItem(row, QTableWidgetItem(str(row + 1)))
         self.table.setCurrentCell(row, 0)
 
@@ -335,7 +411,8 @@ class PrimaryTeamRosterPage(QWidget):
                         player_id = (
                             header.data(Qt.ItemDataRole.UserRole + 1) if header else None
                         )
-                        status_item = self.table.item(row, 10)
+                        status_column = self.table.columnCount() - 1
+                        status_item = self.table.item(row, status_column)
                         if status_item and status_item.text().strip().casefold() == "archived":
                             continue
 
@@ -438,6 +515,47 @@ class PrimaryTeamRosterPage(QWidget):
                                 self.organization_id, self.roster_id,
                             ),
                         )
+                        for offset, (field_id, _display_name, _data_type) in enumerate(
+                            self.custom_field_definitions
+                        ):
+                            custom_column = 10 + offset
+                            custom_value = (
+                                self.table.item(row, custom_column).text().strip()
+                                if self.table.item(row, custom_column) else ""
+                            )
+                            if custom_value:
+                                cur.execute(
+                                    """
+                                    INSERT INTO roster_membership_custom_field_values (
+                                        organization_id, roster_id, membership_id,
+                                        field_id, field_value, source_type, source_reference
+                                    ) VALUES (%s, %s, %s, %s, %s, 'manual', NULL)
+                                    ON CONFLICT (membership_id, field_id)
+                                    DO UPDATE SET
+                                        field_value = EXCLUDED.field_value,
+                                        source_type = 'manual',
+                                        source_reference = NULL,
+                                        updated_at = CURRENT_TIMESTAMP
+                                    """,
+                                    (
+                                        self.organization_id, self.roster_id,
+                                        membership_id, field_id, custom_value,
+                                    ),
+                                )
+                            else:
+                                cur.execute(
+                                    """
+                                    DELETE FROM roster_membership_custom_field_values
+                                    WHERE organization_id = %s
+                                      AND roster_id = %s
+                                      AND membership_id = %s
+                                      AND field_id = %s
+                                    """,
+                                    (
+                                        self.organization_id, self.roster_id,
+                                        membership_id, field_id,
+                                    ),
+                                )
                         saved += 1
 
             self.refresh_all()
