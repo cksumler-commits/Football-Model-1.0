@@ -24,7 +24,8 @@ def _is_source_metadata_field(display_name):
     return label.startswith((
         "source:", "source ", "website source:", "pdf source:",
         "clipboard source:", "website import status", "pdf import status",
-        "clipboard import status", "import review:",
+        "clipboard import status", "website custom:", "pdf custom:",
+        "clipboard custom:", "website ", "pdf ", "clipboard ", "import review:",
     ))
 
 from player_statistics_page import PlayerStatisticsPage
