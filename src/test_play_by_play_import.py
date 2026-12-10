@@ -20,6 +20,7 @@ from play_by_play_import import (
     fetch_website_records,
     _detect_source_team_prefix,
     _source_names_compatible,
+    _merge_website_record_sets,
 )
 
 
@@ -169,6 +170,44 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
+
+    def test_website_static_and_rendered_rows_merge_without_duplicates(self):
+        static_records = [{
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "UAPB",
+            "description": "QB rush for 4 yards",
+            "source_sequence": "1",
+            "source_document_text": "static page",
+        }]
+        rendered_records = [{
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "UAPB",
+            "description": "QB rush for 4 yards",
+            "source_sequence": "1",
+            "source_document_text": "rendered full page with complete source context",
+        }, {
+            "quarter": 1,
+            "clock": "11:20",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAPB",
+            "description": "Pass incomplete",
+            "source_sequence": "2",
+            "source_document_text": "rendered full page with complete source context",
+        }]
+        merged = _merge_website_record_sets(static_records, rendered_records)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            [record["description"] for record in merged],
+            ["QB rush for 4 yards", "Pass incomplete"],
+        )
+        self.assertIn("rendered full page", merged[0]["source_document_text"])
 
     def test_source_team_prefix_recognizes_uapb_and_golden_lions_aliases(self):
         teams = [{
@@ -537,7 +576,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         response.raise_for_status.return_value = None
 
         with patch("play_by_play_import.requests.get", return_value=response) as request:
-            records = fetch_website_records("https://example.test/game/pbp")
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records("https://example.test/game/pbp")
 
         request.assert_called_once()
         self.assertEqual(len(records), 2)
