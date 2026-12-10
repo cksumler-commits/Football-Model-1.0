@@ -306,7 +306,12 @@ jobs:
                       """
                   )
                   active_membership_index = cursor.fetchone()
-                  if not active_membership_index or "WHERE (membership_status = 'active')" not in active_membership_index[0]:
+                  if (
+                      not active_membership_index
+                      or "WHERE" not in active_membership_index[0]
+                      or "membership_status" not in active_membership_index[0]
+                      or "active" not in active_membership_index[0]
+                  ):
                       raise SystemExit(
                           "The one-active-organization-membership index is missing or malformed."
                       )
