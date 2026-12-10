@@ -207,6 +207,27 @@ class PlaySequenceCalculationTests(unittest.TestCase):
         self.assertEqual(updates[2]["distance"], 10)
         self.assertEqual(updates[2]["yardline_origin"], "auto")
 
+    def test_explicit_gain_edit_propagates_yardlines_through_the_drive(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=7,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, 2, 3, 35, yards=5,
+                yards_gained_origin="manual", yardline_origin="manual",
+            ),
+            self.make_play(
+                3, 1, 1, 10, 30,
+                yardline_origin="manual",
+            ),
+        ]
+        updates = calculate_play_log_updates(
+            plays, edited_fields_by_play={1: {"yards_gained"}}
+        )
+        self.assertEqual(updates[2]["yardline"], 33)
+        self.assertEqual(updates[3]["yardline"], 28)
+
     def test_explicit_yardline_edit_recalculates_previous_gain(self):
         plays = [
             self.make_play(
