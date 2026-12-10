@@ -44,7 +44,9 @@ class ContextualInterpretationTests(unittest.TestCase):
             [],
             {"record_type": "roster_record", "source_kind": "college_roster_page"},
         )
-        self.assertIsNone(supported)
+        # staff_role is incompatible with player-roster context; this is a
+        # definitive rejection, not merely insufficient evidence.
+        self.assertIs(supported, False)
         self.assertEqual(confidence, 0.0)
 
     def test_sample_and_record_context_support_mapping(self):
