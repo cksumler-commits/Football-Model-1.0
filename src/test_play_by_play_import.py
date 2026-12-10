@@ -330,6 +330,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         records = report["records"]
 
         self.assertTrue(report["coverage_complete"])
+        self.assertTrue(all(record["source_document_text"] == source for record in records))
         self.assertEqual(report["source_line_count"], 8)
         self.assertEqual(report["covered_line_count"], 8)
         self.assertEqual(len(records), 4)
