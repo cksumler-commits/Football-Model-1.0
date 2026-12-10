@@ -153,6 +153,52 @@ def record_player_alias(
     )
 
 
+def _find_weak_player_identity_candidates(
+    cur,
+    organization_id: int,
+    source_name: str,
+) -> list[dict[str, Any]]:
+    """Find plausible initial/full-name variants without silently merging them."""
+    tokens = re.findall(r"[a-z]+", str(source_name or "").casefold())
+    if len(tokens) < 2:
+        return []
+    source_first = tokens[0]
+    source_last = tokens[-1]
+    cur.execute(
+        """
+        SELECT id, full_name, first_name, last_name
+        FROM players
+        WHERE organization_id = %s
+          AND archived_at IS NULL
+        ORDER BY id
+        """,
+        (organization_id,),
+    )
+    candidates = []
+    for player_id, full_name, first_name, last_name in cur.fetchall():
+        player_first = str(first_name or "").strip().casefold().rstrip(".")
+        player_last = str(last_name or "").strip().casefold().rstrip(".")
+        if not player_first or not player_last:
+            parts = str(full_name or "").casefold().split()
+            if len(parts) >= 2:
+                player_first = player_first or parts[0].rstrip(".")
+                player_last = player_last or parts[-1].rstrip(".")
+        if (
+            player_last == source_last
+            and player_first
+            and player_first != source_first
+            and player_first[0] == source_first[0]
+            and (len(player_first) == 1 or len(source_first) == 1)
+        ):
+            candidates.append({
+                "player_id": player_id,
+                "full_name": full_name,
+                "first_name": first_name,
+                "last_name": last_name,
+            })
+    return candidates
+
+
 def resolve_player(
     cur,
     organization_id,
@@ -395,6 +441,21 @@ def resolve_player(
                 "candidates": [player],
                 "reason": "Matched verified player name alias.",
             }
+
+    possible_variants = _find_weak_player_identity_candidates(
+        cur, organization_id, source_name
+    ) if source_name else []
+    if possible_variants:
+        return {
+            "status": "ambiguous",
+            "player_id": None,
+            "player": None,
+            "candidates": possible_variants,
+            "reason": (
+                "This source name may be an initial/full-name variant of an existing "
+                "player. Review the existing identity before creating another player."
+            ),
+        }
 
     if not create_if_missing or not source_name:
         return {
