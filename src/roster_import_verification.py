@@ -71,6 +71,7 @@ class RosterImportVerificationDialog(QDialog):
         self.records = deepcopy(self.original_records)
         self.source_labels = self._collect_source_labels()
         self.mapping_controls = {}
+        self.mapping_type_controls = {}
 
         self.setWindowTitle("Roster Import — Verify Detected Fields")
         self.resize(1250, 760)
@@ -99,18 +100,19 @@ class RosterImportVerificationDialog(QDialog):
         root.addWidget(title)
 
         description = QLabel(
-            "Review the normalized player fields below. Every source column is listed "
-            "in the mapping section. Map an unrecognized column to a standard roster "
-            "field, keep it as an organization custom field, or ignore it. Nothing is "
-            "written to the roster until you confirm this screen."
+            "This is the final import verification before saving. Confirm the standard "
+            "fields the system recognized, map any remaining source column to a standard "
+            "field, or keep it as an organization-specific custom field. Custom fields "
+            "can be text, number, yes/no, dropdown, or multiple values. Ignored values "
+            "remain in source evidence. Nothing is saved until you confirm this screen."
         )
         description.setWordWrap(True)
         root.addWidget(description)
 
         root.addWidget(QLabel("Source column mapping"))
-        self.mapping_table = QTableWidget(len(self.source_labels), 3)
+        self.mapping_table = QTableWidget(len(self.source_labels), 4)
         self.mapping_table.setHorizontalHeaderLabels(
-            ["Imported Source Column", "Sample Value", "Save As"]
+            ["Imported Source Column", "Sample Value", "Save As", "Custom Field Type"]
         )
         self.mapping_table.setAlternatingRowColors(True)
         for row, label in enumerate(self.source_labels):
@@ -141,6 +143,33 @@ class RosterImportVerificationDialog(QDialog):
             combo.setCurrentIndex(max(0, target_index))
             self.mapping_controls[label] = combo
             self.mapping_table.setCellWidget(row, 2, combo)
+
+            type_combo = QComboBox()
+            for type_label, type_value in (
+                ("Text", "text"),
+                ("Number", "number"),
+                ("Yes / No", "boolean"),
+                ("Dropdown / Choice", "dropdown"),
+                ("Multiple Values", "multi_select"),
+            ):
+                type_combo.addItem(type_label, type_value)
+            existing_type = next(
+                (
+                    str((record.get("custom_field_types") or {}).get(label) or "")
+                    for record in self.original_records
+                    if (record.get("custom_field_types") or {}).get(label)
+                ),
+                "text",
+            )
+            type_index = type_combo.findData(existing_type)
+            type_combo.setCurrentIndex(max(0, type_index))
+            type_combo.setEnabled(combo.currentData() == "custom")
+            combo.currentIndexChanged.connect(
+                lambda _index, control=type_combo, target=combo:
+                    control.setEnabled(target.currentData() == "custom")
+            )
+            self.mapping_type_controls[label] = type_combo
+            self.mapping_table.setCellWidget(row, 3, type_combo)
         self.mapping_table.resizeColumnsToContents()
         self.mapping_table.horizontalHeader().setStretchLastSection(True)
         root.addWidget(self.mapping_table, 1)
@@ -205,6 +234,7 @@ class RosterImportVerificationDialog(QDialog):
                 label for label in (record.get("force_custom_fields") or [])
                 if label not in self.source_labels
             ]
+            custom_field_types = dict(record.get("custom_field_types") or {})
             retained_source_values = {}
 
             for label in self.source_labels:
@@ -235,6 +265,10 @@ class RosterImportVerificationDialog(QDialog):
                 elif target == "custom":
                     custom_fields[label] = value
                     forced_custom_fields.append(label)
+                    type_combo = self.mapping_type_controls.get(label)
+                    custom_field_types[label] = (
+                        type_combo.currentData() if type_combo is not None else "text"
+                    )
                     retained_source_values[f"Source: {label}"] = value
                 else:
                     record[target] = value
@@ -253,6 +287,7 @@ class RosterImportVerificationDialog(QDialog):
             record["custom_fields"] = {}
             record["raw_fields"] = {}
             record["force_custom_fields"] = forced_custom_fields
+            record["custom_field_types"] = custom_field_types
             record.update({
                 key: value for key, value in raw_fields.items()
                 if key not in self.source_labels
