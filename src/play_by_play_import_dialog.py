@@ -230,6 +230,15 @@ class PlayByPlayImportDialog(QDialog):
                 if detected_names
                 else "No explicit game-team aliases detected in source text."
             )
+            unresolved_team_names = (
+                metadata.get("unresolved_team_references") or []
+            )
+            unresolved_team_summary = (
+                " Unresolved team labels: "
+                + " / ".join(unresolved_team_names)
+                + ". Add or correct team aliases in Team Management."
+                if unresolved_team_names else ""
+            )
             warnings = metadata.get("extraction_warnings") or []
             warning_summary = (
                 " Extraction warning: " + " ".join(warnings)
@@ -237,7 +246,7 @@ class PlayByPlayImportDialog(QDialog):
             )
             self.batch_label.setText(
                 f"Import #{self.batch_id} — {len(records)} source records staged. "
-                f"{team_summary}{warning_summary}"
+                f"{team_summary}{unresolved_team_summary}{warning_summary}"
             )
             self.refresh_review()
         except Exception as error:
