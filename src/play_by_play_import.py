@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 
 from game_participation import sync_game_roster_participants
 from player_identity import resolve_player
+from team_identity import resolve_team
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
 
@@ -743,6 +744,301 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
     columns = [column.name for column in cur.description]
     return [dict(zip(columns, row)) for row in cur.fetchall()]
 
+
+
+def _load_game_team_context(cur, organization_id: int, game_id: int):
+    cur.execute(
+        """
+        SELECT t.id, t.name, COALESCE(t.abbreviation, '')
+        FROM games g
+        JOIN teams t
+          ON t.organization_id = g.organization_id
+         AND t.id IN (g.home_team_id, g.away_team_id)
+        WHERE g.organization_id = %s AND g.id = %s
+        ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
+        """,
+        (organization_id, game_id),
+    )
+    teams = []
+    for team_id, name, abbreviation in cur.fetchall():
+        cur.execute(
+            """
+            SELECT alias_value
+            FROM team_identity_aliases
+            WHERE organization_id = %s
+              AND team_id = %s
+              AND verification_status = 'verified'
+            ORDER BY alias_value
+            """,
+            (organization_id, team_id),
+        )
+        aliases = [row[0] for row in cur.fetchall()]
+        teams.append({
+            "id": team_id,
+            "name": name,
+            "abbreviation": abbreviation,
+            "aliases": aliases,
+        })
+    return teams
+
+
+def _opponent_team_id(team_id: int | None, teams: list[Mapping[str, Any]]):
+    if team_id is None:
+        return None
+    other_ids = [item["id"] for item in teams if item["id"] != team_id]
+    return other_ids[0] if len(other_ids) == 1 else None
+
+
+def _infer_event_possession_team(
+    cur,
+    organization_id: int,
+    game_id: int,
+    event: NormalizedPbpEvent,
+    candidates: list[dict[str, Any]],
+    teams: list[Mapping[str, Any]],
+):
+    team_ids = [item["id"] for item in teams]
+    explicit_name = event.possession_team_name
+    if explicit_name:
+        resolution = resolve_team(
+            cur, organization_id, explicit_name, allowed_team_ids=team_ids
+        )
+        if resolution["status"] == "matched":
+            return resolution["team_id"], "source_explicit"
+        if resolution["status"] == "ambiguous":
+            return None, "ambiguous_source_team"
+
+    # A matched offensive player establishes possession; a matched defender
+    # establishes the opposite team's possession. Conflicting evidence stays
+    # unassigned rather than guessing from home/away or field position.
+    evidence = set()
+    for candidate in candidates:
+        team_id = candidate.get("team_id")
+        if team_id not in team_ids or candidate.get("match_status") not in {
+            "matched", "confirmed"
+        }:
+            continue
+        side = candidate.get("side_of_ball")
+        if side == "offense":
+            evidence.add(team_id)
+        elif side == "defense":
+            opponent = _opponent_team_id(team_id, teams)
+            if opponent is not None:
+                evidence.add(opponent)
+
+    if len(evidence) == 1:
+        return next(iter(evidence)), "roster_inferred"
+    if len(evidence) > 1:
+        return None, "conflicting_roster_evidence"
+    return None, "unassigned"
+
+
+def _ensure_import_player_membership(
+    cur,
+    organization_id: int,
+    game_id: int,
+    source_name: str,
+    jersey: str | None,
+    team_id: int,
+    candidate_player_id: int | None = None,
+    reviewer_user_id: int | None = None,
+):
+    """Create/reuse a player and attach it to the detected team-season and game."""
+    cur.execute(
+        """
+        SELECT season, home_team_id, away_team_id
+        FROM games
+        WHERE id = %s AND organization_id = %s
+        """,
+        (game_id, organization_id),
+    )
+    game = cur.fetchone()
+    if game is None:
+        return {"status": "unmatched", "reason": "Game was not found."}
+    season, home_id, away_id = game
+    if team_id not in {home_id, away_id}:
+        return {"status": "ambiguous", "reason": "Detected team is not a participant in this game."}
+    if season is None:
+        return {"status": "unmatched", "reason": "Game season is required for roster membership."}
+
+    source_name = _clean(source_name)
+    if not source_name:
+        return {"status": "unmatched", "reason": "Source player name is missing."}
+
+    if candidate_player_id is not None:
+        cur.execute(
+            """
+            SELECT id, full_name
+            FROM players
+            WHERE id = %s AND organization_id = %s AND archived_at IS NULL
+            """,
+            (candidate_player_id, organization_id),
+        )
+        player_row = cur.fetchone()
+        resolved = (
+            {"status": "matched", "player_id": player_row[0]}
+            if player_row else {"status": "missing_name", "player_id": None}
+        )
+    else:
+        compact = re.fullmatch(
+            r"([A-Za-z])\.?\s*([A-Za-z][A-Za-z'-]*)",
+            source_name,
+        )
+        if compact:
+            first_name, last_name = compact.group(1), compact.group(2)
+        else:
+            parts = source_name.split()
+            first_name = parts[0] if parts else None
+            last_name = " ".join(parts[1:]) if len(parts) > 1 else None
+        resolved = resolve_player(
+            cur,
+            organization_id,
+            source_name,
+            first_name=first_name,
+            last_name=last_name,
+            create_if_missing=True,
+            create_aliases=False,
+        )
+
+    if resolved["status"] in {"ambiguous", "archived_review", "external_id_conflict"}:
+        return {"status": "ambiguous", "reason": resolved.get("reason")}
+    player_id = resolved.get("player_id")
+    if player_id is None:
+        return {"status": "unmatched", "reason": resolved.get("reason")}
+
+    created_new = resolved["status"] == "created"
+    if created_new:
+        cur.execute(
+            """
+            UPDATE players
+            SET needs_identity_review = TRUE,
+                identity_review_notes = %s
+            WHERE id = %s AND organization_id = %s
+            """,
+            (
+                "Created from play-by-play participant evidence. Verify full name, "
+                "team, jersey number, and identity before relying on the statistics.",
+                player_id, organization_id,
+            ),
+        )
+
+    cur.execute(
+        """
+        SELECT id
+        FROM team_rosters
+        WHERE organization_id = %s AND team_id = %s
+          AND season = %s AND status = 'active'
+        ORDER BY id DESC LIMIT 1
+        """,
+        (organization_id, team_id, season),
+    )
+    roster = cur.fetchone()
+    if roster is None:
+        cur.execute(
+            """
+            INSERT INTO team_rosters (organization_id, team_id, season, status)
+            VALUES (%s, %s, %s, 'active')
+            RETURNING id
+            """,
+            (organization_id, team_id, season),
+        )
+        roster_id = cur.fetchone()[0]
+    else:
+        roster_id = roster[0]
+
+    if jersey:
+        cur.execute(
+            """
+            SELECT player_id
+            FROM roster_memberships
+            WHERE organization_id = %s AND roster_id = %s
+              AND REGEXP_REPLACE(COALESCE(jersey_number, ''), '^0+', '') =
+                  REGEXP_REPLACE(%s, '^0+', '')
+              AND archived_at IS NULL AND player_id <> %s
+            LIMIT 1
+            """,
+            (organization_id, roster_id, jersey, player_id),
+        )
+        conflict = cur.fetchone()
+        if conflict:
+            return {
+                "status": "ambiguous",
+                "reason": f"Jersey #{jersey} is already assigned to player #{conflict[0]} on this roster.",
+            }
+
+    cur.execute(
+        """
+        SELECT id
+        FROM roster_memberships
+        WHERE organization_id = %s AND roster_id = %s
+          AND player_id = %s AND archived_at IS NULL
+        ORDER BY id DESC LIMIT 1
+        """,
+        (organization_id, roster_id, player_id),
+    )
+    membership = cur.fetchone()
+    if membership is None:
+        cur.execute(
+            """
+            INSERT INTO roster_memberships (
+                organization_id, roster_id, player_id, jersey_number,
+                height_inches, weight_lbs, classification, major, hometown,
+                high_school, previous_school
+            )
+            VALUES (%s, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+            RETURNING id
+            """,
+            (organization_id, roster_id, player_id, jersey),
+        )
+        membership_id = cur.fetchone()[0]
+    else:
+        membership_id = membership[0]
+
+    cur.execute(
+        """
+        SELECT id, team_id
+        FROM game_player_participation
+        WHERE organization_id = %s AND game_id = %s AND player_id = %s
+        FOR UPDATE
+        """,
+        (organization_id, game_id, player_id),
+    )
+    participation = cur.fetchone()
+    if participation and participation[1] != team_id:
+        return {
+            "status": "ambiguous",
+            "reason": "This player is already assigned to the opposing team in this game.",
+        }
+    if participation:
+        participation_id = participation[0]
+    else:
+        cur.execute(
+            """
+            INSERT INTO game_player_participation (
+                organization_id, game_id, team_id, player_id,
+                roster_membership_id, participation_status, is_starter,
+                jersey_number_snapshot, notes
+            )
+            VALUES (%s, %s, %s, %s, %s, 'played', FALSE, %s, %s)
+            RETURNING id
+            """,
+            (
+                organization_id, game_id, team_id, player_id,
+                membership_id, jersey,
+                "Detected from play-by-play source; identity should be verified."
+                if created_new else "Added from play-by-play source evidence.",
+            ),
+        )
+        participation_id = cur.fetchone()[0]
+
+    return {
+        "status": "created" if created_new else "matched",
+        "player_id": player_id,
+        "team_id": team_id,
+        "roster_membership_id": membership_id,
+        "participation_id": participation_id,
+        "created_new_identity": created_new,
+    }
 
 def _participant_candidates(description: str, participants: list[Mapping[str, Any]]):
     candidates = []
