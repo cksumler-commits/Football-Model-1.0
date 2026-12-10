@@ -206,13 +206,14 @@ class RosterImportVerificationDialog(QDialog):
                 detected = standard_roster_field_for_label(label)
 
                 if detected and target != detected:
-                    fields_to_clear = {
-                        "height": ("height", "height_inches"),
-                        "weight": ("weight", "weight_lbs"),
-                    }.get(detected, (detected,))
-                    for field_name in fields_to_clear:
-                        if str(record.get(field_name) or "") == str(value):
-                            record[field_name] = None
+                    if detected == "height":
+                        record["height"] = None
+                        record["height_inches"] = None
+                    elif detected == "weight":
+                        record["weight"] = None
+                        record["weight_lbs"] = None
+                    elif str(record.get(detected) or "") == str(value):
+                        record[detected] = None
 
                 if target == "ignore":
                     retained_source_values[f"Ignored source: {label}"] = value
