@@ -72,7 +72,10 @@ ALTER TABLE organization_members
 
 ALTER TABLE organization_members
     DROP CONSTRAINT IF EXISTS organization_members_user_id_key;
+ALTER TABLE organization_members
+    DROP CONSTRAINT IF EXISTS org_members_user_id_key;
 DROP INDEX IF EXISTS organization_members_user_id_key;
+DROP INDEX IF EXISTS org_members_user_id_key;
 
 ALTER TABLE organization_members
     ADD CONSTRAINT organization_members_membership_status_check
