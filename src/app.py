@@ -60,7 +60,7 @@ from game_participation import (
 )
 from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
-from player_statistics_page import PlayerStatisticsPage
+from primary_team_roster_page import PlayersWorkspacePage
 from play_by_play_import_dialog import PlayByPlayImportDialog
 from play_log_calculations import calculate_play_log_updates
 from organization_membership_dialog import OrganizationMembershipDialog
@@ -2451,7 +2451,7 @@ class FootballApp(QMainWindow):
         self.reports_page = self.build_reports_page()
 
         self.settings_page = self.build_settings_page()
-        self.players_page = PlayerStatisticsPage(
+        self.players_page = PlayersWorkspacePage(
             self.organization_id, get_connection, self
         )
 
