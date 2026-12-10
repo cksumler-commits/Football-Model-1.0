@@ -23,7 +23,9 @@ from play_by_play_import import (
     _detect_source_team_prefix,
     _source_names_compatible,
     _merge_website_record_sets,
+    _extract_action_sequence,
 )
+from player_identity import detect_team_mentions, normalize_team_name
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
@@ -734,6 +736,103 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
         self.assertIn("Playwright is not installed", records[0]["extraction_warning"])
 
+
+
+    def test_swac_multi_action_fumble_return_and_lateral_remain_one_play(self):
+        description = (
+            "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
+            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
+            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
+            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
+            "gain to the PVU02 (#19 D.McDaniel)"
+        )
+        actions = _extract_action_sequence(description)
+        action_types = [item["action_type"] for item in actions]
+        self.assertEqual(
+            action_types,
+            [
+                "rush_or_ball_advance",
+                "fumble",
+                "forced_fumble",
+                "fumble_recovery",
+                "fumble_or_interception_return",
+                "lateral_reception",
+                "lateral",
+            ],
+        )
+        self.assertEqual(actions[0]["yards"], 1)
+        self.assertEqual(actions[4]["yards"], 61)
+        self.assertEqual(actions[5]["yards"], 35)
+        self.assertEqual(
+            [item["action_sequence"] for item in actions],
+            list(range(1, len(actions) + 1)),
+        )
+
+        candidates = _participant_candidates(description, [])
+        roles_by_player = {}
+        for item in candidates:
+            roles_by_player.setdefault(item["source_player_name"], set()).add(
+                item["role_guess"]
+            )
+        self.assertIn("ball_carrier", roles_by_player["T.Carter"])
+        self.assertIn("forced_fumble", roles_by_player["D.Williams"])
+        self.assertIn("fumble_recovery", roles_by_player["J.Robinson"])
+        self.assertIn("defensive_returner", roles_by_player["J.Robinson"])
+        self.assertIn("lateral_receiver", roles_by_player["P.Clendenin"])
+        self.assertNotIn("tackler", roles_by_player.get("D.McDaniel", set()))
+
+    def test_multi_action_stat_credits_keep_lateral_advancement_separate(self):
+        event = {
+            "event_type": "scrimmage",
+            "play_type": "run",
+            "description": (
+                "rush for 1 yard fumbled forced by recovered by return "
+                "61 yards lateral to player for 35 yards gain"
+            ),
+            "yards_gained": 1,
+        }
+        rush = _stat_values_for_participant(event, "ball_carrier")
+        recovery = _stat_values_for_participant(event, "fumble_recovery")
+        return_event = dict(event, yards_gained=61)
+        returned = _stat_values_for_participant(return_event, "defensive_returner")
+        lateral_event = dict(event, yards_gained=35)
+        lateral = _stat_values_for_participant(lateral_event, "lateral_receiver")
+        self.assertEqual(rush["rush_attempts"], 1)
+        self.assertEqual(rush["rush_yards"], 1)
+        self.assertEqual(rush["rush_fumbles"], 1)
+        self.assertEqual(recovery["fumble_recoveries"], 1)
+        self.assertEqual(returned["fumble_return_yards"], 61)
+        self.assertEqual(lateral["lateral_advances"], 1)
+        self.assertEqual(lateral["lateral_advancement_yards"], 35)
+        self.assertNotIn("receptions", lateral)
+
+    def test_team_alias_detection_resolves_uapb_and_golden_lions_to_one_team(self):
+        self.assertEqual(normalize_team_name("U.A.P.B."), "uapb")
+        self.assertEqual(
+            normalize_team_name("University of Arkansas at Pine Bluff"),
+            "universityofarkansasatpinebluff",
+        )
+        teams = [
+            {
+                "id": 2,
+                "name": "University of Arkansas at Pine Bluff",
+                "abbreviation": "UAPB",
+                "aliases": ["Golden Lions", "AMU"],
+            },
+            {
+                "id": 4,
+                "name": "Prairie View A&M",
+                "abbreviation": "PVU",
+                "aliases": ["Panthers"],
+            },
+        ]
+        self.assertEqual(
+            detect_team_mentions(
+                "Golden Lions fumble return to PVU37; AMU02",
+                teams,
+            ),
+            [2, 4],
+        )
 
 
 if __name__ == "__main__":
