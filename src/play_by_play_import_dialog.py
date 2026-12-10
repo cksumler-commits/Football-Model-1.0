@@ -451,10 +451,6 @@ class PlayByPlayImportDialog(QDialog):
                               AND a.normalized_value <> REGEXP_REPLACE(
                                   LOWER(t.name), '[^a-z0-9]', '', 'g'
                               )
-                              AND a.normalized_value <> REGEXP_REPLACE(
-                                  LOWER(COALESCE(t.abbreviation, '')),
-                                  '[^a-z0-9]', '', 'g'
-                              )
                         ) aliases ON TRUE
                         WHERE g.organization_id = %s AND g.id = %s
                         ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
