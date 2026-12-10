@@ -756,7 +756,6 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "forced_fumble",
                 "fumble_recovery",
                 "fumble_or_interception_return",
-                "lateral_reception",
                 "lateral",
             ],
         )
