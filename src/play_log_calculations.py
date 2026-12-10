@@ -233,12 +233,20 @@ def calculate_play_log_updates(
             )
             if derived_yardline is not None:
                 write_auto(next_play, "yardline", derived_yardline)
+                if "down" not in next_edits:
+                    next_play["down_origin"] = "auto"
+                if "distance" not in next_edits:
+                    next_play["distance_origin"] = "auto"
         elif "yardline" in next_edits and next_play.get("yardline") is not None:
             derived_gain = calculate_yards_gained(
                 current.get("yardline"), next_play.get("yardline")
             )
             if derived_gain is not None:
                 write_auto(current, "yards_gained", derived_gain)
+                if "down" not in current_edits:
+                    current["down_origin"] = "auto"
+                if "distance" not in current_edits:
+                    current["distance_origin"] = "auto"
 
     for index, current in enumerate(working):
         current_id = current.get("id")
