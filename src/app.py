@@ -4091,7 +4091,7 @@ class FootballApp(QMainWindow):
             return None
 
         normalized_name = "".join(
-            character for character in name.casefold() if character.isalnum()
+            character for character in name.casefold() if character in "abcdefghijklmnopqrstuvwxyz0123456789"
         )
         if not normalized_name:
             raise ValueError("Enter a valid team name, abbreviation, or alias.")
