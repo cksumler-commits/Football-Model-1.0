@@ -187,6 +187,45 @@ class PlaySequenceCalculationTests(unittest.TestCase):
             updates = calculate_play_log_updates(plays)
             self.assertNotIn("yardline", updates.get(2, {}))
 
+    def test_explicit_gain_edit_recalculates_manual_next_yardline_and_situation(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=7,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, down=2, distance=3, yardline=35,
+                down_origin="manual", distance_origin="manual",
+                yardline_origin="manual",
+            ),
+        ]
+        updates = calculate_play_log_updates(
+            plays, edited_fields_by_play={1: {"yards_gained"}}
+        )
+        self.assertEqual(updates[2]["yardline"], 33)
+        self.assertEqual(updates[2]["down"], 1)
+        self.assertEqual(updates[2]["distance"], 10)
+        self.assertEqual(updates[2]["yardline_origin"], "auto")
+
+    def test_explicit_yardline_edit_recalculates_previous_gain(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=5,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, down=2, distance=5, yardline=34,
+                down_origin="manual", distance_origin="manual",
+                yardline_origin="manual",
+            ),
+        ]
+        updates = calculate_play_log_updates(
+            plays, edited_fields_by_play={2: {"yardline"}}
+        )
+        self.assertEqual(updates[1]["yards_gained"], 6)
+        self.assertEqual(updates[2]["down"], 2)
+        self.assertEqual(updates[2]["distance"], 4)
+
     def test_clears_auto_yardline_when_previous_play_becomes_ineligible(self):
         plays = [
             self.make_play(
