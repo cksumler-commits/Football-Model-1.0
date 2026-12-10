@@ -541,6 +541,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual([record["source_page"] for record in records], [1, 3])
         self.assertIn("QB rush", records[0]["source_page_text"])
         self.assertIn("QB pass", records[1]["source_page_text"])
+        self.assertEqual(records[0]["source_extraction_mode"], "pdf_text")
         self.assertEqual(records[0]["source_document_page_count"], 3)
         self.assertEqual(records[0]["source_pages_without_records"], [2])
         self.assertIn(
