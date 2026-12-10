@@ -711,6 +711,17 @@ class PlayByPlayImportDialog(QDialog):
                     team_id,
                     reviewer_user_id=self.user_id,
                 )
+                if result.get("status") == "ambiguous":
+                    QMessageBox.information(
+                        self,
+                        "Possible Existing Player",
+                        result["reason"]
+                        + "\n\nThe candidate is now marked for identity review. "
+                        "Select it again to bind it to the correct existing player.",
+                    )
+                    self.refresh_review()
+                    self._show_selected_detail()
+                    return
                 message = (
                     f"Player added to {result['team_name']} and this game's participant list."
                 )
