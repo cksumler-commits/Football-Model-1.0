@@ -22,7 +22,7 @@ class YardlineCalculationTests(unittest.TestCase):
         self.assertIsNone(calculate_yards_gained(40, 60))
 
     def test_goal_to_go_distance_is_capped_by_yards_to_goal(self):
-        self.assertEqual(calculate_next_down_distance(1, 10, 8, -48), (1, 2))
+        self.assertEqual(calculate_next_down_distance(1, 10, 8, -2), (1, 2))
 
     def test_first_down_resets_distance(self):
         self.assertEqual(calculate_next_down_distance(2, 7, 7, 35), (1, 10))

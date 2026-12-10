@@ -6168,21 +6168,21 @@ class FootballApp(QMainWindow):
                                 hash = %s,
                                 rpn = %s,
                                 yards_gained = %s,
-                                yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
-                                down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
-                                distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END,
                                 result_reason = %s,
                                 yardline = %s,
                                 possession_team_id = %s,
-                                game_id = %s
+                                game_id = %s,
+                                yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
+                                down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
+                                distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END
                             WHERE id = %s
                               AND organization_id = %s
                             """,
                                 fields + (
+                                    game_id,
                                     9 in self._pending_autosave_columns.get(row, set()),
                                     4 in self._pending_autosave_columns.get(row, set()),
                                     5 in self._pending_autosave_columns.get(row, set()),
-                                    game_id,
                                     db_id,
                                     self.organization_id,
                              ),
@@ -6437,22 +6437,22 @@ class FootballApp(QMainWindow):
                             hash = %s,
                             rpn = %s,
                             yards_gained = %s,
-                            yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
-                            down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
-                            distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END,
                             result_reason = %s,
                             yardline = %s,
                             possession_team_id = %s,
-                            game_id = %s
+                            game_id = %s,
+                            yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
+                            down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
+                            distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END
                         WHERE id = %s
                           AND organization_id = %s
                           AND game_id = %s
                         """,
                             fields + (
+                                game_id,
                                 9 in edited_columns,
                                 4 in edited_columns,
                                 5 in edited_columns,
-                                game_id,
                                 db_id,
                                 self.organization_id,
                                 game_id,

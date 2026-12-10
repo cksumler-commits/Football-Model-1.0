@@ -7,12 +7,14 @@ on:
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
+      - feature/play-log-workflow-completion
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
+      - feature/play-log-workflow-completion
   workflow_dispatch:
 
 permissions:
