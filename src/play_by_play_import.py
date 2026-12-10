@@ -4102,7 +4102,7 @@ def apply_reconciliation_decision(
                                     participant_event,
                                     role_guess,
                                     reviewer_user_id,
-                                    side_of_ball=candidate["side_of_ball"],
+                                    side_of_ball=side,
                                 )
                 cur.execute(
                     """
