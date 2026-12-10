@@ -1495,7 +1495,7 @@ class RosterMembershipManagementDialog(QDialog):
                 ) = record
 
                 height = (
-                    f"{height_inches // 12}'{height_inches % 12}\\""
+                    f"{height_inches // 12}'{height_inches % 12}\""
                     if height_inches else ""
                 )
 
@@ -1563,7 +1563,7 @@ class RosterMembershipManagementDialog(QDialog):
             QMessageBox.critical(
                 self,
                 "Roster Sheet Load Error",
-                f"Could not load the editable roster sheet:\\n\\n{error}",
+                f"Could not load the editable roster sheet:\n\n{error}",
             )
 
     @staticmethod
