@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 
 from game_participation import sync_game_roster_participants
 from football_participant_roles import save_play_participant
+from statistics_repository import seed_global_stat_catalog
 
 from play_by_play_core import (
     EVENT_ADMIN,
@@ -859,6 +860,156 @@ def _event_to_play_values(event: Mapping[str, Any], game_name: str):
     }
 
 
+
+def _stat_values_for_participant(event: Mapping[str, Any], role: str):
+    """Return only conservative player stat credits supported by the source text."""
+    description = _clean(event.get("description")).casefold()
+    result = _clean(event.get("result")).casefold()
+    event_type = _clean(event.get("event_type")).casefold()
+    play_type = _clean(event.get("play_type")).casefold()
+    yards = event.get("yards_gained")
+    complete = bool(
+        re.search(r"\b(?:complete|completed|caught|reception|touchdown)\b", description)
+        or result in {"complete", "completion", "touchdown"}
+    )
+    touchdown = "touchdown" in description or "touchdown" in result
+    intercepted = "intercept" in description or "intercept" in result
+    fumbled = "fumble" in description
+
+    values = {}
+    if role == "ball_carrier" and (
+        play_type == "run" or re.search(r"\b(?:rush|rushed|run|ran|scramble|kneel)\b", description)
+    ):
+        values["rush_attempts"] = 1
+        if yards is not None:
+            values["rush_yards"] = int(yards)
+        if touchdown:
+            values["rush_touchdowns"] = 1
+        if fumbled:
+            values["rush_fumbles"] = 1
+    elif role == "passer" and (
+        play_type == "pass" or re.search(r"\b(?:pass|incomplete|intercept)\b", description)
+    ):
+        values["pass_attempts"] = 1
+        if complete and not intercepted:
+            values["pass_completions"] = 1
+            if yards is not None:
+                values["pass_yards"] = int(yards)
+            if touchdown:
+                values["pass_touchdowns"] = 1
+        if intercepted:
+            values["interceptions_thrown"] = 1
+    elif role == "receiver":
+        values["targets"] = 1
+        if complete and not intercepted:
+            values["receptions"] = 1
+            if yards is not None:
+                values["receiving_yards"] = int(yards)
+            if touchdown:
+                values["receiving_touchdowns"] = 1
+    elif role == "tackler":
+        values["tackles_solo"] = 1
+    elif role == "assisted_tackler":
+        values["tackles_assisted"] = 1
+    elif role == "forced_fumble":
+        values["forced_fumbles"] = 1
+    elif role == "fumble_recovery":
+        values["fumble_recoveries"] = 1
+    elif role == "interceptor":
+        values["interceptions"] = 1
+    elif role in {"returner", "kick_returner"} and event_type == EVENT_KICKOFF:
+        values["kick_returns"] = 1
+        if yards is not None:
+            values["kick_return_yards"] = int(yards)
+        if touchdown:
+            values["kick_return_touchdowns"] = 1
+    elif role in {"returner", "punt_returner"} and event_type == EVENT_PUNT:
+        values["punt_returns"] = 1
+        if yards is not None:
+            values["punt_return_yards"] = int(yards)
+        if touchdown:
+            values["punt_return_touchdowns"] = 1
+    elif role == "defensive_returner" and yards is not None:
+        values["fumble_return_yards"] = int(yards)
+        if touchdown:
+            values["defensive_touchdowns"] = 1
+    return values
+
+
+def _persist_participant_stat_credits(
+    cur,
+    organization_id: int,
+    game_id: int,
+    play_id: int,
+    participation_id: int,
+    source_record_id: int,
+    event: Mapping[str, Any],
+    role: str,
+    created_by_user_id: int | None,
+):
+    values = _stat_values_for_participant(event, role)
+    if not values:
+        return 0
+    inserted = 0
+    for stat_code, stat_value in values.items():
+        cur.execute(
+            """
+            SELECT id
+            FROM stat_definitions
+            WHERE stat_code = %s
+              AND (organization_id = %s OR organization_id IS NULL)
+              AND scope = 'player'
+              AND is_active = TRUE
+            ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
+            LIMIT 1
+            """,
+            (stat_code, organization_id, organization_id),
+        )
+        definition = cur.fetchone()
+        if definition is None:
+            continue
+        stat_definition_id = definition[0]
+        cur.execute(
+            """
+            SELECT id
+            FROM player_stat_credits
+            WHERE organization_id = %s
+              AND game_id = %s
+              AND game_player_participation_id = %s
+              AND play_id = %s
+              AND stat_definition_id = %s
+              AND data_origin = 'play_by_play_import'
+              AND source_record_id = %s
+            LIMIT 1
+            """,
+            (
+                organization_id, game_id, participation_id, play_id,
+                stat_definition_id, source_record_id,
+            ),
+        )
+        if cur.fetchone() is not None:
+            continue
+        cur.execute(
+            """
+            INSERT INTO player_stat_credits (
+                organization_id, game_id, game_player_participation_id,
+                play_id, stat_definition_id, stat_value, data_origin,
+                record_status, created_by_user_id, source_record_id, notes
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, 'play_by_play_import',
+                    'accepted', %s, %s, %s)
+            """,
+            (
+                organization_id, game_id, participation_id, play_id,
+                stat_definition_id, stat_value, created_by_user_id,
+                source_record_id,
+                "Derived from a human-accepted play-by-play event and participant role.",
+            ),
+        )
+        inserted += 1
+    return inserted
+
+
 def apply_reconciliation_decision(
     connection_factory,
     organization_id: int,
@@ -1093,6 +1244,7 @@ def apply_reconciliation_decision(
                                 """,
                                 (organization_id, source_record_id),
                             )
+                            seed_global_stat_catalog(connection)
                             for participation_id, role_guess, side in cur.fetchall():
                                 save_play_participant(
                                     cur,
@@ -1103,6 +1255,17 @@ def apply_reconciliation_decision(
                                     role_guess,
                                     side_of_ball=side,
                                     notes="Imported from reviewed play-by-play source.",
+                                )
+                                _persist_participant_stat_credits(
+                                    cur,
+                                    organization_id,
+                                    game_id,
+                                    play_id,
+                                    participation_id,
+                                    source_record_id,
+                                    event,
+                                    role_guess,
+                                    reviewer_user_id,
                                 )
                 cur.execute(
                     """
