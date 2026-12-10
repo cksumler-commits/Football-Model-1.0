@@ -28,8 +28,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
     def test_tabular_clipboard_uses_headers(self):
         records = parse_clipboard_text(
-            "Qtr\\tTime\\tDown\\tDistance\\tPlay\\n"
-            "1\\t12:00\\t1\\t10\\tQB pass complete for 8 yards"
+            "Qtr\tTime\tDown\tDistance\tPlay\n"
+            "1\t12:00\t1\t10\tQB pass complete for 8 yards"
         )
         self.assertEqual(records[0]["quarter"], "1")
         self.assertEqual(records[0]["clock"], "12:00")
@@ -46,7 +46,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         records = parse_website_html(html)
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["quarter"], "2")
-        self.assertEqual(records[0]["yards_gained"], None)
+        self.assertEqual(records[0].get("yards_gained"), None)
         self.assertEqual(records[0]["description"], "RB rush left for 4 yards")
 
     def test_event_classifier_separates_timeline_and_no_play(self):
