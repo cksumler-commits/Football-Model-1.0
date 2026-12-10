@@ -128,17 +128,30 @@ def calculate_play_log_updates(
 
     Manual and source values are authoritative. Values owned by the
     auto-calculator are recalculated or cleared when the preceding play,
-    sequence boundary, or event changes.
+    sequence boundary, or event changes. A working copy allows a correction
+    to propagate through several consecutive plays in one pass.
     """
     updates: dict[int, dict[str, Any]] = {}
+    working = [dict(play) for play in plays]
 
-    for index, current in enumerate(plays):
+    def write_auto(play: dict[str, Any], field: str, value: Any) -> None:
+        play_id = play.get("id")
+        if play_id is None:
+            return
+        if play.get(field) == value and _field_origin(play, field) == "auto":
+            return
+        play[field] = value
+        play[f"{field}_origin"] = "auto"
+        updates.setdefault(int(play_id), {})[field] = value
+        updates[int(play_id)][f"{field}_origin"] = "auto"
+
+    for index, current in enumerate(working):
         current_id = current.get("id")
         if current_id is None:
             continue
 
         current_gain_origin = _field_origin(current, "yards_gained")
-        next_play = plays[index + 1] if index + 1 < len(plays) else None
+        next_play = working[index + 1] if index + 1 < len(working) else None
         eligible_pair = (
             next_play is not None
             and not bool(current.get("drive_ended"))
@@ -163,23 +176,20 @@ def calculate_play_log_updates(
         if current_gain_origin == "auto":
             gain = calculated_gain
             if current.get("yards_gained") != gain:
-                updates.setdefault(int(current_id), {})["yards_gained"] = gain
-                updates[int(current_id)]["yards_gained_origin"] = "auto"
+                write_auto(current, "yards_gained", gain)
         elif (
             current_gain_origin == "unset"
             and current.get("yards_gained") is None
         ):
             gain = calculated_gain
             if gain is not None:
-                updates.setdefault(int(current_id), {})["yards_gained"] = gain
-                updates[int(current_id)]["yards_gained_origin"] = "auto"
+                write_auto(current, "yards_gained", gain)
         else:
             gain = current.get("yards_gained")
 
         if next_play is None or next_play.get("id") is None:
             continue
 
-        next_id = int(next_play["id"])
         next_yardline_origin = _field_origin(next_play, "yardline")
         next_down_origin = _field_origin(next_play, "down")
         next_distance_origin = _field_origin(next_play, "distance")
@@ -196,26 +206,22 @@ def calculate_play_log_updates(
 
         if next_yardline_origin == "auto":
             if next_play.get("yardline") != predicted_yardline:
-                updates.setdefault(next_id, {})["yardline"] = predicted_yardline
-                updates[next_id]["yardline_origin"] = "auto"
+                write_auto(next_play, "yardline", predicted_yardline)
         elif (
             next_yardline_origin == "unset"
             and next_play.get("yardline") is None
             and predicted_yardline is not None
         ):
-            updates.setdefault(next_id, {})["yardline"] = predicted_yardline
-            updates[next_id]["yardline_origin"] = "auto"
+            write_auto(next_play, "yardline", predicted_yardline)
 
         if not eligible_pair:
             if next_down_origin == "auto" and next_play.get("down") is not None:
-                updates.setdefault(next_id, {})["down"] = None
-                updates[next_id]["down_origin"] = "auto"
+                write_auto(next_play, "down", None)
             if (
                 next_distance_origin == "auto"
                 and next_play.get("distance") is not None
             ):
-                updates.setdefault(next_id, {})["distance"] = None
-                updates[next_id]["distance_origin"] = "auto"
+                write_auto(next_play, "distance", None)
             continue
 
         next_yardline_for_situation = (
@@ -240,27 +246,23 @@ def calculate_play_log_updates(
         if next_down_origin == "auto":
             value = situation[0] if situation is not None else None
             if next_play.get("down") != value:
-                updates.setdefault(next_id, {})["down"] = value
-                updates[next_id]["down_origin"] = "auto"
+                write_auto(next_play, "down", value)
         elif (
             next_down_origin == "unset"
             and next_play.get("down") is None
             and situation is not None
         ):
-            updates.setdefault(next_id, {})["down"] = situation[0]
-            updates[next_id]["down_origin"] = "auto"
+            write_auto(next_play, "down", situation[0])
 
         if next_distance_origin == "auto":
             value = situation[1] if situation is not None else None
             if next_play.get("distance") != value:
-                updates.setdefault(next_id, {})["distance"] = value
-                updates[next_id]["distance_origin"] = "auto"
+                write_auto(next_play, "distance", value)
         elif (
             next_distance_origin == "unset"
             and next_play.get("distance") is None
             and situation is not None
         ):
-            updates.setdefault(next_id, {})["distance"] = situation[1]
-            updates[next_id]["distance_origin"] = "auto"
+            write_auto(next_play, "distance", situation[1])
 
     return updates
