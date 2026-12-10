@@ -838,7 +838,7 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
         for match in re.finditer(pattern, text, re.I):
             if not any(
                 item["action_type"] == action_type
-                and item["source_context_before"].casefold().endswith(match.group(0).casefold())
+                and abs(item.get("_source_offset", len(text)) - match.start()) <= 100
                 for item in actions
             ):
                 actions.append({
