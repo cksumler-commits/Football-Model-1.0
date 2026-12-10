@@ -533,6 +533,15 @@ def _merge_website_record_sets(
     return records
 
 
+def _mark_static_website_fallback(
+    records: list[dict[str, Any]], warning: str
+) -> list[dict[str, Any]]:
+    for record in records:
+        record["extraction_warning"] = warning
+        record["source_extraction_mode"] = "static_html_fallback"
+    return records
+
+
 def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
     """Fetch a public PBP page, with optional Playwright fallback for JS sites."""
     normalized_url = _clean(url)
@@ -581,7 +590,10 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         if static_records and recognizable_static_event:
-            return static_records
+            return _mark_static_website_fallback(
+                static_records,
+                "Playwright is not installed. Static HTML was imported, but a JavaScript-rendered source may contain additional rows. Install Playwright and its Chromium browser for a rendered-page completeness check.",
+            )
         detail = (
             f" The static request also failed: {request_error}"
             if request_error is not None else
@@ -620,7 +632,10 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         ):
             raise
         if static_records and recognizable_static_event:
-            return static_records
+            return _mark_static_website_fallback(
+                static_records,
+                f"Rendered-page extraction failed; only static HTML was imported: {error}",
+            )
         raise ValueError(
             "Could not read the website with either the static HTML or browser "
             f"importer: {error}"
