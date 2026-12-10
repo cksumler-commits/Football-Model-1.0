@@ -213,8 +213,13 @@ def calculate_play_log_updates(
         if "yardline" not in current_edits or index == 0:
             continue
         previous = working[index - 1]
+        previous_edits = (
+            set(explicit_edits.get(int(previous["id"]), set()))
+            if previous.get("id") is not None else set()
+        )
         if (
-            previous.get("id") is None
+            "yards_gained" in previous_edits
+            or previous.get("id") is None
             or bool(previous.get("drive_ended"))
             or previous.get("series_number") is None
             or previous.get("series_number") != current.get("series_number")
