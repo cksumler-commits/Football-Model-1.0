@@ -21,6 +21,8 @@ def _is_source_metadata_field(display_name):
     label = str(display_name or "").strip().casefold()
     if label == "profile url":
         return False
+    if label in {"table index", "table row", "title"}:
+        return True
     return label.startswith((
         "source:", "source ", "website source:", "pdf source:",
         "clipboard source:", "website import status", "pdf import status",
@@ -104,6 +106,7 @@ class PrimaryTeamRosterPage(QWidget):
         self.table = RosterSheetTable(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
         self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(True)
         self.table.setWordWrap(False)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ContiguousSelection)
