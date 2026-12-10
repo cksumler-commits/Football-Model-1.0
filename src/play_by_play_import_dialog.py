@@ -209,8 +209,31 @@ class PlayByPlayImportDialog(QDialog):
                 source_file_name=source_file_name,
                 created_by_user_id=self.user_id,
             )
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_metadata
+                        FROM play_import_batches
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (self.batch_id, self.organization_id),
+                    )
+                    metadata_row = cursor.fetchone()
+            metadata = metadata_row[0] if metadata_row else {}
+            if isinstance(metadata, str):
+                metadata = json.loads(metadata)
+            detected_names = metadata.get("detected_team_names") or []
+            if detected_names:
+                team_summary = "Teams detected: " + " / ".join(detected_names)
+            else:
+                team_summary = (
+                    "No team names found in the source header; player rosters "
+                    "and explicit team labels will be used where available."
+                )
             self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(records)} source records staged"
+                f"Import #{self.batch_id} — {len(records)} source records staged. "
+                f"{team_summary}"
             )
             self.refresh_review()
         except Exception as error:
