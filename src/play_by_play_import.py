@@ -1385,6 +1385,291 @@ def _recalculate_team_game_stats(
                 )
 
 
+def _resolve_possession_team_id(cur, organization_id: int, team_name: str | None):
+    name = _clean(team_name)
+    if not name:
+        return None
+    cur.execute(
+        """
+        SELECT id
+        FROM teams
+        WHERE organization_id = %s
+          AND (
+              LOWER(name) = LOWER(%s)
+              OR LOWER(COALESCE(abbreviation, '')) = LOWER(%s)
+          )
+        ORDER BY id
+        LIMIT 2
+        """,
+        (organization_id, name, name),
+    )
+    matches = cur.fetchall()
+    return matches[0][0] if len(matches) == 1 else None
+
+
+def _insert_imported_play(
+    cur,
+    organization_id: int,
+    game_id: int,
+    game_name: str,
+    event: Mapping[str, Any],
+    play_number: int,
+):
+    values = _event_to_play_values(event, game_name)
+    possession_team_id = _resolve_possession_team_id(
+        cur, organization_id, event.get("possession_team_name")
+    )
+    cur.execute(
+        """
+        INSERT INTO plays (
+            game_name, series_number, play_number, quarter, game_time,
+            down, distance, hash, rpn, yards_gained, result_reason,
+            yardline, organization_id, game_id, event_type, possession_team_id
+        )
+        VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
+                %s, NULL, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            game_name, play_number, values["quarter"], values["game_time"],
+            values["down"], values["distance"], values["rpn"],
+            values["yards_gained"], values["result_reason"],
+            organization_id, game_id, values["event_type"], possession_team_id,
+        ),
+    )
+    return cur.fetchone()[0]
+
+
+def _apply_split_correction(
+    connection,
+    cur,
+    organization_id: int,
+    game_id: int,
+    game_name: str,
+    batch_id: int,
+    source_record_id: int,
+    reconciliation_id: int,
+    existing_play_id: int | None,
+    corrected_records: list[Mapping[str, Any]],
+    reviewer_user_id: int | None,
+    overwrite_existing: bool,
+    apply_participants: bool,
+):
+    if not isinstance(corrected_records, list) or len(corrected_records) < 2:
+        raise ValueError(
+            "A combined event must be corrected into at least two separate play rows."
+        )
+    events = normalize_events(corrected_records)
+    if len(events) < 2 or any(event.event_type in _TIMELINE_ONLY for event in events):
+        raise ValueError(
+            "Split corrections must contain at least two actual football play events."
+        )
+
+    sync_game_roster_participants(cur, organization_id, game_id)
+    participants = _load_game_participants(cur, organization_id, game_id)
+
+    cur.execute(
+        """
+        UPDATE play_import_participant_candidates
+        SET match_status = 'rejected',
+            notes = 'Superseded by the reviewed split correction.'
+        WHERE organization_id = %s AND source_record_id = %s
+          AND play_id IS NULL
+        """,
+        (organization_id, source_record_id),
+    )
+    cur.execute(
+        """
+        SELECT COALESCE(MAX(play_number), 0) + 1
+        FROM plays
+        WHERE organization_id = %s AND game_id = %s
+        """,
+        (organization_id, game_id),
+    )
+    next_play_number = cur.fetchone()[0]
+
+    play_ids = []
+    for event_index, normalized_event in enumerate(events):
+        event = normalized_event.to_dict()
+        if event_index == 0 and existing_play_id is not None:
+            values = _event_to_play_values(event, game_name)
+            cur.execute(
+                """
+                SELECT quarter, game_time, down, distance, rpn,
+                       yards_gained, result_reason, event_type
+                FROM plays
+                WHERE id = %s AND organization_id = %s AND game_id = %s
+                FOR UPDATE
+                """,
+                (existing_play_id, organization_id, game_id),
+            )
+            current = cur.fetchone()
+            if current is None:
+                raise ValueError("The existing play selected for splitting no longer exists.")
+            proposed = [
+                values["quarter"], values["game_time"], values["down"],
+                values["distance"], values["rpn"], values["yards_gained"],
+                values["result_reason"], values["event_type"],
+            ]
+            if not overwrite_existing and any(
+                old not in (None, "") and new not in (None, "") and old != new
+                for old, new in zip(current, proposed)
+            ):
+                raise ValueError(
+                    "Splitting this event would replace populated play fields. "
+                    "Enable the explicit overwrite option and try again."
+                )
+            merged = [
+                new if overwrite_existing or old in (None, "") else old
+                for old, new in zip(current, proposed)
+            ]
+            cur.execute(
+                """
+                UPDATE plays
+                SET quarter = %s, game_time = %s, down = %s,
+                    distance = %s, rpn = %s, yards_gained = %s,
+                    result_reason = %s, event_type = %s
+                WHERE id = %s AND organization_id = %s AND game_id = %s
+                """,
+                tuple(merged) + (existing_play_id, organization_id, game_id),
+            )
+            play_id = existing_play_id
+        else:
+            play_id = _insert_imported_play(
+                cur, organization_id, game_id, game_name,
+                event, next_play_number,
+            )
+            next_play_number += 1
+        play_ids.append(play_id)
+
+        if source_record_id is not None:
+            cur.execute(
+                """
+                INSERT INTO play_import_record_play_links (
+                    organization_id, source_record_id, play_id, relationship_type
+                )
+                VALUES (%s, %s, %s, 'split')
+                ON CONFLICT (source_record_id, play_id) DO NOTHING
+                """,
+                (organization_id, source_record_id, play_id),
+            )
+
+        candidate_rows = _participant_candidates(
+            normalized_event.description, participants
+        )
+        for candidate in candidate_rows:
+            cur.execute(
+                """
+                INSERT INTO play_import_participant_candidates (
+                    organization_id, game_id, source_record_id, play_id,
+                    source_jersey_number, source_player_name, participant_yards,
+                    role_guess, side_of_ball, match_status, confidence,
+                    game_player_participation_id, player_id, team_id, notes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    organization_id, game_id, source_record_id, play_id,
+                    candidate["source_jersey_number"],
+                    candidate["source_player_name"], candidate["participant_yards"],
+                    candidate["role_guess"], candidate["side_of_ball"],
+                    candidate["match_status"], candidate["confidence"],
+                    candidate["game_player_participation_id"],
+                    candidate["player_id"], candidate["team_id"],
+                    candidate["notes"],
+                ),
+            )
+            if (
+                apply_participants
+                and candidate["match_status"] == "matched"
+                and candidate["game_player_participation_id"]
+                and candidate["role_guess"]
+            ):
+                save_play_participant(
+                    cur, organization_id, game_id, play_id,
+                    candidate["game_player_participation_id"],
+                    candidate["role_guess"],
+                    side_of_ball=candidate["side_of_ball"],
+                    notes="Imported from reviewed split play-by-play event.",
+                )
+                seed_global_stat_catalog(connection)
+                participant_event = dict(event)
+                if candidate["participant_yards"] is not None:
+                    participant_event["yards_gained"] = candidate["participant_yards"]
+                _persist_participant_stat_credits(
+                    cur, organization_id, game_id, play_id,
+                    candidate["game_player_participation_id"],
+                    source_record_id, participant_event,
+                    candidate["role_guess"], reviewer_user_id,
+                )
+
+    first_play_id = play_ids[0]
+    cur.execute(
+        """
+        UPDATE play_import_source_records
+        SET record_status = 'matched', matched_play_id = %s
+        WHERE id = %s AND organization_id = %s
+        """,
+        (first_play_id, source_record_id, organization_id),
+    )
+    cur.execute(
+        """
+        UPDATE play_import_reconciliations
+        SET decision_status = 'corrected',
+            reviewer_user_id = %s,
+            reviewed_at = CURRENT_TIMESTAMP,
+            proposed_payload = %s::jsonb
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            reviewer_user_id,
+            json.dumps(
+                {"split_events": [event.to_dict() for event in events]},
+                default=str,
+            ),
+            reconciliation_id, organization_id,
+        ),
+    )
+    cur.execute(
+        """
+        UPDATE play_import_batches b
+        SET import_status = CASE
+            WHEN EXISTS (
+                SELECT 1 FROM play_import_reconciliations r
+                WHERE r.import_batch_id = b.id
+                  AND r.organization_id = b.organization_id
+                  AND r.decision_status = 'pending'
+            ) THEN 'reconciliation_required'
+            ELSE 'accepted'
+        END,
+        completed_at = CASE
+            WHEN NOT EXISTS (
+                SELECT 1 FROM play_import_reconciliations r
+                WHERE r.import_batch_id = b.id
+                  AND r.organization_id = b.organization_id
+                  AND r.decision_status = 'pending'
+            ) THEN CURRENT_TIMESTAMP
+            ELSE NULL
+        END
+        WHERE b.id = %s AND b.organization_id = %s
+        """,
+        (batch_id, organization_id),
+    )
+    cur.execute(
+        """
+        SELECT import_status FROM play_import_batches
+        WHERE id = %s AND organization_id = %s
+        """,
+        (batch_id, organization_id),
+    )
+    if cur.fetchone()[0] == "accepted":
+        _recalculate_team_game_stats(
+            connection, cur, organization_id, game_id,
+            reviewer_user_id, batch_id,
+        )
+    return first_play_id
+
+
 def apply_reconciliation_decision(
     connection_factory,
     organization_id: int,
