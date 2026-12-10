@@ -5789,7 +5789,7 @@ class FootballApp(QMainWindow):
                     SELECT
                         id, series_number, down, distance, yardline,
                         yards_gained, possession_team_id, event_type, rpn,
-                        drive_ended, down_origin, distance_origin,
+                        result_reason, drive_ended, down_origin, distance_origin,
                         yards_gained_origin
                     FROM plays
                     WHERE game_id = %s AND organization_id = %s
