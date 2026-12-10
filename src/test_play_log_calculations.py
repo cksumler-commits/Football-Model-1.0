@@ -1,6 +1,7 @@
 import unittest
 
 from play_log_calculations import (
+    advance_yardline,
     calculate_next_down_distance,
     calculate_play_log_updates,
     calculate_yards_gained,
@@ -22,6 +23,16 @@ class YardlineCalculationTests(unittest.TestCase):
         self.assertIsNone(yardline_progress(0))
         self.assertIsNone(calculate_yards_gained(None, 40))
         self.assertIsNone(calculate_yards_gained(40, 60))
+
+    def test_advance_yardline_same_side_and_across_midfield(self):
+        self.assertEqual(advance_yardline(-40, 7), -47)
+        self.assertEqual(advance_yardline(-49, 7), 44)
+        self.assertEqual(advance_yardline(44, -7), -49)
+
+    def test_advance_yardline_does_not_guess_outside_field(self):
+        self.assertIsNone(advance_yardline(-1, -2))
+        self.assertIsNone(advance_yardline(1, 100))
+        self.assertIsNone(advance_yardline(None, 7))
 
     def test_goal_to_go_distance_is_capped_by_yards_to_goal(self):
         self.assertEqual(calculate_next_down_distance(1, 10, 10, 2), (1, 2))
@@ -45,6 +56,7 @@ class PlaySequenceCalculationTests(unittest.TestCase):
             "down": down,
             "distance": distance,
             "yardline": yardline,
+            "yardline_origin": "manual" if yardline is not None else "unset",
             "yards_gained": yards,
             "possession_team_id": possession,
             "event_type": None,
@@ -116,6 +128,61 @@ class PlaySequenceCalculationTests(unittest.TestCase):
             ),
         ]
         self.assertEqual(calculate_play_log_updates(plays), {})
+
+    def test_manual_gain_populates_next_yardline(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=7,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(2, 1),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertEqual(updates[2]["yardline"], 33)
+        self.assertEqual(updates[2]["yardline_origin"], "auto")
+
+    def test_manual_gain_change_recalculates_auto_yardlines_downstream(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, yards=10,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, yardline=30, yards=5,
+                yardline_origin="auto", yards_gained_origin="manual",
+            ),
+            self.make_play(3, 1, yardline=None),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertEqual(updates[2]["yardline"], 30)
+        self.assertEqual(updates[3]["yardline"], 25)
+
+    def test_manual_or_source_yardline_is_never_overwritten(self):
+        for origin in ("manual", "source"):
+            plays = [
+                self.make_play(
+                    1, 1, 1, 10, 40, yards=7,
+                    yards_gained_origin="manual",
+                ),
+                self.make_play(
+                    2, 1, yardline=35, yardline_origin=origin,
+                ),
+            ]
+            updates = calculate_play_log_updates(plays)
+            self.assertNotIn("yardline", updates.get(2, {}))
+
+    def test_clears_auto_yardline_when_previous_play_becomes_ineligible(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, 40, rpn="N",
+            ),
+            self.make_play(
+                2, 1, yardline=33, yardline_origin="auto",
+            ),
+        ]
+        updates = calculate_play_log_updates(plays)
+        self.assertIsNone(updates[2]["yardline"])
+        self.assertEqual(updates[2]["yardline_origin"], "auto")
 
     def test_does_not_calculate_across_drives_or_possessions(self):
         plays = [
