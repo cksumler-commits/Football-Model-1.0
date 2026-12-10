@@ -920,6 +920,17 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
+                    SELECT source_metadata -> 'detected_team_names'
+                    FROM play_import_batches
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                detected_team_names = cursor.fetchone()[0]
+                self.assertIn("University of Arkansas at Pine Bluff", detected_team_names)
+
+                cursor.execute(
+                    """
                     SELECT c.match_status, c.player_id, c.team_id,
                            c.game_player_participation_id, p.full_name,
                            p.needs_identity_review, gp.participation_status
