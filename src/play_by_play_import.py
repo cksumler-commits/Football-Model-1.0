@@ -775,45 +775,40 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
     )
     columns = [column.name for column in cur.description]
     participants = [dict(zip(columns, row)) for row in cur.fetchall()]
-    known_player_ids = {item["player_id"] for item in participants}
     cur.execute(
         """
-        SELECT season, home_team_id, away_team_id
-        FROM games
-        WHERE organization_id = %s AND id = %s
+        SELECT p.id, p.full_name, p.first_name, p.last_name
+        FROM players p
+        JOIN games g
+          ON g.organization_id = p.organization_id
+         AND g.id = %s
+        WHERE p.organization_id = %s
+          AND p.archived_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM game_player_participation gp
+              WHERE gp.organization_id = p.organization_id
+                AND gp.game_id = g.id
+                AND gp.player_id = p.id
+          )
+          AND g.season IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM roster_memberships rm
+              JOIN team_rosters tr
+                ON tr.id = rm.roster_id
+               AND tr.organization_id = rm.organization_id
+              WHERE rm.organization_id = p.organization_id
+                AND rm.player_id = p.id
+                AND rm.archived_at IS NULL
+                AND tr.season = g.season
+                AND tr.team_id IS DISTINCT FROM g.home_team_id
+                AND tr.team_id IS DISTINCT FROM g.away_team_id
+          )
+        ORDER BY p.id
         """,
-        (organization_id, game_id),
+        (game_id, organization_id),
     )
-    game = cur.fetchone()
-    if game is not None and game[0] is not None:
-        season, home_team_id, away_team_id = game
-        game_team_ids = [
-            team_id for team_id in (home_team_id, away_team_id)
-            if team_id is not None
-        ]
-        cur.execute(
-            """
-            SELECT p.id, p.full_name, p.first_name, p.last_name
-            FROM players p
-            WHERE p.organization_id = %s
-              AND p.archived_at IS NULL
-              AND NOT (p.id = ANY(%s))
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM roster_memberships rm
-                  JOIN team_rosters tr
-                    ON tr.id = rm.roster_id
-                   AND tr.organization_id = rm.organization_id
-                  WHERE rm.organization_id = p.organization_id
-                    AND rm.player_id = p.id
-                    AND rm.archived_at IS NULL
-                    AND tr.season = %s
-                    AND tr.team_id <> ALL(%s)
-              )
-            ORDER BY p.id
-            """,
-            (organization_id, list(known_player_ids), season, game_team_ids),
-        )
         for player_id, full_name, first_name, last_name in cur.fetchall():
             participants.append({
                 "participation_id": None,
