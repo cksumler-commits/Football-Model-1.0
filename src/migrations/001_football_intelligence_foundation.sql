@@ -1,0 +1,270 @@
+-- Additive desktop football intelligence schema.
+-- Existing game location text and historical records are intentionally untouched.
+
+ALTER TABLE games
+    ADD COLUMN IF NOT EXISTS home_team_id INTEGER,
+    ADD COLUMN IF NOT EXISTS away_team_id INTEGER;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'games_home_team_id_fkey'
+          AND conrelid = 'games'::regclass
+    ) THEN
+        ALTER TABLE games
+            ADD CONSTRAINT games_home_team_id_fkey
+            FOREIGN KEY (home_team_id) REFERENCES teams(id);
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'games_away_team_id_fkey'
+          AND conrelid = 'games'::regclass
+    ) THEN
+        ALTER TABLE games
+            ADD CONSTRAINT games_away_team_id_fkey
+            FOREIGN KEY (away_team_id) REFERENCES teams(id);
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS game_player_participation (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    player_id INTEGER NOT NULL REFERENCES players(id),
+    roster_membership_id BIGINT,
+    participation_status VARCHAR(32) NOT NULL DEFAULT 'unknown',
+    is_starter BOOLEAN NOT NULL DEFAULT FALSE,
+    jersey_number_snapshot VARCHAR(20),
+    position_snapshot VARCHAR(80),
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT game_player_participation_status_check
+        CHECK (participation_status IN (
+            'unknown', 'active', 'inactive', 'played', 'did_not_play',
+            'injured', 'suspended'
+        )),
+    CONSTRAINT game_player_participation_game_player_key
+        UNIQUE (organization_id, game_id, player_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_player_participation_game_team
+    ON game_player_participation (organization_id, game_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_game_player_participation_player
+    ON game_player_participation (organization_id, player_id, game_id);
+
+CREATE TABLE IF NOT EXISTS player_identity_aliases (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    alias_type VARCHAR(24) NOT NULL,
+    alias_value TEXT NOT NULL,
+    normalized_value TEXT NOT NULL,
+    data_source_id BIGINT,
+    import_batch_id BIGINT,
+    source_record_id BIGINT,
+    verification_status VARCHAR(24) NOT NULL DEFAULT 'pending',
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT player_identity_alias_type_check
+        CHECK (alias_type IN ('name', 'external_id')),
+    CONSTRAINT player_identity_alias_status_check
+        CHECK (verification_status IN ('pending', 'verified', 'rejected'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_identity_alias_lookup
+    ON player_identity_aliases
+       (organization_id, alias_type, normalized_value, verification_status);
+CREATE INDEX IF NOT EXISTS idx_player_identity_alias_player
+    ON player_identity_aliases (organization_id, player_id);
+
+CREATE TABLE IF NOT EXISTS stat_definitions (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER REFERENCES organizations(id) ON DELETE CASCADE,
+    stat_code VARCHAR(64) NOT NULL,
+    stat_name VARCHAR(120) NOT NULL,
+    category VARCHAR(80) NOT NULL,
+    scope VARCHAR(16) NOT NULL,
+    unit VARCHAR(40) NOT NULL DEFAULT 'count',
+    aggregation_method VARCHAR(24) NOT NULL DEFAULT 'sum',
+    is_derived BOOLEAN NOT NULL DEFAULT FALSE,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    description TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT stat_definitions_scope_check
+        CHECK (scope IN ('player', 'team')),
+    CONSTRAINT stat_definitions_aggregation_check
+        CHECK (aggregation_method IN (
+            'sum', 'max', 'min', 'average', 'ratio', 'weighted'
+        ))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stat_definitions_global_code
+    ON stat_definitions (stat_code)
+    WHERE organization_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_stat_definitions_org_code
+    ON stat_definitions (organization_id, stat_code)
+    WHERE organization_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_stat_definitions_org_scope
+    ON stat_definitions (organization_id, scope, is_active, display_order);
+
+CREATE TABLE IF NOT EXISTS play_participants (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    play_id INTEGER NOT NULL REFERENCES plays(id) ON DELETE CASCADE,
+    game_player_participation_id BIGINT NOT NULL
+        REFERENCES game_player_participation(id) ON DELETE CASCADE,
+    participation_role VARCHAR(64) NOT NULL,
+    side_of_ball VARCHAR(24) NOT NULL DEFAULT 'unknown',
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT play_participants_side_check
+        CHECK (side_of_ball IN ('offense', 'defense', 'special_teams', 'unknown')),
+    CONSTRAINT play_participants_play_player_role_key
+        UNIQUE (play_id, game_player_participation_id, participation_role)
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_participants_game
+    ON play_participants (organization_id, game_id, play_id);
+
+CREATE TABLE IF NOT EXISTS player_stat_credits (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    game_player_participation_id BIGINT NOT NULL
+        REFERENCES game_player_participation(id),
+    play_id INTEGER REFERENCES plays(id) ON DELETE SET NULL,
+    stat_definition_id BIGINT NOT NULL REFERENCES stat_definitions(id),
+    stat_value NUMERIC(14, 3) NOT NULL,
+    data_origin VARCHAR(32) NOT NULL DEFAULT 'manual',
+    record_status VARCHAR(24) NOT NULL DEFAULT 'accepted',
+    created_by_user_id INTEGER,
+    source_record_id BIGINT,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT player_stat_credits_origin_check
+        CHECK (data_origin IN (
+            'manual', 'manual_entry', 'coach_entered', 'coach_adjusted',
+            'coach', 'user_entered', 'official_box_score',
+            'play_by_play_import', 'calculated', 'system'
+        )),
+    CONSTRAINT player_stat_credits_status_check
+        CHECK (record_status IN ('accepted', 'pending', 'rejected', 'superseded'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_stat_credits_game
+    ON player_stat_credits (organization_id, game_id, stat_definition_id);
+CREATE INDEX IF NOT EXISTS idx_player_stat_credits_participation
+    ON player_stat_credits (organization_id, game_player_participation_id);
+CREATE INDEX IF NOT EXISTS idx_player_stat_credits_play
+    ON player_stat_credits (organization_id, play_id)
+    WHERE play_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS team_game_stat_records (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    team_id INTEGER NOT NULL REFERENCES teams(id),
+    stat_definition_id BIGINT NOT NULL REFERENCES stat_definitions(id),
+    stat_value NUMERIC(14, 3) NOT NULL,
+    data_origin VARCHAR(32) NOT NULL DEFAULT 'manual',
+    record_status VARCHAR(24) NOT NULL DEFAULT 'accepted',
+    created_by_user_id INTEGER,
+    source_record_id BIGINT,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT team_game_stat_records_origin_check
+        CHECK (data_origin IN (
+            'manual', 'manual_entry', 'coach_entered', 'coach_adjusted',
+            'coach', 'user_entered', 'official_box_score',
+            'play_by_play_import', 'calculated', 'system'
+        )),
+    CONSTRAINT team_game_stat_records_status_check
+        CHECK (record_status IN ('accepted', 'pending', 'rejected', 'superseded'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_game_stat_records_game
+    ON team_game_stat_records (organization_id, game_id, team_id, stat_definition_id);
+
+CREATE TABLE IF NOT EXISTS play_import_batches (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    source_type VARCHAR(24) NOT NULL,
+    source_reference TEXT,
+    source_url TEXT,
+    source_file_name TEXT,
+    import_status VARCHAR(32) NOT NULL DEFAULT 'staged',
+    source_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_by_user_id INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMPTZ,
+    CONSTRAINT play_import_batches_source_check
+        CHECK (source_type IN ('website', 'clipboard', 'pdf', 'manual', 'other')),
+    CONSTRAINT play_import_batches_status_check
+        CHECK (import_status IN (
+            'staged', 'parsed', 'reconciliation_required', 'accepted',
+            'rejected', 'failed'
+        ))
+);
+
+CREATE TABLE IF NOT EXISTS play_import_source_records (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    import_batch_id BIGINT NOT NULL
+        REFERENCES play_import_batches(id) ON DELETE CASCADE,
+    source_sequence INTEGER NOT NULL,
+    source_record_key TEXT,
+    source_text TEXT NOT NULL,
+    raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    normalized_event_type VARCHAR(32) NOT NULL DEFAULT 'unknown',
+    normalized_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    source_fingerprint VARCHAR(64),
+    record_status VARCHAR(24) NOT NULL DEFAULT 'pending',
+    matched_play_id INTEGER REFERENCES plays(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT play_import_source_records_status_check
+        CHECK (record_status IN (
+            'pending', 'matched', 'inserted', 'ignored', 'rejected', 'conflict'
+        )),
+    CONSTRAINT play_import_source_records_batch_sequence_key
+        UNIQUE (import_batch_id, source_sequence)
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_import_source_records_batch_status
+    ON play_import_source_records (import_batch_id, record_status);
+
+CREATE TABLE IF NOT EXISTS play_import_reconciliations (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    import_batch_id BIGINT NOT NULL
+        REFERENCES play_import_batches(id) ON DELETE CASCADE,
+    source_record_id BIGINT NOT NULL
+        REFERENCES play_import_source_records(id) ON DELETE CASCADE,
+    existing_play_id INTEGER REFERENCES plays(id) ON DELETE SET NULL,
+    proposed_action VARCHAR(24) NOT NULL,
+    conflict_type VARCHAR(40),
+    decision_status VARCHAR(24) NOT NULL DEFAULT 'pending',
+    before_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    proposed_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    reviewer_user_id INTEGER,
+    reviewed_at TIMESTAMPTZ,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT play_import_reconciliations_action_check
+        CHECK (proposed_action IN (
+            'insert', 'update', 'ignore', 'split', 'combine', 'unmatched'
+        )),
+    CONSTRAINT play_import_reconciliations_status_check
+        CHECK (decision_status IN ('pending', 'accepted', 'rejected', 'corrected'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_import_reconciliations_pending
+    ON play_import_reconciliations (organization_id, import_batch_id, decision_status);
