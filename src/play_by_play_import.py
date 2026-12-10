@@ -3089,6 +3089,15 @@ def apply_reconciliation_decision(
                                     notes="Imported from reviewed play-by-play source.",
                                     data_origin="play_by_play_import",
                                 )
+                                cur.execute(
+                                    """
+                                    UPDATE game_player_participation
+                                    SET participation_status = 'played',
+                                        updated_at = CURRENT_TIMESTAMP
+                                    WHERE organization_id = %s AND game_id = %s AND id = %s
+                                    """,
+                                    (organization_id, game_id, participation_id),
+                                )
                                 participant_event = dict(event)
                                 if participant_yards is not None:
                                     participant_event["yards_gained"] = participant_yards
