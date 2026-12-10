@@ -261,24 +261,67 @@ class TeamManagementDialog(QDialog):
     def save_team(self):
         name = self.name_input.text().strip()
         abbreviation = self.abbreviation_input.text().strip() or None
-        if normalize_team_name(name) in {
-            "uapb", "goldenlions", "universityofarkansasatpinebluff"
-        }:
-            if (
-                self.selected_team_id is not None
-                and normalize_team_name(name) not in {
-                    "uapb", "universityofarkansasatpinebluff"
+        uapb_alias_keys = {
+            "uapb",
+            "goldenlions",
+            "arkansaspinebluff",
+            "universityofarkansasatpinebluff",
+            "universityofarkansaspinebluff",
+        }
+        requested_uapb_identity = normalize_team_name(name) in uapb_alias_keys
+        if requested_uapb_identity and self.selected_team_id is not None:
+            try:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT name, COALESCE(abbreviation, '')
+                            FROM teams
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (self.selected_team_id, self.organization_id),
+                        )
+                        existing_team = cursor.fetchone()
+                        cursor.execute(
+                            """
+                            SELECT alias_key
+                            FROM team_aliases
+                            WHERE organization_id = %s AND team_id = %s
+                            """,
+                            (self.organization_id, self.selected_team_id),
+                        )
+                        existing_alias_keys = {
+                            row[0] for row in cursor.fetchall()
+                        }
+                existing_identity_keys = {
+                    normalize_team_name(existing_team[0]) if existing_team else "",
+                    normalize_team_name(existing_team[1]) if existing_team else "",
+                    *existing_alias_keys,
                 }
-            ):
+                if not existing_identity_keys.intersection(uapb_alias_keys):
+                    QMessageBox.warning(
+                        self,
+                        "Cannot Repurpose an Existing Team",
+                        "This team is not the UAPB identity. Create a separate UAPB team "
+                        "or add a nickname as an alias; do not rename another program.",
+                    )
+                    return
+            except Exception as error:
                 QMessageBox.warning(
                     self,
-                    "Use the Canonical Team",
-                    "Golden Lions is an alias of University of Arkansas at Pine Bluff. "
-                    "Do not rename another existing team to this nickname; add it as an alias to the UAPB team instead.",
+                    "Could Not Verify Team Identity",
+                    str(error),
                 )
                 return
+
+        if requested_uapb_identity:
+            if abbreviation and normalize_team_name(abbreviation) != "uapb":
+                current_aliases = self.aliases_input.text().strip()
+                self.aliases_input.setText(
+                    ", ".join(value for value in (current_aliases, abbreviation) if value)
+                )
             name = "University of Arkansas at Pine Bluff"
-            abbreviation = abbreviation or "UAPB"
+            abbreviation = "UAPB"
         conference = self.conference_input.text().strip() or None
         division = self.division_input.text().strip() or None
         aliases = []
@@ -298,9 +341,15 @@ class TeamManagementDialog(QDialog):
                 aliases.append((alias, alias_key))
                 seen_alias_keys.add(alias_key)
         if normalize_team_name(name) == "universityofarkansasatpinebluff":
-            if "goldenlions" not in seen_alias_keys:
-                aliases.append(("Golden Lions", "goldenlions"))
-                seen_alias_keys.add("goldenlions")
+            for canonical_alias in (
+                "Golden Lions",
+                "Arkansas-Pine Bluff",
+                "University of Arkansas-Pine Bluff",
+            ):
+                alias_key = normalize_team_name(canonical_alias)
+                if alias_key not in seen_alias_keys:
+                    aliases.append((canonical_alias, alias_key))
+                    seen_alias_keys.add(alias_key)
         if not name:
             QMessageBox.warning(
                 self, "Team Name Required",
