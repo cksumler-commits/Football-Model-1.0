@@ -591,6 +591,109 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             ],
         )
 
+    def test_reviewed_source_replaces_auto_values_without_overwriting_manual_values(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-auto-source-precedence-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Precedence Team", "PCT"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Source precedence game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, series_number,
+                        play_number, quarter, game_time, down, distance,
+                        rpn, yards_gained, result_reason, event_type,
+                        possession_team_id, down_origin, distance_origin,
+                        yards_gained_origin
+                    )
+                    VALUES (
+                        %s, %s, %s, 1, 1, 1, '12:00', 1, 10,
+                        'R', 4, 'Rush middle', 'scrimmage', %s,
+                        'auto', 'auto', 'auto'
+                    )
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, "Source precedence game", team_id),
+                )
+                play_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "source_sequence": "1",
+                "description": "Rush middle",
+                "quarter": 1,
+                "game_time": "12:00",
+                "down": 1,
+                "distance": 10,
+                "yards_gained": 6,
+                "play_type": "run",
+                "possession_team_name": "Precedence Team",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, existing_play_id
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                reconciliation = cursor.fetchone()
+        self.assertIsNotNone(reconciliation)
+        reconciliation_id, existing_play_id = reconciliation
+        self.assertEqual(existing_play_id, play_id)
+
+        apply_reconciliation_decision(
+            get_connection, organization_id, reconciliation_id, "accepted"
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT down, distance, yards_gained,
+                           down_origin, distance_origin, yards_gained_origin
+                    FROM plays
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, play_id),
+                )
+                values = cursor.fetchone()
+        self.assertEqual(
+            values,
+            (1, 10, 6, "source", "source", "source"),
+        )
+
     def test_timeline_only_batch_is_completed_without_manual_review(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
