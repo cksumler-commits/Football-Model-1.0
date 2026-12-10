@@ -31,6 +31,7 @@ class PlayerStatisticsPage(QWidget):
         self.organization_id = organization_id
         self.get_connection = get_connection
         self.selected_player_id = None
+        self._filters_initialized = False
         self._build_ui()
 
     def _build_ui(self):
@@ -211,6 +212,12 @@ class PlayerStatisticsPage(QWidget):
                     (self.organization_id,),
                 )
                 teams = cur.fetchall()
+                cur.execute(
+                    "SELECT main_team_id FROM organizations WHERE id = %s",
+                    (self.organization_id,),
+                )
+                main_team_row = cur.fetchone()
+                main_team_id = main_team_row[0] if main_team_row else None
 
                 cur.execute(
                     """
@@ -227,6 +234,8 @@ class PlayerStatisticsPage(QWidget):
                 )
                 seasons = [row[0] for row in cur.fetchall()]
 
+        if not self._filters_initialized:
+            selected_team = main_team_id
         self.team_filter.blockSignals(True)
         self.team_filter.clear()
         self.team_filter.addItem("All Teams", None)
@@ -235,6 +244,7 @@ class PlayerStatisticsPage(QWidget):
         team_index = self.team_filter.findData(selected_team)
         self.team_filter.setCurrentIndex(max(0, team_index))
         self.team_filter.blockSignals(False)
+        self._filters_initialized = True
 
         self.season_filter.blockSignals(True)
         self.season_filter.clear()
@@ -268,6 +278,8 @@ class PlayerStatisticsPage(QWidget):
                  AND g.organization_id = gp.organization_id
                 WHERE gp.organization_id = p.organization_id
                   AND gp.player_id = p.id
+                  AND (%s IS NULL OR gp.team_id = %s)
+                  AND (%s IS NULL OR g.season = %s)
             ) game_summary ON TRUE
             LEFT JOIN LATERAL (
                 SELECT STRING_AGG(DISTINCT team_name, ', ' ORDER BY team_name) AS teams
@@ -295,7 +307,12 @@ class PlayerStatisticsPage(QWidget):
             WHERE p.organization_id = %s
               AND p.archived_at IS NULL
         """
-        params = [self.organization_id]
+        # The lateral games-played summary is scoped to the same team and
+        # season as the directory filter; its placeholders occur before the
+        # outer organization filter in the SQL statement.
+        params = [
+            team_id, team_id, season, season, self.organization_id
+        ]
 
         if team_id is not None:
             query += """
