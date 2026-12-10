@@ -214,8 +214,49 @@ def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
             "team", "quarter", "period",
         }:
             continue
-        records.append(_parse_free_text_line(line, len(records) + 1))
 
+        previous_description = (
+            records[-1].get("description", "") if records else ""
+        )
+        previous_lower = previous_description.casefold()
+        has_sequence_context = bool(
+            re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
+            or re.search(r"\b\d{1,2}:[0-5]\d\b", line)
+            or re.search(r"\bQ[1-4]\b|\b[1-4](?:st|nd|rd|th)\s+quarter\b", line, re.I)
+        )
+        timeline_or_stoppage = bool(re.match(
+            r"^\s*(?:team\s+)?(?:timeout|time out|quarter break|end of quarter|"
+            r"end of half|replay|review|no play|penalty)\b",
+            line,
+            re.I,
+        ))
+        player_action_line = bool(
+            re.search(r"#\d{1,2}\s+[A-Z]\.?\s*[A-Za-z]", line)
+            and re.search(
+                r"\b(?:rush|rushed|run|ran|pass|passed|punt|kickoff|"
+                r"field goal|return|sack|scramble|kneel)\b",
+                line,
+                re.I,
+            )
+        )
+        continuation_of_multi_action = any(
+            marker in previous_lower
+            for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
+        )
+        starts_new_record = (
+            not records
+            or has_sequence_context
+            or timeline_or_stoppage
+            or (player_action_line and not continuation_of_multi_action)
+        )
+
+        if starts_new_record:
+            records.append(_parse_free_text_line(line, len(records) + 1))
+        else:
+            combined = previous_description + " " + line
+            sequence = records[-1].get("source_sequence")
+            records[-1].update(_parse_free_text_line(combined, len(records)))
+            records[-1]["source_sequence"] = sequence
     if not records:
         raise ValueError("No play-by-play records could be read from the text.")
     return records
