@@ -7160,6 +7160,7 @@ class FootballApp(QMainWindow):
                 edited_fields_by_play=authoritative_edits,
             )
             self.refresh_games()
+            self.update_season_analysis()
 
             self.status_label.setText(
                 f"Saved successfully. Processed {saved_count} plays."
@@ -7254,6 +7255,14 @@ class FootballApp(QMainWindow):
                     update_table=True,
                     edited_fields_by_play=authoritative_edits_by_game.get(saved_game_id, {}),
                 )
+                # Keep every visible analysis surface synchronized with the
+                # persisted play data. Only refresh game-specific views when
+                # the saved game is still the selected game.
+                if self.get_selected_game_id() == saved_game_id:
+                    self.update_game_analytics()
+                    self.update_down_distance_preview()
+                    self.refresh_game_stat_analysis()
+                self.update_season_analysis()
         return len(failed_rows) == 0
 
 

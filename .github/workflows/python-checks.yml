@@ -9,6 +9,7 @@ on:
       - integration/complete-football-intelligence-platform-v2
       - feature/play-log-workflow-completion
       - feature/game-lifecycle-statistics-analysis
+      - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
@@ -17,6 +18,7 @@ on:
       - integration/complete-football-intelligence-platform-v2
       - feature/play-log-workflow-completion
       - feature/presentation-readiness-fixes
+      - feature/game-lifecycle-statistics-analysis
   workflow_dispatch:
 
 permissions:

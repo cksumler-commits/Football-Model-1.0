@@ -331,6 +331,8 @@ class RosterManagementDialog(QDialog):
                             status
                         )
                         VALUES (%s, %s, %s, 'active')
+                        ON CONFLICT ON CONSTRAINT team_rosters_team_season_unique
+                        DO NOTHING
                         RETURNING id
                         """,
                         (
@@ -340,13 +342,60 @@ class RosterManagementDialog(QDialog):
                         ),
                     )
 
-                    roster_id = cur.fetchone()[0]
+                    created_row = cur.fetchone()
+                    created = created_row is not None
+
+                    if created:
+                        roster_id = created_row[0]
+                    else:
+                        # A roster already exists for this team/season.
+                        # Reuse it rather than attempting a duplicate insert
+                        # or changing its active/archived status implicitly.
+                        cur.execute(
+                            """
+                            SELECT id
+                            FROM team_rosters
+                            WHERE organization_id = %s
+                              AND team_id = %s
+                              AND season = %s
+                            """,
+                            (
+                                self.organization_id,
+                                team_id,
+                                season,
+                            ),
+                        )
+                        existing_row = cur.fetchone()
+
+                        if existing_row is None:
+                            raise RuntimeError(
+                                "The team/season roster already exists, "
+                                "but it does not belong to the selected organization."
+                            )
+
+                        roster_id = existing_row[0]
 
             self.refresh_rosters()
 
-            self.status_label.setText(
-                f"Created roster for {season}."
-            )
+            # Select the created or existing roster so the next action
+            # (such as managing its members) operates on the right record.
+            for row in range(self.roster_table.rowCount()):
+                item = self.roster_table.item(row, 0)
+                if (
+                    item is not None
+                    and item.data(Qt.ItemDataRole.UserRole) == roster_id
+                ):
+                    self.roster_table.selectRow(row)
+                    break
+
+            if created:
+                self.status_label.setText(
+                    f"Created roster for {season}."
+                )
+            else:
+                self.status_label.setText(
+                    f"A roster for {season} already exists; selected the existing roster."
+                )
 
         except Exception as error:
             traceback.print_exc()
@@ -354,9 +403,7 @@ class RosterManagementDialog(QDialog):
                 self,
                 "Roster Creation Error",
                 (
-                    "Could not create this roster.\n\n"
-                    "A roster for this team and season may "
-                    "already exist.\n\n"
+                    "Could not create or locate this roster.\n\n"
                     f"Details: {error}"
                 ),
             )

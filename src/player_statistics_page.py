@@ -293,8 +293,8 @@ class PlayerStatisticsPage(QWidget):
                  AND gp.team_id IN (g.home_team_id, g.away_team_id)
                 WHERE gp.organization_id = p.organization_id
                   AND gp.player_id = p.id
-                  AND (%s IS NULL OR gp.team_id = %s)
-                  AND (%s IS NULL OR g.season = %s)
+                  AND (%s::integer IS NULL OR gp.team_id = %s)
+                  AND (%s::text IS NULL OR g.season::text = %s::text)
             ) game_summary ON TRUE
             LEFT JOIN LATERAL (
                 SELECT STRING_AGG(DISTINCT team_name, ', ' ORDER BY team_name) AS teams
