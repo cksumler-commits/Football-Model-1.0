@@ -1414,6 +1414,7 @@ def _insert_imported_play(
     game_name: str,
     event: Mapping[str, Any],
     play_number: int,
+    series_number: int | None = None,
 ):
     values = _event_to_play_values(event, game_name)
     possession_team_id = _resolve_possession_team_id(
@@ -1426,12 +1427,12 @@ def _insert_imported_play(
             down, distance, hash, rpn, yards_gained, result_reason,
             yardline, organization_id, game_id, event_type, possession_team_id
         )
-        VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
+        VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s, %s,
                 %s, NULL, %s, %s, %s, %s)
         RETURNING id
         """,
         (
-            game_name, play_number, values["quarter"], values["game_time"],
+            game_name, series_number, play_number, values["quarter"], values["game_time"],
             values["down"], values["distance"], values["rpn"],
             values["yards_gained"], values["result_reason"],
             organization_id, game_id, values["event_type"], possession_team_id,
@@ -1478,15 +1479,55 @@ def _apply_split_correction(
         """,
         (organization_id, source_record_id),
     )
-    cur.execute(
-        """
-        SELECT COALESCE(MAX(play_number), 0) + 1
-        FROM plays
-        WHERE organization_id = %s AND game_id = %s
-        """,
-        (organization_id, game_id),
-    )
-    next_play_number = cur.fetchone()[0]
+    if existing_play_id is not None:
+        cur.execute(
+            """
+            SELECT play_number, series_number
+            FROM plays
+            WHERE id = %s AND organization_id = %s AND game_id = %s
+            FOR UPDATE
+            """,
+            (existing_play_id, organization_id, game_id),
+        )
+        existing_sequence = cur.fetchone()
+        if existing_sequence is None:
+            raise ValueError("The existing play selected for splitting no longer exists.")
+        base_play_number, series_number = existing_sequence
+        shift = len(events) - 1
+        if shift:
+            cur.execute(
+                """
+                UPDATE plays
+                SET play_number = play_number + 1000000
+                WHERE organization_id = %s AND game_id = %s
+                  AND play_number > %s
+                """,
+                (organization_id, game_id, base_play_number),
+            )
+            cur.execute(
+                """
+                UPDATE plays
+                SET play_number = play_number - 1000000 + %s
+                WHERE organization_id = %s AND game_id = %s
+                  AND play_number > %s
+                """,
+                (
+                    shift, organization_id, game_id,
+                    base_play_number + 1000000,
+                ),
+            )
+        next_play_number = base_play_number + 1
+    else:
+        cur.execute(
+            """
+            SELECT COALESCE(MAX(play_number), 0) + 1
+            FROM plays
+            WHERE organization_id = %s AND game_id = %s
+            """,
+            (organization_id, game_id),
+        )
+        next_play_number = cur.fetchone()[0]
+        series_number = None
 
     play_ids = []
     for event_index, normalized_event in enumerate(events):
@@ -1537,7 +1578,7 @@ def _apply_split_correction(
         else:
             play_id = _insert_imported_play(
                 cur, organization_id, game_id, game_name,
-                event, next_play_number,
+                event, next_play_number, series_number=series_number,
             )
             next_play_number += 1
         play_ids.append(play_id)
