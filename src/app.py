@@ -3515,7 +3515,8 @@ class FootballApp(QMainWindow):
         layout.addWidget(comparison_title)
 
         comparison_description = QLabel(
-            "Compare recorded offensive production from game to game."
+            "Compare recorded play production from game to game. Team-side "
+            "attribution is shown separately where possession is known."
         )
         comparison_description.setStyleSheet("color: gray;")
         layout.addWidget(comparison_description)
