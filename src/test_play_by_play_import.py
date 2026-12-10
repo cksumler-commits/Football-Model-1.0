@@ -1126,5 +1126,21 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
 
 
+    def test_known_team_nicknames_are_not_parsed_as_player_names(self):
+        description = "Golden Lions rush middle for 5 yards"
+        self.assertEqual(
+            _participant_candidates(
+                description, [], team_labels=["Golden Lions"]
+            ),
+            [],
+        )
+        self.assertEqual(
+            _extract_action_sequence(
+                description, team_labels=["Golden Lions"]
+            ),
+            [],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
