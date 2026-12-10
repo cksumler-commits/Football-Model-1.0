@@ -3,6 +3,7 @@
 import unittest
 
 from database import get_connection
+from football_participant_roles import save_play_participant
 from game_participation import sync_game_roster_participants
 from play_by_play_import import create_import_batch
 
@@ -112,6 +113,104 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, game_id),
                 )
                 self.assertEqual(cursor.fetchone()[0], 2)
+
+    def test_pbp_role_import_does_not_overwrite_coach_owned_role(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("participant-origin-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO teams (organization_id, name) VALUES (%s, %s) RETURNING id",
+                    (organization_id, "Role Test Team"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Taylor Runner", "Taylor", "Runner"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Participant origin game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO game_player_participation (
+                        organization_id, game_id, team_id, player_id,
+                        participation_status, jersey_number_snapshot
+                    )
+                    VALUES (%s, %s, %s, %s, 'unknown', '21')
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, team_id, player_id),
+                )
+                participation_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, play_number,
+                        event_type, result_reason
+                    )
+                    VALUES (%s, %s, %s, 1, 'scrimmage', 'Rush middle')
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, "Participant origin game"),
+                )
+                play_id = cursor.fetchone()[0]
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                save_play_participant(
+                    cursor, organization_id, game_id, play_id,
+                    participation_id, "ball_carrier",
+                    side_of_ball="offense", notes="Coach-owned role",
+                )
+                save_play_participant(
+                    cursor, organization_id, game_id, play_id,
+                    participation_id, "ball_carrier",
+                    side_of_ball="offense", notes="Imported role",
+                    data_origin="play_by_play_import",
+                )
+                save_play_participant(
+                    cursor, organization_id, game_id, play_id,
+                    participation_id, "tackler",
+                    side_of_ball="defense", notes="Imported tackler",
+                    data_origin="play_by_play_import",
+                )
+                cursor.execute(
+                    """
+                    SELECT participation_role, data_origin, notes
+                    FROM play_participants
+                    WHERE organization_id = %s AND game_id = %s AND play_id = %s
+                    ORDER BY participation_role
+                    """,
+                    (organization_id, game_id, play_id),
+                )
+                records = cursor.fetchall()
+
+        by_role = {role: (origin, notes) for role, origin, notes in records}
+        self.assertEqual(by_role["ball_carrier"], ("manual", "Coach-owned role"))
+        self.assertEqual(
+            by_role["tackler"],
+            ("play_by_play_import", "Imported tackler"),
+        )
 
     def test_timeline_only_batch_is_completed_without_manual_review(self):
         with get_connection() as connection:
