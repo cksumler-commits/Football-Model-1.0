@@ -3936,10 +3936,6 @@ class FootballApp(QMainWindow):
                               AND a.normalized_value <> REGEXP_REPLACE(
                                   LOWER(t.name), '[^a-z0-9]', '', 'g'
                               )
-                              AND a.normalized_value <> REGEXP_REPLACE(
-                                  LOWER(COALESCE(t.abbreviation, '')),
-                                  '[^a-z0-9]', '', 'g'
-                              )
                         ), '')
                     FROM teams t
                     WHERE t.organization_id = %s
@@ -3965,10 +3961,6 @@ class FootballApp(QMainWindow):
                               AND a.verification_status = 'verified'
                               AND a.normalized_value <> REGEXP_REPLACE(
                                   LOWER(t.name), '[^a-z0-9]', '', 'g'
-                              )
-                              AND a.normalized_value <> REGEXP_REPLACE(
-                                  LOWER(COALESCE(t.abbreviation, '')),
-                                  '[^a-z0-9]', '', 'g'
                               )
                         ), '')
                     FROM teams t
@@ -4033,10 +4025,6 @@ class FootballApp(QMainWindow):
                               AND a.verification_status = 'verified'
                               AND a.normalized_value <> REGEXP_REPLACE(
                                   LOWER(t.name), '[^a-z0-9]', '', 'g'
-                              )
-                              AND a.normalized_value <> REGEXP_REPLACE(
-                                  LOWER(COALESCE(t.abbreviation, '')),
-                                  '[^a-z0-9]', '', 'g'
                               )
                         ), '')
                     FROM teams t
