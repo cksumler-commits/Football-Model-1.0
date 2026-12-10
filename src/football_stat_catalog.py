@@ -6,6 +6,7 @@ so adding a statistic does not require adding a physical SQL column.
 """
 
 from dataclasses import dataclass
+import math
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,8 @@ def validate_stat_value(stat_code, value):
         numeric = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{stat.label} must be numeric.")
+    if not math.isfinite(numeric):
+        raise ValueError(f"{stat.label} must be a finite number.")
     if numeric < 0 and stat.code not in SIGNED_YARDAGE_STAT_CODES:
         raise ValueError(f"{stat.label} cannot be negative.")
     if stat.unit in {"count"} and not numeric.is_integer():
