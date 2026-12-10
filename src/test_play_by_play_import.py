@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock, patch
 
 from play_by_play_core import (
     EVENT_NO_PLAY,
@@ -16,6 +17,7 @@ from play_by_play_import import (
     parse_website_html,
     parse_website_html_with_report,
     parse_pdf_file,
+    fetch_website_records,
 )
 
 
@@ -420,6 +422,29 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "pages 1"):
                 parse_pdf_file(path)
+
+
+
+    def test_website_fetcher_returns_complete_static_play_table(self):
+        html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          <tr><td>1</td><td>11:20</td><td>2</td><td>6</td><td>Pass incomplete</td></tr>
+        </table>
+        """
+        response = Mock()
+        response.text = html
+        response.raise_for_status.return_value = None
+
+        with patch("play_by_play_import.requests.get", return_value=response) as request:
+            records = fetch_website_records("https://example.test/game/pbp")
+
+        request.assert_called_once()
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["description"], "QB rush for 4 yards")
+        self.assertEqual(records[1]["description"], "Pass incomplete")
+        self.assertIn("QB rush for 4 yards", records[0]["source_document_text"])
 
 
 
