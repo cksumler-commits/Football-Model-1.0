@@ -3903,6 +3903,9 @@ class FootballApp(QMainWindow):
                         (team_id, self.organization_id),
                     )
             self.refresh_team_perspectives()
+            perspective_index = self.team_perspective_selector.findData(team_id)
+            if perspective_index >= 0:
+                self.team_perspective_selector.setCurrentIndex(perspective_index)
             self.refresh_main_team_setting()
             self.refresh_games()
             self.update_dashboard()
