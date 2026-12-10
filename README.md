@@ -117,4 +117,6 @@ Static HTML website imports, clipboard imports, and selectable-text PDF imports 
 
 On application startup, the desktop app applies pending, checksum-verified SQL migrations from `src/migrations`. Applied migration files are immutable; later schema changes must use a new numbered migration. Existing game location text and existing play records are not rewritten by the foundation migration.
 
+After login, the backup manager creates and verifies a PostgreSQL backup of the desktop database. When `INTELLIGENCE_DB_PASSWORD` is configured, it also backs up the separate shared roster-intelligence database. Backups are stored outside the repository in `~/FootballIntelligenceBackups`, with the three newest verified backups retained per database.
+
 **Security:** if a database password was ever committed to source control, rotate it in PostgreSQL before configuring the new environment variable. Removing it from the current source does not erase it from Git history.
