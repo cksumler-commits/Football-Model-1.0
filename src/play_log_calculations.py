@@ -274,54 +274,6 @@ def calculate_play_log_updates(
                 next_play["distance_origin"] = "auto"
 
     for index, current in enumerate(working):
-        if index + 1 >= len(working):
-            continue
-        next_play = working[index + 1]
-        if current.get("id") is None or next_play.get("id") is None:
-            continue
-        same_sequence = (
-            current.get("series_number") is not None
-            and current.get("series_number") == next_play.get("series_number")
-            and not bool(current.get("drive_ended"))
-            and _is_calculable_scrimmage(current)
-            and _is_calculable_scrimmage(next_play)
-            and not (
-                current.get("possession_team_id") is not None
-                and next_play.get("possession_team_id") is not None
-                and current.get("possession_team_id") != next_play.get("possession_team_id")
-            )
-        )
-        if not same_sequence:
-            continue
-        current_id = int(current["id"])
-        next_id = int(next_play["id"])
-        current_edits = set(explicit_edits.get(current_id, set()))
-        next_edits = set(explicit_edits.get(next_id, set()))
-
-        # If both are edited in the same save, the explicitly entered gain
-        # wins and the following yardline is recalculated from it.
-        if "yards_gained" in current_edits and current.get("yards_gained") is not None:
-            derived_yardline = advance_yardline(
-                current.get("yardline"), current.get("yards_gained")
-            )
-            if derived_yardline is not None:
-                write_auto(next_play, "yardline", derived_yardline)
-                if "down" not in next_edits:
-                    next_play["down_origin"] = "auto"
-                if "distance" not in next_edits:
-                    next_play["distance_origin"] = "auto"
-        elif "yardline" in next_edits and next_play.get("yardline") is not None:
-            derived_gain = calculate_yards_gained(
-                current.get("yardline"), next_play.get("yardline")
-            )
-            if derived_gain is not None:
-                write_auto(current, "yards_gained", derived_gain)
-                if "down" not in next_edits:
-                    next_play["down_origin"] = "auto"
-                if "distance" not in next_edits:
-                    next_play["distance_origin"] = "auto"
-
-    for index, current in enumerate(working):
         current_id = current.get("id")
         if current_id is None:
             continue
