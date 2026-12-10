@@ -228,7 +228,7 @@ class PlayByPlayImportDialog(QDialog):
                 team_summary = "Teams detected: " + " / ".join(detected_names)
             else:
                 team_summary = (
-                    "No team names found in the source header; player rosters "
+                    "No team names found in the source text; player rosters "
                     "and explicit team labels will be used where available."
                 )
             self.batch_label.setText(
