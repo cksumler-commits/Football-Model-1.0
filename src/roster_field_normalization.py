@@ -16,8 +16,8 @@ FIELD_ALIASES = {
     "height": {"height", "ht", "heightinches", "playerheight"},
     "weight": {"weight", "wt", "weightlbs", "playerweight"},
     "classification": {"class", "classification", "year", "eligibility"},
-    "hometown": {"hometown", "home", "citystate", "hometownlocation"},
-    "high_school": {"highschool", "hs", "secondaryschool"},
+    "hometown": {"hometown", "home", "citystate", "hometownlocation", "hometownstate"},
+    "high_school": {"highschool", "highschools", "hs", "secondaryschool"},
     "previous_school": {
         "previousschool", "previousschools", "prevschool", "previouscollege", "previousinstitution",
         "lastschool", "college", "transferfrom",
