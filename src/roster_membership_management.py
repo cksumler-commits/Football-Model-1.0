@@ -1409,34 +1409,162 @@ class RosterMembershipManagementDialog(QDialog):
     def refresh_roster_sheet(self):
         if not hasattr(self, "roster_sheet_table"):
             return
+
         search_text = self.search_input.text().strip()
         show_archived = self.show_archived_checkbox.isChecked()
+
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
                     query = """
-                        SELECT rm.id, rm.player_id, rm.jersey_number, p.full_name,
-                               rm.position, rm.height_inches, rm.weight_lbs,
-                               rm.classification, rm.hometown, rm.high_school,
-                               rm.previous_school, rm.major, rm.archived_at
+                        SELECT
+                            rm.id,
+                            rm.player_id,
+                            rm.jersey_number,
+                            p.full_name,
+                            rm.position,
+                            rm.height_inches,
+                            rm.weight_lbs,
+                            rm.classification,
+                            rm.hometown,
+                            rm.high_school,
+                            rm.previous_school,
+                            rm.major,
+                            rm.archived_at
                         FROM roster_memberships rm
                         JOIN players p
                           ON p.id = rm.player_id
                          AND p.organization_id = rm.organization_id
-                        WHERE rm.organization_id = %s AND rm.roster_id = %s
+                        WHERE rm.organization_id = %s
+                          AND rm.roster_id = %s
                     """
-                    params = [self.organization_id, self.roster_id]
+
+                    params = [
+                        self.organization_id,
+                        self.roster_id,
+                    ]
+
                     if not show_archived:
-                        query += " AND rm.archived_at IS NULL"
+                        query += """
+                            AND rm.archived_at IS NULL
+                        """
+
                     if search_text:
                         query += """
-                            AND (p.full_name ILIKE %s OR rm.jersey_number ILIKE %s
-                                 OR rm.position ILIKE %s OR rm.classification ILIKE %s)
+                            AND (
+                                p.full_name ILIKE %s
+                                OR rm.jersey_number ILIKE %s
+                                OR rm.position ILIKE %s
+                                OR rm.classification ILIKE %s
+                            )
                         """
                         pattern = f"%{search_text}%"
                         params.extend([pattern] * 4)
+
                     query += """
-                        ORDER BY CASE WHEN rm.jersey_number ~ '^[0-9]+    # --------------------------------------------------
+                        ORDER BY
+                            CASE
+                                WHEN rm.jersey_number ~ '^[0-9]+$'
+                                THEN CAST(rm.jersey_number AS INTEGER)
+                            END NULLS LAST,
+                            LOWER(p.full_name),
+                            rm.id
+                    """
+
+                    cur.execute(query, params)
+                    records = cur.fetchall()
+
+            table = self.roster_sheet_table
+            table.setRowCount(len(records) + 5)
+
+            for row, record in enumerate(records):
+                (
+                    membership_id,
+                    player_id,
+                    jersey,
+                    full_name,
+                    position,
+                    height_inches,
+                    weight,
+                    classification,
+                    hometown,
+                    high_school,
+                    previous_school,
+                    major,
+                    archived_at,
+                ) = record
+
+                height = (
+                    f"{height_inches // 12}'{height_inches % 12}\\""
+                    if height_inches else ""
+                )
+
+                values = [
+                    jersey or "",
+                    full_name or "",
+                    position or "",
+                    height,
+                    weight or "",
+                    classification or "",
+                    hometown or "",
+                    high_school or "",
+                    previous_school or "",
+                    major or "",
+                    "Archived" if archived_at else "Active",
+                ]
+
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(str(value))
+
+                    if column == 10:
+                        item.setFlags(
+                            Qt.ItemFlag.ItemIsEnabled
+                            | Qt.ItemFlag.ItemIsSelectable
+                        )
+
+                    table.setItem(row, column, item)
+
+                header_item = QTableWidgetItem(str(row + 1))
+                header_item.setData(
+                    Qt.ItemDataRole.UserRole,
+                    membership_id,
+                )
+                header_item.setData(
+                    Qt.ItemDataRole.UserRole + 1,
+                    player_id,
+                )
+                table.setVerticalHeaderItem(row, header_item)
+
+            for row in range(len(records), table.rowCount()):
+                for column in range(table.columnCount() - 1):
+                    if table.item(row, column) is None:
+                        table.setItem(
+                            row,
+                            column,
+                            QTableWidgetItem(""),
+                        )
+
+                header_item = QTableWidgetItem(str(row + 1))
+                header_item.setData(Qt.ItemDataRole.UserRole, None)
+                header_item.setData(Qt.ItemDataRole.UserRole + 1, None)
+                table.setVerticalHeaderItem(row, header_item)
+
+                status_item = QTableWidgetItem("")
+                status_item.setFlags(
+                    Qt.ItemFlag.ItemIsEnabled
+                    | Qt.ItemFlag.ItemIsSelectable
+                )
+                table.setItem(row, 10, status_item)
+
+            table.resizeColumnsToContents()
+            table.setCurrentCell(len(records), 0)
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Roster Sheet Load Error",
+                f"Could not load the editable roster sheet:\\n\\n{error}",
+            )
 
     @staticmethod
     def _parse_pdf_height_inches(value):
