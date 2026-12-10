@@ -19,6 +19,13 @@ class StatEntryGridValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot be negative"):
             StatEntryGrid._validate_value(stat, "-3")
 
+    def test_non_finite_values_are_rejected(self):
+        stat = GridStat("rush_yards", "Rushing Yards", "", "yards")
+        for value in ("nan", "inf", "-inf"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    StatEntryGrid._validate_value(stat, value)
+
     def test_negative_count_is_rejected(self):
         stat = GridStat("tackles", "Tackles", "", "count")
         with self.assertRaisesRegex(ValueError, "cannot be negative"):
