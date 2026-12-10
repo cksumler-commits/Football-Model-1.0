@@ -1748,7 +1748,6 @@ def _participant_candidates(
             if jersey_key and known_jersey and known_jersey != jersey_key:
                 status = "ambiguous"
                 confidence = 0.4
-                selected = None
                 notes = (
                     "Player name matches, but the source jersey number conflicts "
                     "with this player's game roster number."
