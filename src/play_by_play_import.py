@@ -1696,6 +1696,22 @@ def _apply_split_correction(
         existing_sequence = cur.fetchone()
         if existing_sequence is None:
             raise ValueError("The existing play selected for splitting no longer exists.")
+        cur.execute(
+            """
+            DELETE FROM player_stat_credits
+            WHERE organization_id = %s AND game_id = %s
+              AND play_id = %s AND data_origin = 'play_by_play_import'
+            """,
+            (organization_id, game_id, existing_play_id),
+        )
+        cur.execute(
+            """
+            DELETE FROM play_participants
+            WHERE organization_id = %s AND game_id = %s
+              AND play_id = %s AND data_origin = 'play_by_play_import'
+            """,
+            (organization_id, game_id, existing_play_id),
+        )
         base_play_number, series_number = existing_sequence
         shift = len(events) - 1
         if shift:
@@ -1840,6 +1856,7 @@ def _apply_split_correction(
                     candidate["role_guess"],
                     side_of_ball=candidate["side_of_ball"],
                     notes="Imported from reviewed split play-by-play event.",
+                    data_origin="play_by_play_import",
                 )
                 seed_global_stat_catalog(connection)
                 participant_event = dict(event)
@@ -2175,6 +2192,26 @@ def apply_reconciliation_decision(
                             ),
                         )
                         if apply_participants:
+                            # Replace only prior PBP-derived assignments and
+                            # credits for this play; coach-owned records survive.
+                            cur.execute(
+                                """
+                                DELETE FROM player_stat_credits
+                                WHERE organization_id = %s AND game_id = %s
+                                  AND play_id = %s
+                                  AND data_origin = 'play_by_play_import'
+                                """,
+                                (organization_id, game_id, play_id),
+                            )
+                            cur.execute(
+                                """
+                                DELETE FROM play_participants
+                                WHERE organization_id = %s AND game_id = %s
+                                  AND play_id = %s
+                                  AND data_origin = 'play_by_play_import'
+                                """,
+                                (organization_id, game_id, play_id),
+                            )
                             cur.execute(
                                 """
                                 UPDATE play_import_participant_candidates
@@ -2211,6 +2248,7 @@ def apply_reconciliation_decision(
                                     role_guess,
                                     side_of_ball=side,
                                     notes="Imported from reviewed play-by-play source.",
+                                    data_origin="play_by_play_import",
                                 )
                                 participant_event = dict(event)
                                 if participant_yards is not None:
