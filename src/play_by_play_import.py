@@ -2115,6 +2115,36 @@ def create_import_batch(
                     if event.event_type == EVENT_UNKNOWN
                     else _participant_candidates(event.description, participants)
                 )
+                for candidate in candidates:
+                    team_reference = candidate.get("team_reference")
+                    if not team_reference:
+                        continue
+                    team_resolution = resolve_team(
+                        cur,
+                        organization_id,
+                        team_reference,
+                        allowed_team_ids=team_ids,
+                    )
+                    if team_resolution["status"] == "matched":
+                        referenced_team_id = team_resolution["team_id"]
+                        if (
+                            candidate.get("team_id") is not None
+                            and candidate["team_id"] != referenced_team_id
+                        ):
+                            candidate["match_status"] = "ambiguous"
+                            candidate["notes"] = (
+                                "The source's explicit recovery-team label conflicts "
+                                "with the matched player's roster team."
+                            )
+                        else:
+                            candidate["team_id"] = referenced_team_id
+                            candidate["team_name"] = team_resolution["team_name"]
+                    elif team_resolution["status"] == "ambiguous":
+                        candidate["match_status"] = "ambiguous"
+                        candidate["notes"] = (
+                            "The recovery-team label matches multiple teams in this game."
+                        )
+
                 possession_team_id, possession_confidence = _infer_event_possession_team(
                     cur, organization_id, game_id, event, candidates, game_teams
                 )
@@ -2134,11 +2164,16 @@ def create_import_batch(
                                 possession_team_id, game_teams
                             )
 
-                    if candidate.get("role_guess") == "fumble_recovery":
-                        # If the same player is also described as returning the
-                        # recovered ball, reuse that participant's supported
-                        # team evidence instead of leaving the recovery detached.
-                        related_return = next(
+                    role_guess = candidate.get("role_guess")
+                    related = None
+                    if role_guess in {
+                        "defensive_returner", "fumble_recovery", "lateral_passer"
+                    }:
+                        related_roles = (
+                            {"fumble_recovery", "defensive_returner", "lateral_passer"}
+                            - {role_guess}
+                        )
+                        related = next(
                             (
                                 item for item in candidates
                                 if item.get("source_jersey_number") == candidate.get("source_jersey_number")
@@ -2146,19 +2181,38 @@ def create_import_batch(
                                     item.get("source_player_name", ""),
                                     candidate.get("source_player_name", ""),
                                 )
-                                and item.get("role_guess") == "defensive_returner"
+                                and item.get("role_guess") in related_roles
                                 and item.get("team_id") is not None
                             ),
                             None,
                         )
-                        if candidate.get("team_id") is None and related_return:
-                            candidate["team_id"] = related_return["team_id"]
-                        if candidate.get("team_id") is not None and possession_team_id is not None:
-                            candidate["side_of_ball"] = (
-                                "offense"
-                                if candidate["team_id"] == possession_team_id
-                                else "defense"
-                            )
+                    elif role_guess == "lateral_receiver":
+                        related = next(
+                            (
+                                item for item in candidates
+                                if item.get("role_guess") == "lateral_passer"
+                                and item.get("team_id") is not None
+                            ),
+                            None,
+                        )
+
+                    if candidate.get("team_id") is None and related:
+                        candidate["team_id"] = related["team_id"]
+                        candidate["team_name"] = related.get("team_name")
+
+                    if (
+                        candidate.get("team_id") is not None
+                        and possession_team_id is not None
+                        and role_guess in {
+                            "fumble_recovery", "defensive_returner",
+                            "lateral_passer", "lateral_receiver",
+                        }
+                    ):
+                        candidate["side_of_ball"] = (
+                            "offense"
+                            if candidate["team_id"] == possession_team_id
+                            else "defense"
+                        )
 
                     expected_team_id = (
                         possession_team_id
@@ -2189,7 +2243,7 @@ def create_import_batch(
                         (team for team in game_teams if team["id"] == candidate.get("team_id")),
                         None,
                     )
-                    candidate["team_name"] = assigned["name"] if assigned else None
+                    candidate["team_name"] = assigned["name"] if assigned else candidate.get("team_name")
                     candidate["team_assignment_status"] = (
                         "needs_review"
                         if candidate.get("match_status") == "ambiguous" or not assigned
