@@ -328,8 +328,16 @@ class PlayByPlayImportDialog(QDialog):
                             r.conflict_type,
                             r.decision_status,
                             r.before_payload,
-                            r.proposed_payload
+                            r.proposed_payload,
+                            s.source_sequence,
+                            s.source_text,
+                            s.normalized_event_type,
+                            s.source_fingerprint,
+                            s.raw_payload
                         FROM play_import_reconciliations r
+                        LEFT JOIN play_import_source_records s
+                          ON s.id = r.source_record_id
+                         AND s.organization_id = r.organization_id
                         WHERE r.id = %s AND r.organization_id = %s
                         """,
                         (selected[0], self.organization_id),
@@ -338,12 +346,48 @@ class PlayByPlayImportDialog(QDialog):
             if row is None:
                 self.detail_preview.clear()
                 return
-            conflict, decision, before, proposed = row
+            conflict, decision, before, proposed, source_sequence, source_text, normalized_type, fingerprint, raw_payload = row
+            if isinstance(raw_payload, str):
+                try:
+                    raw_payload = json.loads(raw_payload)
+                except (TypeError, ValueError):
+                    raw_payload = {"raw_value": raw_payload}
+            raw_payload = raw_payload or {}
+            if not isinstance(raw_payload, dict):
+                raw_payload = {"raw_value": raw_payload}
+            source_detail = {
+                "sequence": source_sequence,
+                "source_text": source_text,
+                "normalized_event_type": normalized_type,
+                "fingerprint": fingerprint,
+                "source_document_text_excerpt": str(
+                    raw_payload.get("source_document_text")
+                    or raw_payload.get("source_page_text")
+                    or ""
+                )[:8000],
+                "source_page_text_excerpt": str(
+                    raw_payload.get("source_page_text") or ""
+                )[:5000],
+                "original_html_excerpt": str(
+                    raw_payload.get("source_html")
+                    or raw_payload.get("source_static_html")
+                    or raw_payload.get("source_rendered_html")
+                    or ""
+                )[:5000],
+                "source_metadata": {
+                    key: value for key, value in raw_payload.items()
+                    if key not in {
+                        "source_document_text", "source_page_text",
+                        "source_html", "source_static_html", "source_rendered_html",
+                    }
+                },
+            }
             detail = {
                 "issue": conflict,
                 "decision": decision,
+                "original_source_record": source_detail,
                 "existing_play": before or {},
-                "proposed_source_event": proposed or {},
+                "interpreted_source_event": proposed or {},
             }
             self.detail_preview.setPlainText(
                 json.dumps(detail, indent=2, ensure_ascii=False, default=str)
