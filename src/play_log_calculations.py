@@ -121,6 +121,55 @@ def _field_origin(play: Mapping[str, Any], field: str) -> str:
     return "manual" if play.get(field) is not None else "unset"
 
 
+
+def find_yardline_gain_conflicts(
+    plays: list[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Find adjacent manual/source gains that disagree with fixed yardlines."""
+    conflicts = []
+    for index, current in enumerate(plays):
+        if index + 1 >= len(plays):
+            continue
+        next_play = plays[index + 1]
+        if (
+            current.get("id") is None
+            or next_play.get("id") is None
+            or bool(current.get("drive_ended"))
+            or current.get("series_number") is None
+            or current.get("series_number") != next_play.get("series_number")
+            or not _is_calculable_scrimmage(current)
+            or not _is_calculable_scrimmage(next_play)
+            or (
+                current.get("possession_team_id") is not None
+                and next_play.get("possession_team_id") is not None
+                and current.get("possession_team_id")
+                    != next_play.get("possession_team_id")
+            )
+        ):
+            continue
+        gain_origin = _field_origin(current, "yards_gained")
+        yardline_origin = _field_origin(next_play, "yardline")
+        if gain_origin not in {"manual", "source"} or yardline_origin not in {"manual", "source"}:
+            continue
+        if current.get("yards_gained") is None:
+            continue
+        actual_gain = calculate_yards_gained(
+            current.get("yardline"), next_play.get("yardline")
+        )
+        try:
+            entered_gain = int(current.get("yards_gained"))
+        except (TypeError, ValueError):
+            continue
+        if actual_gain is not None and actual_gain != entered_gain:
+            conflicts.append({
+                "play_id": int(current["id"]),
+                "next_play_id": int(next_play["id"]),
+                "entered_gain": entered_gain,
+                "yardline_gain": actual_gain,
+            })
+    return conflicts
+
+
 def calculate_play_log_updates(
     plays: list[Mapping[str, Any]],
 ) -> dict[int, dict[str, Any]]:
