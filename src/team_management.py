@@ -213,7 +213,7 @@ class TeamManagementDialog(QDialog):
 
         self.selected_team_id = team_id
         self.selected_team_archived = (
-            self.team_table.item(row, 4).text() == "Archived"
+            self.team_table.item(row, 5).text() == "Archived"
         )
         self.name_input.setText(self.team_table.item(row, 0).text())
         self.abbreviation_input.setText(self.team_table.item(row, 1).text())
@@ -246,7 +246,7 @@ class TeamManagementDialog(QDialog):
         division = self.division_input.text().strip() or None
         alias_values = [
             value.strip()
-            for value in re.split(r"[,;\\n]+", self.aliases_input.text())
+            for value in re.split(r"[,;\n]+", self.aliases_input.text())
             if value.strip()
         ]
         if not name:
