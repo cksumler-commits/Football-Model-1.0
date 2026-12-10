@@ -5,6 +5,11 @@ import unittest
 from database import get_connection
 from football_participant_roles import save_play_participant
 from game_participation import sync_game_roster_participants
+from statistics_repository import (
+    create_custom_stat_definition,
+    load_stat_definitions,
+    set_custom_stat_active,
+)
 from play_by_play_import import (
     apply_reconciliation_decision,
     create_import_batch,
@@ -12,6 +17,63 @@ from play_by_play_import import (
 
 
 class PlayByPlayDatabaseTests(unittest.TestCase):
+    def test_custom_stat_definitions_are_organization_scoped_and_toggleable(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("custom-stat-org-one",),
+                )
+                organization_one = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("custom-stat-org-two",),
+                )
+                organization_two = cursor.fetchone()[0]
+            stat_id = create_custom_stat_definition(
+                connection,
+                organization_one,
+                "explosive_plays",
+                "Explosive Plays",
+                "Offense",
+                "player",
+                unit="count",
+                aggregation_method="sum",
+            )
+            self.assertGreater(stat_id, 0)
+            create_custom_stat_definition(
+                connection,
+                organization_two,
+                "explosive_plays",
+                "Explosive Plays Allowed",
+                "Defense",
+                "team",
+                unit="count",
+                aggregation_method="sum",
+            )
+            active_stats = load_stat_definitions(
+                connection, organization_one, "player"
+            )
+            self.assertIn("explosive_plays", {row[2] for row in active_stats})
+            set_custom_stat_active(
+                connection, organization_one, "explosive_plays", False
+            )
+            inactive_hidden = load_stat_definitions(
+                connection, organization_one, "player"
+            )
+            self.assertNotIn(
+                "explosive_plays", {row[2] for row in inactive_hidden}
+            )
+            inactive_visible = load_stat_definitions(
+                connection,
+                organization_one,
+                "player",
+                include_inactive=True,
+            )
+            self.assertIn(
+                "explosive_plays", {row[2] for row in inactive_visible}
+            )
+
     def test_archived_season_roster_still_populates_historical_game(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
