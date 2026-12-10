@@ -5309,6 +5309,10 @@ class FootballApp(QMainWindow):
             dialog.exec()
             self.load_game()
             self.update_game_analytics()
+            if hasattr(self, "players_page") and hasattr(self.players_page, "refresh_all"):
+                self.players_page.refresh_all()
+            if hasattr(self, "team_statistics_page") and hasattr(self.team_statistics_page, "refresh_all"):
+                self.team_statistics_page.refresh_all()
         except Exception as error:
             QMessageBox.critical(
                 self,
