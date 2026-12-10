@@ -2595,6 +2595,18 @@ def _apply_split_correction(
                     notes="Imported from reviewed split play-by-play event.",
                     data_origin="play_by_play_import",
                 )
+                cur.execute(
+                    """
+                    UPDATE game_player_participation
+                    SET participation_status = 'played',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s AND game_id = %s AND id = %s
+                    """,
+                    (
+                        organization_id, game_id,
+                        candidate["game_player_participation_id"],
+                    ),
+                )
                 seed_global_stat_catalog(connection)
                 participant_event = dict(event)
                 if candidate["participant_yards"] is not None:
