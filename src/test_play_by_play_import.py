@@ -17,6 +17,35 @@ from play_by_play_import import (
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
+        no_good = _stat_values_for_participant(
+            {"event_type": "field_goal", "description": "Field goal no good"},
+            "kicker",
+        )
+        self.assertEqual(no_good["field_goal_attempts"], 1)
+        self.assertEqual(no_good["field_goals_missed"], 1)
+        self.assertNotIn("field_goals_made", no_good)
+
+        blocked = _stat_values_for_participant(
+            {"event_type": "field_goal", "description": "Field goal blocked"},
+            "kicker",
+        )
+        self.assertEqual(blocked["field_goals_blocked"], 1)
+        self.assertNotIn("field_goals_missed", blocked)
+
+        unknown = _stat_values_for_participant(
+            {"event_type": "field_goal", "description": "Field goal attempt"},
+            "kicker",
+        )
+        self.assertEqual(unknown, {"field_goal_attempts": 1})
+
+        pat_no_good = _stat_values_for_participant(
+            {"event_type": "try", "description": "Extra point no good"},
+            "kicker",
+        )
+        self.assertEqual(pat_no_good["extra_points_missed"], 1)
+        self.assertNotIn("extra_points_made", pat_no_good)
+
     def test_sack_yardage_uses_defensive_stat_code(self):
         values = _stat_values_for_participant(
             {
