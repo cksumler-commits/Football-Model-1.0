@@ -963,30 +963,6 @@ def _ensure_import_player_membership(
     if season is None:
         return {"status": "unmatched", "reason": "Game season is required for roster membership."}
 
-    cur.execute(
-        """
-        SELECT DISTINCT tr.team_id
-        FROM team_rosters tr
-        JOIN roster_memberships rm
-          ON rm.organization_id = tr.organization_id
-         AND rm.roster_id = tr.id
-        WHERE tr.organization_id = %s
-          AND tr.season = %s
-          AND rm.player_id = %s
-          AND rm.archived_at IS NULL
-          AND tr.team_id <> %s
-        LIMIT 2
-        """,
-        (organization_id, season, candidate_player_id, team_id),
-    ) if candidate_player_id is not None else None
-    if candidate_player_id is not None:
-        other_team_memberships = cur.fetchall()
-        if other_team_memberships:
-            return {
-                "status": "ambiguous",
-                "reason": "This existing player is rostered to a different team in the same season.",
-            }
-
     source_name = _clean(source_name)
     if not source_name:
         return {"status": "unmatched", "reason": "Source player name is missing."}
@@ -1031,6 +1007,28 @@ def _ensure_import_player_membership(
     player_id = resolved.get("player_id")
     if player_id is None:
         return {"status": "unmatched", "reason": resolved.get("reason")}
+
+    cur.execute(
+        """
+        SELECT DISTINCT tr.team_id
+        FROM team_rosters tr
+        JOIN roster_memberships rm
+          ON rm.organization_id = tr.organization_id
+         AND rm.roster_id = tr.id
+        WHERE tr.organization_id = %s
+          AND tr.season = %s
+          AND rm.player_id = %s
+          AND rm.archived_at IS NULL
+          AND tr.team_id <> %s
+        LIMIT 2
+        """,
+        (organization_id, season, player_id, team_id),
+    )
+    if cur.fetchall():
+        return {
+            "status": "ambiguous",
+            "reason": "This existing player is rostered to a different team in the same season.",
+        }
 
     created_new = resolved["status"] == "created"
     if not created_new:
