@@ -102,6 +102,13 @@ jobs:
           python -m unittest test_football_stat_catalog
           python -m unittest test_football_participant_roles
 
+      - name: Test play-by-play source parsing and reconciliation
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_play_by_play_core
+          python -m unittest test_play_by_play_import
+
       - name: Test spreadsheet roster paste
         env:
           PYTHONPATH: src
@@ -130,13 +137,6 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m unittest test_stat_entry_grid
-
-      - name: Test play-by-play source parsing and reconciliation
-        env:
-          PYTHONPATH: src
-        run: |
-          python -m unittest test_play_by_play_core
-          python -m unittest test_play_by_play_import
 
       - name: Test Play Log automatic calculations
         env:
