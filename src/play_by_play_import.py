@@ -1588,7 +1588,9 @@ def create_import_batch(
                     )
                     candidate["team_name"] = assigned["name"] if assigned else None
                     candidate["team_assignment_status"] = (
-                        "detected" if assigned else "needs_review"
+                        "needs_review"
+                        if candidate.get("match_status") == "ambiguous" or not assigned
+                        else "detected"
                     )
 
                 participant_cache[index] = candidates
