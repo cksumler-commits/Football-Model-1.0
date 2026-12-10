@@ -1633,7 +1633,10 @@ def _insert_imported_play(
             down_origin, distance_origin, yards_gained_origin
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s, %s,
-                %s, NULL, %s, %s, %s, %s, 'source', 'source', 'source')
+                %s, NULL, %s, %s, %s, %s,
+                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
+                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
+                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END)
         RETURNING id
         """,
         (
@@ -1641,6 +1644,7 @@ def _insert_imported_play(
             values["down"], values["distance"], values["rpn"],
             values["yards_gained"], values["result_reason"],
             organization_id, game_id, values["event_type"], possession_team_id,
+            values["down"], values["distance"], values["yards_gained"],
         ),
     )
     return cur.fetchone()[0]
@@ -2090,7 +2094,10 @@ def apply_reconciliation_decision(
                             down_origin, distance_origin, yards_gained_origin
                         )
                         VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
-                                %s, NULL, %s, %s, %s, %s, 'source', 'source', 'source')
+                                %s, NULL, %s, %s, %s, %s,
+                                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
+                                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END,
+                                CASE WHEN %s IS NULL THEN 'unset' ELSE 'source' END)
                         RETURNING id
                         """,
                         (
@@ -2099,6 +2106,7 @@ def apply_reconciliation_decision(
                             values["rpn"], values["yards_gained"],
                             values["result_reason"], organization_id, game_id,
                             values["event_type"], possession_team_id,
+                            values["down"], values["distance"], values["yards_gained"],
                         ),
                     )
                     play_id = cur.fetchone()[0]
