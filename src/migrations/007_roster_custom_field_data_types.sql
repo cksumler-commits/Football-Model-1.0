@@ -37,5 +37,5 @@ BEGIN
                'url', 'link', 'uri'
            );
     END IF;
-END
-$$;
+END;
+$;
