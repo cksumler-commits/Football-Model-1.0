@@ -12,7 +12,8 @@ APP = QApplication.instance() or QApplication([])
 
 class RosterSheetPasteTests(unittest.TestCase):
     def test_pastes_multiple_tab_delimited_rows(self):
-        table = RosterSheetTable(2, 5)
+        # The final column is reserved for hidden roster identity metadata.
+        table = RosterSheetTable(2, 6)
         table.setCurrentCell(0, 0)
         QApplication.clipboard().setText(
             "12\tJordan Example\tQB\t6'2\"\t215\n"
