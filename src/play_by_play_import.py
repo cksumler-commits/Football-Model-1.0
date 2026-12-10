@@ -2911,7 +2911,11 @@ def _event_to_play_values(event: Mapping[str, Any], game_name: str):
 
 
 
-def _stat_values_for_participant(event: Mapping[str, Any], role: str):
+def _stat_values_for_participant(
+    event: Mapping[str, Any],
+    role: str,
+    side_of_ball: str | None = None,
+):
     """Return only conservative player stat credits supported by the source text."""
     description = _clean(event.get("description")).casefold()
     result = _clean(event.get("result")).casefold()
