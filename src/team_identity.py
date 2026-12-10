@@ -79,6 +79,26 @@ def save_team_alias(cur, organization_id, team_id, alias_value, alias_type="nick
 
     cur.execute(
         """
+        SELECT id
+        FROM teams
+        WHERE organization_id = %s
+          AND id <> %s
+          AND (
+              REGEXP_REPLACE(LOWER(name), '[^a-z0-9]', '', 'g') = %s
+              OR REGEXP_REPLACE(LOWER(COALESCE(abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
+          )
+        LIMIT 1
+        """,
+        (organization_id, team_id, key, key),
+    )
+    canonical_conflict = cur.fetchone()
+    if canonical_conflict:
+        raise ValueError(
+            f"Team alias '{value}' is already the canonical name or abbreviation of another team."
+        )
+
+    cur.execute(
+        """
         SELECT team_id
         FROM team_identity_aliases
         WHERE organization_id = %s AND normalized_value = %s
