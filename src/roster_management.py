@@ -187,6 +187,7 @@ class RosterManagementDialog(QDialog):
                         SELECT id, name
                         FROM teams
                         WHERE organization_id = %s
+                          AND archived_at IS NULL
                         ORDER BY name
                         """,
                         (self.organization_id,),
