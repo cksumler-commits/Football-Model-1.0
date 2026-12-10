@@ -161,6 +161,13 @@ class TeamManagementDialog(QDialog):
                                 WHERE a.organization_id = teams.organization_id
                                   AND a.team_id = teams.id
                                   AND a.verification_status = 'verified'
+                                  AND a.normalized_value <> REGEXP_REPLACE(
+                                      LOWER(teams.name), '[^a-z0-9]', '', 'g'
+                                  )
+                                  AND a.normalized_value <> REGEXP_REPLACE(
+                                      LOWER(COALESCE(teams.abbreviation, '')),
+                                      '[^a-z0-9]', '', 'g'
+                                  )
                             ), ''),
                             archived_at
                         FROM teams
