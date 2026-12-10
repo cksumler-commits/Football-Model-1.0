@@ -1062,8 +1062,8 @@ def apply_reconciliation_decision(
                     SELECT
                         r.id, r.import_batch_id, r.source_record_id,
                         r.existing_play_id, r.proposed_action,
-                        r.proposed_payload, b.game_id, g.name,
-                        s.normalized_payload
+                        r.proposed_payload, r.decision_status,
+                        b.game_id, g.name, s.normalized_payload
                     FROM play_import_reconciliations r
                     JOIN play_import_batches b
                       ON b.id = r.import_batch_id
@@ -1084,9 +1084,20 @@ def apply_reconciliation_decision(
                     raise ValueError("Reconciliation item was not found.")
                 (
                     _rid, batch_id, source_record_id, existing_play_id,
-                    proposed_action, proposed_payload, game_id, game_name,
-                    normalized_payload,
+                    proposed_action, proposed_payload, current_decision,
+                    game_id, game_name, normalized_payload,
                 ) = row
+
+                if current_decision != "pending" and not (
+                    current_decision == "accepted"
+                    and decision == "accepted"
+                    and apply_participants
+                ):
+                    raise ValueError(
+                        "This reconciliation item has already been reviewed. "
+                        "Only an accepted item may be reopened to apply its "
+                        "high-confidence player-role matches."
+                    )
 
                 if decision == "rejected":
                     cur.execute(
