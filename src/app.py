@@ -3851,7 +3851,6 @@ class FootballApp(QMainWindow):
         selector = getattr(self, "main_team_setting_selector", None)
         if selector is None:
             return
-        current = selector.currentData()
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
