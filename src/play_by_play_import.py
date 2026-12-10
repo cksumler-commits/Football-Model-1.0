@@ -829,10 +829,10 @@ def _detect_source_team_prefix(description: str, teams: list[Mapping[str, Any]])
             if not alias:
                 continue
             pattern = (
-                r"^\\s*" + re.escape(alias)
-                + r"\\s*(?::|\\||—|-)?\\s+"
-                + r"(?=(?:[1-4](?:st|nd|rd|th)\\b|Q[1-4]\\b|#\\d{1,2}\\b|"
-                  r"\\d{1,2}:[0-5]\\d\\b))"
+                r"^\s*" + re.escape(alias)
+                + r"\s*(?::|\||—|-)?\s+"
+                + r"(?=(?:[1-4](?:st|nd|rd|th)\b|Q[1-4]\b|#\d{1,2}\b|"
+                  r"\d{1,2}:[0-5]\d\b))"
             )
             if re.search(pattern, text, re.I):
                 return team
