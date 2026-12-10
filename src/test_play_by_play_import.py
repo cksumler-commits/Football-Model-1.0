@@ -527,6 +527,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             document = fitz.open()
             for page_text in (
                 "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards",
+                "Conference football — 2026 season administrative page",
                 "2nd and 6 at PVU39 Q1 11:20 QB pass complete for 8 yards",
             ):
                 page = document.new_page()
@@ -537,9 +538,15 @@ class PlayByPlayParsingTests(unittest.TestCase):
             records = parse_pdf_file(path)
 
         self.assertEqual(len(records), 2)
-        self.assertEqual([record["source_page"] for record in records], [1, 2])
+        self.assertEqual([record["source_page"] for record in records], [1, 3])
         self.assertIn("QB rush", records[0]["source_page_text"])
         self.assertIn("QB pass", records[1]["source_page_text"])
+        self.assertEqual(records[0]["source_document_page_count"], 3)
+        self.assertEqual(records[0]["source_pages_without_records"], [2])
+        self.assertIn(
+            "Conference football — 2026 season administrative page",
+            records[0]["source_document_text"],
+        )
 
     def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
         try:
