@@ -398,6 +398,7 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
         # is retained as source context so non-table sections are not lost.
         for record in records:
             record["source_document_text"] = source_text
+            record["source_html"] = html or ""
         return {
             "records": records,
             "source_text": source_text,
@@ -417,6 +418,7 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
     report["extraction_mode"] = "html_visible_text"
     for record in report["records"]:
         record["source_document_text"] = source_text
+        record["source_html"] = html or ""
     return report
 
 
@@ -621,6 +623,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         except ValueError as error:
             static_parse_error = error
             static_records = _parse_website_text_fallback(html)
+        for record in static_records:
+            record["source_static_html"] = html
 
         # Static pages with actual football events do not need a browser.
         # Metadata-only shells and empty JavaScript app roots must continue to
@@ -682,6 +686,10 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             rendered_records = parse_website_html(rendered_html)
             if not rendered_records:
                 rendered_records = _parse_website_text_fallback(rendered_html)
+            for record in rendered_records:
+                record["source_rendered_html"] = rendered_html
+                if html is not None:
+                    record["source_static_html"] = html
             if rendered_records:
                 return _merge_website_record_sets(static_records, rendered_records)
             if static_records and recognizable_static_event:
