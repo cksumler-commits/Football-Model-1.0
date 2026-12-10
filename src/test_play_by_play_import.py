@@ -450,7 +450,20 @@ class PlayByPlayParsingTests(unittest.TestCase):
             },
             "defensive_returner",
         )
-        self.assertEqual(credits["fumble_return_yards"], 61)
+        self.assertEqual(
+            credits["fumble_recovery_advancement_yards"], 61
+        )
+        defensive_credits = _stat_values_for_participant(
+            {
+                "event_type": EVENT_SCRIMMAGE,
+                "description": description,
+                "yards_gained": returner["participant_yards"],
+                "result": "fumble",
+            },
+            "defensive_returner",
+            side_of_ball="defense",
+        )
+        self.assertEqual(defensive_credits["fumble_return_yards"], 61)
 
     def test_defensive_return_touchdown_does_not_require_yardage(self):
         credits = _stat_values_for_participant(
@@ -460,6 +473,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "result": "touchdown",
             },
             "defensive_returner",
+            side_of_ball="defense",
         )
         self.assertEqual(credits["defensive_touchdowns"], 1)
         self.assertNotIn("fumble_return_yards", credits)
@@ -793,7 +807,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             if item["source_player_name"] == "P.Clendenin"
             and item["role_guess"] == "lateral_receiver"
         )
-        self.assertEqual(lateral_receiver["side_of_ball"], "defense")
+        self.assertEqual(lateral_receiver["side_of_ball"], "unknown")
         self.assertNotIn("tackler", roles_by_player.get("D.McDaniel", set()))
 
     def test_multi_action_stat_credits_keep_lateral_advancement_separate(self):
@@ -809,7 +823,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
         rush = _stat_values_for_participant(event, "ball_carrier")
         recovery = _stat_values_for_participant(event, "fumble_recovery")
         return_event = dict(event, yards_gained=61)
-        returned = _stat_values_for_participant(return_event, "defensive_returner")
+        returned = _stat_values_for_participant(
+            return_event, "defensive_returner", side_of_ball="defense"
+        )
         lateral_event = dict(event, yards_gained=35)
         lateral = _stat_values_for_participant(lateral_event, "lateral_receiver")
         self.assertEqual(rush["rush_attempts"], 1)
