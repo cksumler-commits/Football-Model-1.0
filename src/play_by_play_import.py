@@ -486,8 +486,8 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
     if not records:
         raise ValueError("The PDF was readable, but no play-by-play records were found.")
 
-    full_document_text = "\\n\\n".join(
-        f"--- Page {page_number} ---\\n{page_text}"
+    full_document_text = "\n\n".join(
+        f"--- Page {page_number} ---\n{page_text}"
         for page_number, page_text in page_texts
     )
     pages_with_records = sorted({
