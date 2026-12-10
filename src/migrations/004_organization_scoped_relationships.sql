@@ -126,8 +126,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'player_stat_credits_play_same_org_fkey') THEN
         ALTER TABLE player_stat_credits
             ADD CONSTRAINT player_stat_credits_play_same_org_fkey
-            FOREIGN KEY (organization_id, play_id)
-            REFERENCES plays (organization_id, id)
+            FOREIGN KEY (organization_id, game_id, play_id)
+            REFERENCES plays (organization_id, game_id, id)
             NOT VALID;
     END IF;
 
