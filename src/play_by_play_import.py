@@ -282,10 +282,7 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
             r"fumbled by\b|lateral to\b|tackled by\b|assisted by\b|"
             r"pass broken up by\b|return(?:ed)?\b)",
             line, re.I,
-        )) or bool(
-            line.startswith("#")
-            and continuation_of_multi_action if "continuation_of_multi_action" in locals() else False
-        )
+        ))
         continuation_of_multi_action = any(
             marker in previous_lower
             for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
