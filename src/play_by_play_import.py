@@ -1497,6 +1497,8 @@ def create_import_batch(
                 for field in (
                     "source_document_text", "document_text",
                     "source_text", "page_title", "title",
+                    "possession_team_name", "team_name", "team",
+                    "offensive_team", "offense_team",
                 ):
                     value = _clean(record.get(field))
                     if value and value not in source_documents:
