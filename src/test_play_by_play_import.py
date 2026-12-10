@@ -8,6 +8,8 @@ from play_by_play_core import (
     normalize_events,
 )
 from play_by_play_import import (
+    _participant_candidates,
+    _stat_values_for_participant,
     build_reconciliation_plan,
     parse_clipboard_text,
     parse_website_html,
@@ -105,6 +107,61 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
+
+    def test_player_mentions_support_multiple_roles_and_return_yards(self):
+        description = (
+            "#21 T.Carter rush middle for 1 yard gain to AMU02 "
+            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
+            "recovered by AMU #53 J.Robinson at AMU02 "
+            "#53 J.Robinson return 61 yards to PVU37 "
+            "lateral to #13 P.Clendenin"
+        )
+        participants = [
+            {
+                "participation_id": 1, "player_id": 101, "team_id": 1,
+                "jersey_number_snapshot": "21", "full_name": "Thomas Carter",
+                "first_name": "Thomas", "last_name": "Carter", "team_name": "PVU",
+            },
+            {
+                "participation_id": 2, "player_id": 102, "team_id": 2,
+                "jersey_number_snapshot": "54", "full_name": "Daniel Williams",
+                "first_name": "Daniel", "last_name": "Williams", "team_name": "AMU",
+            },
+            {
+                "participation_id": 3, "player_id": 103, "team_id": 2,
+                "jersey_number_snapshot": "53", "full_name": "John Robinson",
+                "first_name": "John", "last_name": "Robinson", "team_name": "AMU",
+            },
+            {
+                "participation_id": 4, "player_id": 104, "team_id": 2,
+                "jersey_number_snapshot": "13", "full_name": "Paul Clendenin",
+                "first_name": "Paul", "last_name": "Clendenin", "team_name": "AMU",
+            },
+        ]
+        candidates = _participant_candidates(description, participants)
+        roles = {(c["source_jersey_number"], c["role_guess"]) for c in candidates}
+        self.assertIn(("21", "ball_carrier"), roles)
+        self.assertIn(("54", "forced_fumble"), roles)
+        self.assertIn(("53", "fumble_recovery"), roles)
+        self.assertIn(("53", "defensive_returner"), roles)
+        self.assertIn(("13", "lateral_receiver"), roles)
+
+        returner = next(
+            c for c in candidates
+            if c["source_jersey_number"] == "53"
+            and c["role_guess"] == "defensive_returner"
+        )
+        self.assertEqual(returner["participant_yards"], "61")
+        credits = _stat_values_for_participant(
+            {
+                "event_type": EVENT_SCRIMMAGE,
+                "description": description,
+                "yards_gained": returner["participant_yards"],
+                "result": "fumble",
+            },
+            "defensive_returner",
+        )
+        self.assertEqual(credits["fumble_return_yards"], 61)
 
     def test_combined_description_is_flagged_for_human_review(self):
         events = normalize_events([{
