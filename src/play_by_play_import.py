@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 from game_participation import sync_game_roster_participants
 from player_identity import resolve_player
 from team_identity import resolve_team
+from team_identity import resolve_team
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
 
@@ -639,8 +640,8 @@ def _event_payload(event: NormalizedPbpEvent) -> dict[str, Any]:
 
 
 _PLAYER_MENTION = re.compile(
-    r"#(?P<jersey>\d{1,2})\s*(?P<name>[A-Z]\.\s*[A-Za-z][A-Za-z'-]*|"
-    r"[A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+)?)"
+    r"#(?P<jersey>\d{1,2})\s*(?P<name>(?:[A-Z]\.\s*)?"
+    r"[A-Z][A-Za-z'’-]+(?:\s+[A-Z][A-Za-z'’-]+){0,2})"
 )
 
 
@@ -742,7 +743,32 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
         (organization_id, game_id),
     )
     columns = [column.name for column in cur.description]
-    return [dict(zip(columns, row)) for row in cur.fetchall()]
+    participants = [dict(zip(columns, row)) for row in cur.fetchall()]
+    known_player_ids = {item["player_id"] for item in participants}
+    cur.execute(
+        """
+        SELECT id, full_name, first_name, last_name
+        FROM players
+        WHERE organization_id = %s AND archived_at IS NULL
+        ORDER BY id
+        """,
+        (organization_id,),
+    )
+    for player_id, full_name, first_name, last_name in cur.fetchall():
+        if player_id in known_player_ids:
+            continue
+        participants.append({
+            "participation_id": None,
+            "player_id": player_id,
+            "team_id": None,
+            "jersey_number_snapshot": None,
+            "full_name": full_name,
+            "first_name": first_name,
+            "last_name": last_name,
+            "team_name": None,
+            "identity_only": True,
+        })
+    return participants
 
 
 
@@ -1331,20 +1357,57 @@ def create_import_batch(
             sync_game_roster_participants(cur, organization_id, game_id)
             existing = _load_existing_plays(cur, organization_id, game_id)
             participants = _load_game_participants(cur, organization_id, game_id)
-            participant_cache = {
-                index: _participant_candidates(event.description, participants)
-                for index, event in enumerate(events)
-            }
+            game_teams = _load_game_team_context(cur, organization_id, game_id)
+
+            participant_cache = {}
+            event_payloads = {}
+            for index, event in enumerate(events):
+                candidates = _participant_candidates(event.description, participants)
+                possession_team_id, possession_confidence = _infer_event_possession_team(
+                    cur, organization_id, game_id, event, candidates, game_teams
+                )
+                possession_team = next(
+                    (team for team in game_teams if team["id"] == possession_team_id),
+                    None,
+                )
+                for candidate in candidates:
+                    if candidate.get("team_id") is None:
+                        if candidate.get("side_of_ball") == "offense":
+                            candidate["team_id"] = possession_team_id
+                        elif candidate.get("side_of_ball") == "defense":
+                            candidate["team_id"] = _opponent_team_id(
+                                possession_team_id, game_teams
+                            )
+                    assigned = next(
+                        (team for team in game_teams if team["id"] == candidate.get("team_id")),
+                        None,
+                    )
+                    candidate["team_name"] = assigned["name"] if assigned else None
+                    candidate["team_assignment_status"] = (
+                        "detected" if assigned else "needs_review"
+                    )
+
+                participant_cache[index] = candidates
+                event_payload = _event_payload(event)
+                if possession_team is not None:
+                    event_payload["possession_team_name"] = possession_team["name"]
+                    event_payload["possession_team_id"] = possession_team["id"]
+                    event_payload["possession_confidence"] = possession_confidence
+                else:
+                    event_payload["possession_confidence"] = possession_confidence
+                event_payloads[index] = event_payload
+
             plan = build_reconciliation_plan(events, existing)
             for proposal in plan["proposals"]:
-                proposal["proposed_payload"]["participant_candidates"] = (
-                    participant_cache.get(proposal["source_index"], [])
+                proposal["proposed_payload"] = dict(
+                    event_payloads[proposal["source_index"]]
                 )
 
             source_ids: dict[int, int] = {}
+            auto_player_cache = {}
             for index, (record, event) in enumerate(zip(records, events)):
                 raw_payload = dict(record)
-                normalized = _event_payload(event)
+                normalized = event_payloads[index]
                 cur.execute(
                     """
                     INSERT INTO play_import_source_records (
@@ -1378,6 +1441,7 @@ def create_import_batch(
                             game_player_participation_id, player_id, team_id, notes
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
                         """,
                         (
                             organization_id, game_id, source_ids[index],
@@ -1391,6 +1455,91 @@ def create_import_batch(
                             candidate["notes"],
                         ),
                     )
+                    candidate_id = cur.fetchone()[0]
+                    candidate["candidate_id"] = candidate_id
+
+                    can_auto_resolve = (
+                        candidate.get("team_id") is not None
+                        and candidate.get("role_guess")
+                        and candidate.get("match_status") in {"unmatched", "matched"}
+                        and bool(_stat_values_for_participant(
+                            event_payloads[index], candidate["role_guess"]
+                        ))
+                    )
+                    cache_key = (
+                        re.sub(r"[^a-z0-9]", "", candidate["source_player_name"].casefold()),
+                        str(candidate.get("source_jersey_number") or "").lstrip("0"),
+                        candidate["team_id"],
+                    )
+                    resolved_player = auto_player_cache.get(cache_key)
+                    if can_auto_resolve and resolved_player is None:
+                        if (
+                            candidate.get("match_status") == "matched"
+                            and candidate.get("game_player_participation_id") is not None
+                        ):
+                            resolved_player = {
+                                "status": "matched",
+                                "player_id": candidate["player_id"],
+                                "team_id": candidate["team_id"],
+                                "participation_id": candidate["game_player_participation_id"],
+                                "created_new_identity": False,
+                            }
+                        else:
+                            resolved_player = _ensure_import_player_membership(
+                                cur,
+                                organization_id,
+                                game_id,
+                                candidate["source_player_name"],
+                                candidate.get("source_jersey_number"),
+                                candidate["team_id"],
+                                candidate_player_id=candidate.get("player_id"),
+                                reviewer_user_id=created_by_user_id,
+                            )
+                        if resolved_player.get("status") in {"created", "matched"}:
+                            auto_player_cache[cache_key] = resolved_player
+
+                    if can_auto_resolve:
+                        if resolved_player and resolved_player.get("status") in {"created", "matched"}:
+                            candidate.update({
+                                "match_status": "confirmed",
+                                "player_id": resolved_player["player_id"],
+                                "team_id": resolved_player["team_id"],
+                                "game_player_participation_id": resolved_player["participation_id"],
+                                "confidence": 0.98 if not resolved_player.get("created_new_identity") else 0.9,
+                                "notes": (
+                                    "Automatically matched existing player and confirmed team-season "
+                                    "membership from source evidence."
+                                    if not resolved_player.get("created_new_identity")
+                                    else "Automatically created and roster-added from a credited PBP "
+                                    "participant; identity flagged for verification."
+                                ),
+                            })
+                        elif resolved_player:
+                            candidate["match_status"] = "ambiguous"
+                            candidate["notes"] = resolved_player.get("reason")
+                        cur.execute(
+                            """
+                            UPDATE play_import_participant_candidates
+                            SET match_status = %s,
+                                confidence = %s,
+                                game_player_participation_id = %s,
+                                player_id = %s,
+                                team_id = %s,
+                                notes = %s
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                candidate["match_status"], candidate["confidence"],
+                                candidate.get("game_player_participation_id"),
+                                candidate.get("player_id"), candidate.get("team_id"),
+                                candidate.get("notes"), candidate_id, organization_id,
+                            ),
+                        )
+
+            for proposal in plan["proposals"]:
+                proposal["proposed_payload"]["participant_candidates"] = (
+                    participant_cache.get(proposal["source_index"], [])
+                )
 
             pending_count = 0
             for proposal in plan["proposals"]:
