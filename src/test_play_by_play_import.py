@@ -194,6 +194,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
             def goto(self, *args, **kwargs):
                 return None
 
+            def wait_for_load_state(self, *_args, **_kwargs):
+                return None
+
             def wait_for_timeout(self, *_args):
                 return None
 
