@@ -100,7 +100,7 @@ def calculate_play_log_updates(
         if current_id is None:
             continue
 
-        current_origin = current.get("yards_gained_origin") or "manual"
+        current_origin = current.get("yards_gained_origin") or "unset"
         next_play = plays[index + 1] if index + 1 < len(plays) else None
         eligible_pair = (
             next_play is not None
@@ -128,10 +128,11 @@ def calculate_play_log_updates(
             if current.get("yards_gained") != gain:
                 updates.setdefault(int(current_id), {})["yards_gained"] = gain
                 updates[int(current_id)]["yards_gained_origin"] = "auto"
-        elif current.get("yards_gained") is None and calculated_gain is not None:
+        elif current_origin == "unset" and current.get("yards_gained") is None:
             gain = calculated_gain
-            updates.setdefault(int(current_id), {})["yards_gained"] = gain
-            updates[int(current_id)]["yards_gained_origin"] = "auto"
+            if gain is not None:
+                updates.setdefault(int(current_id), {})["yards_gained"] = gain
+                updates[int(current_id)]["yards_gained_origin"] = "auto"
         else:
             gain = current.get("yards_gained")
 
@@ -164,7 +165,11 @@ def calculate_play_log_updates(
             if next_play.get("down") != value:
                 updates.setdefault(int(next_id), {})["down"] = value
                 updates[int(next_id)]["down_origin"] = "auto"
-        elif next_play.get("down") is None and situation is not None:
+        elif (
+            next_down_origin == "unset"
+            and next_play.get("down") is None
+            and situation is not None
+        ):
             updates.setdefault(int(next_id), {})["down"] = situation[0]
             updates[int(next_id)]["down_origin"] = "auto"
 
@@ -173,7 +178,11 @@ def calculate_play_log_updates(
             if next_play.get("distance") != value:
                 updates.setdefault(int(next_id), {})["distance"] = value
                 updates[int(next_id)]["distance_origin"] = "auto"
-        elif next_play.get("distance") is None and situation is not None:
+        elif (
+            next_distance_origin == "unset"
+            and next_play.get("distance") is None
+            and situation is not None
+        ):
             updates.setdefault(int(next_id), {})["distance"] = situation[1]
             updates[int(next_id)]["distance_origin"] = "auto"
 

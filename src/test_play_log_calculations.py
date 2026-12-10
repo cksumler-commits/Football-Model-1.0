@@ -50,9 +50,9 @@ class PlaySequenceCalculationTests(unittest.TestCase):
             "event_type": None,
             "rpn": "R",
             "drive_ended": False,
-            "down_origin": "manual",
-            "distance_origin": "manual",
-            "yards_gained_origin": "manual",
+            "down_origin": "unset",
+            "distance_origin": "unset",
+            "yards_gained_origin": "unset",
         }
         result.update(extra)
         return result
@@ -90,13 +90,32 @@ class PlaySequenceCalculationTests(unittest.TestCase):
 
     def test_does_not_overwrite_manual_values(self):
         plays = [
-            self.make_play(1, 1, 1, 10, 40, yards=7),
-            self.make_play(2, 1, down=2, distance=3, yardline=46),
+            self.make_play(
+                1, 1, 1, 10, 40, yards=7,
+                yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, down=2, distance=3, yardline=34,
+                down_origin="manual", distance_origin="manual",
+            ),
         ]
         updates = calculate_play_log_updates(plays)
         self.assertNotIn("yards_gained", updates.get(1, {}))
         self.assertNotIn("down", updates.get(2, {}))
         self.assertNotIn("distance", updates.get(2, {}))
+
+    def test_manually_cleared_fields_are_not_repopulated(self):
+        plays = [
+            self.make_play(
+                1, 1, 1, 10, -40,
+                yards_gained=None, yards_gained_origin="manual",
+            ),
+            self.make_play(
+                2, 1, down=None, distance=None, yardline=-34,
+                down_origin="manual", distance_origin="manual",
+            ),
+        ]
+        self.assertEqual(calculate_play_log_updates(plays), {})
 
     def test_does_not_calculate_across_drives_or_possessions(self):
         plays = [
