@@ -1,9 +1,14 @@
-import psycopg
+"""Simple connectivity check using the shared desktop DB configuration."""
 
-connection = psycopg.connect(
-    "dbname=Football-Model1.0 user=postgres password=J-brown2026 host=localhost port=5432"
-)
+from database import get_connection
 
-print("Database connection successful!")
 
-connection.close()
+try:
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    print("Database connection successful!")
+except Exception as error:
+    print("Database connection failed:")
+    print(error)
