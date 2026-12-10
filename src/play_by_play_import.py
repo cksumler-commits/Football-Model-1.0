@@ -953,7 +953,7 @@ def _infer_participant_role(
         # A lateral during a fumble return belongs to the recovering side,
         # not automatically to the original offense.
         lateral_side = (
-            "defense"
+            "unknown"
             if "fumble" in description.casefold() and "return" in description.casefold()
             else "offense"
         )
@@ -1671,7 +1671,18 @@ def _participant_candidates(
             continue
         segment = text[end:next_start]
         roles = [(role, side)]
-        prefix = text[max(0, start - 72):start].casefold()
+        prefix_text = text[max(0, start - 100):start]
+        prefix = prefix_text.casefold()
+        team_reference = None
+        recovery_team_match = re.search(
+            r"\brecovered\s+by\s+(.+?)\s*$",
+            prefix_text,
+            re.I,
+        )
+        if recovery_team_match:
+            candidate_team_label = _clean(recovery_team_match.group(1)).strip(" ,;:-")
+            if candidate_team_label and not re.match(r"^#?\d", candidate_team_label):
+                team_reference = candidate_team_label
         if role == "defensive_returner" and (
             "intercepted by" in prefix or "interception by" in prefix
         ):
@@ -1799,6 +1810,7 @@ def _participant_candidates(
                 "player_id": selected.get("player_id") if selected else None,
                 "team_id": selected.get("team_id") if selected else None,
                 "team_name": selected.get("team_name") if selected else None,
+                "team_reference": team_reference,
                 "possible_matches": possible_payload,
                 "notes": notes,
             })
