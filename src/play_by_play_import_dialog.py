@@ -431,11 +431,31 @@ class PlayByPlayImportDialog(QDialog):
                     candidates = cursor.fetchall()
                     cursor.execute(
                         """
-                        SELECT t.id, t.name
+                        SELECT
+                            t.id,
+                            t.name || CASE
+                                WHEN aliases.alias_text IS NULL OR aliases.alias_text = ''
+                                    THEN ''
+                                ELSE ' (' || aliases.alias_text || ')'
+                            END
                         FROM games g
                         JOIN teams t
                           ON t.organization_id = g.organization_id
                          AND t.id IN (g.home_team_id, g.away_team_id)
+                        LEFT JOIN LATERAL (
+                            SELECT STRING_AGG(a.alias_value, ' / ' ORDER BY a.alias_value) AS alias_text
+                            FROM team_identity_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                              AND a.verification_status = 'verified'
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(t.name), '[^a-z0-9]', '', 'g'
+                              )
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(COALESCE(t.abbreviation, '')),
+                                  '[^a-z0-9]', '', 'g'
+                              )
+                        ) aliases ON TRUE
                         WHERE g.organization_id = %s AND g.id = %s
                         ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
                         """,
