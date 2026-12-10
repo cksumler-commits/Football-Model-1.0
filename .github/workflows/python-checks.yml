@@ -375,6 +375,59 @@ jobs:
                           "The one-active-organization-membership index is missing or malformed."
                       )
 
+          # Composite tenant foreign keys must reject cross-organization links.
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute(
+                      "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                      ("cross-organization-guard",),
+                  )
+                  foreign_org_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO teams (organization_id, name)
+                      VALUES (%s, %s)
+                      RETURNING id
+                      """,
+                      (foreign_org_id, "Foreign tenant team"),
+                  )
+                  foreign_team_id = cursor.fetchone()[0]
+
+                  cursor.execute("SAVEPOINT cross_org_team_guard")
+                  try:
+                      cursor.execute(
+                          "UPDATE games SET home_team_id = %s WHERE id = %s",
+                          (foreign_team_id, migration_test_game_id),
+                      )
+                  except Exception as error:
+                      if getattr(error, "sqlstate", None) != "23503":
+                          raise
+                      cursor.execute("ROLLBACK TO SAVEPOINT cross_org_team_guard")
+                  else:
+                      raise SystemExit(
+                          "A game accepted a home team from another organization"
+                      )
+                  cursor.execute("RELEASE SAVEPOINT cross_org_team_guard")
+
+                  cursor.execute("SAVEPOINT cross_org_play_guard")
+                  try:
+                      cursor.execute(
+                          """
+                          INSERT INTO plays (organization_id, game_id)
+                          VALUES (%s, %s)
+                          """,
+                          (foreign_org_id, migration_test_game_id),
+                      )
+                  except Exception as error:
+                      if getattr(error, "sqlstate", None) != "23503":
+                          raise
+                      cursor.execute("ROLLBACK TO SAVEPOINT cross_org_play_guard")
+                  else:
+                      raise SystemExit(
+                          "A play accepted a game from another organization"
+                      )
+                  cursor.execute("RELEASE SAVEPOINT cross_org_play_guard")
+
           from user_store import (
               remove_organization_member,
               transfer_organization_ownership,
