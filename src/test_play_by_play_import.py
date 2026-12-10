@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
@@ -692,16 +693,17 @@ class PlayByPlayParsingTests(unittest.TestCase):
         image_module.open = lambda _stream: object()
         pil_module.Image = image_module
 
-        with patch.dict(
-            "sys.modules",
-            {
-                "fitz": fitz_module,
-                "pytesseract": pytesseract_module,
-                "PIL": pil_module,
-                "PIL.Image": image_module,
-            },
-        ):
-            records = parse_pdf_file("image-only.pdf")
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf_file:
+            with patch.dict(
+                "sys.modules",
+                {
+                    "fitz": fitz_module,
+                    "pytesseract": pytesseract_module,
+                    "PIL": pil_module,
+                    "PIL.Image": image_module,
+                },
+            ):
+                records = parse_pdf_file(pdf_file.name)
 
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["source_extraction_mode"], "pdf_ocr")
