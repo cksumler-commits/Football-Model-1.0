@@ -123,9 +123,9 @@ class PlayByPlayImportDialog(QDialog):
         layout.addWidget(self.detail_preview)
 
         self.apply_participants_check = QCheckBox(
-            "Apply high-confidence player-role matches when accepting events"
+            "Apply matched player roles and stat credits when accepting events"
         )
-        self.apply_participants_check.setChecked(False)
+        self.apply_participants_check.setChecked(True)
         layout.addWidget(self.apply_participants_check)
 
         self.overwrite_check = QCheckBox(
@@ -209,8 +209,34 @@ class PlayByPlayImportDialog(QDialog):
                 source_file_name=source_file_name,
                 created_by_user_id=self.user_id,
             )
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_metadata
+                        FROM play_import_batches
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (self.batch_id, self.organization_id),
+                    )
+                    metadata_row = cursor.fetchone()
+            metadata = metadata_row[0] if metadata_row else {}
+            if isinstance(metadata, str):
+                metadata = json.loads(metadata)
+            detected_names = metadata.get("detected_team_names") or []
+            team_summary = (
+                "Teams detected: " + " / ".join(detected_names)
+                if detected_names
+                else "No explicit game-team aliases detected in source text."
+            )
+            warnings = metadata.get("extraction_warnings") or []
+            warning_summary = (
+                " Extraction warning: " + " ".join(warnings)
+                if warnings else ""
+            )
             self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(records)} source records staged"
+                f"Import #{self.batch_id} — {len(records)} source records staged. "
+                f"{team_summary}{warning_summary}"
             )
             self.refresh_review()
         except Exception as error:
@@ -408,11 +434,23 @@ class PlayByPlayImportDialog(QDialog):
                     candidates = cursor.fetchall()
                     cursor.execute(
                         """
-                        SELECT t.id, t.name
+                        SELECT
+                            t.id,
+                            t.name || CASE
+                                WHEN aliases.alias_text IS NULL OR aliases.alias_text = ''
+                                    THEN ''
+                                ELSE ' (' || aliases.alias_text || ')'
+                            END
                         FROM games g
                         JOIN teams t
                           ON t.organization_id = g.organization_id
                          AND t.id IN (g.home_team_id, g.away_team_id)
+                        LEFT JOIN LATERAL (
+                            SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias) AS alias_text
+                            FROM team_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                        ) aliases ON TRUE
                         WHERE g.organization_id = %s AND g.id = %s
                         ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
                         """,
