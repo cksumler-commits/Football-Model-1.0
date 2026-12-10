@@ -62,7 +62,10 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from primary_team_roster_page import PlayersWorkspacePage
 from play_by_play_import_dialog import PlayByPlayImportDialog
-from play_log_calculations import calculate_play_log_updates
+from play_log_calculations import (
+    calculate_play_log_updates,
+    find_yardline_gain_conflicts,
+)
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
 
@@ -6004,6 +6007,7 @@ class FootballApp(QMainWindow):
                 names = [column.name for column in cur.description]
                 records = [dict(zip(names, row)) for row in cur.fetchall()]
                 changes_by_id = calculate_play_log_updates(records)
+                yardline_conflicts = find_yardline_gain_conflicts(records)
 
                 for play_id, changes in changes_by_id.items():
                     allowed = {
@@ -6045,6 +6049,22 @@ class FootballApp(QMainWindow):
                             self.set_cell_value(row, column, changes[field])
             finally:
                 self._autosave_suspended = False
+
+        self._yardline_gain_conflicts = yardline_conflicts
+        if yardline_conflicts:
+            conflict_text = "; ".join(
+                (
+                    f"Play {item['play_id']} gain is {item['entered_gain']} yd, "
+                    f"but the next fixed yardline implies {item['yardline_gain']} yd"
+                )
+                for item in yardline_conflicts
+            )
+            self.status_label.setText(
+                f"Warning: {len(yardline_conflicts)} gain/yardline conflict(s) need review."
+            )
+            self.status_label.setToolTip(conflict_text)
+        else:
+            self.status_label.setToolTip("")
         return changes_by_id
 
 
