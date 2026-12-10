@@ -7,6 +7,7 @@ on:
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
+      - feature/comprehensive-play-by-play-intelligence
       - feature/play-log-workflow-completion
       - feature/game-lifecycle-statistics-analysis
       - fix/player-directory-query-and-analysis-refresh
@@ -16,6 +17,7 @@ on:
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
+      - feature/comprehensive-play-by-play-intelligence
       - feature/play-log-workflow-completion
       - feature/presentation-readiness-fixes
       - feature/game-lifecycle-statistics-analysis
