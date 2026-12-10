@@ -47,7 +47,7 @@ ROSTER_CUSTOM_FIELD_TYPE_ALIASES = {
 
 def normalize_custom_field_data_type(value):
     """Normalize imported and legacy custom-field types to supported values."""
-    key = re.sub(r"[\\s-]+", "_", str(value or "text").strip().casefold())
+    key = re.sub(r"[\s-]+", "_", str(value or "text").strip().casefold())
     return ROSTER_CUSTOM_FIELD_TYPE_ALIASES.get(key, "text")
 
 def standard_roster_field_for_label(label):
