@@ -3986,6 +3986,25 @@ class FootballApp(QMainWindow):
 
         cur.execute(
             """
+            SELECT id
+            FROM teams
+            WHERE organization_id = %s
+              AND archived_at IS NOT NULL
+              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
+            ORDER BY id
+            LIMIT 1
+            """,
+            (self.organization_id, name),
+        )
+        archived_match = cur.fetchone()
+        if archived_match:
+            raise ValueError(
+                f"'{name}' is archived. Restore that team in Team Management "
+                "or choose a different name before creating this game."
+            )
+
+        cur.execute(
+            """
             INSERT INTO teams (organization_id, name)
             VALUES (%s, %s)
             RETURNING id
