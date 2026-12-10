@@ -60,13 +60,13 @@ class PlayerStatisticsPage(QWidget):
         filters.addWidget(QLabel("Team:"))
         self.team_filter = QComboBox()
         self.team_filter.addItem("All Teams", None)
-        self.team_filter.currentIndexChanged.connect(self.refresh_players)
+        self.team_filter.currentIndexChanged.connect(self.refresh_team_scope)
         filters.addWidget(self.team_filter)
 
         filters.addWidget(QLabel("Season:"))
         self.season_filter = QComboBox()
         self.season_filter.addItem("All Seasons", None)
-        self.season_filter.currentIndexChanged.connect(self.refresh_players)
+        self.season_filter.currentIndexChanged.connect(self.refresh_team_scope)
         filters.addWidget(self.season_filter)
 
         refresh_button = QPushButton("Refresh")
@@ -194,6 +194,12 @@ class PlayerStatisticsPage(QWidget):
 
     def refresh_all(self):
         self.refresh_filters()
+        self.refresh_players()
+        if self.selected_player_id is not None:
+            self.refresh_player_stats()
+
+    def refresh_team_scope(self, *_):
+        """Refresh both directory counts and the selected player's scoped stats."""
         self.refresh_players()
         if self.selected_player_id is not None:
             self.refresh_player_stats()
