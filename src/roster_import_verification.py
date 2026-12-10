@@ -190,6 +190,10 @@ class RosterImportVerificationDialog(QDialog):
                 key: value for key, value in original_custom.items()
                 if key not in self.source_labels
             }
+            forced_custom_fields = [
+                label for label in (record.get("force_custom_fields") or [])
+                if label not in self.source_labels
+            ]
             retained_source_values = {}
 
             for label in self.source_labels:
@@ -219,6 +223,7 @@ class RosterImportVerificationDialog(QDialog):
                     retained_source_values[f"Ignored source: {label}"] = value
                 elif target == "custom":
                     custom_fields[label] = value
+                    forced_custom_fields.append(label)
                     retained_source_values[f"Source: {label}"] = value
                 else:
                     record[target] = value
@@ -234,6 +239,7 @@ class RosterImportVerificationDialog(QDialog):
                     retained_source_values[label] = value
             record["source_values"] = retained_source_values
             record["mapped_custom_fields"] = custom_fields
+            record["force_custom_fields"] = forced_custom_fields
             record.update({
                 key: value for key, value in raw_fields.items()
                 if key not in self.source_labels
