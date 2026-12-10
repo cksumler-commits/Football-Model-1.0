@@ -2006,9 +2006,12 @@ def create_import_batch(
                         candidate.get("team_id") is not None
                         and candidate.get("role_guess")
                         and candidate.get("match_status") in {"unmatched", "matched"}
-                        and bool(_stat_values_for_participant(
-                            event_payloads[index], candidate["role_guess"]
-                        ))
+                        and (
+                            bool(_stat_values_for_participant(
+                                event_payloads[index], candidate["role_guess"]
+                            ))
+                            or candidate["role_guess"] == "lateral_passer"
+                        )
                     )
                     cache_key = (
                         re.sub(r"[^a-z0-9]", "", candidate["source_player_name"].casefold()),
