@@ -289,7 +289,7 @@ jobs:
           from database_migrations import apply_database_migrations
           first = apply_database_migrations()
           second = apply_database_migrations()
-          if len(first) != 3 or second:
+          if len(first) != 4 or second:
               raise SystemExit(
                   f"Desktop migration idempotence failed: {first!r}, {second!r}"
               )
