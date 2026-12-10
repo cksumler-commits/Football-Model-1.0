@@ -162,7 +162,11 @@ def _optional_int(value: Any, field_name: str) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError):
-        match = re.fullmatch(r"\s*(-?\d+)\s*", str(value))
+        match = re.fullmatch(
+            r"\s*(-?\d+)(?:st|nd|rd|th)?\s*",
+            str(value),
+            re.I,
+        )
         if match:
             return int(match.group(1))
         raise ValueError(f"{field_name} must be a whole number or blank.")
