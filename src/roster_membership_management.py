@@ -1782,11 +1782,19 @@ class RosterMembershipManagementDialog(QDialog):
         existing_values = {
             str(name): value for name, value in cur.fetchall()
         }
+        forced_custom_labels = {
+            str(label).casefold().strip()
+            for label in (record.get("force_custom_fields") or [])
+        }
         for display_name, imported_value in (record.get("mapped_custom_fields") or {}).items():
             imported_value = str(imported_value or "").strip()
+            explicitly_custom = str(display_name).casefold().strip() in forced_custom_labels
             if (
                 not imported_value
-                or standard_roster_field_for_label(display_name)
+                or (
+                    standard_roster_field_for_label(display_name)
+                    and not explicitly_custom
+                )
             ):
                 continue
             current_value = existing_values.get(str(display_name))
@@ -2249,13 +2257,21 @@ class RosterMembershipManagementDialog(QDialog):
         staff_membership_id=None,
     ):
         """Create org-scoped field definitions and preserve first imported values."""
+        forced_custom_labels = {
+            str(label).casefold().strip()
+            for label in (record.get("force_custom_fields") or [])
+        }
         for display_name, value in (record.get("mapped_custom_fields") or {}).items():
             display_name = str(display_name or "").strip()
             field_value = str(value or "").strip()
+            explicitly_custom = display_name.casefold() in forced_custom_labels
             if (
                 not display_name
                 or not field_value
-                or standard_roster_field_for_label(display_name)
+                or (
+                    standard_roster_field_for_label(display_name)
+                    and not explicitly_custom
+                )
             ):
                 continue
             field_key = re.sub(r"[^a-z0-9]+", "_", display_name.casefold()).strip("_")
