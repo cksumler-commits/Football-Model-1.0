@@ -17,7 +17,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from game_participation import sync_game_roster_participants
-from player_identity import resolve_player
+from player_identity import record_player_alias, resolve_player
 from team_identity import resolve_team
 from team_identity import resolve_team
 from football_participant_roles import save_play_participant
@@ -960,6 +960,22 @@ def _ensure_import_player_membership(
         return {"status": "unmatched", "reason": resolved.get("reason")}
 
     created_new = resolved["status"] == "created"
+    if not created_new:
+        cur.execute(
+            "SELECT full_name FROM players WHERE id = %s AND organization_id = %s",
+            (player_id, organization_id),
+        )
+        canonical_row = cur.fetchone()
+        if canonical_row and _clean(canonical_row[0]).casefold() != source_name.casefold():
+            record_player_alias(
+                cur,
+                organization_id,
+                player_id,
+                source_name,
+                alias_type="name",
+                verification_status="pending",
+                notes="Abbreviated or provider-formatted name observed in a play-by-play import; verify before treating as a trusted alias.",
+            )
     if created_new:
         cur.execute(
             """
@@ -1046,6 +1062,14 @@ def _ensure_import_player_membership(
         membership_id = cur.fetchone()[0]
     else:
         membership_id = membership[0]
+        cur.execute(
+            """
+            UPDATE roster_memberships
+            SET jersey_number = COALESCE(NULLIF(jersey_number, ''), %s)
+            WHERE id = %s AND organization_id = %s
+            """,
+            (jersey, membership_id, organization_id),
+        )
 
     cur.execute(
         """
