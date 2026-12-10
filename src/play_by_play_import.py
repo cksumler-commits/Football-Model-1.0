@@ -751,27 +751,54 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
     known_player_ids = {item["player_id"] for item in participants}
     cur.execute(
         """
-        SELECT id, full_name, first_name, last_name
-        FROM players
-        WHERE organization_id = %s AND archived_at IS NULL
-        ORDER BY id
+        SELECT season, home_team_id, away_team_id
+        FROM games
+        WHERE organization_id = %s AND id = %s
         """,
-        (organization_id,),
+        (organization_id, game_id),
     )
-    for player_id, full_name, first_name, last_name in cur.fetchall():
-        if player_id in known_player_ids:
-            continue
-        participants.append({
-            "participation_id": None,
-            "player_id": player_id,
-            "team_id": None,
-            "jersey_number_snapshot": None,
-            "full_name": full_name,
-            "first_name": first_name,
-            "last_name": last_name,
-            "team_name": None,
-            "identity_only": True,
-        })
+    game = cur.fetchone()
+    if game is not None and game[0] is not None:
+        season, home_team_id, away_team_id = game
+        game_team_ids = [
+            team_id for team_id in (home_team_id, away_team_id)
+            if team_id is not None
+        ]
+        cur.execute(
+            """
+            SELECT p.id, p.full_name, p.first_name, p.last_name
+            FROM players p
+            WHERE p.organization_id = %s
+              AND p.archived_at IS NULL
+              AND NOT (p.id = ANY(%s))
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM roster_memberships rm
+                  JOIN team_rosters tr
+                    ON tr.id = rm.roster_id
+                   AND tr.organization_id = rm.organization_id
+                  WHERE rm.organization_id = p.organization_id
+                    AND rm.player_id = p.id
+                    AND rm.archived_at IS NULL
+                    AND tr.season = %s
+                    AND tr.team_id <> ALL(%s)
+              )
+            ORDER BY p.id
+            """,
+            (organization_id, list(known_player_ids), season, game_team_ids),
+        )
+        for player_id, full_name, first_name, last_name in cur.fetchall():
+            participants.append({
+                "participation_id": None,
+                "player_id": player_id,
+                "team_id": None,
+                "jersey_number_snapshot": None,
+                "full_name": full_name,
+                "first_name": first_name,
+                "last_name": last_name,
+                "team_name": None,
+                "identity_only": True,
+            })
     return participants
 
 
@@ -913,6 +940,30 @@ def _ensure_import_player_membership(
         return {"status": "ambiguous", "reason": "Detected team is not a participant in this game."}
     if season is None:
         return {"status": "unmatched", "reason": "Game season is required for roster membership."}
+
+    cur.execute(
+        """
+        SELECT DISTINCT tr.team_id
+        FROM team_rosters tr
+        JOIN roster_memberships rm
+          ON rm.organization_id = tr.organization_id
+         AND rm.roster_id = tr.id
+        WHERE tr.organization_id = %s
+          AND tr.season = %s
+          AND rm.player_id = %s
+          AND rm.archived_at IS NULL
+          AND tr.team_id <> %s
+        LIMIT 2
+        """,
+        (organization_id, season, candidate_player_id, team_id),
+    ) if candidate_player_id is not None else None
+    if candidate_player_id is not None:
+        other_team_memberships = cur.fetchall()
+        if other_team_memberships:
+            return {
+                "status": "ambiguous",
+                "reason": "This existing player is rostered to a different team in the same season.",
+            }
 
     source_name = _clean(source_name)
     if not source_name:
