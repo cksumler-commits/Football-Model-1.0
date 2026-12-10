@@ -106,6 +106,7 @@ def authenticate_user(username, password):
                 JOIN organization_members AS m
                     ON m.user_id = u.id
                 WHERE LOWER(u.username) = LOWER(%s)
+                  AND m.membership_status = 'active'
                 """,
                 (username,),
             )
