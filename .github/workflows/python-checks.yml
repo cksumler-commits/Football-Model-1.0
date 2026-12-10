@@ -174,7 +174,19 @@ jobs:
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
                               REFERENCES organizations(id),
-                          game_id INTEGER NOT NULL REFERENCES games(id)
+                          game_id INTEGER NOT NULL REFERENCES games(id),
+                          game_name TEXT,
+                          series_number INTEGER,
+                          play_number INTEGER,
+                          quarter INTEGER,
+                          game_time TEXT,
+                          down INTEGER,
+                          distance INTEGER,
+                          hash TEXT,
+                          rpn TEXT,
+                          yards_gained INTEGER,
+                          result_reason TEXT,
+                          yardline TEXT
                       )
                   """)
 
