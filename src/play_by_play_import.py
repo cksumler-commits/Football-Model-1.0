@@ -721,6 +721,33 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
     return len(source_parts) >= 2 and source_parts.issubset(player_parts)
 
 
+def _source_names_compatible(first_name: str, second_name: str) -> bool:
+    """Compare provider full names and initial-plus-surname variants safely."""
+    first_parts = _clean(first_name).split()
+    second_parts = _clean(second_name).split()
+
+    def identity_record(value):
+        parts = _clean(value).split()
+        if len(parts) >= 2:
+            return {
+                "full_name": value,
+                "first_name": parts[0].replace(".", ""),
+                "last_name": " ".join(parts[1:]),
+            }
+        return {"full_name": value, "first_name": None, "last_name": None}
+
+    return (
+        _name_matches(first_name, identity_record(second_name))
+        or _name_matches(second_name, identity_record(first_name))
+        or (
+            len(first_parts) >= 2
+            and len(second_parts) >= 2
+            and first_parts[-1].casefold() == second_parts[-1].casefold()
+            and first_parts[0][:1].casefold() == second_parts[0][:1].casefold()
+        )
+    )
+
+
 def _load_game_participants(cur, organization_id: int, game_id: int):
     cur.execute(
         """
@@ -1591,6 +1618,21 @@ def create_import_batch(
                     )
                     resolved_player = auto_player_cache.get(cache_key)
                     if can_auto_resolve and resolved_player is None:
+                        source_jersey_key = str(
+                            candidate.get("source_jersey_number") or ""
+                        ).lstrip("0")
+                        for cached_player in auto_player_cache.values():
+                            if (
+                                cached_player.get("_team_id") == candidate["team_id"]
+                                and cached_player.get("_jersey_key") == source_jersey_key
+                                and _source_names_compatible(
+                                    candidate["source_player_name"],
+                                    cached_player.get("_source_name", ""),
+                                )
+                            ):
+                                resolved_player = cached_player
+                                break
+                    if can_auto_resolve and resolved_player is None:
                         if (
                             candidate.get("match_status") == "matched"
                             and candidate.get("game_player_participation_id") is not None
@@ -1614,6 +1656,11 @@ def create_import_batch(
                                 reviewer_user_id=created_by_user_id,
                             )
                         if resolved_player.get("status") in {"created", "matched"}:
+                            resolved_player["_source_name"] = candidate["source_player_name"]
+                            resolved_player["_jersey_key"] = str(
+                                candidate.get("source_jersey_number") or ""
+                            ).lstrip("0")
+                            resolved_player["_team_id"] = candidate["team_id"]
                             auto_player_cache[cache_key] = resolved_player
 
                     if can_auto_resolve:
