@@ -641,6 +641,15 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
                 wait_until="domcontentloaded",
                 timeout=timeout * 1000,
             )
+            try:
+                page.wait_for_load_state(
+                    "networkidle", timeout=min(timeout * 1000, 5000)
+                )
+            except Exception:
+                # Some athletics sites keep analytics or live-stat connections
+                # open indefinitely; still inspect the rendered DOM after a
+                # bounded wait instead of abandoning the source.
+                pass
             page.wait_for_timeout(1200)
             rendered_html = page.content()
             rendered_records = parse_website_html(rendered_html)
