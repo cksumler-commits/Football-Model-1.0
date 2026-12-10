@@ -109,6 +109,21 @@ class PlaySequenceCalculationTests(unittest.TestCase):
         ]
         self.assertEqual(calculate_play_log_updates(plays), {})
 
+    def test_penalty_and_turnover_results_are_not_guessed_from_yardlines(self):
+        for reason in ("Holding penalty enforced", "Fumble recovered by defense", "Interception"):
+            plays = [
+                self.make_play(1, 1, 1, 10, 40, result_reason=reason),
+                self.make_play(2, 1, yardline=46),
+            ]
+            self.assertEqual(calculate_play_log_updates(plays), {})
+
+    def test_non_scrimmage_next_record_does_not_supply_gain_position(self):
+        plays = [
+            self.make_play(1, 1, 1, 10, 40),
+            self.make_play(2, 1, yardline=46, event_type="kickoff"),
+        ]
+        self.assertEqual(calculate_play_log_updates(plays), {})
+
     def test_no_play_does_not_advance_situation(self):
         plays = [
             self.make_play(1, 1, 1, 10, 40, rpn="N"),

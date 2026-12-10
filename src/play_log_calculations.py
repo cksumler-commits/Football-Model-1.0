@@ -65,9 +65,18 @@ def _is_calculable_scrimmage(play: Mapping[str, Any]) -> bool:
     event_type = play.get("event_type")
     if event_type not in (None, "", "scrimmage"):
         return False
-    return str(play.get("rpn") or "").strip().upper() not in {
+    if str(play.get("rpn") or "").strip().upper() in {
         "N", "NO PLAY", "NO-PLAY", "NOPLAY"
-    }
+    }:
+        return False
+
+    result = str(play.get("result_reason") or "").casefold()
+    if any(term in result for term in (
+        "penalty", "flag", "fumble", "intercept", "turnover",
+        "touchdown", "safety", "no play",
+    )):
+        return False
+    return True
 
 
 def calculate_play_log_updates(
@@ -95,6 +104,7 @@ def calculate_play_log_updates(
             and current.get("series_number") is not None
             and current.get("series_number") == next_play.get("series_number")
             and _is_calculable_scrimmage(current)
+            and _is_calculable_scrimmage(next_play)
             and not (
                 current.get("possession_team_id") is not None
                 and next_play.get("possession_team_id") is not None
