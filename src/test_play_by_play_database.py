@@ -15,6 +15,7 @@ from play_by_play_import import (
     _insert_imported_play,
     apply_reconciliation_decision,
     create_import_batch,
+    resolve_existing_player_candidate,
 )
 
 
@@ -1130,6 +1131,132 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id,),
                 )
                 self.assertEqual(cursor.fetchone()[0], 1)
+
+
+    def test_manual_resolution_binds_ambiguous_candidate_to_existing_player(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("manual-pbp-player-resolution-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s), (%s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Manual Resolution Home",
+                        organization_id, "Manual Resolution Away",
+                    ),
+                )
+                home_team_id, away_team_id = [row[0] for row in cursor.fetchall()]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Thomas Carter", "Thomas", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Manual player resolution game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_import_batches (
+                        organization_id, game_id, source_type, import_status
+                    )
+                    VALUES (%s, %s, 'clipboard', 'parsed')
+                    RETURNING id
+                    """,
+                    (organization_id, game_id),
+                )
+                batch_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_import_source_records (
+                        organization_id, import_batch_id, source_sequence,
+                        source_text, normalized_event_type
+                    )
+                    VALUES (%s, %s, 1, %s, 'scrimmage')
+                    RETURNING id
+                    """,
+                    (organization_id, batch_id, "#21 T.Carter rush middle"),
+                )
+                source_record_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_import_participant_candidates (
+                        organization_id, game_id, source_record_id,
+                        source_jersey_number, source_player_name, role_guess,
+                        side_of_ball, match_status, confidence, notes
+                    )
+                    VALUES (
+                        %s, %s, %s, '21', 'Thomas Carter', 'ball_carrier',
+                        'offense', 'ambiguous', 0.5, 'Duplicate roster identity.'
+                    )
+                    RETURNING id
+                    """,
+                    (organization_id, game_id, source_record_id),
+                )
+                candidate_id = cursor.fetchone()[0]
+
+        result = resolve_existing_player_candidate(
+            get_connection,
+            organization_id,
+            candidate_id,
+            player_id,
+            home_team_id,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT match_status, player_id, team_id,
+                           game_player_participation_id, confidence
+                    FROM play_import_participant_candidates
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (candidate_id, organization_id),
+                )
+                candidate = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM players
+                    WHERE organization_id = %s
+                      AND full_name = 'Thomas Carter'
+                    """,
+                    (organization_id,),
+                )
+                identity_count = cursor.fetchone()[0]
+
+        self.assertEqual(candidate[0], "confirmed")
+        self.assertEqual(candidate[1], player_id)
+        self.assertEqual(candidate[2], home_team_id)
+        self.assertIsNotNone(candidate[3])
+        self.assertEqual(float(candidate[4]), 1.0)
+        self.assertEqual(identity_count, 1)
+        self.assertTrue(result["manually_resolved"])
 
 
 if __name__ == "__main__":
