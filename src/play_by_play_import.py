@@ -376,19 +376,21 @@ _PLAYER_MENTION = re.compile(
 )
 
 
-def _infer_participant_role(description: str, start: int, end: int):
+def _infer_participant_role(
+    description: str, start: int, end: int, context_end: int | None = None
+):
     prefix = description[max(0, start - 42):start].casefold()
-    suffix = description[end:end + 60].casefold()
+    suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
+    if "return" in suffix and (
+        "fumble" in description.casefold() or "intercept" in description.casefold()
+    ):
+        return "defensive_returner", "defense"
     if "forced by" in prefix:
         return "forced_fumble", "defense"
     if "recovered by" in prefix:
         return "fumble_recovery", "defense"
     if "fumbled by" in prefix:
         return "ball_carrier", "offense"
-    if "return" in suffix and (
-        "fumble" in description.casefold() or "intercept" in description.casefold()
-    ):
-        return "defensive_returner", "defense"
     if "intercepted by" in prefix or "interception by" in prefix:
         return "interceptor", "defense"
     if "tackled by" in prefix or "tackle by" in prefix:
@@ -464,8 +466,13 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
     for mention_index, match in enumerate(mentions):
         jersey = match.group("jersey")
         source_name = _clean(match.group("name"))
+        next_start = (
+            mentions[mention_index + 1].start()
+            if mention_index + 1 < len(mentions)
+            else len(description)
+        )
         role, side = _infer_participant_role(
-            description, match.start(), match.end()
+            description, match.start(), match.end(), next_start
         )
         if role is None:
             continue
@@ -474,11 +481,6 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
             continue
         seen.add(key)
 
-        next_start = (
-            mentions[mention_index + 1].start()
-            if mention_index + 1 < len(mentions)
-            else len(description)
-        )
         segment = description[match.end():next_start]
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
