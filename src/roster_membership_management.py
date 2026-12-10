@@ -3285,6 +3285,7 @@ class RosterMembershipManagementDialog(QDialog):
                 )
                 table.setItem(row, 10, status_item)
             table.resizeColumnsToContents()
+            table.setCurrentCell(len(records), 0)
         except Exception as error:
             QMessageBox.critical(
                 self, "Roster Sheet Load Error",
