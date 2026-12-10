@@ -102,6 +102,12 @@ jobs:
           python -m unittest test_football_stat_catalog
           python -m unittest test_football_participant_roles
 
+      - name: Test spreadsheet roster paste
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest test_roster_sheet
+
       - name: Test roster import field normalization
         env:
           PYTHONPATH: src
