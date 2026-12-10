@@ -1582,7 +1582,10 @@ class RosterMembershipManagementDialog(QDialog):
         }
         for display_name, imported_value in (record.get("mapped_custom_fields") or {}).items():
             imported_value = str(imported_value or "").strip()
-            if not imported_value:
+            if (
+                not imported_value
+                or standard_roster_field_for_label(display_name)
+            ):
                 continue
             current_value = existing_values.get(str(display_name))
             if current_value is None or not str(current_value).strip():
