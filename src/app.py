@@ -3870,7 +3870,7 @@ class FootballApp(QMainWindow):
         """Make UAPB available as one canonical team with its Golden Lions alias."""
         resolution = resolve_team(cur, self.organization_id, "UAPB")
         if resolution["status"] == "ambiguous":
-            return
+            return None
         if resolution["status"] == "matched":
             team_id = resolution["team_id"]
         else:
@@ -3878,7 +3878,7 @@ class FootballApp(QMainWindow):
                 cur, self.organization_id, "UAPB", include_archived=True
             )
             if archived["status"] == "matched":
-                return
+                return None
             cur.execute(
                 """
                 INSERT INTO teams (organization_id, name, abbreviation)
@@ -3907,6 +3907,7 @@ class FootballApp(QMainWindow):
                 # Never steal an alternate name from a different historical
                 # team record; leave the collision visible for team cleanup.
                 continue
+        return team_id
 
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
@@ -3921,7 +3922,7 @@ class FootballApp(QMainWindow):
 
         with get_connection() as conn:
             with conn.cursor() as cur:
-                self._ensure_uapb_team_option(cur)
+                uapb_team_id = self._ensure_uapb_team_option(cur)
                 cur.execute(
                     """
                     SELECT
@@ -3989,7 +3990,10 @@ class FootballApp(QMainWindow):
         target_id = current_team_id if was_initialized else main_team_id
         available_team_ids = {team_id for team_id, _name in teams}
         if target_id not in available_team_ids:
-            target_id = teams[0][0] if teams else None
+            target_id = next(
+                (team_id for team_id, _name in teams if team_id != uapb_team_id),
+                teams[0][0] if teams else None,
+            )
         index = self.team_perspective_selector.findData(target_id)
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
         self._team_perspective_initialized = True
