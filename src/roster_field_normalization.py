@@ -12,10 +12,10 @@ FIELD_ALIASES = {
     "full_name": {"name", "player", "playername", "fullname", "athlete"},
     "first_name": {"firstname", "first"},
     "last_name": {"lastname", "last"},
-    "position": {"position", "pos"},
-    "height": {"height", "ht", "heightin", "heightinch", "heightinches", "playerheight"},
+    "position": {"position", "pos", "positions", "playerposition", "primaryposition"},
+    "height": {"height", "ht", "hgt", "heightin", "heightinch", "heightinches", "heightft", "heightfeet", "playerheight"},
     "weight": {"weight", "wt", "weightlb", "weightlbs", "weightpounds", "playerweight"},
-    "classification": {"class", "classification", "year", "eligibility"},
+    "classification": {"class", "cl", "classification", "year", "yr", "classyear", "academicclass", "eligibility"},
     "hometown": {"hometown", "home", "citystate", "hometownlocation", "hometownstate"},
     "high_school": {"highschool", "highschools", "hs", "secondaryschool"},
     "previous_school": {
