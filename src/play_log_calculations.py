@@ -136,11 +136,28 @@ def calculate_play_log_updates(
         else:
             gain = current.get("yards_gained")
 
-        if not eligible_pair:
+        if next_play is None:
             continue
 
         next_id = next_play.get("id")
         if next_id is None:
+            continue
+
+        next_down_origin = next_play.get("down_origin") or "unset"
+        next_distance_origin = next_play.get("distance_origin") or "unset"
+
+        if not eligible_pair:
+            # If a boundary or event correction invalidates a previous
+            # calculation, remove only values owned by the auto-calculator.
+            if next_down_origin == "auto" and next_play.get("down") is not None:
+                updates.setdefault(int(next_id), {})["down"] = None
+                updates[int(next_id)]["down_origin"] = "auto"
+            if (
+                next_distance_origin == "auto"
+                and next_play.get("distance") is not None
+            ):
+                updates.setdefault(int(next_id), {})["distance"] = None
+                updates[int(next_id)]["distance_origin"] = "auto"
             continue
 
         situation = None
@@ -156,9 +173,6 @@ def calculate_play_log_updates(
                 gain,
                 next_play.get("yardline"),
             )
-
-        next_down_origin = next_play.get("down_origin") or "manual"
-        next_distance_origin = next_play.get("distance_origin") or "manual"
 
         if next_down_origin == "auto":
             value = situation[0] if situation is not None else None
