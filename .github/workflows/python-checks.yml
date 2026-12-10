@@ -111,40 +111,6 @@ jobs:
           python -m unittest test_play_by_play_import
           python -m unittest test_team_identity
 
-      - name: Test spreadsheet roster paste
-        env:
-          PYTHONPATH: src
-          QT_QPA_PLATFORM: offscreen
-        run: python -m unittest test_roster_sheet
-
-      - name: Test roster import field normalization
-        env:
-          PYTHONPATH: src
-        run: python -m unittest test_roster_field_normalization
-
-      - name: Test player names and roster page intelligence
-        env:
-          PYTHONPATH: src
-        run: |
-          python -m unittest test_player_names
-          python -m unittest test_roster_page_intelligence
-
-      - name: Test team statistics source priority
-        env:
-          PYTHONPATH: src
-          QT_QPA_PLATFORM: offscreen
-        run: python -m unittest test_team_statistics_source_priority
-
-      - name: Test football stat entry validation
-        env:
-          PYTHONPATH: src
-        run: python -m unittest test_stat_entry_grid
-
-      - name: Test Play Log automatic calculations
-        env:
-          PYTHONPATH: src
-        run: python -m unittest test_play_log_calculations
-
       - name: Test desktop database migrations
         env:
           PYTHONPATH: src
@@ -591,6 +557,41 @@ jobs:
           FOOTBALL_DB_HOST: localhost
           FOOTBALL_DB_PORT: 5432
         run: python -m unittest test_play_by_play_database
+
+
+      - name: Test spreadsheet roster paste
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest test_roster_sheet
+
+      - name: Test roster import field normalization
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_roster_field_normalization
+
+      - name: Test player names and roster page intelligence
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_player_names
+          python -m unittest test_roster_page_intelligence
+
+      - name: Test team statistics source priority
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest test_team_statistics_source_priority
+
+      - name: Test football stat entry validation
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_stat_entry_grid
+
+      - name: Test Play Log automatic calculations
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_play_log_calculations
 
       - name: Apply intelligence database migrations
         run: python -m intelligence_service.migrate
