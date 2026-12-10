@@ -102,6 +102,11 @@ jobs:
           python -m unittest test_football_stat_catalog
           python -m unittest test_football_participant_roles
 
+      - name: Test roster import field normalization
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_roster_field_normalization
+
       - name: Test player names and roster page intelligence
         env:
           PYTHONPATH: src
