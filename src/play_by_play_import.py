@@ -775,14 +775,19 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = []
     for index, match in enumerate(mentions):
         next_start = mentions[index + 1].start() if index + 1 < len(mentions) else len(text)
-        prefix = text[max(0, match.start() - 72):match.start()]
+        prefix = text[max(0, match.start() - 100):match.start()]
+        previous_mentions = list(re.finditer(r"#\d{1,2}", prefix))
+        action_prefix = (
+            prefix[previous_mentions[-1].end():]
+            if previous_mentions else prefix
+        ).casefold()
         segment = text[match.end():next_start]
         role, side = _infer_participant_role(text, match.start(), match.end(), next_start)
         if role is None:
             continue
         action_type = (
-            "fumble" if "fumbled by" in prefix.casefold() else
-            "lateral" if "lateral to" in prefix.casefold() else
+            "fumble" if "fumbled by" in action_prefix else
+            "lateral" if "lateral to" in action_prefix else
             {
             "ball_carrier": "rush_or_ball_advance",
             "passer": "pass",
