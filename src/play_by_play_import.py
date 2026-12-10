@@ -1,0 +1,900 @@
+"""Football play-by-play ingestion, alignment, and reviewed persistence.
+
+All source formats enter one canonical event envelope. Original source text and
+payloads remain immutable in the import tables; accepted changes are applied
+to the manual play log only after explicit review.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+from pathlib import Path
+from typing import Any, Mapping
+
+import requests
+from bs4 import BeautifulSoup
+
+from play_by_play_core import (
+    EVENT_ADMIN,
+    EVENT_FIELD_GOAL,
+    EVENT_KICKOFF,
+    EVENT_NO_PLAY,
+    EVENT_PENALTY_ONLY,
+    EVENT_PUNT,
+    EVENT_QUARTER_BREAK,
+    EVENT_REPLAY,
+    EVENT_SCRIMMAGE,
+    EVENT_TIMEOUT,
+    EVENT_TRY,
+    EVENT_UNKNOWN,
+    NormalizedPbpEvent,
+    normalize_events,
+)
+
+
+_TIMELINE_ONLY = {
+    EVENT_ADMIN,
+    EVENT_TIMEOUT,
+    EVENT_REPLAY,
+    EVENT_QUARTER_BREAK,
+}
+_PLAY_CANDIDATES = {
+    EVENT_SCRIMMAGE,
+    EVENT_KICKOFF,
+    EVENT_PUNT,
+    EVENT_FIELD_GOAL,
+    EVENT_TRY,
+    EVENT_NO_PLAY,
+    EVENT_PENALTY_ONLY,
+    EVENT_UNKNOWN,
+}
+_HEADER_ALIASES = {
+    "qtr": "quarter",
+    "quarter": "quarter",
+    "period": "quarter",
+    "time": "clock",
+    "game time": "clock",
+    "clock": "clock",
+    "down": "down",
+    "distance": "distance",
+    "to go": "distance",
+    "yards to go": "distance",
+    "spot": "yardline",
+    "field position": "yardline",
+    "yard line": "yardline",
+    "location": "yardline",
+    "play": "description",
+    "description": "description",
+    "play description": "description",
+    "result": "result",
+    "yards": "yards_gained",
+    "yards gained": "yards_gained",
+    "gain": "yards_gained",
+    "team": "possession_team_name",
+    "offense": "possession_team_name",
+    "possession": "possession_team_name",
+    "play type": "play_type",
+    "type": "event_type",
+    "sequence": "source_sequence",
+    "play number": "source_sequence",
+    "event id": "source_event_id",
+}
+
+
+def _clean(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "").replace("\xa0", " ")).strip()
+
+
+def _header_key(value: Any) -> str:
+    return re.sub(r"[^a-z0-9 ]+", "", _clean(value).casefold()).strip()
+
+
+def _mapped_row(headers: list[str], values: list[str]) -> dict[str, Any]:
+    record: dict[str, Any] = {}
+    for header, value in zip(headers, values):
+        key = _HEADER_ALIASES.get(_header_key(header))
+        if key and _clean(value):
+            record[key] = _clean(value)
+    if "description" not in record:
+        record["description"] = " | ".join(
+            f"{h}: {v}" for h, v in zip(headers, values) if _clean(v)
+        )
+    return record
+
+
+def _looks_like_header(line: str) -> bool:
+    normalized = _header_key(line)
+    return (
+        ("play" in normalized or "description" in normalized)
+        and ("quarter" in normalized or "qtr" in normalized or "time" in normalized)
+    )
+
+
+def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
+    text = _clean(line)
+    record: dict[str, Any] = {
+        "description": text,
+        "source_sequence": str(order),
+    }
+
+    prefix = re.match(r"^(?:play\s*)?#?(\d{1,4})[.): -]+(.+)$", text, re.I)
+    if prefix:
+        record["source_sequence"] = prefix.group(1)
+        text = prefix.group(2)
+        record["description"] = text
+
+    quarter = re.search(
+        r"\b(?:q(?:tr|uarter)?\s*)?([1-4])(?:st|nd|rd|th)?\s+quarter\b|\bQ([1-4])\b",
+        text,
+        re.I,
+    )
+    if quarter:
+        record["quarter"] = quarter.group(1) or quarter.group(2)
+
+    clock = re.search(r"\b([0-9]{1,2}:[0-5][0-9])\b", text)
+    if clock:
+        record["clock"] = clock.group(1)
+
+    down_distance = re.search(
+        r"\b([1-4])(?:st|nd|rd|th)\s*(?:and|&)\s*(\d{1,2})\b",
+        text,
+        re.I,
+    )
+    if down_distance:
+        record["down"] = down_distance.group(1)
+        record["distance"] = down_distance.group(2)
+
+    spot = re.search(r"\b(?:at|to)\s+([A-Z]{2,5}\s*\d{1,2})\b", text)
+    if spot:
+        record["yardline"] = re.sub(r"\s+", "", spot.group(1).upper())
+
+    yards = re.search(
+        r"\bfor\s+(-?\d+)\s+yards?\b|\b(-?\d+)\s+yard\s+(?:gain|loss)\b",
+        text,
+        re.I,
+    )
+    if yards:
+        record["yards_gained"] = yards.group(1) or yards.group(2)
+
+    lower = text.casefold()
+    if re.search(r"\b(pass|passes|passed|incomplete|intercept)\b", lower):
+        record["play_type"] = "pass"
+    elif re.search(r"\b(rush|rushes|rushed|run|runs|ran|scramble|kneel)\b", lower):
+        record["play_type"] = "run"
+    elif re.search(r"\bno play\b", lower):
+        record["play_type"] = "no_play"
+
+    if "touchdown" in lower:
+        record["result"] = "touchdown"
+    elif "intercept" in lower:
+        record["result"] = "interception"
+    elif "fumble" in lower:
+        record["result"] = "fumble"
+    elif "incomplete" in lower:
+        record["result"] = "incomplete"
+    elif "first down" in lower:
+        record["result"] = "first_down"
+
+    return record
+
+
+def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
+    """Parse tabular clipboard exports or line-oriented play descriptions."""
+    source = str(text or "").strip()
+    if not source:
+        raise ValueError("Paste play-by-play text before importing.")
+
+    lines = [line.strip() for line in source.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("The supplied play-by-play text is empty.")
+
+    delimiter = "\t" if "\t" in lines[0] else "|" if "|" in lines[0] else None
+    if delimiter and _looks_like_header(lines[0]):
+        parsed = list(csv.reader(lines, delimiter=delimiter))
+        headers = [_clean(value) for value in parsed[0]]
+        records = [
+            _mapped_row(headers, [_clean(value) for value in row])
+            for row in parsed[1:]
+            if any(_clean(value) for value in row)
+        ]
+        if records:
+            return records
+
+    records = []
+    for line in lines:
+        if _header_key(line) in {
+            "play by play", "scoring summary", "drive summary",
+            "team", "quarter", "period",
+        }:
+            continue
+        records.append(_parse_free_text_line(line, len(records) + 1))
+
+    if not records:
+        raise ValueError("No play-by-play records could be read from the text.")
+    return records
+
+
+def parse_website_html(html: str) -> list[dict[str, Any]]:
+    """Extract structured play rows from common HTML tables, then text fallback."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    records: list[dict[str, Any]] = []
+
+    for table in soup.find_all("table"):
+        rows = table.find_all("tr")
+        if len(rows) < 2:
+            continue
+        headers = [_clean(cell.get_text(" ", strip=True)) for cell in rows[0].find_all(["th", "td"])]
+        if not headers or not any(
+            _HEADER_ALIASES.get(_header_key(header)) == "description"
+            for header in headers
+        ):
+            continue
+        for row in rows[1:]:
+            values = [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
+            if values:
+                records.append(_mapped_row(headers, values))
+
+    if records:
+        return records
+
+    candidate_nodes = soup.select(
+        "[class*='play'], [class*='event'], [data-testid*='play'], [data-testid*='event']"
+    )
+    candidate_text = []
+    for node in candidate_nodes:
+        value = _clean(node.get_text(" ", strip=True))
+        if value and len(value) > 12 and value not in candidate_text:
+            candidate_text.append(value)
+    if candidate_text:
+        return [
+            _parse_free_text_line(value, index)
+            for index, value in enumerate(candidate_text, start=1)
+        ]
+
+    visible_text = soup.get_text("\n", strip=True)
+    return parse_clipboard_text(visible_text)
+
+
+def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
+    """Fetch a public play-by-play page; unsupported JS-only pages fail clearly."""
+    normalized_url = _clean(url)
+    if not re.match(r"^https?://", normalized_url, re.I):
+        raise ValueError("Enter a complete http:// or https:// play-by-play URL.")
+    response = requests.get(
+        normalized_url,
+        timeout=timeout,
+        headers={"User-Agent": "FootballModel/1.0 play-by-play importer"},
+    )
+    response.raise_for_status()
+    records = parse_website_html(response.text)
+    if not records:
+        raise ValueError(
+            "No play records were found in the page HTML. This site may render "
+            "its play-by-play with JavaScript or require authentication."
+        )
+    return records
+
+
+def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
+    """Extract play-by-play text from a PDF without changing the source file."""
+    try:
+        import fitz
+    except ImportError as error:
+        raise RuntimeError(
+            "PDF import requires PyMuPDF. Install the project's PDF dependencies."
+        ) from error
+
+    pdf_path = Path(path)
+    if not pdf_path.is_file():
+        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
+    document = fitz.open(pdf_path)
+    try:
+        text = "\n".join(page.get_text("text") for page in document)
+    finally:
+        document.close()
+    records = parse_clipboard_text(text)
+    for record in records:
+        record["source_page_text"] = record.get("description", "")
+    return records
+
+
+def parse_source(source_type: str, *, text: str | None = None,
+                 url: str | None = None, pdf_path: str | Path | None = None):
+    source = _clean(source_type).casefold()
+    if source == "clipboard":
+        return parse_clipboard_text(text or "")
+    if source == "website":
+        return fetch_website_records(url or "")
+    if source == "pdf":
+        if pdf_path is None:
+            raise ValueError("Select a PDF file before importing.")
+        return parse_pdf_file(pdf_path)
+    raise ValueError(f"Unsupported play-by-play source type: {source_type}")
+
+
+def _is_combined_event(description: str) -> bool:
+    """Flag likely concatenated play rows without trying to split them blindly."""
+    down_markers = len(re.findall(
+        r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b",
+        description,
+        re.I,
+    ))
+    clock_markers = len(re.findall(r"\b\d{1,2}:[0-5]\d\b", description))
+    return down_markers > 1 or clock_markers > 1
+
+
+def _tokens(value: Any) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", _clean(value).casefold()))
+
+
+def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> float:
+    score = 0.0
+    if event.quarter is not None and existing.get("quarter") is not None:
+        score += 2.0 if int(event.quarter) == int(existing["quarter"]) else -2.0
+    if event.clock and existing.get("game_time"):
+        score += 3.0 if event.clock == _clean(existing["game_time"]) else -1.0
+    if event.down is not None and existing.get("down") is not None:
+        score += 2.0 if int(event.down) == int(existing["down"]) else -1.0
+    if event.distance is not None and existing.get("distance") is not None:
+        score += 1.5 if int(event.distance) == int(existing["distance"]) else -0.5
+    if event.yards_gained is not None and existing.get("yards_gained") is not None:
+        score += 2.0 if int(event.yards_gained) == int(existing["yards_gained"]) else -1.0
+    existing_type = _clean(existing.get("event_type")).casefold()
+    if existing_type:
+        score += 1.5 if existing_type == event.event_type else -1.0
+    else:
+        rpn = _clean(existing.get("rpn")).casefold()
+        if event.event_type == EVENT_SCRIMMAGE:
+            score += 0.75 if rpn in {"r", "p", "run", "pass"} else 0.0
+        elif event.event_type == EVENT_NO_PLAY:
+            score += 1.0 if rpn in {"n", "no play"} else 0.0
+    left = _tokens(event.description)
+    right = _tokens(existing.get("result_reason"))
+    if left and right:
+        overlap = len(left & right) / max(len(left | right), 1)
+        score += overlap * 3.0
+    return score
+
+
+def _event_payload(event: NormalizedPbpEvent) -> dict[str, Any]:
+    payload = event.to_dict()
+    payload["fingerprint"] = event.fingerprint
+    payload["combined_event_suspected"] = _is_combined_event(event.description)
+    return payload
+
+
+def build_reconciliation_plan(
+    events: list[NormalizedPbpEvent],
+    existing_plays: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Align source events to existing plays while retaining missing/extra issues."""
+    candidates = [
+        (index, event)
+        for index, event in enumerate(events)
+        if event.event_type in _PLAY_CANDIDATES
+    ]
+    n, m = len(candidates), len(existing_plays)
+    insert_cost = 2.4
+    delete_cost = 2.4
+    dp = [[0.0] * (m + 1) for _ in range(n + 1)]
+    back = [[None] * (m + 1) for _ in range(n + 1)]
+
+    for i in range(1, n + 1):
+        dp[i][0] = i * insert_cost
+        back[i][0] = "insert"
+    for j in range(1, m + 1):
+        dp[0][j] = j * delete_cost
+        back[0][j] = "delete"
+
+    scores: dict[tuple[int, int], float] = {}
+    for i in range(1, n + 1):
+        event = candidates[i - 1][1]
+        for j in range(1, m + 1):
+            score = _event_score(event, existing_plays[j - 1])
+            scores[(i, j)] = score
+            match_cost = 0.0 if score >= 6.0 else 2.2 if score >= 3.0 else 5.2
+            options = [
+                (dp[i - 1][j - 1] + match_cost, "match"),
+                (dp[i - 1][j] + insert_cost, "insert"),
+                (dp[i][j - 1] + delete_cost, "delete"),
+            ]
+            dp[i][j], back[i][j] = min(options, key=lambda item: item[0])
+
+    aligned: list[dict[str, Any]] = []
+    missing_existing: list[dict[str, Any]] = []
+    i, j = n, m
+    while i or j:
+        action = back[i][j]
+        if action == "match":
+            source_index, event = candidates[i - 1]
+            existing = dict(existing_plays[j - 1])
+            score = scores[(i, j)]
+            conflict = "sequence_mismatch" if score < 6.0 else None
+            proposed = "update"
+            if _is_combined_event(event.description):
+                proposed = "split"
+                conflict = "combined_play_suspected"
+            aligned.append({
+                "source_index": source_index,
+                "existing_play_id": existing.get("id"),
+                "proposed_action": proposed,
+                "conflict_type": conflict,
+                "match_score": score,
+                "before_payload": existing,
+                "proposed_payload": _event_payload(event),
+                "decision_status": "pending",
+            })
+            i -= 1
+            j -= 1
+        elif action == "insert":
+            source_index, event = candidates[i - 1]
+            proposed = "split" if _is_combined_event(event.description) else "insert"
+            aligned.append({
+                "source_index": source_index,
+                "existing_play_id": None,
+                "proposed_action": proposed,
+                "conflict_type": (
+                    "combined_play_suspected"
+                    if proposed == "split" else "extra_source_play"
+                ),
+                "match_score": None,
+                "before_payload": {},
+                "proposed_payload": _event_payload(event),
+                "decision_status": "pending",
+            })
+            i -= 1
+        elif action == "delete":
+            existing = dict(existing_plays[j - 1])
+            missing_existing.append({
+                "existing_play_id": existing.get("id"),
+                "proposed_action": "unmatched",
+                "conflict_type": "existing_play_missing_from_source",
+                "before_payload": existing,
+                "proposed_payload": {},
+                "decision_status": "pending",
+            })
+            j -= 1
+        else:
+            raise RuntimeError("Reconciliation alignment could not be reconstructed.")
+
+    aligned.reverse()
+
+    # Non-play timeline records remain preserved but never become play-log rows.
+    timeline = []
+    for index, event in enumerate(events):
+        if event.event_type in _TIMELINE_ONLY:
+            timeline.append({
+                "source_index": index,
+                "existing_play_id": None,
+                "proposed_action": "ignore",
+                "conflict_type": f"timeline_{event.event_type}",
+                "match_score": None,
+                "before_payload": {},
+                "proposed_payload": _event_payload(event),
+                "decision_status": "accepted",
+            })
+        elif event.event_type == EVENT_UNKNOWN:
+            if not any(item["source_index"] == index for item in aligned):
+                timeline.append({
+                    "source_index": index,
+                    "existing_play_id": None,
+                    "proposed_action": "insert",
+                    "conflict_type": "unclassified_event",
+                    "match_score": None,
+                    "before_payload": {},
+                    "proposed_payload": _event_payload(event),
+                    "decision_status": "pending",
+                })
+
+    return {
+        "proposals": sorted(aligned + timeline, key=lambda item: item["source_index"]),
+        "missing_existing": missing_existing,
+    }
+
+
+def _load_existing_plays(cur, organization_id: int, game_id: int):
+    cur.execute(
+        """
+        SELECT id, series_number, play_number, quarter, game_time, down,
+               distance, yardline, rpn, yards_gained, result_reason,
+               event_type, possession_team_id
+        FROM plays
+        WHERE organization_id = %s AND game_id = %s
+        ORDER BY
+            quarter NULLS LAST,
+            series_number NULLS LAST,
+            play_number NULLS LAST,
+            id
+        """,
+        (organization_id, game_id),
+    )
+    columns = [column.name for column in cur.description]
+    return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+
+def create_import_batch(
+    connection_factory,
+    organization_id: int,
+    game_id: int,
+    source_type: str,
+    records: list[Mapping[str, Any]],
+    source_reference: str | None = None,
+    source_url: str | None = None,
+    source_file_name: str | None = None,
+    created_by_user_id: int | None = None,
+) -> int:
+    """Persist raw source records and a reviewable reconciliation plan."""
+    if not records:
+        raise ValueError("No play-by-play records were parsed.")
+    events = normalize_events(records)
+
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO play_import_batches (
+                    organization_id, game_id, source_type, source_reference,
+                    source_url, source_file_name, import_status, source_metadata,
+                    created_by_user_id
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, 'parsed', %s::jsonb, %s)
+                RETURNING id
+                """,
+                (
+                    organization_id, game_id, source_type, source_reference,
+                    source_url, source_file_name,
+                    json.dumps({"record_count": len(records)}),
+                    created_by_user_id,
+                ),
+            )
+            batch_id = cur.fetchone()[0]
+            existing = _load_existing_plays(cur, organization_id, game_id)
+            plan = build_reconciliation_plan(events, existing)
+
+            source_ids: dict[int, int] = {}
+            for index, (record, event) in enumerate(zip(records, events)):
+                raw_payload = dict(record)
+                normalized = _event_payload(event)
+                cur.execute(
+                    """
+                    INSERT INTO play_import_source_records (
+                        organization_id, import_batch_id, source_sequence,
+                        source_record_key, source_text, raw_payload,
+                        normalized_event_type, normalized_payload,
+                        source_fingerprint, record_status
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, batch_id, index + 1,
+                        event.source_event_id or event.source_sequence,
+                        event.description or json.dumps(raw_payload, ensure_ascii=False),
+                        json.dumps(raw_payload, ensure_ascii=False),
+                        event.event_type,
+                        json.dumps(normalized, ensure_ascii=False),
+                        event.fingerprint,
+                        "ignored" if event.event_type in _TIMELINE_ONLY else "pending",
+                    ),
+                )
+                source_ids[index] = cur.fetchone()[0]
+
+            pending_count = 0
+            for proposal in plan["proposals"]:
+                source_id = source_ids[proposal["source_index"]]
+                if proposal["decision_status"] == "pending":
+                    pending_count += 1
+                cur.execute(
+                    """
+                    INSERT INTO play_import_reconciliations (
+                        organization_id, import_batch_id, source_record_id,
+                        existing_play_id, proposed_action, conflict_type,
+                        decision_status, before_payload, proposed_payload, notes
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)
+                    """,
+                    (
+                        organization_id, batch_id, source_id,
+                        proposal["existing_play_id"],
+                        proposal["proposed_action"], proposal["conflict_type"],
+                        proposal["decision_status"],
+                        json.dumps(proposal["before_payload"], default=str),
+                        json.dumps(proposal["proposed_payload"], default=str),
+                        (
+                            f"Sequence alignment score: {proposal['match_score']}"
+                            if proposal["match_score"] is not None else None
+                        ),
+                    ),
+                )
+
+            for missing in plan["missing_existing"]:
+                pending_count += 1
+                cur.execute(
+                    """
+                    INSERT INTO play_import_reconciliations (
+                        organization_id, import_batch_id, source_record_id,
+                        existing_play_id, proposed_action, conflict_type,
+                        decision_status, before_payload, proposed_payload
+                    )
+                    VALUES (%s, %s, NULL, %s, 'unmatched', %s, 'pending',
+                            %s::jsonb, '{}'::jsonb)
+                    """,
+                    (
+                        organization_id, batch_id, missing["existing_play_id"],
+                        missing["conflict_type"],
+                        json.dumps(missing["before_payload"], default=str),
+                    ),
+                )
+
+            cur.execute(
+                """
+                UPDATE play_import_batches
+                SET import_status = %s
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    "reconciliation_required" if pending_count else "parsed",
+                    batch_id, organization_id,
+                ),
+            )
+        return batch_id
+
+
+def _event_to_play_values(event: Mapping[str, Any], game_name: str):
+    event_type = _clean(event.get("event_type")) or EVENT_UNKNOWN
+    description = _clean(event.get("description"))
+    play_type = _clean(event.get("play_type")).casefold()
+    if event_type == EVENT_SCRIMMAGE:
+        if play_type not in {"run", "pass"}:
+            play_type = "pass" if re.search(r"\b(pass|incomplete|intercept)\b", description, re.I) else "run"
+        rpn = "P" if play_type == "pass" else "R"
+    elif event_type == EVENT_NO_PLAY:
+        rpn = "N"
+    else:
+        rpn = None
+    return {
+        "game_name": game_name,
+        "quarter": event.get("quarter"),
+        "game_time": event.get("clock"),
+        "down": event.get("down"),
+        "distance": event.get("distance"),
+        "rpn": rpn,
+        "yards_gained": event.get("yards_gained"),
+        "result_reason": event.get("result") or description,
+        "event_type": event_type,
+    }
+
+
+def apply_reconciliation_decision(
+    connection_factory,
+    organization_id: int,
+    reconciliation_id: int,
+    decision: str,
+    reviewer_user_id: int | None = None,
+    corrected_event: Mapping[str, Any] | None = None,
+    overwrite_existing: bool = False,
+) -> int | None:
+    """Apply one reviewed proposal without silently replacing populated fields."""
+    decision = _clean(decision).casefold()
+    if decision not in {"accepted", "rejected", "corrected"}:
+        raise ValueError("Decision must be accepted, rejected, or corrected.")
+    if decision == "corrected" and not corrected_event:
+        raise ValueError("Provide corrected event data when choosing Corrected.")
+
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        r.id, r.import_batch_id, r.source_record_id,
+                        r.existing_play_id, r.proposed_action,
+                        r.proposed_payload, b.game_id, g.name,
+                        s.normalized_payload
+                    FROM play_import_reconciliations r
+                    JOIN play_import_batches b
+                      ON b.id = r.import_batch_id
+                     AND b.organization_id = r.organization_id
+                    JOIN games g
+                      ON g.id = b.game_id
+                     AND g.organization_id = b.organization_id
+                    LEFT JOIN play_import_source_records s
+                      ON s.id = r.source_record_id
+                     AND s.organization_id = r.organization_id
+                    WHERE r.id = %s AND r.organization_id = %s
+                    FOR UPDATE OF r
+                    """,
+                    (reconciliation_id, organization_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError("Reconciliation item was not found.")
+                (
+                    _rid, batch_id, source_record_id, existing_play_id,
+                    proposed_action, proposed_payload, game_id, game_name,
+                    normalized_payload,
+                ) = row
+
+                if decision == "rejected":
+                    cur.execute(
+                        """
+                        UPDATE play_import_reconciliations
+                        SET decision_status = 'rejected',
+                            reviewer_user_id = %s,
+                            reviewed_at = CURRENT_TIMESTAMP
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (reviewer_user_id, reconciliation_id, organization_id),
+                    )
+                    if source_record_id is not None:
+                        cur.execute(
+                            """
+                            UPDATE play_import_source_records
+                            SET record_status = 'rejected'
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (source_record_id, organization_id),
+                        )
+                    return None
+
+                event = dict(corrected_event) if decision == "corrected" else (
+                    normalized_payload or proposed_payload or {}
+                )
+                if proposed_action in {"ignore", "unmatched"}:
+                    play_id = existing_play_id
+                elif proposed_action in {"split", "combine"} and decision != "corrected":
+                    raise ValueError(
+                        "This item needs an explicit corrected event breakdown; "
+                        "it cannot be split or combined automatically."
+                    )
+                elif proposed_action == "insert" or existing_play_id is None:
+                    values = _event_to_play_values(event, game_name)
+                    cur.execute(
+                        """
+                        SELECT COALESCE(MAX(play_number), 0) + 1
+                        FROM plays
+                        WHERE organization_id = %s AND game_id = %s
+                        """,
+                        (organization_id, game_id),
+                    )
+                    next_play_number = cur.fetchone()[0]
+                    possession_team_id = None
+                    possession_name = _clean(event.get("possession_team_name"))
+                    if possession_name:
+                        cur.execute(
+                            """
+                            SELECT id FROM teams
+                            WHERE organization_id = %s
+                              AND LOWER(name) = LOWER(%s)
+                            ORDER BY id LIMIT 2
+                            """,
+                            (organization_id, possession_name),
+                        )
+                        team_matches = cur.fetchall()
+                        if len(team_matches) == 1:
+                            possession_team_id = team_matches[0][0]
+                    cur.execute(
+                        """
+                        INSERT INTO plays (
+                            game_name, series_number, play_number, quarter,
+                            game_time, down, distance, hash, rpn, yards_gained,
+                            result_reason, yardline, organization_id, game_id,
+                            event_type, possession_team_id
+                        )
+                        VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
+                                %s, NULL, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            game_name, next_play_number, values["quarter"],
+                            values["game_time"], values["down"], values["distance"],
+                            values["rpn"], values["yards_gained"],
+                            values["result_reason"], organization_id, game_id,
+                            values["event_type"], possession_team_id,
+                        ),
+                    )
+                    play_id = cur.fetchone()[0]
+                else:
+                    play_id = existing_play_id
+                    values = _event_to_play_values(event, game_name)
+                    cur.execute(
+                        """
+                        SELECT quarter, game_time, down, distance, rpn,
+                               yards_gained, result_reason, event_type,
+                               possession_team_id
+                        FROM plays
+                        WHERE id = %s AND organization_id = %s AND game_id = %s
+                        FOR UPDATE
+                        """,
+                        (play_id, organization_id, game_id),
+                    )
+                    existing = cur.fetchone()
+                    if existing is None:
+                        raise ValueError("The matched play no longer exists.")
+                    fields = [
+                        "quarter", "game_time", "down", "distance", "rpn",
+                        "yards_gained", "result_reason", "event_type",
+                    ]
+                    merged = list(existing)
+                    proposed_values = [
+                        values["quarter"], values["game_time"], values["down"],
+                        values["distance"], values["rpn"], values["yards_gained"],
+                        values["result_reason"], values["event_type"],
+                    ]
+                    for index, proposed_value in enumerate(proposed_values):
+                        if proposed_value is None:
+                            continue
+                        current_value = existing[index]
+                        if overwrite_existing or current_value in (None, ""):
+                            merged[index] = proposed_value
+                    cur.execute(
+                        """
+                        UPDATE plays
+                        SET quarter = %s, game_time = %s, down = %s,
+                            distance = %s, rpn = %s, yards_gained = %s,
+                            result_reason = %s, event_type = %s
+                        WHERE id = %s AND organization_id = %s AND game_id = %s
+                        """,
+                        tuple(merged[:8]) + (play_id, organization_id, game_id),
+                    )
+
+                cur.execute(
+                    """
+                    UPDATE play_import_reconciliations
+                    SET decision_status = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        proposed_payload = %s::jsonb
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        "corrected" if decision == "corrected" else "accepted",
+                        reviewer_user_id,
+                        json.dumps(event, default=str),
+                        reconciliation_id, organization_id,
+                    ),
+                )
+                if source_record_id is not None:
+                    cur.execute(
+                        """
+                        UPDATE play_import_source_records
+                        SET record_status = %s,
+                            matched_play_id = %s
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (
+                            "ignored" if proposed_action == "ignore" else "matched",
+                            play_id,
+                            source_record_id, organization_id,
+                        ),
+                    )
+                cur.execute(
+                    """
+                    UPDATE play_import_batches b
+                    SET import_status = CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM play_import_reconciliations r
+                            WHERE r.import_batch_id = b.id
+                              AND r.organization_id = b.organization_id
+                              AND r.decision_status = 'pending'
+                        ) THEN 'reconciliation_required'
+                        ELSE 'accepted'
+                    END,
+                    completed_at = CASE
+                        WHEN NOT EXISTS (
+                            SELECT 1
+                            FROM play_import_reconciliations r
+                            WHERE r.import_batch_id = b.id
+                              AND r.organization_id = b.organization_id
+                              AND r.decision_status = 'pending'
+                        ) THEN CURRENT_TIMESTAMP
+                        ELSE NULL
+                    END
+                    WHERE b.id = %s AND b.organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                return play_id
