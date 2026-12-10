@@ -513,9 +513,20 @@ class PlayByPlayImportDialog(QDialog):
             )
             if not accepted or not corrected.strip():
                 return
-            corrected_event = parse_clipboard_text(corrected)
+            try:
+                corrected_event = parse_clipboard_text(corrected)
+            except Exception as error:
+                QMessageBox.warning(
+                    self, "Split Correction Error",
+                    f"Could not parse the separate play rows.\\n\\n{error}",
+                )
+                return
             if len(corrected_event) < 2:
-                raise ValueError("Enter at least two separate play descriptions, one per line.")
+                QMessageBox.warning(
+                    self, "More Plays Required",
+                    "Enter at least two separate play descriptions, one per line.",
+                )
+                return
         else:
             corrected, accepted = QInputDialog.getMultiLineText(
                 self,
