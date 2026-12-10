@@ -977,12 +977,16 @@ def create_import_batch(
             cur.execute(
                 """
                 UPDATE play_import_batches
-                SET import_status = %s
+                SET import_status = %s,
+                    completed_at = CASE
+                        WHEN %s = 0 THEN CURRENT_TIMESTAMP
+                        ELSE NULL
+                    END
                 WHERE id = %s AND organization_id = %s
                 """,
                 (
-                    "reconciliation_required" if pending_count else "parsed",
-                    batch_id, organization_id,
+                    "reconciliation_required" if pending_count else "accepted",
+                    pending_count, batch_id, organization_id,
                 ),
             )
         return batch_id
