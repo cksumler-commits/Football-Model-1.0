@@ -1,4 +1,6 @@
 
+import traceback
+
 import json
 import re
 from pathlib import Path
@@ -41,6 +43,18 @@ from roster_field_normalization import (
     parse_weight_lbs,
     standard_roster_field_for_label,
 )
+
+def _is_source_metadata_field(display_name):
+    """Hide importer provenance from ordinary roster/player workspaces."""
+    label = str(display_name or "").strip().casefold()
+    if label == "profile url":
+        return False
+    prefixes = (
+        "source:", "source ", "website source:", "pdf source:",
+        "clipboard source:", "website import status", "pdf import status",
+        "clipboard import status", "import review:",
+    )
+    return label.startswith(prefixes)
 
 from player_names import (
     build_full_name,
@@ -187,6 +201,7 @@ class NewRosterPlayerDialog(QDialog):
                     self.player_id = cur.fetchone()[0]
             self.accept()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Player Creation Error",
                 f"Could not create player:\\n\\n{error}",
@@ -1000,6 +1015,7 @@ class RosterMembershipManagementDialog(QDialog):
                 self.player_selector.setCurrentIndex(0)
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Player Load Error",
@@ -1058,7 +1074,10 @@ class RosterMembershipManagementDialog(QDialog):
                         """,
                         (self.organization_id,),
                     )
-                    membership_custom_fields = cur.fetchall()
+                    membership_custom_fields = [
+                        field for field in cur.fetchall()
+                        if not _is_source_metadata_field(field[1])
+                    ]
 
                     query = """
                         SELECT
@@ -1242,6 +1261,7 @@ class RosterMembershipManagementDialog(QDialog):
             self.refresh_roster_sheet()
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Roster Load Error",
@@ -1381,6 +1401,7 @@ class RosterMembershipManagementDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Membership Load Error",
@@ -1454,7 +1475,10 @@ class RosterMembershipManagementDialog(QDialog):
                         """,
                         (self.organization_id,),
                     )
-                    self.roster_sheet_custom_fields = cur.fetchall()
+                    self.roster_sheet_custom_fields = [
+                        field for field in cur.fetchall()
+                        if not _is_source_metadata_field(field[1])
+                    ]
 
                     query = """
                         SELECT
@@ -1629,6 +1653,7 @@ class RosterMembershipManagementDialog(QDialog):
             table.setCurrentCell(len(records), 0)
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Roster Sheet Load Error",
@@ -1755,6 +1780,7 @@ class RosterMembershipManagementDialog(QDialog):
                 f"{result['imported']} new memberships."
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 f"{source_type.title()} Import Failed",
@@ -1979,6 +2005,7 @@ class RosterMembershipManagementDialog(QDialog):
                 records[record_index].setdefault("accepted_updates", {}).update(updates)
             return True
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Update Review Failed",
                 f"Could not compare imported values with the selected roster:\n\n{error}\n\n"
@@ -2233,6 +2260,7 @@ class RosterMembershipManagementDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "PDF Roster Import Failed",
@@ -3100,6 +3128,7 @@ class RosterMembershipManagementDialog(QDialog):
                 )
             viewer.exec()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Source Intelligence Error",
                 f"Could not load saved source history:\n\n{error}",
@@ -3147,6 +3176,7 @@ class RosterMembershipManagementDialog(QDialog):
             self.staff_membership_table.resizeRowsToContents()
             self.update_staff_archive_button()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Staff Load Error",
                 f"Could not load seasonal staff:\n\n{error}",
@@ -3211,6 +3241,7 @@ class RosterMembershipManagementDialog(QDialog):
                         raise ValueError("Seasonal staff membership was not found.")
             self.refresh_staff_memberships()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Staff Membership Update Error",
                 f"Could not {action} staff membership:\n\n{error}",
@@ -3389,6 +3420,7 @@ class RosterMembershipManagementDialog(QDialog):
             self.status_label.setText(message)
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Membership Save Error",
@@ -3504,6 +3536,7 @@ class RosterMembershipManagementDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Membership Update Error",
@@ -3700,6 +3733,7 @@ class RosterMembershipManagementDialog(QDialog):
                 f"Saved {saved} roster row(s). Player identities and seasonal memberships were preserved.",
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Roster Sheet Save Failed",
                 f"No roster-sheet changes were committed.\n\n{type(error).__name__}: {error}",
