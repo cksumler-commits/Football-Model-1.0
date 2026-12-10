@@ -4,6 +4,7 @@ import traceback
 import psycopg
 
 from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject
+from PySide6.QtGui import QKeySequence, QShortcut
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -61,6 +62,7 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from player_statistics_page import PlayerStatisticsPage
 from play_by_play_import_dialog import PlayByPlayImportDialog
+from play_log_calculations import calculate_play_log_updates
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
 
@@ -302,6 +304,15 @@ class GameSetupDialog(QDialog):
         self.notes_input.setMaximumHeight(110)
         layout.addWidget(self.notes_input)
 
+        layout.addWidget(QLabel("Pre-create empty play records (0–500)"))
+        self.initial_play_count_input = QSpinBox()
+        self.initial_play_count_input.setRange(0, 500)
+        self.initial_play_count_input.setValue(0)
+        self.initial_play_count_input.setToolTip(
+            "Create this many saved blank Play Log rows when the game is created."
+        )
+        layout.addWidget(self.initial_play_count_input)
+
         buttons = QHBoxLayout()
         save_button = QPushButton("Save Game Setup")
         cancel_button = QPushButton("Cancel")
@@ -312,6 +323,10 @@ class GameSetupDialog(QDialog):
         layout.addLayout(buttons)
 
         if game_data:
+            self.initial_play_count_input.setEnabled(False)
+            self.initial_play_count_input.setToolTip(
+                "Pre-created plays are configured only when a game is first created."
+            )
             self.name_input.setText(game_data.get("name") or "")
             self.opponent_input.setText(game_data.get("opponent") or "")
             self.venue_input.setText(game_data.get("venue") or "")
@@ -379,6 +394,7 @@ class GameSetupDialog(QDialog):
             "location": self.location_input.currentText().strip() or None,
             "scouting_focus": self.focus_input.currentText(),
             "general_notes": self.notes_input.toPlainText().strip(),
+            "initial_play_count": self.initial_play_count_input.value(),
         }
 
 
@@ -2745,6 +2761,7 @@ class FootballApp(QMainWindow):
     # Autosave state
         self._autosave_suspended = False
         self._pending_autosave_rows = {}
+        self._pending_autosave_columns = {}
 
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
@@ -2763,6 +2780,18 @@ class FootballApp(QMainWindow):
         add_button = QPushButton("Add Play")
         add_button.clicked.connect(self.add_play)
         buttons.addWidget(add_button)
+
+        end_drive_button = QPushButton("End Drive (Ctrl+Shift+E)")
+        end_drive_button.setToolTip(
+            "End the current drive and prepare the next series of plays."
+        )
+        end_drive_button.clicked.connect(self.end_current_drive)
+        buttons.addWidget(end_drive_button)
+        self.end_drive_shortcut = QShortcut(QKeySequence("Ctrl+Shift+E"), self.table)
+        self.end_drive_shortcut.setContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self.end_drive_shortcut.activated.connect(self.end_current_drive)
 
         save_button = QPushButton("Save Changes")
         save_button.clicked.connect(self.save_changes)
@@ -3844,11 +3873,23 @@ class FootballApp(QMainWindow):
                     SELECT id, name
                     FROM teams
                     WHERE organization_id = %s
+                      AND archived_at IS NULL
                     ORDER BY name
                     """,
                     (self.organization_id,),
                 )
                 teams = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT id, name
+                    FROM teams
+                    WHERE organization_id = %s
+                    ORDER BY name
+                    """,
+                    (self.organization_id,),
+                )
+                all_teams = cur.fetchall()
 
                 cur.execute(
                     """
@@ -3862,6 +3903,7 @@ class FootballApp(QMainWindow):
                 main_team_id = row[0] if row else None
 
         self._team_options = teams
+        self._all_team_options = all_teams
         self.team_perspective_selector.blockSignals(True)
         self.team_perspective_selector.clear()
         self.team_perspective_selector.addItem("All Teams", None)
@@ -3990,12 +4032,14 @@ class FootballApp(QMainWindow):
             self.team_perspective_selector.setCurrentIndex(index)
         self.refresh_games()
 
-    def _resolve_game_team(self, cur, team_id, team_name):
-        """Resolve a selected team or create a newly typed team name."""
+    def _resolve_game_team(
+        self, cur, team_id, team_name, allow_archived_team_id=None
+    ):
+        """Resolve a selected team, preserving an unchanged archived game team."""
         if team_id is not None:
             cur.execute(
                 """
-                SELECT id
+                SELECT id, archived_at
                 FROM teams
                 WHERE id = %s AND organization_id = %s
                 """,
@@ -4004,6 +4048,11 @@ class FootballApp(QMainWindow):
             row = cur.fetchone()
             if row is None:
                 raise ValueError("The selected team is no longer available.")
+            if row[1] is not None and team_id != allow_archived_team_id:
+                raise ValueError(
+                    "Archived teams cannot be assigned to a different game. "
+                    "Restore the team first if it should be used again."
+                )
             return row[0]
 
         name = str(team_name or "").strip()
@@ -4015,6 +4064,7 @@ class FootballApp(QMainWindow):
             SELECT id
             FROM teams
             WHERE organization_id = %s
+              AND archived_at IS NULL
               AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
             ORDER BY id
             LIMIT 2
@@ -4028,6 +4078,25 @@ class FootballApp(QMainWindow):
             )
         if matches:
             return matches[0][0]
+
+        cur.execute(
+            """
+            SELECT id
+            FROM teams
+            WHERE organization_id = %s
+              AND archived_at IS NOT NULL
+              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
+            ORDER BY id
+            LIMIT 1
+            """,
+            (self.organization_id, name),
+        )
+        archived_match = cur.fetchone()
+        if archived_match:
+            raise ValueError(
+                f"'{name}' is archived. Restore that team in Team Management "
+                "or choose a different name before creating this game."
+            )
 
         cur.execute(
             """
@@ -4080,13 +4149,14 @@ class FootballApp(QMainWindow):
         for game_id, game_name, home_id, away_id in games:
             label = game_name
             if home_id is not None or away_id is not None:
+                team_labels = getattr(self, "_all_team_options", self._team_options)
                 home_name = next(
-                    (name for team_id, name in self._team_options if team_id == home_id),
-                    "Unassigned",
+                    (name for team_id, name in team_labels if team_id == home_id),
+                    "Archived / unavailable team" if home_id is not None else "Unassigned",
                 )
                 away_name = next(
-                    (name for team_id, name in self._team_options if team_id == away_id),
-                    "Unassigned",
+                    (name for team_id, name in team_labels if team_id == away_id),
+                    "Archived / unavailable team" if away_id is not None else "Unassigned",
                 )
                 label = f"{game_name} — {away_name} at {home_name}"
             self.game_selector.addItem(label, game_id)
@@ -4880,6 +4950,7 @@ class FootballApp(QMainWindow):
                 self._possession_team_options_cache = {}
             self._possession_team_options_cache.pop(game_id, None)
             self.load_possession_team_options(game_id)
+            self.refresh_auto_calculations(game_id, update_table=False)
 
             with get_connection() as conn:
                 with conn.cursor() as cur:
@@ -5218,6 +5289,23 @@ class FootballApp(QMainWindow):
                     if created_game is None:
                         raise ValueError("A game with that name already exists.")
 
+                    initial_play_count = game_data["initial_play_count"]
+                    if initial_play_count:
+                        cur.execute(
+                            """
+                            INSERT INTO plays (
+                                game_name, series_number, play_number, quarter,
+                                organization_id, game_id
+                            )
+                            SELECT %s, 1, generated.play_number, 1, %s, %s
+                            FROM generate_series(1, %s) AS generated(play_number)
+                            """,
+                            (
+                                game_data["name"], self.organization_id,
+                                created_game[0], initial_play_count,
+                            ),
+                        )
+
                     # Immediately make the active seasonal rosters for both
                     # assigned teams available in this game.
                     sync_game_roster_participants(
@@ -5227,8 +5315,16 @@ class FootballApp(QMainWindow):
             self.refresh_team_perspectives()
             self.refresh_games()
             index = self.game_selector.findData(created_game[0])
+            if index < 0:
+                # A previously selected team perspective can hide a newly
+                # created matchup. Switch to All Teams so its prepared plays
+                # are immediately available in the Play Log.
+                self.team_perspective_selector.setCurrentIndex(0)
+                self.refresh_games()
+                index = self.game_selector.findData(created_game[0])
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
+                self.load_game()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
@@ -5611,7 +5707,9 @@ class FootballApp(QMainWindow):
             dialog = GameSetupDialog(
                 self,
                 game_data=game_data,
-                teams=self._team_options,
+                # Include archived entries so an existing historical matchup
+                # remains selected while editing unrelated game details.
+                teams=self._all_team_options,
             )
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
@@ -5631,11 +5729,13 @@ class FootballApp(QMainWindow):
                         cur,
                         updated_data["home_team_id"],
                         updated_data["home_team_name"],
+                        allow_archived_team_id=game_data["home_team_id"],
                     )
                     away_team_id = self._resolve_game_team(
                         cur,
                         updated_data["away_team_id"],
                         updated_data["away_team_name"],
+                        allow_archived_team_id=game_data["away_team_id"],
                     )
                     if home_team_id is not None and home_team_id == away_team_id:
                         raise ValueError("Home Team and Away Team must be different.")
@@ -5835,13 +5935,208 @@ class FootballApp(QMainWindow):
         dialog.exec()
 
 
+
+    def refresh_auto_calculations(self, game_id, update_table=True):
+        """Reconcile values owned by automatic calculation, never manual/source data."""
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        id, series_number, down, distance, yardline,
+                        yards_gained, possession_team_id, event_type, rpn,
+                        result_reason, drive_ended, down_origin, distance_origin,
+                        yards_gained_origin
+                    FROM plays
+                    WHERE game_id = %s AND organization_id = %s
+                    ORDER BY series_number, play_number, id
+                    """,
+                    (game_id, self.organization_id),
+                )
+                names = [column.name for column in cur.description]
+                records = [dict(zip(names, row)) for row in cur.fetchall()]
+                changes_by_id = calculate_play_log_updates(records)
+
+                for play_id, changes in changes_by_id.items():
+                    allowed = {
+                        "yards_gained", "yards_gained_origin",
+                        "down", "down_origin", "distance", "distance_origin",
+                    }
+                    if not set(changes).issubset(allowed):
+                        raise ValueError("Calculation engine returned an unsupported field.")
+                    assignments = [field + " = %s" for field in changes]
+                    values = tuple(changes.values()) + (
+                        play_id, game_id, self.organization_id
+                    )
+                    cur.execute(
+                        """
+                        UPDATE plays
+                        SET """ + ", ".join(assignments) + """
+                        WHERE id = %s AND game_id = %s AND organization_id = %s
+                        """,
+                        values,
+                    )
+
+        if update_table and changes_by_id:
+            self._autosave_suspended = True
+            try:
+                row_by_id = {}
+                for row in range(self.table.rowCount()):
+                    try:
+                        row_by_id[int(self.cell_text(row, 12))] = row
+                    except (TypeError, ValueError):
+                        continue
+                columns = {"down": 4, "distance": 5, "yards_gained": 9}
+                for play_id, changes in changes_by_id.items():
+                    row = row_by_id.get(play_id)
+                    if row is None:
+                        continue
+                    for field, column in columns.items():
+                        if field in changes:
+                            self.set_cell_value(row, column, changes[field])
+            finally:
+                self._autosave_suspended = False
+        return changes_by_id
+
+
+    def end_current_drive(self):
+        """Mark the current series complete and prepare the next drive."""
+        game_id = self.get_selected_game_id()
+        game_name = self.game_selector.currentText().strip()
+        if game_id is None or not game_name:
+            QMessageBox.warning(
+                self, "No Game Selected",
+                "Select a saved game before ending a drive."
+            )
+            return
+
+        self._autosave_timer.stop()
+        if not self.autosave_pending_rows():
+            QMessageBox.warning(
+                self, "Drive Not Ended",
+                "Some play edits could not be saved. Correct them before ending the drive."
+            )
+            return
+
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, series_number, play_number, quarter, drive_ended
+                        FROM plays
+                        WHERE game_id = %s AND organization_id = %s
+                          AND (
+                              down IS NOT NULL OR distance IS NOT NULL
+                              OR game_time IS NOT NULL OR hash IS NOT NULL
+                              OR yardline IS NOT NULL OR rpn IS NOT NULL
+                              OR yards_gained IS NOT NULL OR result_reason IS NOT NULL
+                              OR possession_team_id IS NOT NULL
+                          )
+                        ORDER BY play_number DESC, id DESC
+                        LIMIT 1
+                        """,
+                        (game_id, self.organization_id),
+                    )
+                    last_play = cur.fetchone()
+                    if last_play is None:
+                        raise ValueError("Record at least one play before ending a drive.")
+                    last_id, current_series, last_number, quarter, already_ended = last_play
+                    if already_ended:
+                        raise ValueError("The most recently entered drive has already ended.")
+
+                    cur.execute(
+                        """
+                        SELECT COALESCE(MAX(series_number), 0),
+                               COALESCE(MAX(play_number), 0)
+                        FROM plays
+                        WHERE game_id = %s AND organization_id = %s
+                        """,
+                        (game_id, self.organization_id),
+                    )
+                    max_series, max_play_number = cur.fetchone()
+                    next_series = max(max_series or 0, current_series or 0) + 1
+
+                    cur.execute(
+                        """
+                        UPDATE plays
+                        SET drive_ended = TRUE, drive_end_reason = 'manual'
+                        WHERE id = %s AND game_id = %s AND organization_id = %s
+                        """,
+                        (last_id, game_id, self.organization_id),
+                    )
+
+                    cur.execute(
+                        """
+                        UPDATE plays
+                        SET series_number = %s,
+                            quarter = COALESCE(%s, quarter),
+                            drive_ended = FALSE,
+                            drive_end_reason = NULL
+                        WHERE game_id = %s AND organization_id = %s
+                          AND play_number > %s
+                          AND down IS NULL AND distance IS NULL
+                          AND game_time IS NULL AND hash IS NULL
+                          AND yardline IS NULL AND rpn IS NULL
+                          AND yards_gained IS NULL AND result_reason IS NULL
+                          AND possession_team_id IS NULL
+                        RETURNING play_number
+                        """,
+                        (next_series, quarter, game_id, self.organization_id, last_number),
+                    )
+                    blank_rows = cur.fetchall()
+                    if blank_rows:
+                        next_number = min(row[0] for row in blank_rows)
+                    else:
+                        next_number = (max_play_number or 0) + 1
+                        cur.execute(
+                            """
+                            INSERT INTO plays (
+                                game_name, series_number, play_number, quarter,
+                                organization_id, game_id
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                            """,
+                            (
+                                game_name, next_series, next_number, quarter,
+                                self.organization_id, game_id,
+                            ),
+                        )
+
+            self._pending_autosave_rows.clear()
+            self._pending_autosave_columns.clear()
+            self.load_game()
+            for row in range(self.table.rowCount()):
+                if self.cell_text(row, 1) == str(next_number):
+                    self.table.selectRow(row)
+                    self.table.setCurrentCell(row, 4)
+                    break
+            self.status_label.setText(
+                "Drive ended. Series " + str(next_series)
+                + " is ready at Play " + str(next_number) + "."
+            )
+        except Exception as error:
+            QMessageBox.critical(self, "Could Not End Drive", str(error))
+
+
     def add_play(self):
         row = self.table.rowCount()
+        previous_series = 1
+        next_play_number = row + 1
+        if row:
+            try:
+                previous_series = int(self.cell_text(row - 1, 0) or 1)
+            except ValueError:
+                previous_series = 1
+            try:
+                next_play_number = int(self.cell_text(row - 1, 1) or row) + 1
+            except ValueError:
+                next_play_number = row + 1
         self.table.insertRow(row)
 
         defaults = {
-            0: "1",       # Series
-            1: str(row + 1),  # Visible play number
+            0: str(previous_series),
+            1: str(next_play_number),
             2: "1",       # Quarter
             3: "",   # Game time
             4: "",        # Down
@@ -5900,6 +6195,7 @@ class FootballApp(QMainWindow):
             return
 
         saved_count = 0
+        self._autosave_timer.stop()
 
         def optional_int(value, field_name, row_number):
             value = value.strip()
@@ -6076,12 +6372,18 @@ class FootballApp(QMainWindow):
                                 result_reason = %s,
                                 yardline = %s,
                                 possession_team_id = %s,
-                                game_id = %s
+                                game_id = %s,
+                                yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
+                                down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
+                                distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END
                             WHERE id = %s
                               AND organization_id = %s
                             """,
                                 fields + (
                                     game_id,
+                                    9 in self._pending_autosave_columns.get(row, set()),
+                                    4 in self._pending_autosave_columns.get(row, set()),
+                                    5 in self._pending_autosave_columns.get(row, set()),
                                     db_id,
                                     self.organization_id,
                              ),
@@ -6130,6 +6432,9 @@ class FootballApp(QMainWindow):
 
                         saved_count += 1
 
+            self._pending_autosave_rows.clear()
+            self._pending_autosave_columns.clear()
+            self.refresh_auto_calculations(game_id, update_table=True)
             self.refresh_games()
 
             self.status_label.setText(
@@ -6171,6 +6476,8 @@ class FootballApp(QMainWindow):
 
     # Remember which game this row belongs to.
         self._pending_autosave_rows[row] = (game_id, game_name)
+        if column in (4, 5, 9):
+            self._pending_autosave_columns.setdefault(row, set()).add(column)
 
     # Restart the timer after each edit.
         self._autosave_timer.start()
@@ -6179,6 +6486,7 @@ class FootballApp(QMainWindow):
     def autosave_pending_rows(self):
         pending = dict(self._pending_autosave_rows)
         failed_rows = set()
+        successful_games = set()
 
         for row, game_info in pending.items():
             game_id, game_name = game_info
@@ -6187,15 +6495,22 @@ class FootballApp(QMainWindow):
                 failed_rows.add(row)
                 continue
 
-            if not self.autosave_row(row, game_id, game_name):
+            edited_columns = self._pending_autosave_columns.get(row, set())
+            if not self.autosave_row(row, game_id, game_name, edited_columns):
                 failed_rows.add(row)
             else:
                 self._pending_autosave_rows.pop(row, None)
+                self._pending_autosave_columns.pop(row, None)
+                successful_games.add(game_id)
 
+        if not failed_rows:
+            for saved_game_id in successful_games:
+                self.refresh_auto_calculations(saved_game_id, update_table=True)
         return len(failed_rows) == 0
 
 
-    def autosave_row(self, row, game_id, game_name):
+    def autosave_row(self, row, game_id, game_name, edited_columns=None):
+        edited_columns = set(edited_columns or ())
         self._autosave_suspended = True
 
         try:
@@ -6326,13 +6641,19 @@ class FootballApp(QMainWindow):
                             result_reason = %s,
                             yardline = %s,
                             possession_team_id = %s,
-                            game_id = %s
+                            game_id = %s,
+                            yards_gained_origin = CASE WHEN %s THEN 'manual' ELSE yards_gained_origin END,
+                            down_origin = CASE WHEN %s THEN 'manual' ELSE down_origin END,
+                            distance_origin = CASE WHEN %s THEN 'manual' ELSE distance_origin END
                         WHERE id = %s
                           AND organization_id = %s
                           AND game_id = %s
                         """,
                             fields + (
                                 game_id,
+                                9 in edited_columns,
+                                4 in edited_columns,
+                                5 in edited_columns,
                                 db_id,
                                 self.organization_id,
                                 game_id,
