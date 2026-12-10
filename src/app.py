@@ -4074,44 +4074,44 @@ class FootballApp(QMainWindow):
         if not name:
             return None
 
-        cur.execute(
-            """
-            SELECT id
-            FROM teams
-            WHERE organization_id = %s
-              AND archived_at IS NULL
-              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
-            ORDER BY id
-            LIMIT 2
-            """,
-            (self.organization_id, name),
+        normalized_name = "".join(
+            character for character in name.casefold() if character.isalnum()
         )
-        matches = cur.fetchall()
-        if len(matches) > 1:
-            raise ValueError(
-                f"More than one team matches '{name}'. Resolve the duplicate team records first."
-            )
-        if matches:
-            return matches[0][0]
+        if not normalized_name:
+            raise ValueError("Enter a valid team name, abbreviation, or alias.")
 
         cur.execute(
             """
-            SELECT id
-            FROM teams
-            WHERE organization_id = %s
-              AND archived_at IS NOT NULL
-              AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
-            ORDER BY id
-            LIMIT 1
+            SELECT DISTINCT t.id, t.archived_at, t.name
+            FROM teams t
+            LEFT JOIN team_aliases a
+              ON a.team_id = t.id
+             AND a.organization_id = t.organization_id
+            WHERE t.organization_id = %s
+              AND (
+                    regexp_replace(LOWER(t.name), '[^a-z0-9]', '', 'g') = %s
+                 OR regexp_replace(LOWER(COALESCE(t.abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
+                 OR a.alias_key = %s
+              )
+            ORDER BY t.id
             """,
-            (self.organization_id, name),
+            (self.organization_id, normalized_name, normalized_name, normalized_name),
         )
-        archived_match = cur.fetchone()
-        if archived_match:
+        matches = cur.fetchall()
+        if len(matches) > 1:
+            names = ", ".join(row[2] for row in matches)
             raise ValueError(
-                f"'{name}' is archived. Restore that team in Team Management "
-                "or choose a different name before creating this game."
+                f"'{name}' matches multiple team records ({names}). "
+                "Resolve the conflicting team names, abbreviations, or aliases in Team Management."
             )
+        if matches:
+            matched_id, archived_at, canonical_name = matches[0]
+            if archived_at is not None:
+                raise ValueError(
+                    f"'{name}' resolves to archived team '{canonical_name}'. "
+                    "Restore that team in Team Management before assigning it to a new game."
+                )
+            return matched_id
 
         cur.execute(
             """
@@ -7021,7 +7021,18 @@ class FootballApp(QMainWindow):
         )
 
 
+def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_traceback)
+        return
+    print("\\n========== UNHANDLED APPLICATION EXCEPTION =========", file=sys.stderr)
+    traceback.print_exception(exc_type, exc_value, exc_traceback, file=sys.stderr)
+    print("=====================================================\\n", file=sys.stderr)
+    sys.stderr.flush()
+
+
 if __name__ == "__main__":
+    sys.excepthook = _log_uncaught_exception
     app = QApplication(sys.argv)
     screen_bounds_filter = ScreenBoundsFilter(app)
     app.installEventFilter(screen_bounds_filter)
@@ -7068,6 +7079,6 @@ if __name__ == "__main__":
             message,
         )
 
-    window.show()
+    window.showMaximized()
 
     sys.exit(app.exec())
