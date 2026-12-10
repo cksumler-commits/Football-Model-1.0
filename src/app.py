@@ -3933,6 +3933,13 @@ class FootballApp(QMainWindow):
                             WHERE a.organization_id = t.organization_id
                               AND a.team_id = t.id
                               AND a.verification_status = 'verified'
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(t.name), '[^a-z0-9]', '', 'g'
+                              )
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(COALESCE(t.abbreviation, '')),
+                                  '[^a-z0-9]', '', 'g'
+                              )
                         ), '')
                     FROM teams t
                     WHERE t.organization_id = %s
@@ -3956,6 +3963,13 @@ class FootballApp(QMainWindow):
                             WHERE a.organization_id = t.organization_id
                               AND a.team_id = t.id
                               AND a.verification_status = 'verified'
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(t.name), '[^a-z0-9]', '', 'g'
+                              )
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(COALESCE(t.abbreviation, '')),
+                                  '[^a-z0-9]', '', 'g'
+                              )
                         ), '')
                     FROM teams t
                     WHERE t.organization_id = %s
@@ -4017,6 +4031,13 @@ class FootballApp(QMainWindow):
                             WHERE a.organization_id = t.organization_id
                               AND a.team_id = t.id
                               AND a.verification_status = 'verified'
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(t.name), '[^a-z0-9]', '', 'g'
+                              )
+                              AND a.normalized_value <> REGEXP_REPLACE(
+                                  LOWER(COALESCE(t.abbreviation, '')),
+                                  '[^a-z0-9]', '', 'g'
+                              )
                         ), '')
                     FROM teams t
                     WHERE t.organization_id = %s
