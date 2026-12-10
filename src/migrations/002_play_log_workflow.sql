@@ -11,6 +11,23 @@ ALTER TABLE plays
 ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
 
+-- Existing populated fields are treated as historical/manual values.
+-- Newly created blank rows must remain unset so the calculator can fill them.
+UPDATE plays
+SET yards_gained_origin = 'manual'
+WHERE yards_gained IS NOT NULL
+  AND yards_gained_origin = 'unset';
+
+UPDATE plays
+SET down_origin = 'manual'
+WHERE down IS NOT NULL
+  AND down_origin = 'unset';
+
+UPDATE plays
+SET distance_origin = 'manual'
+WHERE distance IS NOT NULL
+  AND distance_origin = 'unset';
+
 ALTER TABLE plays
     ALTER COLUMN yards_gained_origin SET DEFAULT 'unset',
     ALTER COLUMN down_origin SET DEFAULT 'unset',
