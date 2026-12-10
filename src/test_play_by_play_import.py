@@ -639,6 +639,56 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
 
 
+    def test_pdf_parser_uses_ocr_for_image_only_pages(self):
+        class FakePixmap:
+            def tobytes(self, _format):
+                return b"fake-png"
+
+        class FakePage:
+            def get_text(self, _kind):
+                return ""
+
+            def get_pixmap(self, **_kwargs):
+                return FakePixmap()
+
+        class FakeDocument:
+            def __iter__(self):
+                return iter([FakePage()])
+
+            def close(self):
+                return None
+
+        fitz_module = ModuleType("fitz")
+        fitz_module.open = lambda _path: FakeDocument()
+        fitz_module.Matrix = lambda *_args: object()
+
+        pytesseract_module = ModuleType("pytesseract")
+        pytesseract_module.image_to_string = lambda _image: (
+            "1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards"
+        )
+
+        pil_module = ModuleType("PIL")
+        pil_module.__path__ = []
+        image_module = ModuleType("PIL.Image")
+        image_module.open = lambda _stream: object()
+        pil_module.Image = image_module
+
+        with patch.dict(
+            "sys.modules",
+            {
+                "fitz": fitz_module,
+                "pytesseract": pytesseract_module,
+                "PIL": pil_module,
+                "PIL.Image": image_module,
+            },
+        ):
+            records = parse_pdf_file("image-only.pdf")
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["source_extraction_mode"], "pdf_ocr")
+        self.assertEqual(records[0]["source_page"], 1)
+        self.assertIn("T.Carter", records[0]["source_document_text"])
+
     def test_website_fetcher_returns_complete_static_play_table(self):
         html = """
         <table>
