@@ -753,6 +753,7 @@ def _event_payload(event: NormalizedPbpEvent) -> dict[str, Any]:
     payload = event.to_dict()
     payload["fingerprint"] = event.fingerprint
     payload["combined_event_suspected"] = _is_combined_event(event.description)
+    payload["action_sequence"] = _extract_action_sequence(event.description)
     return payload
 
 
@@ -762,17 +763,118 @@ _PLAYER_MENTION = re.compile(
 )
 
 
+
+def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
+    """Represent recognizable actions in source order without splitting the play.
+
+    The action list is stored with the normalized source event. It is an
+    interpretation of the provider description, not an official stat ruling.
+    """
+    text = str(description or "")
+    mentions = list(_PLAYER_MENTION.finditer(text))
+    actions: list[dict[str, Any]] = []
+    for index, match in enumerate(mentions):
+        next_start = mentions[index + 1].start() if index + 1 < len(mentions) else len(text)
+        prefix = text[max(0, match.start() - 72):match.start()]
+        segment = text[match.end():next_start]
+        role, side = _infer_participant_role(text, match.start(), match.end(), next_start)
+        if role is None:
+            continue
+        action_type = {
+            "ball_carrier": "rush_or_ball_advance",
+            "passer": "pass",
+            "receiver": "reception",
+            "fumble_recovery": "fumble_recovery",
+            "forced_fumble": "forced_fumble",
+            "defensive_returner": "fumble_or_interception_return",
+            "lateral_receiver": "lateral_reception",
+            "lateral_passer": "lateral",
+            "tackler": "tackle",
+            "assisted_tackler": "assisted_tackle",
+            "sack_player": "sack",
+            "pass_defender": "pass_breakup",
+            "interceptor": "interception",
+            "punter": "punt",
+            "kicker": "kick_attempt",
+            "returner": "return",
+        }.get(role, role)
+        yard_match = re.search(
+            r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
+            r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
+            segment,
+            re.I,
+        )
+        yards = (
+            yard_match.group(1) or yard_match.group(2)
+            if yard_match else None
+        )
+        spot_match = re.search(
+            r"\b(?:at|to)\s+(?:the\s+)?([A-Z]{2,5}\s*\d{1,2})\b",
+            segment,
+            re.I,
+        )
+        actions.append({
+            "action_sequence": len(actions) + 1,
+            "action_type": action_type,
+            "participant_reference": match.group(0),
+            "jersey_number": match.group("jersey"),
+            "source_player_name": _clean(match.group("name")),
+            "participant_role": role,
+            "side_of_ball": side,
+            "yards": int(yards) if yards is not None else None,
+            "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
+            "source_context_before": _clean(prefix),
+            "source_context_after": _clean(segment[:240]),
+        })
+    # Preserve explicit action markers even when a provider omits a named actor.
+    marker_patterns = (
+        ("fumble", r"\bfumbled by\b"),
+        ("forced_fumble", r"\bforced by\b"),
+        ("fumble_recovery", r"\brecovered by\b"),
+        ("lateral", r"\blateral to\b"),
+    )
+    for action_type, pattern in marker_patterns:
+        for match in re.finditer(pattern, text, re.I):
+            if not any(
+                item["action_type"] == action_type
+                and item["source_context_before"].casefold().endswith(match.group(0).casefold())
+                for item in actions
+            ):
+                actions.append({
+                    "action_sequence": 0,
+                    "action_type": action_type,
+                    "participant_reference": None,
+                    "jersey_number": None,
+                    "source_player_name": None,
+                    "participant_role": None,
+                    "side_of_ball": "unknown",
+                    "yards": None,
+                    "field_position": None,
+                    "source_context_before": _clean(text[max(0, match.start()-100):match.start()]),
+                    "source_context_after": _clean(text[match.start():match.start()+180]),
+                })
+    actions.sort(key=lambda item: (
+        text.find(item["participant_reference"]) if item["participant_reference"] else
+        text.find(item["source_context_after"][:20]) if item["source_context_after"] else len(text)
+    ))
+    for sequence, action in enumerate(actions, start=1):
+        action["action_sequence"] = sequence
+    return actions
+
+
 def _infer_participant_role(
     description: str, start: int, end: int, context_end: int | None = None
 ):
     prefix = description[max(0, start - 42):start].casefold()
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
+    # A fumble recovery is a distinct action even when the same player
+    # subsequently advances the ball. Do not let a later return verb erase it.
+    if "recovered by" in prefix:
+        return "fumble_recovery", "unknown"
     if "return" in suffix and (
         "fumble" in description.casefold() or "intercept" in description.casefold()
     ):
         return "defensive_returner", "defense"
-    if "recovered by" in prefix:
-        return "fumble_recovery", "defense"
     if "forced by" in prefix:
         return "forced_fumble", "defense"
     if "fumbled by" in prefix:
@@ -1367,11 +1469,15 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         if role is None:
             continue
         roles = [(role, side)]
-        prefix = description[max(0, match.start() - 48):match.start()].casefold()
+        prefix = description[max(0, match.start() - 72):match.start()].casefold()
         if role == "defensive_returner" and (
             "intercepted by" in prefix or "interception by" in prefix
         ):
             roles.append(("interceptor", "defense"))
+        # A player can recover a fumble and then return it. Preserve both
+        # roles when a provider uses one mention for both actions.
+        if role == "defensive_returner" and "recovered by" in prefix:
+            roles.append(("fumble_recovery", "unknown"))
 
         segment = description[match.end():next_start]
         yard_match = re.search(
@@ -2414,6 +2520,11 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
             values["punt_return_yards"] = int(yards)
         if touchdown:
             values["punt_return_touchdowns"] = 1
+    elif role == "lateral_receiver":
+        # This is a source-reported ball-advancement event, not a reception.
+        values["lateral_advances"] = 1
+        if yards is not None:
+            values["lateral_advancement_yards"] = int(yards)
     elif role == "defensive_returner":
         if yards is not None:
             if "intercept" in description:
