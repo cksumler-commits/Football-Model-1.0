@@ -780,7 +780,10 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
         role, side = _infer_participant_role(text, match.start(), match.end(), next_start)
         if role is None:
             continue
-        action_type = {
+        action_type = (
+            "fumble" if "fumbled by" in prefix.casefold() else
+            "lateral" if "lateral to" in prefix.casefold() else
+            {
             "ball_carrier": "rush_or_ball_advance",
             "passer": "pass",
             "receiver": "reception",
@@ -797,7 +800,8 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
             "punter": "punt",
             "kicker": "kick_attempt",
             "returner": "return",
-        }.get(role, role)
+            }.get(role, role)
+        )
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
             r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
