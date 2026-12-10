@@ -177,6 +177,26 @@ CREATE TABLE IF NOT EXISTS play_participants (
         UNIQUE (play_id, game_player_participation_id, participation_role)
 );
 
+ALTER TABLE play_participants
+    ADD COLUMN IF NOT EXISTS data_origin VARCHAR(32) NOT NULL DEFAULT 'manual';
+
+DO $
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'play_participants_origin_check'
+          AND conrelid = 'play_participants'::regclass
+    ) THEN
+        ALTER TABLE play_participants
+            ADD CONSTRAINT play_participants_origin_check
+            CHECK (data_origin IN (
+                'manual', 'play_by_play_import', 'coach_adjusted'
+            ));
+    END IF;
+END
+$;
+
 CREATE INDEX IF NOT EXISTS idx_play_participants_game
     ON play_participants (organization_id, game_id, play_id);
 
