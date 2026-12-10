@@ -3458,7 +3458,7 @@ class RosterMembershipManagementDialog(QDialog):
                             header_item.data(Qt.ItemDataRole.UserRole + 1)
                             if header_item else None
                         )
-                        status_item = table.item(row, 10)
+                        status_item = table.item(row, table.columnCount() - 1)
                         if status_item and status_item.text().strip().casefold() == "archived":
                             continue
 
@@ -3553,6 +3553,47 @@ class RosterMembershipManagementDialog(QDialog):
                                 self.organization_id, self.roster_id,
                             ),
                         )
+                        for offset, (field_id, _display_name, _data_type) in enumerate(
+                            self.roster_sheet_custom_fields
+                        ):
+                            custom_column = 10 + offset
+                            custom_value = (
+                                table.item(row, custom_column).text().strip()
+                                if table.item(row, custom_column) else ""
+                            )
+                            if custom_value:
+                                cur.execute(
+                                    """
+                                    INSERT INTO roster_membership_custom_field_values (
+                                        organization_id, roster_id, membership_id,
+                                        field_id, field_value, source_type, source_reference
+                                    ) VALUES (%s, %s, %s, %s, %s, 'manual', NULL)
+                                    ON CONFLICT (membership_id, field_id)
+                                    DO UPDATE SET
+                                        field_value = EXCLUDED.field_value,
+                                        source_type = 'manual',
+                                        source_reference = NULL,
+                                        updated_at = CURRENT_TIMESTAMP
+                                    """,
+                                    (
+                                        self.organization_id, self.roster_id,
+                                        membership_id, field_id, custom_value,
+                                    ),
+                                )
+                            else:
+                                cur.execute(
+                                    """
+                                    DELETE FROM roster_membership_custom_field_values
+                                    WHERE organization_id = %s
+                                      AND roster_id = %s
+                                      AND membership_id = %s
+                                      AND field_id = %s
+                                    """,
+                                    (
+                                        self.organization_id, self.roster_id,
+                                        membership_id, field_id,
+                                    ),
+                                )
                         saved += 1
             self.refresh_memberships()
             self.status_label.setText(f"Saved {saved} roster row(s).")
