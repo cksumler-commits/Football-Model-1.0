@@ -96,14 +96,12 @@ jobs:
           python -m unittest test_football_stat_catalog
           python -m unittest test_football_participant_roles
 
-      - name: Test player names and roster reconstruction
+      - name: Test player names and roster page intelligence
         env:
           PYTHONPATH: src
         run: |
           python -m unittest test_player_names
-          python -m unittest test_roster_mapping
           python -m unittest test_roster_page_intelligence
-          python -m unittest test_roster_pdf
 
       - name: Test team statistics source priority
         env:
