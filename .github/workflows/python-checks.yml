@@ -322,6 +322,23 @@ jobs:
                   "Missing desktop tables: " + ", ".join(sorted(missing))
               )
 
+          from statistics_repository import (
+              load_stat_definitions,
+              seed_global_stat_catalog,
+          )
+          with get_connection() as connection:
+              seeded_count = seed_global_stat_catalog(connection)
+              player_catalog = load_stat_definitions(
+                  connection, migration_test_org_id, "player"
+              )
+              team_catalog = load_stat_definitions(
+                  connection, migration_test_org_id, "team"
+              )
+          if seeded_count <= 0 or not player_catalog or not team_catalog:
+              raise SystemExit(
+                  "The built-in player/team statistic catalog was not seeded."
+              )
+
           required_columns = {
               "organizations": {"main_team_id", "updated_at"},
               "organization_members": {
