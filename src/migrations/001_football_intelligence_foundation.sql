@@ -13,6 +13,10 @@ ALTER TABLE plays
     ADD COLUMN IF NOT EXISTS event_type VARCHAR(32),
     ADD COLUMN IF NOT EXISTS possession_team_id INTEGER;
 
+ALTER TABLE players
+    ADD COLUMN IF NOT EXISTS needs_identity_review BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS identity_review_notes TEXT;
+
 ALTER TABLE games
     ADD CONSTRAINT games_home_team_id_fkey
         FOREIGN KEY (home_team_id) REFERENCES teams(id);
