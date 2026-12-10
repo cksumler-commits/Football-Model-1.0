@@ -216,8 +216,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 return False
 
         playwright_module = ModuleType("playwright")
+        playwright_module.__path__ = []
         sync_api_module = ModuleType("playwright.sync_api")
         sync_api_module.sync_playwright = FakePlaywrightContext
+        playwright_module.sync_api = sync_api_module
 
         with patch("play_by_play_import.requests.get", return_value=response):
             with patch.dict(
