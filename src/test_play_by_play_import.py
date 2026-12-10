@@ -176,6 +176,38 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(credits["fumble_return_yards"], 61)
 
+    def test_interception_returner_receives_both_stat_roles(self):
+        description = (
+            "#7 J.Smith pass intercepted by #12 D.Williams "
+            "return 40 yards to PVU45"
+        )
+        participants = [
+            {
+                "participation_id": 12, "player_id": 112, "team_id": 2,
+                "jersey_number_snapshot": "12", "full_name": "Daniel Williams",
+                "first_name": "Daniel", "last_name": "Williams", "team_name": "AMU",
+            },
+        ]
+        candidates = _participant_candidates(description, participants)
+        roles = {candidate["role_guess"] for candidate in candidates}
+        self.assertIn("interceptor", roles)
+        self.assertIn("defensive_returner", roles)
+        interception = _stat_values_for_participant(
+            {"event_type": EVENT_SCRIMMAGE, "description": description},
+            "interceptor",
+        )
+        return_credits = _stat_values_for_participant(
+            {
+                "event_type": EVENT_SCRIMMAGE,
+                "description": description,
+                "yards_gained": 40,
+            },
+            "defensive_returner",
+        )
+        self.assertEqual(interception["interceptions"], 1)
+        self.assertEqual(return_credits["interception_return_yards"], 40)
+        self.assertNotIn("fumble_return_yards", return_credits)
+
     def test_standard_pass_complete_to_identifies_receiver(self):
         description = (
             "#7 J.Smith pass complete to #21 A.Brown for 12 yards"
