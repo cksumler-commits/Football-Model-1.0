@@ -212,7 +212,11 @@ def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
         if _header_key(line) in {
             "play by play", "scoring summary", "drive summary",
             "team", "quarter", "period",
-        }:
+        } or re.fullmatch(
+            r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter)",
+            line,
+            re.I,
+        ):
             continue
 
         previous_description = (
