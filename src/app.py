@@ -175,6 +175,7 @@ class LoginDialog(QDialog):
         try:
             user = authenticate_user(username, password)
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Login Error",
@@ -505,6 +506,7 @@ class CreateAccountDialog(QDialog):
             )
             return
         except Exception:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Account Creation Error",
@@ -636,6 +638,7 @@ WHERE game_name = %s
                 self.value_labels[key].setText(str(value))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Statistics Error",
@@ -781,6 +784,7 @@ WHERE game_id = %s
             self.append_statistical_box_score()
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Report Error",
@@ -936,6 +940,7 @@ WHERE game_id = %s
                 existing + "\n" + "\n".join(report)
             )
         except Exception as error:
+            traceback.print_exc()
             # A report should remain usable if no statistics have been
             # recorded yet or an optional statistical source is unavailable.
             existing = self.report_text.toPlainText().rstrip()
@@ -1133,6 +1138,7 @@ WHERE game_id = %s
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Situational Report Error",
@@ -1360,6 +1366,7 @@ WHERE game_id = %s
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Offensive Report Error",
@@ -1582,6 +1589,7 @@ WHERE game_id = %s
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Defensive Report Error",
@@ -1656,6 +1664,7 @@ WHERE game_id = %s
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Export Error",
@@ -1809,6 +1818,7 @@ class SituationalAnalysisDialog(QDialog):
             self.results.setPlainText("\n".join(lines))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Analysis Error",
@@ -1907,6 +1917,7 @@ class SituationalAnalysisDialog(QDialog):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Export Error",
@@ -2173,6 +2184,7 @@ class SeasonReportsDialog(QDialog):
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Season Report Error",
@@ -2377,6 +2389,7 @@ class SeasonReportsDialog(QDialog):
             self.report_text.setPlainText("\n".join(report))
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Season Tendencies Error",
@@ -2497,6 +2510,7 @@ class FootballApp(QMainWindow):
             self.update_dashboard()
             self.status_label.setText("Connected to PostgreSQL.")
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Database Connection Error",
@@ -3997,6 +4011,7 @@ class FootballApp(QMainWindow):
                 "The selected team is now the organization's default team.",
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Set Primary Team",
@@ -4026,6 +4041,7 @@ class FootballApp(QMainWindow):
                 "The organization no longer has a default team.",
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Clear Main Team",
@@ -4383,6 +4399,7 @@ class FootballApp(QMainWindow):
                 self.analytics_value_labels[key].setText(value)
 
         except Exception as error:
+            traceback.print_exc()
             print(f"Game Analytics Error: {error}")
             for label in self.analytics_value_labels.values():
                 label.setText("Error")
@@ -5047,6 +5064,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Load Error", str(error)
             )
@@ -5155,6 +5173,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Delete Game",
@@ -5267,6 +5286,7 @@ class FootballApp(QMainWindow):
             self.analytics_situation_table.resizeColumnsToContents()
 
         except Exception as error:
+            traceback.print_exc()
             print(f"Down & Distance Analytics Error: {error}")
 
 
@@ -5383,6 +5403,7 @@ class FootballApp(QMainWindow):
                 f'{game_data["name"]} has been created successfully.',
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Create Game",
@@ -5515,6 +5536,7 @@ class FootballApp(QMainWindow):
             dialog.exec()
             self.players_page.refresh_all()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Game Statistics Error",
@@ -5550,6 +5572,7 @@ class FootballApp(QMainWindow):
             if hasattr(self, "team_statistics_page") and hasattr(self.team_statistics_page, "refresh_all"):
                 self.team_statistics_page.refresh_all()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Play-by-Play Import Error",
@@ -5576,6 +5599,7 @@ class FootballApp(QMainWindow):
             )
             dialog.exec()
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Game Participation Error",
@@ -5652,6 +5676,7 @@ class FootballApp(QMainWindow):
                 )
 
         except Exception as error:
+            traceback.print_exc()
             self.dashboard_game_count.setText("—")
             self.dashboard_play_count.setText("—")
             self.dashboard_report_count.setText("—")
@@ -5911,6 +5936,7 @@ class FootballApp(QMainWindow):
                 f'{updated_data["name"]} has been updated successfully.',
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Could Not Update Game",
@@ -6200,6 +6226,7 @@ class FootballApp(QMainWindow):
                 + " is ready at Play " + str(next_number) + "."
             )
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(self, "Could Not End Drive", str(error))
 
 
@@ -6568,6 +6595,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self,
                 "Save Error",
@@ -6863,6 +6891,7 @@ class FootballApp(QMainWindow):
             return True
 
         except Exception as error:
+            traceback.print_exc()
             self.status_label.setText(
                 f"Autosave failed for row {row + 1}: {error}"
             )
@@ -7009,6 +7038,7 @@ class FootballApp(QMainWindow):
             )
 
         except Exception as error:
+            traceback.print_exc()
             QMessageBox.critical(
                 self, "Delete Error", str(error)
             )
@@ -7045,6 +7075,7 @@ if __name__ == "__main__":
         with get_connection() as connection:
             seed_global_stat_catalog(connection)
     except Exception as error:
+        traceback.print_exc()
         QMessageBox.critical(
             None,
             "Database Setup Error",
