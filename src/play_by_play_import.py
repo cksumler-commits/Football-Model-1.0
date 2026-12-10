@@ -19,7 +19,6 @@ from bs4 import BeautifulSoup
 from game_participation import sync_game_roster_participants
 from player_identity import record_player_alias, resolve_player
 from team_identity import detect_team_mentions, resolve_team
-from team_identity import resolve_team
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
 
@@ -529,6 +528,25 @@ def parse_source(source_type: str, *, text: str | None = None,
         return parse_pdf_file(pdf_path)
     raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
+def _parse_website_text_fallback(html: str) -> list[dict[str, Any]]:
+    """Parse visible page text when a provider does not expose PBP tables."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    visible_text = soup.get_text("\n")
+    try:
+        report = parse_clipboard_text_with_report(visible_text)
+    except ValueError:
+        return []
+    records = report["records"]
+    for index, record in enumerate(records, start=1):
+        record["source_document_text"] = html
+        record["source_visible_text"] = visible_text
+        record["source_extraction_mode"] = "html_text_fallback"
+        record["source_sequence"] = record.get("source_line_start") or index
+    return records
+
+
 def _merge_website_record_sets(
     static_records: list[dict[str, Any]],
     rendered_records: list[dict[str, Any]],
@@ -597,6 +615,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
     if html is not None:
         try:
             static_records = parse_website_html(html)
+            if not static_records:
+                static_records = _parse_website_text_fallback(html)
         except ValueError as error:
             static_parse_error = error
 
@@ -658,6 +678,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             page.wait_for_timeout(1200)
             rendered_html = page.content()
             rendered_records = parse_website_html(rendered_html)
+            if not rendered_records:
+                rendered_records = _parse_website_text_fallback(rendered_html)
             if rendered_records:
                 return _merge_website_record_sets(static_records, rendered_records)
             if static_records and recognizable_static_event:
