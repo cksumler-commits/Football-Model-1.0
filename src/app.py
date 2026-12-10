@@ -4758,6 +4758,7 @@ class FootballApp(QMainWindow):
 
 
     def refresh_season_selector(self):
+        selected_season = self.season_selector.currentData()
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -4799,6 +4800,10 @@ class FootballApp(QMainWindow):
                 "unassigned"
             )
 
+        selected_index = self.season_selector.findData(selected_season)
+        self.season_selector.setCurrentIndex(
+            selected_index if selected_index >= 0 else 0
+        )
         self.season_selector.blockSignals(False)
 
         self.update_season_analysis()
