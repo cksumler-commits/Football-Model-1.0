@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS play_participants (
 ALTER TABLE play_participants
     ADD COLUMN IF NOT EXISTS data_origin VARCHAR(32) NOT NULL DEFAULT 'manual';
 
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1
@@ -195,7 +195,7 @@ BEGIN
             ));
     END IF;
 END
-$;
+$$;
 
 CREATE INDEX IF NOT EXISTS idx_play_participants_game
     ON play_participants (organization_id, game_id, play_id);
