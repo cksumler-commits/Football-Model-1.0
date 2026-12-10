@@ -228,6 +228,24 @@ TEAM_STATS = (
 ALL_STATS = PLAYER_STATS + TEAM_STATS
 STAT_BY_CODE = {stat.code: stat for stat in ALL_STATS}
 
+SIGNED_YARDAGE_STAT_CODES = {
+    "pass_yards",
+    "rush_yards",
+    "receiving_yards",
+    "team_total_yards",
+    "team_rush_yards",
+    "team_pass_yards",
+    "net_punt_yards",
+    "net_punt_yards_team",
+    "yards_per_attempt",
+    "yards_per_completion",
+    "yards_per_rush",
+    "yards_per_reception",
+    "team_yards_per_play",
+    "yards_per_drive",
+    "net_punt_average",
+}
+
 
 def categories(scope="player"):
     """Return stable category names in display order."""
@@ -254,7 +272,7 @@ def validate_stat_value(stat_code, value):
         numeric = float(value)
     except (TypeError, ValueError):
         raise ValueError(f"{stat.label} must be numeric.")
-    if numeric < 0:
+    if numeric < 0 and stat.code not in SIGNED_YARDAGE_STAT_CODES:
         raise ValueError(f"{stat.label} cannot be negative.")
     if stat.unit in {"count"} and not numeric.is_integer():
         raise ValueError(f"{stat.label} must be a whole number.")
