@@ -41,7 +41,7 @@ class RosterFieldNormalizationTests(unittest.TestCase):
     def test_height_and_weight_unit_headers_are_recognized(self):
         record = normalize_roster_import_record({
             "mapped_custom_fields": {
-                "Height (in)": "6'1\\"",
+                "Height (in)": "6'1\"",
                 "Weight (lbs)": "225",
                 "Position": "QB",
             },
@@ -52,11 +52,11 @@ class RosterFieldNormalizationTests(unittest.TestCase):
 
     def test_explicit_custom_mapping_is_not_promoted_to_standard_field(self):
         record = normalize_roster_import_record({
-            "mapped_custom_fields": {"Height (in)": "6'1\\""},
+            "mapped_custom_fields": {"Height (in)": "6'1\""},
             "force_custom_fields": ["Height (in)"],
         })
         self.assertIsNone(record["height_inches"])
-        self.assertEqual(record["mapped_custom_fields"]["Height (in)"], "6'1\\"")
+        self.assertEqual(record["mapped_custom_fields"]["Height (in)"], "6'1\"")
 
     def test_forced_custom_field_is_not_promoted_from_any_source_bucket(self):
         record = normalize_roster_import_record({
