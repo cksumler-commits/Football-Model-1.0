@@ -225,9 +225,13 @@ def calculate_play_log_updates(
             continue
 
         next_yardline_for_situation = (
-            predicted_yardline
-            if predicted_yardline is not None
-            else next_play.get("yardline")
+            next_play.get("yardline")
+            if next_yardline_origin in {"manual", "source"}
+            else (
+                predicted_yardline
+                if predicted_yardline is not None
+                else next_play.get("yardline")
+            )
         )
         situation = None
         if (
