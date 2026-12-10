@@ -517,19 +517,23 @@ class RosterManagementDialog(QDialog):
                         "roster_membership_custom_field_values",
                         "roster_staff_custom_field_values",
                     ):
+                        cur.execute("SELECT to_regclass(%s)", (table_name,))
+                        if cur.fetchone()[0] is not None:
+                            cur.execute(
+                                f"DELETE FROM {table_name} "
+                                "WHERE organization_id = %s AND roster_id = %s",
+                                (self.organization_id, roster_id),
+                            )
+
+                    cur.execute("SELECT to_regclass('roster_staff_memberships')")
+                    if cur.fetchone()[0] is not None:
                         cur.execute(
-                            f"DELETE FROM {table_name} "
-                            "WHERE organization_id = %s AND roster_id = %s",
+                            """
+                            DELETE FROM roster_staff_memberships
+                        WHERE organization_id = %s AND roster_id = %s
+                            """,
                             (self.organization_id, roster_id),
                         )
-
-                    cur.execute(
-                        """
-                        DELETE FROM roster_staff_memberships
-                        WHERE organization_id = %s AND roster_id = %s
-                        """,
-                        (self.organization_id, roster_id),
-                    )
                     cur.execute(
                         """
                         DELETE FROM roster_memberships
