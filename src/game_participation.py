@@ -59,8 +59,6 @@ def sync_game_roster_participants(cur, organization_id, game_id):
         WHERE tr.organization_id = %s
           AND tr.team_id = ANY(%s)
           AND tr.season = %s
-          AND tr.status = 'active'
-          AND rm.archived_at IS NULL
         GROUP BY rm.player_id
         HAVING COUNT(DISTINCT tr.team_id) > 1
            AND NOT EXISTS (
@@ -119,8 +117,6 @@ def sync_game_roster_participants(cur, organization_id, game_id):
             WHERE tr.organization_id = %s
               AND tr.team_id = %s
               AND tr.season = %s
-              AND tr.status = 'active'
-              AND rm.archived_at IS NULL
               AND p.archived_at IS NULL
               AND NOT EXISTS (
                   SELECT 1
