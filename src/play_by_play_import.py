@@ -1884,7 +1884,11 @@ def create_import_batch(
             participant_cache = {}
             event_payloads = {}
             for index, event in enumerate(events):
-                candidates = _participant_candidates(event.description, participants)
+                candidates = (
+                    []
+                    if event.event_type == EVENT_UNKNOWN
+                    else _participant_candidates(event.description, participants)
+                )
                 possession_team_id, possession_confidence = _infer_event_possession_team(
                     cur, organization_id, game_id, event, candidates, game_teams
                 )
