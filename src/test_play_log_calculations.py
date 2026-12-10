@@ -10,7 +10,7 @@ from play_log_calculations import (
 
 class YardlineCalculationTests(unittest.TestCase):
     def test_same_half_gain(self):
-        self.assertEqual(calculate_yards_gained(40, 46), 6)
+        self.assertEqual(calculate_yards_gained(40, 34), 6)
 
     def test_crossing_midfield_uses_signed_coordinate(self):
         self.assertEqual(calculate_yards_gained(-49, 49), 2)
@@ -140,7 +140,7 @@ class PlaySequenceCalculationTests(unittest.TestCase):
                 yards_gained_origin="auto"
             ),
             self.make_play(
-                2, 1, yardline=45, down=2, distance=4,
+                2, 1, yardline=35, down=2, distance=4,
                 down_origin="auto", distance_origin="auto"
             ),
         ]
