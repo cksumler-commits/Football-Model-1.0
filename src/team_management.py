@@ -1,4 +1,6 @@
-import re\n\nfrom PySide6.QtCore import Qt
+import re
+
+from PySide6.QtCore import Qt
 from team_identity import normalize_team_name, save_team_alias
 
 from PySide6.QtWidgets import (
