@@ -11,6 +11,7 @@ from statistics_repository import (
     set_custom_stat_active,
 )
 from play_by_play_import import (
+    _insert_imported_play,
     apply_reconciliation_decision,
     create_import_batch,
 )
@@ -514,6 +515,80 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(
             by_role["tackler"],
             ("play_by_play_import", "Imported tackler"),
+        )
+
+    def test_imported_missing_fields_remain_eligible_for_auto_calculation(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-origin-provenance-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Neutral', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Imported origin provenance test"),
+                )
+                game_id = cursor.fetchone()[0]
+
+                reported_play_id = _insert_imported_play(
+                    cursor,
+                    organization_id,
+                    game_id,
+                    "Imported origin provenance test",
+                    {
+                        "event_type": "scrimmage",
+                        "description": "First down rush",
+                        "quarter": 1,
+                        "down": 1,
+                        "distance": 10,
+                        "yards_gained": None,
+                        "play_type": "run",
+                    },
+                    1,
+                    series_number=1,
+                )
+                missing_play_id = _insert_imported_play(
+                    cursor,
+                    organization_id,
+                    game_id,
+                    "Imported origin provenance test",
+                    {
+                        "event_type": "scrimmage",
+                        "description": "Rush with no reported situation or gain",
+                        "quarter": 1,
+                        "down": None,
+                        "distance": None,
+                        "yards_gained": None,
+                        "play_type": "run",
+                    },
+                    2,
+                    series_number=1,
+                )
+                cursor.execute(
+                    """
+                    SELECT id, down_origin, distance_origin, yards_gained_origin
+                    FROM plays
+                    WHERE organization_id = %s
+                      AND id IN (%s, %s)
+                    ORDER BY play_number
+                    """,
+                    (organization_id, reported_play_id, missing_play_id),
+                )
+                origins = cursor.fetchall()
+
+        self.assertEqual(
+            origins,
+            [
+                (reported_play_id, "source", "source", "unset"),
+                (missing_play_id, "unset", "unset", "unset"),
+            ],
         )
 
     def test_timeline_only_batch_is_completed_without_manual_review(self):
