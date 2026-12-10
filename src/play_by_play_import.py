@@ -1238,9 +1238,19 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
             )
         elif len(name_matches) == 1 and not jersey_matches:
             selected = name_matches[0]
-            status = "matched"
-            confidence = 0.85
-            notes = "Matched by name; source jersey number was not found."
+            known_jersey = _clean(selected.get("jersey_number_snapshot")).lstrip("0")
+            source_jersey = jersey.lstrip("0")
+            if known_jersey and source_jersey and known_jersey != source_jersey:
+                status = "ambiguous"
+                confidence = 0.4
+                notes = (
+                    "Player name matches, but the source jersey number conflicts "
+                    "with this player's game roster number."
+                )
+            else:
+                status = "matched"
+                confidence = 0.85
+                notes = "Matched by name; no conflicting roster jersey was found."
         elif len(name_matches) > 1 or len(jersey_matches) > 1:
             status = "ambiguous"
             confidence = 0.35
