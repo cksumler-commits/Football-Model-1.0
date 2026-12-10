@@ -162,15 +162,7 @@ class RosterImportVerificationDialog(QDialog):
                 ),
                 "text",
             )
-            type_aliases = {
-                "string": "text", "varchar": "text", "integer": "number",
-                "int": "number", "float": "number", "decimal": "number",
-                "numeric": "number", "bool": "boolean", "yes_no": "boolean",
-                "choice": "dropdown", "select": "dropdown",
-                "multi": "multi_select", "multiselect": "multi_select",
-                "url": "url", "link": "url",
-            }
-            normalized_type = type_aliases.get(existing_type.casefold(), existing_type.casefold())
+            normalized_type = normalize_custom_field_data_type(existing_type)
             type_index = type_combo.findData(normalized_type)
             if type_index < 0:
                 type_combo.setCurrentIndex(type_combo.findData("text"))
