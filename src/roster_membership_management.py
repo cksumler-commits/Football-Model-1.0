@@ -52,7 +52,8 @@ def _is_source_metadata_field(display_name):
     prefixes = (
         "source:", "source ", "website source:", "pdf source:",
         "clipboard source:", "website import status", "pdf import status",
-        "clipboard import status", "import review:",
+        "clipboard import status", "website custom:", "pdf custom:",
+        "clipboard custom:", "website ", "pdf ", "clipboard ", "import review:",
     )
     return label.startswith(prefixes)
 
@@ -2312,7 +2313,7 @@ class RosterMembershipManagementDialog(QDialog):
                 continue
             custom_field_types = record.get("custom_field_types") or {}
             data_type = str(custom_field_types.get(display_name) or "text").casefold()
-            if data_type not in {"text", "number", "boolean", "dropdown", "multi_select"}:
+            if data_type not in {"text", "number", "boolean", "dropdown", "multi_select", "url"}:
                 data_type = "text"
             cur.execute(
                 """
