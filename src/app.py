@@ -2674,6 +2674,9 @@ class FootballApp(QMainWindow):
         self.team_perspective_selector.currentIndexChanged.connect(
             self.refresh_games
         )
+        self.team_perspective_selector.currentIndexChanged.connect(
+            self.update_season_analysis
+        )
 
         load_button = QPushButton("Load Game")
         load_button.clicked.connect(self.load_game)
@@ -4452,8 +4455,10 @@ class FootballApp(QMainWindow):
 
     def update_season_tendencies(self):
         selected_season = self.season_selector.currentData()
+        team_id = self.team_perspective_selector.currentData()
 
         season_filter = ""
+        team_filter = ""
         params = [self.organization_id]
 
         if selected_season == "unassigned":
@@ -4461,6 +4466,12 @@ class FootballApp(QMainWindow):
         elif selected_season != "all":
             season_filter = "AND g.season = %s"
             params.append(selected_season)
+        if team_id is not None:
+            team_filter = (
+                "AND (g.home_team_id = %s OR g.away_team_id = %s) "
+                "AND p.possession_team_id = %s"
+            )
+            params.extend([team_id, team_id, team_id])
 
         with get_connection() as conn:
             with conn.cursor() as cur:
@@ -4479,6 +4490,7 @@ class FootballApp(QMainWindow):
                      AND p.organization_id = g.organization_id
                     WHERE g.organization_id = %s
                       {season_filter}
+                      {team_filter}
                       AND UPPER(TRIM(COALESCE(p.rpn, '')))
                           IN ('R', 'P')
                 ),
@@ -4610,9 +4622,19 @@ class FootballApp(QMainWindow):
 
     def update_season_game_comparison(self):
         selected_season = self.season_selector.currentData()
+        team_id = self.team_perspective_selector.currentData()
 
         season_filter = ""
-        params = [self.organization_id]
+        team_filter = ""
+        play_team_filter = ""
+        params = []
+        if team_id is not None:
+            play_team_filter = "AND p.possession_team_id = %s"
+            params.append(team_id)
+        params.append(self.organization_id)
+        if team_id is not None:
+            team_filter = "AND (g.home_team_id = %s OR g.away_team_id = %s)"
+            params.extend([team_id, team_id])
 
         if selected_season == "unassigned":
             season_filter = "AND g.season IS NULL"
@@ -4650,8 +4672,10 @@ class FootballApp(QMainWindow):
                 LEFT JOIN plays p
                     ON p.game_id = g.id
                    AND p.organization_id = g.organization_id
+                    {play_team_filter}
 
                 WHERE g.organization_id = %s
+                    {team_filter}
                     {season_filter}
 
                 GROUP BY
@@ -4826,13 +4850,22 @@ class FootballApp(QMainWindow):
 
     def update_season_analysis(self):
         selected_season = self.season_selector.currentData()
+        team_id = self.team_perspective_selector.currentData()
 
         season_filter = ""
-        params = [self.organization_id]
+        team_filter = ""
+        play_team_filter = ""
+        params = []
+        if team_id is not None:
+            play_team_filter = "AND p.possession_team_id = %s"
+            params.append(team_id)
+        params.append(self.organization_id)
+        if team_id is not None:
+            team_filter = "AND (g.home_team_id = %s OR g.away_team_id = %s)"
+            params.extend([team_id, team_id])
 
         if selected_season == "unassigned":
             season_filter = "AND g.season IS NULL"
-
         elif selected_season != "all":
             season_filter = "AND g.season = %s"
             params.append(selected_season)
@@ -4864,8 +4897,10 @@ class FootballApp(QMainWindow):
                 LEFT JOIN plays p
                     ON p.game_id = g.id
                    AND p.organization_id = g.organization_id
+                   {play_team_filter}
 
                 WHERE g.organization_id = %s
+                {team_filter}
                 {season_filter}
                 """,
                 tuple(params),
