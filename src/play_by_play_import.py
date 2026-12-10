@@ -1906,15 +1906,23 @@ def apply_reconciliation_decision(
                         current_value = existing[index]
                         if overwrite_existing or current_value in (None, ""):
                             merged[index] = proposed_value
+                    possession_team_id = _resolve_possession_team_id(
+                        cur, organization_id, event.get("possession_team_name")
+                    )
+                    if possession_team_id is not None and (
+                        overwrite_existing or existing[8] is None
+                    ):
+                        merged[8] = possession_team_id
                     cur.execute(
                         """
                         UPDATE plays
                         SET quarter = %s, game_time = %s, down = %s,
                             distance = %s, rpn = %s, yards_gained = %s,
-                            result_reason = %s, event_type = %s
+                            result_reason = %s, event_type = %s,
+                            possession_team_id = %s
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         """,
-                        tuple(merged[:8]) + (play_id, organization_id, game_id),
+                        tuple(merged[:9]) + (play_id, organization_id, game_id),
                     )
 
                 cur.execute(
