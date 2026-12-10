@@ -84,3 +84,28 @@ Applied migration files are immutable. Schema changes must be added as a new, nu
 ## Project Status
 
 Development
+
+
+## Desktop application database
+
+The desktop Football Model uses the separate `Football-Model1.0` PostgreSQL database. Its connection settings are read from environment variables; database passwords are not stored in Python source.
+
+Add these values to the repository-root `.env` file (the file is ignored by Git):
+
+```dotenv
+FOOTBALL_DB_NAME=Football-Model1.0
+FOOTBALL_DB_USER=postgres
+FOOTBALL_DB_PASSWORD=replace_with_your_rotated_postgres_password
+FOOTBALL_DB_HOST=localhost
+FOOTBALL_DB_PORT=5432
+```
+
+The desktop application loads this file when `python-dotenv` is installed. Install the desktop runtime dependencies with:
+
+```powershell
+python -m pip install PySide6 "psycopg[binary]" python-dotenv PyMuPDF requests beautifulsoup4
+```
+
+On application startup, the desktop app applies pending, checksum-verified SQL migrations from `src/migrations`. Applied migration files are immutable; later schema changes must use a new numbered migration. Existing game location text and existing play records are not rewritten by the foundation migration.
+
+**Security:** if a database password was ever committed to source control, rotate it in PostgreSQL before configuring the new environment variable. Removing it from the current source does not erase it from Git history.
