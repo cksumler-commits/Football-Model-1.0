@@ -1332,7 +1332,7 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
     elif role == "sack_player":
         values["sacks"] = 1
         if yards is not None:
-            values["sack_yards_lost"] = abs(int(yards))
+            values["sack_yards"] = abs(int(yards))
     elif role == "pass_defender":
         values["passes_defended"] = 1
     elif role == "assisted_tackler":
