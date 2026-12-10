@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 
 from game_participation import sync_game_roster_participants
 from player_identity import record_player_alias, resolve_player
-from team_identity import resolve_team
+from team_identity import detect_team_mentions, resolve_team
 from team_identity import resolve_team
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
@@ -1492,6 +1492,51 @@ def create_import_batch(
             existing = _load_existing_plays(cur, organization_id, game_id)
             participants = _load_game_participants(cur, organization_id, game_id)
             game_teams = _load_game_team_context(cur, organization_id, game_id)
+            source_documents = []
+            for record in records:
+                for field in (
+                    "source_document_text", "document_text",
+                    "source_text", "page_title", "title",
+                ):
+                    value = _clean(record.get(field))
+                    if value and value not in source_documents:
+                        source_documents.append(value)
+            if not source_documents:
+                source_documents = [
+                    event.description for event in events if event.description
+                ]
+            source_document_text = "\\n".join(source_documents)
+            detected_team_ids = detect_team_mentions(source_document_text, game_teams)
+            detected_teams = [
+                team for team in game_teams if team["id"] in detected_team_ids
+            ]
+            if not game_teams:
+                team_detection_status = "game_teams_not_assigned"
+            elif len(detected_teams) == len(game_teams):
+                team_detection_status = "all_game_teams_detected"
+            elif detected_teams:
+                team_detection_status = "some_game_teams_detected"
+            else:
+                team_detection_status = "no_team_aliases_found_in_source"
+            cur.execute(
+                """
+                UPDATE play_import_batches
+                SET source_metadata = %s::jsonb
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    json.dumps({
+                        "record_count": len(records),
+                        "team_detection_status": team_detection_status,
+                        "detected_team_ids": detected_team_ids,
+                        "detected_team_names": [
+                            team["name"] for team in detected_teams
+                        ],
+                        "game_team_ids": [team["id"] for team in game_teams],
+                    }),
+                    batch_id, organization_id,
+                ),
+            )
 
             participant_cache = {}
             event_payloads = {}
