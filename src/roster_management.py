@@ -534,6 +534,9 @@ class RosterManagementDialog(QDialog):
                             """,
                             (self.organization_id, roster_id),
                         )
+                    cur.execute(
+                        "ALTER TABLE roster_memberships ADD COLUMN IF NOT EXISTS position VARCHAR"
+                    )
                     cur.execute("SELECT to_regclass('game_player_participation')")
                     if cur.fetchone()[0] is not None:
                         # Preserve historical game participation while detaching
