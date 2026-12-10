@@ -51,10 +51,12 @@ from PySide6.QtWidgets import (
 
 
 class TeamStatisticsDialog(QDialog):
-    def __init__(self, organization_id, get_connection, parent=None):
+    def __init__(self, organization_id, get_connection, parent=None, initial_team_id=None):
         super().__init__(parent)
         self.organization_id = organization_id
         self.get_connection = get_connection
+        self.initial_team_id = initial_team_id
+        self._filters_initialized = False
         self.setWindowTitle("Team Statistics")
         self.resize(1050, 700)
         self._build_ui()
@@ -124,6 +126,12 @@ class TeamStatisticsDialog(QDialog):
                     )
                     teams = cur.fetchall()
                     cur.execute(
+                        "SELECT main_team_id FROM organizations WHERE id = %s",
+                        (self.organization_id,),
+                    )
+                    main_team_row = cur.fetchone()
+                    main_team_id = main_team_row[0] if main_team_row else None
+                    cur.execute(
                         """
                         SELECT DISTINCT season
                         FROM games
@@ -135,6 +143,12 @@ class TeamStatisticsDialog(QDialog):
                     )
                     seasons = [row[0] for row in cur.fetchall()]
 
+            if not self._filters_initialized:
+                selected_team = (
+                    self.initial_team_id
+                    if self.initial_team_id is not None
+                    else main_team_id
+                )
             self.team_selector.blockSignals(True)
             self.team_selector.clear()
             self.team_selector.addItem("All Teams", None)
@@ -143,6 +157,7 @@ class TeamStatisticsDialog(QDialog):
             index = self.team_selector.findData(selected_team)
             self.team_selector.setCurrentIndex(max(0, index))
             self.team_selector.blockSignals(False)
+            self._filters_initialized = True
 
             self.season_selector.blockSignals(True)
             self.season_selector.clear()
