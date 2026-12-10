@@ -58,6 +58,20 @@ class RosterFieldNormalizationTests(unittest.TestCase):
         self.assertIsNone(record["height_inches"])
         self.assertEqual(record["mapped_custom_fields"]["Height (in)"], "6'1\"")
 
+    def test_common_abbreviated_roster_headers_are_recognized(self):
+        record = normalize_roster_import_record({
+            "source_values": {
+                "Pos.": "RB",
+                "Hgt.": "6'2\"",
+                "Wt.": "220",
+                "Cl.": "Sr.",
+            },
+        })
+        self.assertEqual(record["position"], "RB")
+        self.assertEqual(record["height_inches"], 74)
+        self.assertEqual(record["weight_lbs"], 220)
+        self.assertEqual(record["classification"], "Sr.")
+
     def test_forced_custom_field_is_not_promoted_from_any_source_bucket(self):
         record = normalize_roster_import_record({
             "custom_fields": {"Height": "6'2\""},
