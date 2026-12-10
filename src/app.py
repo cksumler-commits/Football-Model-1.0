@@ -62,6 +62,7 @@ from roster_intelligence_review import RosterIntelligenceReviewDialog
 from player_statistics_page import PlayerStatisticsPage
 from play_by_play_import_dialog import PlayByPlayImportDialog
 from organization_membership_dialog import OrganizationMembershipDialog
+from stat_catalog_management import StatCatalogManagementDialog
 
 
 
@@ -3679,6 +3680,24 @@ class FootballApp(QMainWindow):
         layout.addLayout(main_team_actions)
         self.refresh_main_team_setting()
 
+        statistics_title = QLabel("Statistics Catalog")
+        statistics_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        statistics_description = QLabel(
+            "Create organization-specific player and team statistics, "
+            "override built-in labels or aggregation, and deactivate stats "
+            "that should no longer appear in entry grids."
+        )
+        statistics_description.setWordWrap(True)
+        manage_statistics_button = QPushButton("Manage Custom Statistics")
+        manage_statistics_button.clicked.connect(
+            self.open_stat_catalog_management
+        )
+        layout.addWidget(statistics_title)
+        layout.addWidget(statistics_description)
+        layout.addWidget(manage_statistics_button)
+
     # Team Management
         team_management_title = QLabel("Team Management")
         team_management_title.setStyleSheet(
@@ -3766,6 +3785,14 @@ class FootballApp(QMainWindow):
 
 
 
+
+    def open_stat_catalog_management(self):
+        dialog = StatCatalogManagementDialog(
+            self.organization_id,
+            get_connection,
+            self,
+        )
+        dialog.exec()
 
     def open_organization_membership(self):
         dialog = OrganizationMembershipDialog(
