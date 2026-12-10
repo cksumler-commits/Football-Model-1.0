@@ -1417,6 +1417,19 @@ class RosterMembershipManagementDialog(QDialog):
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT id, display_name, data_type
+                        FROM organization_roster_custom_fields
+                        WHERE organization_id = %s
+                          AND is_active = TRUE
+                          AND applies_to IN ('player', 'both')
+                        ORDER BY display_name, id
+                        """,
+                        (self.organization_id,),
+                    )
+                    self.roster_sheet_custom_fields = cur.fetchall()
+
                     query = """
                         SELECT
                             rm.id,
@@ -1474,8 +1487,30 @@ class RosterMembershipManagementDialog(QDialog):
 
                     cur.execute(query, params)
                     records = cur.fetchall()
+                    custom_values = {}
+                    if records and self.roster_sheet_custom_fields:
+                        membership_ids = [record[0] for record in records]
+                        cur.execute(
+                            """
+                            SELECT membership_id, field_id, field_value
+                            FROM roster_membership_custom_field_values
+                            WHERE organization_id = %s
+                              AND roster_id = %s
+                              AND membership_id = ANY(%s)
+                            """,
+                            (self.organization_id, self.roster_id, membership_ids),
+                        )
+                        for membership_id, field_id, field_value in cur.fetchall():
+                            custom_values.setdefault(membership_id, {})[field_id] = field_value
 
             table = self.roster_sheet_table
+            headers = (
+                self.roster_sheet_columns[:10]
+                + [field[1] for field in self.roster_sheet_custom_fields]
+                + [self.roster_sheet_columns[-1]]
+            )
+            table.setColumnCount(len(headers))
+            table.setHorizontalHeaderLabels(headers)
             table.setRowCount(len(records) + 5)
 
             for row, record in enumerate(records):
@@ -1511,13 +1546,20 @@ class RosterMembershipManagementDialog(QDialog):
                     high_school or "",
                     previous_school or "",
                     major or "",
-                    "Archived" if archived_at else "Active",
                 ]
+                membership_custom_values = custom_values.get(membership_id, {})
+                values.extend(
+                    membership_custom_values.get(field_id) or ""
+                    for field_id, _display_name, _data_type
+                    in self.roster_sheet_custom_fields
+                )
+                values.append("Archived" if archived_at else "Active")
+                status_column = len(values) - 1
 
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
 
-                    if column == 10:
+                    if column == status_column:
                         item.setFlags(
                             Qt.ItemFlag.ItemIsEnabled
                             | Qt.ItemFlag.ItemIsSelectable
@@ -1555,7 +1597,7 @@ class RosterMembershipManagementDialog(QDialog):
                     Qt.ItemFlag.ItemIsEnabled
                     | Qt.ItemFlag.ItemIsSelectable
                 )
-                table.setItem(row, 10, status_item)
+                table.setItem(row, table.columnCount() - 1, status_item)
 
             table.resizeColumnsToContents()
             table.setCurrentCell(len(records), 0)
