@@ -2637,12 +2637,6 @@ class FootballApp(QMainWindow):
         self.team_perspective_selector = QComboBox()
         self.team_perspective_selector.addItem("All Teams", None)
         perspective_layout.addWidget(self.team_perspective_selector)
-        set_main_team_button = QPushButton("Set as Main Team")
-        set_main_team_button.clicked.connect(self.set_main_team)
-        perspective_layout.addWidget(set_main_team_button)
-        clear_main_team_button = QPushButton("Clear Main Team")
-        clear_main_team_button.clicked.connect(self.clear_main_team)
-        perspective_layout.addWidget(clear_main_team_button)
         manage_teams_button = QPushButton("Manage Teams")
         manage_teams_button.clicked.connect(self.open_team_management)
         perspective_layout.addWidget(manage_teams_button)
@@ -3660,6 +3654,31 @@ class FootballApp(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(description)
 
+        main_team_title = QLabel("Primary Team")
+        main_team_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        main_team_description = QLabel(
+            "Choose the organization's default team. This sets the initial "
+            "team perspective when opening the Games workspace."
+        )
+        main_team_description.setWordWrap(True)
+        self.main_team_setting_selector = QComboBox()
+        self.main_team_setting_selector.setMinimumWidth(280)
+        main_team_actions = QHBoxLayout()
+        save_main_team_button = QPushButton("Save Primary Team")
+        save_main_team_button.clicked.connect(self.set_main_team)
+        clear_main_team_button = QPushButton("Clear Primary Team")
+        clear_main_team_button.clicked.connect(self.clear_main_team)
+        main_team_actions.addWidget(save_main_team_button)
+        main_team_actions.addWidget(clear_main_team_button)
+        main_team_actions.addStretch()
+        layout.addWidget(main_team_title)
+        layout.addWidget(main_team_description)
+        layout.addWidget(self.main_team_setting_selector)
+        layout.addLayout(main_team_actions)
+        self.refresh_main_team_setting()
+
     # Team Management
         team_management_title = QLabel("Team Management")
         team_management_title.setStyleSheet(
@@ -3828,13 +3847,47 @@ class FootballApp(QMainWindow):
         self._team_perspective_initialized = True
         self.team_perspective_selector.blockSignals(False)
 
+    def refresh_main_team_setting(self):
+        selector = getattr(self, "main_team_setting_selector", None)
+        if selector is None:
+            return
+        current = selector.currentData()
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT t.id, t.name
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                    ORDER BY t.name
+                    """,
+                    (self.organization_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute(
+                    "SELECT main_team_id FROM organizations WHERE id = %s",
+                    (self.organization_id,),
+                )
+                organization = cur.fetchone()
+        main_team_id = organization[0] if organization else None
+        selector.blockSignals(True)
+        selector.clear()
+        selector.addItem("No primary team selected", None)
+        for team_id, team_name in rows:
+            selector.addItem(team_name, team_id)
+        target_id = main_team_id if main_team_id is not None else current
+        index = selector.findData(target_id)
+        selector.setCurrentIndex(index if index >= 0 else 0)
+        selector.blockSignals(False)
+
     def set_main_team(self):
-        team_id = self.team_perspective_selector.currentData()
+        selector = getattr(self, "main_team_setting_selector", None)
+        team_id = selector.currentData() if selector is not None else None
         if team_id is None:
             QMessageBox.information(
                 self,
                 "Select a Team",
-                "Choose a team perspective before setting the main team.",
+                "Choose a primary team in Settings before saving.",
             )
             return
         try:
@@ -3849,15 +3902,17 @@ class FootballApp(QMainWindow):
                         """,
                         (team_id, self.organization_id),
                     )
+            self.refresh_team_perspectives()
+            self.refresh_main_team_setting()
             QMessageBox.information(
                 self,
-                "Main Team Updated",
+                "Primary Team Updated",
                 "The selected team is now the organization's default team.",
             )
         except Exception as error:
             QMessageBox.critical(
                 self,
-                "Could Not Set Main Team",
+                "Could Not Set Primary Team",
                 str(error),
             )
 
@@ -3874,9 +3929,11 @@ class FootballApp(QMainWindow):
                         """,
                         (self.organization_id,),
                     )
+            self.refresh_team_perspectives()
+            self.refresh_main_team_setting()
             QMessageBox.information(
                 self,
-                "Main Team Cleared",
+                "Primary Team Cleared",
                 "The organization no longer has a default team.",
             )
         except Exception as error:
