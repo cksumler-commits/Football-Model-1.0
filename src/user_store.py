@@ -127,6 +127,28 @@ def authenticate_user(username, password):
     }
 
 
+def _require_organization_manager(cur, organization_id, actor_user_id):
+    if actor_user_id is None:
+        raise ValueError("An authenticated organization manager is required.")
+    cur.execute(
+        """
+        SELECT role
+        FROM organization_members
+        WHERE organization_id = %s
+          AND user_id = %s
+          AND membership_status = 'active'
+        FOR UPDATE
+        """,
+        (organization_id, actor_user_id),
+    )
+    row = cur.fetchone()
+    if row is None or row[0] not in {"owner", "admin"}:
+        raise PermissionError(
+            "Only an active organization owner or admin can manage membership."
+        )
+    return row[0]
+
+
 def list_active_organization_members(organization_id):
     """Return active members without exposing password or account secrets."""
     with get_connection() as conn:
@@ -164,6 +186,7 @@ def add_organization_member(
     try:
         with get_connection() as conn:
             with conn.cursor() as cur:
+                _require_organization_manager(cur, organization_id, actor_user_id)
                 cur.execute(
                     """
                     SELECT role, membership_status
@@ -230,6 +253,9 @@ def remove_organization_member(
     """End membership while preserving the user account and audit history."""
     with get_connection() as conn:
         with conn.cursor() as cur:
+            actor_role = _require_organization_manager(
+                cur, organization_id, actor_user_id
+            )
             cur.execute(
                 """
                 SELECT role, membership_status
@@ -245,6 +271,8 @@ def remove_organization_member(
 
             role = member[0]
             if role == "owner":
+                if actor_role != "owner":
+                    raise PermissionError("Only an owner can remove another owner.")
                 cur.execute(
                     """
                     SELECT COUNT(*)
@@ -295,6 +323,11 @@ def transfer_organization_ownership(
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            actor_role = _require_organization_manager(
+                cur, organization_id, actor_user_id
+            )
+            if actor_role != "owner" or actor_user_id != current_owner_user_id:
+                raise PermissionError("Only the current owner can transfer ownership.")
             cur.execute(
                 """
                 SELECT user_id, role, membership_status
