@@ -8,6 +8,7 @@ on:
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
       - feature/play-log-workflow-completion
+      - feature/game-lifecycle-statistics-analysis
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
@@ -15,6 +16,7 @@ on:
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
       - feature/play-log-workflow-completion
+      - feature/presentation-readiness-fixes
   workflow_dispatch:
 
 permissions:
@@ -289,10 +291,31 @@ jobs:
           from database_migrations import apply_database_migrations
           first = apply_database_migrations()
           second = apply_database_migrations()
-          if len(first) != 4 or second:
+          if (
+              not first
+              or second
+              or first[-1] != "008_game_deletion_cascade.sql"
+          ):
               raise SystemExit(
-                  f"Desktop migration idempotence failed: {first!r}, {second!r}"
+                  f"Desktop migration idempotence or game-cascade migration failed: "
+                  f"{first!r}, {second!r}"
               )
+
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute("""
+                      SELECT COUNT(*)
+                      FROM pg_constraint
+                      WHERE contype = 'f'
+                        AND confrelid = 'games'::regclass
+                        AND confdeltype <> 'c'
+                  """)
+                  non_cascading_game_fks = cursor.fetchone()[0]
+                  if non_cascading_game_fks:
+                      raise SystemExit(
+                          f"{non_cascading_game_fks} direct game foreign keys "
+                          "do not cascade on game deletion."
+                      )
 
           required = {
               "organization_membership_events",
