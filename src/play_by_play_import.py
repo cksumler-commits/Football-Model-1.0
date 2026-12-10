@@ -832,7 +832,11 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
         )
         actions.append({
             "action_sequence": len(actions) + 1,
-            "action_type": action_type,
+            "action_type": (
+                "lateral_reception"
+                if role == "lateral_receiver" and "lateral to" in action_prefix
+                else action_type
+            ),
             "participant_reference": match.group(0),
             "jersey_number": match.group("jersey"),
             "source_player_name": _clean(match.group("name")),
@@ -844,6 +848,22 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
             "source_context_after": _clean(segment[:240]),
             "_source_offset": match.start(),
         })
+        lateral_match = re.search(r"\blateral\s+to\b", segment, re.I)
+        if lateral_match and role in {"defensive_returner", "returner"}:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "lateral",
+                "participant_reference": match.group(0),
+                "jersey_number": match.group("jersey"),
+                "source_player_name": _clean(match.group("name")),
+                "participant_role": "lateral_passer",
+                "side_of_ball": side,
+                "yards": None,
+                "field_position": None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[lateral_match.start():lateral_match.start()+180]),
+                "_source_offset": match.end() + lateral_match.start(),
+            })
     # Preserve explicit action markers even when a provider omits a named actor.
     marker_patterns = (
         ("fumble", r"\bfumbled by\b"),
@@ -914,7 +934,14 @@ def _infer_participant_role(
     if "tackled by" in prefix or "tackle by" in prefix:
         return "tackler", "defense"
     if "lateral to" in prefix:
-        return "lateral_receiver", "offense"
+        # A lateral during a fumble return belongs to the recovering side,
+        # not automatically to the original offense.
+        lateral_side = (
+            "defense"
+            if "fumble" in description.casefold() and "return" in description.casefold()
+            else "offense"
+        )
+        return "lateral_receiver", lateral_side
     if "field goal" in suffix or "extra point" in suffix:
         return "kicker", "special_teams"
     if re.search(r"\b(?:punt|punts|punting)\b", suffix):
@@ -1502,6 +1529,10 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         # roles when a provider uses one mention for both actions.
         if role == "defensive_returner" and "recovered by" in prefix:
             roles.append(("fumble_recovery", "unknown"))
+        if role in {"defensive_returner", "returner"} and re.search(
+            r"\blateral\s+to\b", segment, re.I
+        ):
+            roles.append(("lateral_passer", side))
 
         segment = description[match.end():next_start]
         yard_match = re.search(
