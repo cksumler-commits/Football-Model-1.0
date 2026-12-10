@@ -3866,6 +3866,43 @@ class FootballApp(QMainWindow):
         dialog.exec()
 
 
+    def _ensure_uapb_team_option(self, cur):
+        """Make UAPB available as one canonical team with its Golden Lions alias."""
+        resolution = resolve_team(cur, self.organization_id, "UAPB")
+        if resolution["status"] == "ambiguous":
+            return
+        if resolution["status"] == "matched":
+            team_id = resolution["team_id"]
+        else:
+            archived = resolve_team(
+                cur, self.organization_id, "UAPB", include_archived=True
+            )
+            if archived["status"] == "matched":
+                return
+            cur.execute(
+                """
+                INSERT INTO teams (organization_id, name, abbreviation)
+                VALUES (%s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    self.organization_id,
+                    "University of Arkansas at Pine Bluff",
+                    "UAPB",
+                ),
+            )
+            team_id = cur.fetchone()[0]
+
+        for alias in (
+            "UAPB",
+            "Golden Lions",
+            "University of Arkansas at Pine Bluff",
+        ):
+            save_team_alias(
+                cur, self.organization_id, team_id,
+                alias, alias_type="nickname",
+            )
+
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
         was_initialized = getattr(
@@ -3879,6 +3916,7 @@ class FootballApp(QMainWindow):
 
         with get_connection() as conn:
             with conn.cursor() as cur:
+                self._ensure_uapb_team_option(cur)
                 cur.execute(
                     """
                     SELECT
