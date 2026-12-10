@@ -323,6 +323,32 @@ class TeamManagementDialog(QDialog):
                         team_id = result[0]
                         message = f"Updated team: {name}"
 
+                    for alias, alias_key in aliases:
+                        cur.execute(
+                            """
+                            SELECT t.name
+                            FROM teams t
+                            LEFT JOIN team_aliases a
+                              ON a.team_id = t.id
+                             AND a.organization_id = t.organization_id
+                            WHERE t.organization_id = %s
+                              AND t.id <> %s
+                              AND (
+                                    regexp_replace(LOWER(t.name), '[^a-z0-9]', '', 'g') = %s
+                                 OR regexp_replace(LOWER(COALESCE(t.abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
+                                 OR a.alias_key = %s
+                              )
+                            LIMIT 1
+                            """,
+                            (self.organization_id, team_id, alias_key, alias_key, alias_key),
+                        )
+                        collision = cur.fetchone()
+                        if collision:
+                            raise ValueError(
+                                f"Alias '{alias}' is already the name, abbreviation, or alias "
+                                f"of another team ({collision[0]})."
+                            )
+
                     cur.execute(
                         "DELETE FROM team_aliases WHERE organization_id = %s AND team_id = %s",
                         (self.organization_id, team_id),
