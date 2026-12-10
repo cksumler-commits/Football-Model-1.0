@@ -172,13 +172,15 @@ def find_yardline_gain_conflicts(
 
 def calculate_play_log_updates(
     plays: list[Mapping[str, Any]],
+    edited_fields_by_play: Mapping[int, set[str]] | None = None,
 ) -> dict[int, dict[str, Any]]:
     """Reconcile adjacent play yardlines, gains, and down/distance.
 
-    Manual and source values are authoritative. Values owned by the
-    auto-calculator are recalculated or cleared when the preceding play,
-    sequence boundary, or event changes. A working copy allows a correction
-    to propagate through several consecutive plays in one pass.
+    Manual and source values are normally authoritative. When the caller
+    identifies a field the coach just edited, that field becomes authoritative
+    for the adjacent derived field: an edited gain recalculates the next
+    yardline; an edited yardline recalculates the preceding gain. A working
+    copy allows corrections to propagate through consecutive plays.
     """
     updates: dict[int, dict[str, Any]] = {}
     working = [dict(play) for play in plays]
@@ -193,6 +195,50 @@ def calculate_play_log_updates(
         play[f"{field}_origin"] = "auto"
         updates.setdefault(int(play_id), {})[field] = value
         updates[int(play_id)][f"{field}_origin"] = "auto"
+
+    # Explicit edits establish which side of a gain/yardline pair is the
+    # source of truth for this save. This is intentionally separate from the
+    # default conservative behavior, which preserves pre-existing manual data.
+    explicit_edits = edited_fields_by_play or {}
+    for index, current in enumerate(working):
+        if index + 1 >= len(working):
+            continue
+        next_play = working[index + 1]
+        if current.get("id") is None or next_play.get("id") is None:
+            continue
+        same_sequence = (
+            current.get("series_number") is not None
+            and current.get("series_number") == next_play.get("series_number")
+            and not bool(current.get("drive_ended"))
+            and _is_calculable_scrimmage(current)
+            and _is_calculable_scrimmage(next_play)
+            and not (
+                current.get("possession_team_id") is not None
+                and next_play.get("possession_team_id") is not None
+                and current.get("possession_team_id") != next_play.get("possession_team_id")
+            )
+        )
+        if not same_sequence:
+            continue
+        current_id = int(current["id"])
+        next_id = int(next_play["id"])
+        current_edits = set(explicit_edits.get(current_id, set()))
+        next_edits = set(explicit_edits.get(next_id, set()))
+
+        # If both are edited in the same save, the explicitly entered gain
+        # wins and the following yardline is recalculated from it.
+        if "yards_gained" in current_edits and current.get("yards_gained") is not None:
+            derived_yardline = advance_yardline(
+                current.get("yardline"), current.get("yards_gained")
+            )
+            if derived_yardline is not None:
+                write_auto(next_play, "yardline", derived_yardline)
+        elif "yardline" in next_edits and next_play.get("yardline") is not None:
+            derived_gain = calculate_yards_gained(
+                current.get("yardline"), next_play.get("yardline")
+            )
+            if derived_gain is not None:
+                write_auto(current, "yards_gained", derived_gain)
 
     for index, current in enumerate(working):
         current_id = current.get("id")
