@@ -35,6 +35,13 @@ _ORIGIN_CANDIDATES = (
     "user_entered",
 )
 
+_REFERENCE_ONLY_ORIGINS = {
+    "official_box_score",
+    "box_score",
+    "external_reference",
+    "source_reported",
+}
+
 
 def _resolve_manual_data_origin(cur, table_name):
     """Choose a manual-origin token allowed by the table's CHECK constraints."""
@@ -260,7 +267,11 @@ class GameStatisticsEntryDialog(QDialog):
             ]
             other_game = [
                 value for value, play_id, origin, _method, _updated in records
-                if play_id is None and origin != self.player_data_origin
+                if (
+                    play_id is None
+                    and origin != self.player_data_origin
+                    and origin not in _REFERENCE_ONLY_ORIGINS
+                )
             ]
             selected = (
                 manual_game[:1] if manual_game
@@ -314,7 +325,10 @@ class GameStatisticsEntryDialog(QDialog):
             ]
             other = [
                 value for value, origin, _updated in records
-                if origin != self.team_data_origin
+                if (
+                    origin != self.team_data_origin
+                    and origin not in _REFERENCE_ONLY_ORIGINS
+                )
             ]
             selected = manual[:1] if manual else other[:1]
             if aggregation == "max":
