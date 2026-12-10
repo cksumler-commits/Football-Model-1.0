@@ -13,8 +13,10 @@ class YardlineCalculationTests(unittest.TestCase):
         self.assertEqual(calculate_yards_gained(40, 46), 6)
 
     def test_crossing_midfield_uses_signed_coordinate(self):
-        self.assertEqual(calculate_yards_gained(49, -49), 2)
-        self.assertEqual(calculate_yards_gained(-40, -35), 5)
+        self.assertEqual(calculate_yards_gained(-49, 49), 2)
+        self.assertEqual(calculate_yards_gained(-40, -45), 5)
+        self.assertEqual(yardline_progress(-40), 40)
+        self.assertEqual(yardline_progress(40), 60)
 
     def test_invalid_or_unknown_yardlines_stay_unknown(self):
         self.assertIsNone(yardline_progress(0))
@@ -22,7 +24,7 @@ class YardlineCalculationTests(unittest.TestCase):
         self.assertIsNone(calculate_yards_gained(40, 60))
 
     def test_goal_to_go_distance_is_capped_by_yards_to_goal(self):
-        self.assertEqual(calculate_next_down_distance(1, 10, 10, -2), (1, 2))
+        self.assertEqual(calculate_next_down_distance(1, 10, 10, 2), (1, 2))
 
     def test_first_down_resets_distance(self):
         self.assertEqual(calculate_next_down_distance(2, 7, 7, 35), (1, 10))
@@ -58,7 +60,7 @@ class PlaySequenceCalculationTests(unittest.TestCase):
     def test_derives_gain_and_next_down_distance(self):
         plays = [
             self.make_play(1, 1, 1, 10, 40),
-            self.make_play(2, 1, yardline=46),
+            self.make_play(2, 1, yardline=34),
         ]
         updates = calculate_play_log_updates(plays)
         self.assertEqual(updates[1]["yards_gained"], 6)
