@@ -5988,7 +5988,9 @@ class FootballApp(QMainWindow):
 
 
 
-    def refresh_auto_calculations(self, game_id, update_table=True):
+    def refresh_auto_calculations(
+        self, game_id, update_table=True, edited_fields_by_play=None
+    ):
         """Reconcile values owned by automatic calculation, never manual/source data."""
         with get_connection() as conn:
             with conn.cursor() as cur:
@@ -6007,7 +6009,9 @@ class FootballApp(QMainWindow):
                 )
                 names = [column.name for column in cur.description]
                 records = [dict(zip(names, row)) for row in cur.fetchall()]
-                changes_by_id = calculate_play_log_updates(records)
+                changes_by_id = calculate_play_log_updates(
+                    records, edited_fields_by_play=edited_fields_by_play
+                )
                 yardline_conflicts = find_yardline_gain_conflicts(records)
 
                 for play_id, changes in changes_by_id.items():
@@ -6516,9 +6520,31 @@ class FootballApp(QMainWindow):
 
                         saved_count += 1
 
+            authoritative_edits = {}
+            column_fields = {
+                4: "down", 5: "distance",
+                7: "yardline", 9: "yards_gained",
+            }
+            for edited_row, edited_columns in self._pending_autosave_columns.items():
+                try:
+                    play_id = int(self.cell_text(edited_row, 12))
+                except (TypeError, ValueError):
+                    continue
+                fields = {
+                    column_fields[column]
+                    for column in edited_columns
+                    if column in column_fields
+                }
+                if fields:
+                    authoritative_edits[play_id] = fields
+
             self._pending_autosave_rows.clear()
             self._pending_autosave_columns.clear()
-            self.refresh_auto_calculations(game_id, update_table=True)
+            self.refresh_auto_calculations(
+                game_id,
+                update_table=True,
+                edited_fields_by_play=authoritative_edits,
+            )
             self.refresh_games()
 
             self.status_label.setText(
@@ -6571,6 +6597,7 @@ class FootballApp(QMainWindow):
         pending = dict(self._pending_autosave_rows)
         failed_rows = set()
         successful_games = set()
+        authoritative_edits_by_game = {}
 
         for row, game_info in pending.items():
             game_id, game_name = game_info
@@ -6583,13 +6610,35 @@ class FootballApp(QMainWindow):
             if not self.autosave_row(row, game_id, game_name, edited_columns):
                 failed_rows.add(row)
             else:
+                try:
+                    play_id = int(self.cell_text(row, 12))
+                except (TypeError, ValueError):
+                    play_id = None
+                if play_id is not None:
+                    column_fields = {
+                        4: "down", 5: "distance",
+                        7: "yardline", 9: "yards_gained",
+                    }
+                    edited_fields = {
+                        column_fields[column]
+                        for column in edited_columns
+                        if column in column_fields
+                    }
+                    if edited_fields:
+                        authoritative_edits_by_game.setdefault(game_id, {})[
+                            play_id
+                        ] = edited_fields
                 self._pending_autosave_rows.pop(row, None)
                 self._pending_autosave_columns.pop(row, None)
                 successful_games.add(game_id)
 
         if not failed_rows:
             for saved_game_id in successful_games:
-                self.refresh_auto_calculations(saved_game_id, update_table=True)
+                self.refresh_auto_calculations(
+                    saved_game_id,
+                    update_table=True,
+                    edited_fields_by_play=authoritative_edits_by_game.get(saved_game_id, {}),
+                )
         return len(failed_rows) == 0
 
 
