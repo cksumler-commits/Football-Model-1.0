@@ -3921,6 +3921,8 @@ class FootballApp(QMainWindow):
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
         self._team_perspective_initialized = True
         self.team_perspective_selector.blockSignals(False)
+        if hasattr(self, "season_selector"):
+            self.update_season_analysis()
 
     def refresh_main_team_setting(self):
         selector = getattr(self, "main_team_setting_selector", None)
