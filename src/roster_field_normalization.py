@@ -29,6 +29,15 @@ FIELD_ALIASES = {
 }
 
 
+def standard_roster_field_for_label(label):
+    """Return the canonical standard field for a recognized display label."""
+    key = _label_key(label)
+    for field_name, aliases in FIELD_ALIASES.items():
+        if key in aliases:
+            return field_name
+    return None
+
+
 def parse_height_inches(value):
     """Convert common roster height formats to total inches."""
     if value is None or value == "":
