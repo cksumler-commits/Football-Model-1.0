@@ -718,7 +718,24 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
 
     source_parts = _tokens(source_name)
     player_parts = _tokens(participant.get("full_name"))
-    return len(source_parts) >= 2 and source_parts.issubset(player_parts)
+    if len(source_parts) >= 2 and source_parts.issubset(player_parts):
+        return True
+    if len(source_parts) >= 3 and len(player_parts) >= 2:
+        source_first = source_parts[0]
+        player_first = player_parts[0]
+        first_matches = (
+            source_first == player_first
+            or (len(source_first) == 1 and player_first.startswith(source_first))
+        )
+        middle_initials_only = all(
+            len(part) == 1 for part in source_parts[1:-1]
+        )
+        return bool(
+            first_matches
+            and middle_initials_only
+            and source_parts[-1] == player_parts[-1]
+        )
+    return False
 
 
 def _source_names_compatible(first_name: str, second_name: str) -> bool:
