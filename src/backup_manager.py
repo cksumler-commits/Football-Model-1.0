@@ -1,18 +1,15 @@
+import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
+
+from database import get_database_settings
 
 
 # PostgreSQL 18 installation
 PG_BIN = Path(r"C:\Program Files\PostgreSQL\18\bin")
 PG_DUMP = PG_BIN / "pg_dump.exe"
 PG_RESTORE = PG_BIN / "pg_restore.exe"
-
-# Keep these settings consistent with database.py
-DB_NAME = "Football-Model1.0"
-DB_USER = "postgres"
-DB_HOST = "localhost"
-DB_PORT = "5432"
 
 # Store backups outside the project
 BACKUP_FOLDER = Path.home() / "FootballIntelligenceBackups"
@@ -25,6 +22,11 @@ def create_backup():
     temporary_file = None
 
     try:
+        database_settings = get_database_settings()
+        db_name = database_settings["dbname"]
+        process_environment = os.environ.copy()
+        process_environment["PGPASSWORD"] = database_settings["password"]
+
         # Verify PostgreSQL tools exist
         if not PG_DUMP.exists():
             return False, f"pg_dump was not found:\n{PG_DUMP}"
@@ -49,10 +51,10 @@ def create_backup():
         # Create PostgreSQL backup
         dump_command = [
             str(PG_DUMP),
-            "-h", DB_HOST,
-            "-p", DB_PORT,
-            "-U", DB_USER,
-            "-d", DB_NAME,
+            "-h", database_settings["host"],
+            "-p", str(database_settings["port"]),
+            "-U", database_settings["user"],
+            "-d", db_name,
             "-F", "c",
             "-f", str(temporary_file),
             "-w",
@@ -63,6 +65,7 @@ def create_backup():
             capture_output=True,
             text=True,
             timeout=300,
+            env=process_environment,
         )
 
         if dump_result.returncode != 0:
