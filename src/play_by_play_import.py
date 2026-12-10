@@ -385,10 +385,10 @@ def _infer_participant_role(
         "fumble" in description.casefold() or "intercept" in description.casefold()
     ):
         return "defensive_returner", "defense"
-    if "forced by" in prefix:
-        return "forced_fumble", "defense"
     if "recovered by" in prefix:
         return "fumble_recovery", "defense"
+    if "forced by" in prefix:
+        return "forced_fumble", "defense"
     if "fumbled by" in prefix:
         return "ball_carrier", "offense"
     if "intercepted by" in prefix or "interception by" in prefix:
