@@ -786,6 +786,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn("defensive_returner", roles_by_player["J.Robinson"])
         self.assertIn("lateral_passer", roles_by_player["J.Robinson"])
         self.assertIn("lateral_receiver", roles_by_player["P.Clendenin"])
+        self.assertNotIn("AMU", roles_by_player)
+        self.assertNotIn("PVU", roles_by_player)
         lateral_receiver = next(
             item for item in candidates
             if item["source_player_name"] == "P.Clendenin"
