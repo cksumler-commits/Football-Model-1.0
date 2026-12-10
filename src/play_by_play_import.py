@@ -374,7 +374,7 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
 
 
 def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
-    """Extract play-by-play text from a PDF without changing the source file."""
+    """Extract page-aware play-by-play text from a PDF without changing it."""
     try:
         import fitz
     except ImportError as error:
@@ -386,15 +386,29 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
     if not pdf_path.is_file():
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
     document = fitz.open(pdf_path)
+    records: list[dict[str, Any]] = []
     try:
-        text = "\n".join(page.get_text("text") for page in document)
+        for page_number, page in enumerate(document, start=1):
+            page_text = page.get_text("text")
+            if not _clean(page_text):
+                continue
+            try:
+                page_records = parse_clipboard_text(page_text)
+            except ValueError:
+                continue
+            for record in page_records:
+                record["source_page"] = page_number
+                record["source_page_text"] = record.get("description", "")
+                records.append(record)
     finally:
         document.close()
-    records = parse_clipboard_text(text)
-    for record in records:
-        record["source_page_text"] = record.get("description", "")
-    return records
 
+    if not records:
+        raise ValueError(
+            "No selectable play-by-play text was found in the PDF. "
+            "This PDF may be scanned and require OCR before import."
+        )
+    return records
 
 def parse_source(source_type: str, *, text: str | None = None,
                  url: str | None = None, pdf_path: str | Path | None = None):
