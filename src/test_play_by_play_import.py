@@ -17,6 +17,19 @@ from play_by_play_import import (
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_sack_yardage_uses_defensive_stat_code(self):
+        values = _stat_values_for_participant(
+            {
+                "event_type": "scrimmage",
+                "description": "Sacked by #54 D.Williams for 7 yards",
+                "yards_gained": -7,
+            },
+            "sack_player",
+        )
+        self.assertEqual(values["sacks"], 1)
+        self.assertEqual(values["sack_yards"], 7)
+        self.assertNotIn("sack_yards_lost", values)
+
     def test_free_text_line_extracts_context(self):
         records = parse_clipboard_text(
             "1st and 10 at PVU35 Q1 12:00 #21 T.Carter rush middle for 5 yards"
