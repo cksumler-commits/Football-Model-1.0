@@ -1743,7 +1743,7 @@ class RosterMembershipManagementDialog(QDialog):
                     f"New staff season memberships: {result['staff_imported']}\n"
                     f"Staff already on roster: {result['staff_already_present']}\n"
                     f"Existing players added to roster: {result['existing_players_added']}\n"
-                    f"Existing player fields updated by approval: {result['updated_fields']}\n"
+                    f"Existing player fields populated/updated: {result['updated_fields']}\n"
                     f"Existing staff roles updated by approval: {result['updated_staff_roles']}\n"
                     f"Ambiguous player/staff matches: {result['ambiguous']}\n"
                     f"Skipped (missing name): {result['missing_name']}\n\n"
@@ -2571,6 +2571,8 @@ class RosterMembershipManagementDialog(QDialog):
                                 **metadata,
                                 "record_source_values": record.get("source_values") or {},
                                 "record_custom_fields": record.get("custom_fields") or {},
+                                "record_mapped_custom_fields": record.get("mapped_custom_fields") or {},
+                                "record_custom_field_types": record.get("custom_field_types") or {},
                                 "source_record": record.get("source_record") or {},
                             }
                             reference = (
