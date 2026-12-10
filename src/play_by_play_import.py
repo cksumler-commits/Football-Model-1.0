@@ -1331,7 +1331,11 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
     elif role == "kicker" and event_type == EVENT_FIELD_GOAL:
         values["field_goal_attempts"] = 1
         if re.search(r"\b(?:good|made|successful)\b", description):
-            values["field_goal_makes"] = 1
+            values["field_goals_made"] = 1
+        elif "blocked" in description:
+            values["field_goals_blocked"] = 1
+        else:
+            values["field_goals_missed"] = 1
     elif role == "kicker" and event_type == EVENT_TRY:
         values["extra_point_attempts"] = 1
         if re.search(r"\b(?:good|made|successful)\b", description):
