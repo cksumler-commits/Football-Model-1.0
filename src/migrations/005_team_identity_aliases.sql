@@ -33,7 +33,7 @@ CROSS JOIN (
         ('nickname', 'Golden Lions', 'goldenlions'),
         ('name', 'University of Arkansas at Pine Bluff', 'universityofarkansasatpinebluff')
 ) AS seed(alias_type, alias_value, normalized_value)
-WHERE LOWER(REGEXP_REPLACE(COALESCE(t.name, '') || ' ' || COALESCE(t.abbreviation, ''),
-                           '[^a-zA-Z0-9]', '', 'g'))
-      IN ('uapb', 'universityofarkansasatpinebluff', 'goldenlions')
+WHERE REGEXP_REPLACE(LOWER(COALESCE(t.name, '')), '[^a-z0-9]', '', 'g')
+          IN ('uapb', 'universityofarkansasatpinebluff', 'goldenlions')
+   OR REGEXP_REPLACE(LOWER(COALESCE(t.abbreviation, '')), '[^a-z0-9]', '', 'g') = 'uapb'
 ON CONFLICT (organization_id, normalized_value) DO NOTHING;
