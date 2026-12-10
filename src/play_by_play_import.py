@@ -790,40 +790,47 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
     interpretation of the provider description, not an official stat ruling.
     """
     text = str(description or "")
-    mentions = list(_PLAYER_MENTION.finditer(text))
+    mentions = _collect_player_mentions(text, [])
     actions: list[dict[str, Any]] = []
-    for index, match in enumerate(mentions):
-        next_start = mentions[index + 1].start() if index + 1 < len(mentions) else len(text)
-        prefix = text[max(0, match.start() - 100):match.start()]
+    for index, mention in enumerate(mentions):
+        start = mention["start"]
+        end = mention["end"]
+        jersey = mention["jersey"]
+        source_name = mention["source_name"]
+        next_start = (
+            mentions[index + 1]["start"]
+            if index + 1 < len(mentions) else len(text)
+        )
+        prefix = text[max(0, start - 100):start]
         previous_mentions = list(re.finditer(r"#\d{1,2}", prefix))
         action_prefix = (
             prefix[previous_mentions[-1].end():]
             if previous_mentions else prefix
         ).casefold()
-        segment = text[match.end():next_start]
-        role, side = _infer_participant_role(text, match.start(), match.end(), next_start)
+        segment = text[end:next_start]
+        role, side = _infer_participant_role(text, start, end, next_start)
         if role is None:
             continue
         action_type = (
             "fumble" if "fumbled by" in action_prefix else
             "lateral" if "lateral to" in action_prefix else
             {
-            "ball_carrier": "rush_or_ball_advance",
-            "passer": "pass",
-            "receiver": "reception",
-            "fumble_recovery": "fumble_recovery",
-            "forced_fumble": "forced_fumble",
-            "defensive_returner": "fumble_or_interception_return",
-            "lateral_receiver": "lateral_reception",
-            "lateral_passer": "lateral",
-            "tackler": "tackle",
-            "assisted_tackler": "assisted_tackle",
-            "sack_player": "sack",
-            "pass_defender": "pass_breakup",
-            "interceptor": "interception",
-            "punter": "punt",
-            "kicker": "kick_attempt",
-            "returner": "return",
+                "ball_carrier": "rush_or_ball_advance",
+                "passer": "pass",
+                "receiver": "reception",
+                "fumble_recovery": "fumble_recovery",
+                "forced_fumble": "forced_fumble",
+                "defensive_returner": "fumble_or_interception_return",
+                "lateral_receiver": "lateral_reception",
+                "lateral_passer": "lateral",
+                "tackler": "tackle",
+                "assisted_tackler": "assisted_tackle",
+                "sack_player": "sack",
+                "pass_defender": "pass_breakup",
+                "interceptor": "interception",
+                "punter": "punt",
+                "kicker": "kick_attempt",
+                "returner": "return",
             }.get(role, role)
         )
         yard_match = re.search(
@@ -841,6 +848,7 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
             segment,
             re.I,
         )
+        reference = text[start:end]
         actions.append({
             "action_sequence": len(actions) + 1,
             "action_type": (
@@ -848,32 +856,32 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
                 if role == "lateral_receiver" and "lateral to" in action_prefix
                 else action_type
             ),
-            "participant_reference": match.group(0),
-            "jersey_number": match.group("jersey"),
-            "source_player_name": _clean(match.group("name")),
+            "participant_reference": reference,
+            "jersey_number": jersey,
+            "source_player_name": source_name,
             "participant_role": role,
             "side_of_ball": side,
             "yards": int(yards) if yards is not None else None,
             "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
             "source_context_before": _clean(prefix),
             "source_context_after": _clean(segment[:240]),
-            "_source_offset": match.start(),
+            "_source_offset": start,
         })
         lateral_match = re.search(r"\blateral\s+to\b", segment, re.I)
         if lateral_match and role in {"defensive_returner", "returner"}:
             actions.append({
                 "action_sequence": len(actions) + 1,
                 "action_type": "lateral",
-                "participant_reference": match.group(0),
-                "jersey_number": match.group("jersey"),
-                "source_player_name": _clean(match.group("name")),
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
                 "participant_role": "lateral_passer",
                 "side_of_ball": side,
                 "yards": None,
                 "field_position": None,
                 "source_context_before": _clean(prefix),
                 "source_context_after": _clean(segment[lateral_match.start():lateral_match.start()+180]),
-                "_source_offset": match.end() + lateral_match.start(),
+                "_source_offset": end + lateral_match.start(),
             })
     # Preserve explicit action markers even when a provider omits a named actor.
     marker_patterns = (
@@ -907,6 +915,7 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
     for sequence, action in enumerate(actions, start=1):
         action["action_sequence"] = sequence
     return actions
+
 
 
 def _infer_participant_role(
