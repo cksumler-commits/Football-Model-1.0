@@ -1630,10 +1630,14 @@ def _insert_imported_play(
         INSERT INTO plays (
             game_name, series_number, play_number, quarter, game_time,
             down, distance, hash, rpn, yards_gained, result_reason,
-            yardline, organization_id, game_id, event_type, possession_team_id
+            yardline, organization_id, game_id, event_type, possession_team_id,
+            down_origin, distance_origin, yards_gained_origin
         )
         VALUES (%s, %s, %s, %s, %s, %s, %s, NULL, %s, %s,
-                %s, NULL, %s, %s, %s, %s)
+                %s, NULL, %s, %s, %s, %s,
+                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                CASE WHEN %s THEN 'unset' ELSE 'source' END)
         RETURNING id
         """,
         (
@@ -1641,6 +1645,7 @@ def _insert_imported_play(
             values["down"], values["distance"], values["rpn"],
             values["yards_gained"], values["result_reason"],
             organization_id, game_id, values["event_type"], possession_team_id,
+            values["down"] is None, values["distance"] is None, values["yards_gained"] is None,
         ),
     )
     return cur.fetchone()[0]
@@ -1758,7 +1763,8 @@ def _apply_split_correction(
             cur.execute(
                 """
                 SELECT quarter, game_time, down, distance, rpn,
-                       yards_gained, result_reason, event_type, possession_team_id
+                       yards_gained, result_reason, event_type, possession_team_id,
+                       down_origin, distance_origin, yards_gained_origin
                 FROM plays
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 FOR UPDATE
@@ -1768,6 +1774,8 @@ def _apply_split_correction(
             current = cur.fetchone()
             if current is None:
                 raise ValueError("The existing play selected for splitting no longer exists.")
+            current_values = current[:9]
+            current_origins = current[9:12]
             proposed = [
                 values["quarter"], values["game_time"], values["down"],
                 values["distance"], values["rpn"], values["yards_gained"],
@@ -1776,17 +1784,29 @@ def _apply_split_correction(
                     cur, organization_id, event.get("possession_team_name")
                 ),
             ]
+            def split_field_is_auto(index):
+                return (
+                    (index == 2 and current_origins[0] == "auto")
+                    or (index == 3 and current_origins[1] == "auto")
+                    or (index == 5 and current_origins[2] == "auto")
+                )
+
             if not overwrite_existing and any(
-                old not in (None, "") and new not in (None, "") and old != new
-                for old, new in zip(current, proposed)
+                old not in (None, "")
+                and new not in (None, "")
+                and old != new
+                and not split_field_is_auto(index)
+                for index, (old, new) in enumerate(zip(current_values, proposed))
             ):
                 raise ValueError(
-                    "Splitting this event would replace populated play fields. "
+                    "Splitting this event would replace populated manual/source play fields. "
                     "Enable the explicit overwrite option and try again."
                 )
             merged = [
-                new if new is not None and (overwrite_existing or old in (None, "")) else old
-                for old, new in zip(current, proposed)
+                new if new is not None and (
+                    overwrite_existing or old in (None, "") or split_field_is_auto(index)
+                ) else old
+                for index, (old, new) in enumerate(zip(current_values, proposed))
             ]
             cur.execute(
                 """
@@ -1794,10 +1814,18 @@ def _apply_split_correction(
                 SET quarter = %s, game_time = %s, down = %s,
                     distance = %s, rpn = %s, yards_gained = %s,
                     result_reason = %s, event_type = %s,
-                    possession_team_id = %s
+                    possession_team_id = %s,
+                    down_origin = CASE WHEN %s THEN 'source' ELSE down_origin END,
+                    distance_origin = CASE WHEN %s THEN 'source' ELSE distance_origin END,
+                    yards_gained_origin = CASE WHEN %s THEN 'source' ELSE yards_gained_origin END
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 """,
-                tuple(merged) + (existing_play_id, organization_id, game_id),
+                tuple(merged) + (
+                    values["down"] is not None and (overwrite_existing or current_values[2] in (None, "") or current_origins[0] == "auto"),
+                    values["distance"] is not None and (overwrite_existing or current_values[3] in (None, "") or current_origins[1] == "auto"),
+                    values["yards_gained"] is not None and (overwrite_existing or current_values[5] in (None, "") or current_origins[2] == "auto"),
+                    existing_play_id, organization_id, game_id,
+                ),
             )
             play_id = existing_play_id
         else:
@@ -2080,10 +2108,14 @@ def apply_reconciliation_decision(
                             game_name, series_number, play_number, quarter,
                             game_time, down, distance, hash, rpn, yards_gained,
                             result_reason, yardline, organization_id, game_id,
-                            event_type, possession_team_id
+                            event_type, possession_team_id,
+                            down_origin, distance_origin, yards_gained_origin
                         )
                         VALUES (%s, NULL, %s, %s, %s, %s, %s, NULL, %s, %s,
-                                %s, NULL, %s, %s, %s, %s)
+                                %s, NULL, %s, %s, %s, %s,
+                                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                                CASE WHEN %s THEN 'unset' ELSE 'source' END,
+                                CASE WHEN %s THEN 'unset' ELSE 'source' END)
                         RETURNING id
                         """,
                         (
@@ -2092,6 +2124,7 @@ def apply_reconciliation_decision(
                             values["rpn"], values["yards_gained"],
                             values["result_reason"], organization_id, game_id,
                             values["event_type"], possession_team_id,
+                            values["down"] is None, values["distance"] is None, values["yards_gained"] is None,
                         ),
                     )
                     play_id = cur.fetchone()[0]
@@ -2102,7 +2135,8 @@ def apply_reconciliation_decision(
                         """
                         SELECT quarter, game_time, down, distance, rpn,
                                yards_gained, result_reason, event_type,
-                               possession_team_id
+                               possession_team_id, down_origin, distance_origin,
+                               yards_gained_origin
                         FROM plays
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         FOR UPDATE
@@ -2112,11 +2146,13 @@ def apply_reconciliation_decision(
                     existing = cur.fetchone()
                     if existing is None:
                         raise ValueError("The matched play no longer exists.")
+                    existing_values = existing[:9]
+                    existing_origins = existing[9:12]
                     fields = [
                         "quarter", "game_time", "down", "distance", "rpn",
                         "yards_gained", "result_reason", "event_type",
                     ]
-                    merged = list(existing)
+                    merged = list(existing_values)
                     proposed_values = [
                         values["quarter"], values["game_time"], values["down"],
                         values["distance"], values["rpn"], values["yards_gained"],
@@ -2125,14 +2161,23 @@ def apply_reconciliation_decision(
                     for index, proposed_value in enumerate(proposed_values):
                         if proposed_value is None:
                             continue
-                        current_value = existing[index]
-                        if overwrite_existing or current_value in (None, ""):
+                        current_value = existing_values[index]
+                        auto_owned = (
+                            (index == 2 and existing_origins[0] == "auto")
+                            or (index == 3 and existing_origins[1] == "auto")
+                            or (index == 5 and existing_origins[2] == "auto")
+                        )
+                        if (
+                            overwrite_existing
+                            or current_value in (None, "")
+                            or auto_owned
+                        ):
                             merged[index] = proposed_value
                     possession_team_id = _resolve_possession_team_id(
                         cur, organization_id, event.get("possession_team_name")
                     )
                     if possession_team_id is not None and (
-                        overwrite_existing or existing[8] is None
+                        overwrite_existing or existing_values[8] is None
                     ):
                         merged[8] = possession_team_id
                     cur.execute(
@@ -2141,10 +2186,18 @@ def apply_reconciliation_decision(
                         SET quarter = %s, game_time = %s, down = %s,
                             distance = %s, rpn = %s, yards_gained = %s,
                             result_reason = %s, event_type = %s,
-                            possession_team_id = %s
+                            possession_team_id = %s,
+                            down_origin = CASE WHEN %s THEN 'source' ELSE down_origin END,
+                            distance_origin = CASE WHEN %s THEN 'source' ELSE distance_origin END,
+                            yards_gained_origin = CASE WHEN %s THEN 'source' ELSE yards_gained_origin END
                         WHERE id = %s AND organization_id = %s AND game_id = %s
                         """,
-                        tuple(merged[:9]) + (play_id, organization_id, game_id),
+                        tuple(merged[:9]) + (
+                            values["down"] is not None and (overwrite_existing or existing_values[2] in (None, "") or existing_origins[0] == "auto"),
+                            values["distance"] is not None and (overwrite_existing or existing_values[3] in (None, "") or existing_origins[1] == "auto"),
+                            values["yards_gained"] is not None and (overwrite_existing or existing_values[5] in (None, "") or existing_origins[2] == "auto"),
+                            play_id, organization_id, game_id,
+                        ),
                     )
 
                 cur.execute(
