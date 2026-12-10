@@ -809,18 +809,18 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
         """,
         (game_id, organization_id),
     )
-        for player_id, full_name, first_name, last_name in cur.fetchall():
-            participants.append({
-                "participation_id": None,
-                "player_id": player_id,
-                "team_id": None,
-                "jersey_number_snapshot": None,
-                "full_name": full_name,
-                "first_name": first_name,
-                "last_name": last_name,
-                "team_name": None,
-                "identity_only": True,
-            })
+    for player_id, full_name, first_name, last_name in cur.fetchall():
+        participants.append({
+            "participation_id": None,
+            "player_id": player_id,
+            "team_id": None,
+            "jersey_number_snapshot": None,
+            "full_name": full_name,
+            "first_name": first_name,
+            "last_name": last_name,
+            "team_name": None,
+            "identity_only": True,
+        })
     return participants
 
 
