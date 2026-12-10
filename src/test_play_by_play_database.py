@@ -1019,5 +1019,118 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertGreaterEqual(result[2], 1)
 
 
+    def test_source_possession_conflict_does_not_credit_player_to_wrong_team(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-player-team-conflict-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Home Team"),
+                )
+                home_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name)
+                    VALUES (%s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Away Team"),
+                )
+                away_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Taylor Carter", "Taylor", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2026, 'active')
+                    RETURNING id
+                    """,
+                    (organization_id, away_team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "PBP team conflict game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "#21 T.Carter rush middle for 5 yards",
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+                "possession_team_name": "Home Team",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT match_status, player_id, team_id, notes
+                    FROM play_import_participant_candidates
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                candidate = cursor.fetchone()
+                self.assertEqual(candidate[0], "ambiguous")
+                self.assertEqual(candidate[1], player_id)
+                self.assertEqual(candidate[2], away_team_id)
+                self.assertIn("conflicts", candidate[3])
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM players
+                    WHERE organization_id = %s
+                    """,
+                    (organization_id,),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
