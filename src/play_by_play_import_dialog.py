@@ -333,8 +333,16 @@ class PlayByPlayImportDialog(QDialog):
                             s.source_text,
                             s.normalized_event_type,
                             s.source_fingerprint,
-                            s.raw_payload
+                            s.raw_payload,
+                            b.source_type,
+                            b.source_reference,
+                            b.source_url,
+                            b.source_file_name,
+                            b.created_at
                         FROM play_import_reconciliations r
+                        JOIN play_import_batches b
+                          ON b.id = r.import_batch_id
+                         AND b.organization_id = r.organization_id
                         LEFT JOIN play_import_source_records s
                           ON s.id = r.source_record_id
                          AND s.organization_id = r.organization_id
@@ -346,7 +354,11 @@ class PlayByPlayImportDialog(QDialog):
             if row is None:
                 self.detail_preview.clear()
                 return
-            conflict, decision, before, proposed, source_sequence, source_text, normalized_type, fingerprint, raw_payload = row
+            (
+                conflict, decision, before, proposed, source_sequence, source_text,
+                normalized_type, fingerprint, raw_payload, source_type,
+                source_reference, source_url, source_file_name, imported_at,
+            ) = row
             if isinstance(raw_payload, str):
                 try:
                     raw_payload = json.loads(raw_payload)
@@ -356,6 +368,13 @@ class PlayByPlayImportDialog(QDialog):
             if not isinstance(raw_payload, dict):
                 raw_payload = {"raw_value": raw_payload}
             source_detail = {
+                "import_source": {
+                    "type": source_type,
+                    "reference": source_reference,
+                    "url": source_url,
+                    "file_name": source_file_name,
+                    "imported_at": imported_at,
+                },
                 "sequence": source_sequence,
                 "source_text": source_text,
                 "normalized_event_type": normalized_type,
