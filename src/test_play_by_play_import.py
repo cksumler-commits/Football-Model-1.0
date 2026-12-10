@@ -12,7 +12,10 @@ from play_by_play_import import (
     _stat_values_for_participant,
     build_reconciliation_plan,
     parse_clipboard_text,
+    parse_clipboard_text_with_report,
     parse_website_html,
+    parse_website_html_with_report,
+    parse_pdf_file,
 )
 
 
@@ -310,6 +313,113 @@ class PlayByPlayParsingTests(unittest.TestCase):
             plan["proposals"][0]["conflict_type"],
             "combined_play_suspected",
         )
+
+
+    def test_full_clipboard_source_has_auditable_line_coverage(self):
+        source = (
+            "Play by Play\n"
+            "1st and 10 at PVU35 Q1 12:00 #21 T.Carter rush middle\n"
+            "for 1 yard gain to AMU02 fumbled by #21 T.Carter\n"
+            "at AMU02 forced by #54 D.Williams recovered by AMU #53 J.Robinson\n"
+            "#53 J.Robinson return 61 yards to PVU37 lateral to #13 P.Clendenin\n"
+            "2nd and 9 at PVU38 Q1 11:15 #10 J.Smith pass incomplete\n"
+            "Team timeout\n"
+            "Officials conference - ruling confirmed\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        records = report["records"]
+
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(report["source_line_count"], 8)
+        self.assertEqual(report["covered_line_count"], 8)
+        self.assertEqual(len(records), 4)
+        self.assertIn("lateral to #13 P.Clendenin", records[0]["description"])
+        self.assertEqual(records[0]["source_line_start"], 2)
+        self.assertEqual(records[0]["source_line_end"], 5)
+        self.assertEqual(records[1]["down"], "2")
+        self.assertEqual(records[2]["record_kind"], "event")
+        self.assertIn("Officials conference", records[3]["description"])
+        self.assertIn("Officials conference", records[3]["source_text"])
+
+    def test_unknown_source_line_is_preserved_as_its_own_record(self):
+        records = parse_clipboard_text(
+            "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards\n"
+            "Provider note: possession data unavailable"
+        )
+        self.assertEqual(len(records), 2)
+        self.assertIn("Provider note", records[1]["description"])
+        self.assertEqual(records[1]["extraction_status"], "extracted")
+
+    def test_html_parser_extracts_multiple_play_tables_and_retains_document(self):
+        html = """
+        <html><body>
+          <h1>Game Play by Play</h1>
+          <table>
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          </table>
+          <table>
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>2</td><td>08:15</td><td>2</td><td>6</td><td>Pass incomplete</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        self.assertEqual(len(report["records"]), 2)
+        self.assertEqual(report["records"][0]["quarter"], "1")
+        self.assertEqual(report["records"][1]["quarter"], "2")
+        self.assertTrue(all(
+            "Game Play by Play" in record["source_document_text"]
+            for record in report["records"]
+        ))
+
+    def test_pdf_parser_reads_every_text_page_and_keeps_page_provenance(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest("PyMuPDF is not installed")
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "multi-page-pbp.pdf"
+            document = fitz.open()
+            for page_text in (
+                "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards",
+                "2nd and 6 at PVU39 Q1 11:20 QB pass complete for 8 yards",
+            ):
+                page = document.new_page()
+                page.insert_text((72, 72), page_text)
+            document.save(path)
+            document.close()
+
+            records = parse_pdf_file(path)
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual([record["source_page"] for record in records], [1, 2])
+        self.assertIn("QB rush", records[0]["source_page_text"])
+        self.assertIn("QB pass", records[1]["source_page_text"])
+
+    def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest("PyMuPDF is not installed")
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scanned-pbp.pdf"
+            document = fitz.open()
+            document.new_page()
+            page = document.new_page()
+            page.insert_text((72, 72), "1st and 10 Q1 12:00 QB rush for 4 yards")
+            document.save(path)
+            document.close()
+
+            with self.assertRaisesRegex(ValueError, "pages 1"):
+                parse_pdf_file(path)
+
 
 
 if __name__ == "__main__":
