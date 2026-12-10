@@ -1758,7 +1758,7 @@ class RosterMembershipManagementDialog(QDialog):
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return False
             for record_index, updates in dialog.accepted_updates.items():
-                records[record_index]["accepted_updates"] = updates
+                records[record_index].setdefault("accepted_updates", {}).update(updates)
             return True
         except Exception as error:
             QMessageBox.critical(
