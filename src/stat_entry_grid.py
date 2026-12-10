@@ -1,6 +1,7 @@
 """Category-driven stat entry grid supporting built-in and database definitions."""
 
 from dataclasses import dataclass
+import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -173,6 +174,8 @@ class StatEntryGrid(QWidget):
             numeric = float(raw_value)
         except (TypeError, ValueError):
             raise ValueError(f"{stat.label} must be numeric.")
+        if not math.isfinite(numeric):
+            raise ValueError(f"{stat.label} must be a finite number.")
         if numeric < 0 and stat.code not in SIGNED_YARDAGE_STAT_CODES:
             raise ValueError(f"{stat.label} cannot be negative.")
         if stat.unit in {"count", "seconds"} and not numeric.is_integer():
