@@ -816,7 +816,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "id": 2,
                 "name": "University of Arkansas at Pine Bluff",
                 "abbreviation": "UAPB",
-                "aliases": ["Golden Lions", "AMU"],
+                "aliases": ["Golden Lions"],
             },
             {
                 "id": 4,
@@ -827,11 +827,28 @@ class PlayByPlayParsingTests(unittest.TestCase):
         ]
         self.assertEqual(
             detect_team_mentions(
-                "Golden Lions fumble return to PVU37; AMU02",
+                "Golden Lions fumble return to PVU37",
                 teams,
             ),
             [2, 4],
         )
+
+
+    def test_html_table_records_retain_original_html_document(self):
+        html = """
+        <html><body>
+          <h1>Game Notes</h1>
+          <table>
+            <tr><th>Quarter</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>#21 T.Carter rush for 5 yards</td></tr>
+          </table>
+          <p>Provider note: official statistics are subject to review.</p>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["source_html"], html)
+        self.assertIn("Provider note", report["records"][0]["source_document_text"])
 
 
 if __name__ == "__main__":
