@@ -1371,11 +1371,12 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
             values["punt_return_yards"] = int(yards)
         if touchdown:
             values["punt_return_touchdowns"] = 1
-    elif role == "defensive_returner" and yards is not None:
-        if "intercept" in description:
-            values["interception_return_yards"] = int(yards)
-        else:
-            values["fumble_return_yards"] = int(yards)
+    elif role == "defensive_returner":
+        if yards is not None:
+            if "intercept" in description:
+                values["interception_return_yards"] = int(yards)
+            else:
+                values["fumble_return_yards"] = int(yards)
         if touchdown:
             values["defensive_touchdowns"] = 1
     return values
@@ -1701,6 +1702,22 @@ def _apply_split_correction(
         existing_sequence = cur.fetchone()
         if existing_sequence is None:
             raise ValueError("The existing play selected for splitting no longer exists.")
+        cur.execute(
+            """
+            DELETE FROM player_stat_credits
+            WHERE organization_id = %s AND game_id = %s
+              AND play_id = %s AND data_origin = 'play_by_play_import'
+            """,
+            (organization_id, game_id, existing_play_id),
+        )
+        cur.execute(
+            """
+            DELETE FROM play_participants
+            WHERE organization_id = %s AND game_id = %s
+              AND play_id = %s AND data_origin = 'play_by_play_import'
+            """,
+            (organization_id, game_id, existing_play_id),
+        )
         base_play_number, series_number = existing_sequence
         shift = len(events) - 1
         if shift:
@@ -1868,6 +1885,7 @@ def _apply_split_correction(
                     candidate["role_guess"],
                     side_of_ball=candidate["side_of_ball"],
                     notes="Imported from reviewed split play-by-play event.",
+                    data_origin="play_by_play_import",
                 )
                 seed_global_stat_catalog(connection)
                 participant_event = dict(event)
@@ -2227,7 +2245,93 @@ def apply_reconciliation_decision(
                                 "split" if proposed_action == "split" else "matched",
                             ),
                         )
+                        if decision == "corrected":
+                            corrected_candidates = _participant_candidates(
+                                event.get("description", ""),
+                                _load_game_participants(
+                                    cur, organization_id, game_id
+                                ),
+                            )
+                            cur.execute(
+                                """
+                                DELETE FROM play_import_participant_candidates
+                                WHERE organization_id = %s
+                                  AND source_record_id = %s
+                                """,
+                                (organization_id, source_record_id),
+                            )
+                            for candidate in corrected_candidates:
+                                cur.execute(
+                                    """
+                                    INSERT INTO play_import_participant_candidates (
+                                        organization_id, game_id, source_record_id,
+                                        play_id, source_jersey_number,
+                                        source_player_name, role_guess, side_of_ball,
+                                        match_status, confidence,
+                                        game_player_participation_id, player_id,
+                                        team_id, team_name, notes
+                                    )
+                                    VALUES (
+                                        %s, %s, %s, %s, %s, %s, %s, %s,
+                                        %s, %s, %s, %s, %s, %s, %s
+                                    )
+                                    """,
+                                    (
+                                        organization_id, game_id, source_record_id,
+                                        play_id,
+                                        candidate.get("source_jersey_number"),
+                                        candidate.get("source_player_name"),
+                                        candidate.get("role_guess"),
+                                        candidate.get("side_of_ball"),
+                                        candidate.get("match_status"),
+                                        candidate.get("confidence"),
+                                        candidate.get("game_player_participation_id"),
+                                        candidate.get("player_id"),
+                                        candidate.get("team_id"),
+                                        candidate.get("team_name"),
+                                        candidate.get("notes"),
+                                    ),
+                                )
+                            if not apply_participants:
+                                cur.execute(
+                                    """
+                                    DELETE FROM player_stat_credits
+                                    WHERE organization_id = %s AND game_id = %s
+                                      AND play_id = %s
+                                      AND data_origin = 'play_by_play_import'
+                                    """,
+                                    (organization_id, game_id, play_id),
+                                )
+                                cur.execute(
+                                    """
+                                    DELETE FROM play_participants
+                                    WHERE organization_id = %s AND game_id = %s
+                                      AND play_id = %s
+                                      AND data_origin = 'play_by_play_import'
+                                    """,
+                                    (organization_id, game_id, play_id),
+                                )
                         if apply_participants:
+                            # Replace only prior PBP-derived assignments and
+                            # credits for this play; coach-owned records survive.
+                            cur.execute(
+                                """
+                                DELETE FROM player_stat_credits
+                                WHERE organization_id = %s AND game_id = %s
+                                  AND play_id = %s
+                                  AND data_origin = 'play_by_play_import'
+                                """,
+                                (organization_id, game_id, play_id),
+                            )
+                            cur.execute(
+                                """
+                                DELETE FROM play_participants
+                                WHERE organization_id = %s AND game_id = %s
+                                  AND play_id = %s
+                                  AND data_origin = 'play_by_play_import'
+                                """,
+                                (organization_id, game_id, play_id),
+                            )
                             cur.execute(
                                 """
                                 UPDATE play_import_participant_candidates
@@ -2264,6 +2368,7 @@ def apply_reconciliation_decision(
                                     role_guess,
                                     side_of_ball=side,
                                     notes="Imported from reviewed play-by-play source.",
+                                    data_origin="play_by_play_import",
                                 )
                                 participant_event = dict(event)
                                 if participant_yards is not None:

@@ -39,6 +39,12 @@ class FootballStatCatalogTests(unittest.TestCase):
         self.assertIsNone(validate_stat_value("rush_yards", ""))
         self.assertEqual(validate_stat_value("rush_yards", "0"), 0)
 
+    def test_non_finite_values_are_rejected(self):
+        for value in ("nan", "inf", "-inf"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    validate_stat_value("rush_yards", value)
+
     def test_count_stats_require_whole_numbers(self):
         with self.assertRaisesRegex(ValueError, "whole number"):
             validate_stat_value("rush_attempts", "1.5")

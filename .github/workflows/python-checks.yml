@@ -160,12 +160,12 @@ jobs:
                       )
                   """)
                   cursor.execute("""
-                      CREATE TABLE IF NOT EXISTS organization_members (
-                          organization_id INTEGER NOT NULL
-                              REFERENCES organizations(id),
+                      CREATE TABLE IF NOT EXISTS org_members (
+                          org_id INTEGER NOT NULL REFERENCES organizations(id),
                           user_id INTEGER NOT NULL REFERENCES app_users(id),
                           role VARCHAR(32) NOT NULL,
-                          PRIMARY KEY (organization_id, user_id),
+                          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                          PRIMARY KEY (org_id, user_id),
                           UNIQUE (user_id)
                       )
                   """)
@@ -174,7 +174,11 @@ jobs:
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
                               REFERENCES organizations(id),
-                          name TEXT NOT NULL
+                          name TEXT NOT NULL,
+                          abbreviation TEXT,
+                          conference TEXT,
+                          division TEXT,
+                          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                       )
                   """)
                   cursor.execute("""
@@ -314,6 +318,7 @@ jobs:
               },
               "games": {"home_team_id", "away_team_id", "venue"},
               "plays": {"event_type", "possession_team_id"},
+              "play_participants": {"data_origin"},
               "players": {"needs_identity_review", "identity_review_notes"},
           }
           with get_connection() as connection:
@@ -335,6 +340,11 @@ jobs:
                               f"{table_name} is missing columns: "
                               + ", ".join(sorted(absent))
                           )
+                  cursor.execute("SELECT to_regclass('org_members')")
+                  if cursor.fetchone()[0] is not None:
+                      raise SystemExit(
+                          "Legacy org_members table was not normalized."
+                      )
                   cursor.execute(
                       """
                       SELECT indexdef

@@ -115,6 +115,7 @@ def save_play_participant(
     participation_role,
     side_of_ball=None,
     notes=None,
+    data_origin="manual",
 ):
     """Insert or update one player-role assignment for a play."""
     role_code = normalize_participation_role(participation_role)
@@ -122,6 +123,8 @@ def save_play_participant(
 
     if side not in {"offense", "defense", "special_teams", "unknown"}:
         raise ValueError("Side of ball must be offense, defense, special_teams, or unknown.")
+    if data_origin not in {"manual", "play_by_play_import", "coach_adjusted"}:
+        raise ValueError("Unsupported play participant data origin.")
 
     cur.execute(
         """
@@ -164,9 +167,10 @@ def save_play_participant(
             game_player_participation_id,
             participation_role,
             side_of_ball,
+            data_origin,
             notes
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (
             play_id,
             game_player_participation_id,
@@ -174,7 +178,16 @@ def save_play_participant(
         )
         DO UPDATE SET
             side_of_ball = EXCLUDED.side_of_ball,
+            data_origin = EXCLUDED.data_origin,
             notes = COALESCE(EXCLUDED.notes, play_participants.notes)
+        WHERE CASE EXCLUDED.data_origin
+            WHEN 'manual' THEN TRUE
+            WHEN 'coach_adjusted'
+                THEN play_participants.data_origin IN (
+                    'play_by_play_import', 'coach_adjusted'
+                )
+            ELSE play_participants.data_origin = 'play_by_play_import'
+        END
         RETURNING id
         """,
         (
@@ -184,7 +197,24 @@ def save_play_participant(
             game_player_participation_id,
             role_code,
             side,
+            data_origin,
             notes,
         ),
     )
-    return cur.fetchone()[0]
+    saved = cur.fetchone()
+    if saved is not None:
+        return saved[0]
+    cur.execute(
+        """
+        SELECT id
+        FROM play_participants
+        WHERE play_id = %s
+          AND game_player_participation_id = %s
+          AND participation_role = %s
+        """,
+        (play_id, game_player_participation_id, role_code),
+    )
+    existing = cur.fetchone()
+    if existing is None:
+        raise RuntimeError("The play participant role could not be saved.")
+    return existing[0]

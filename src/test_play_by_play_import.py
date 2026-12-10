@@ -176,6 +176,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(credits["fumble_return_yards"], 61)
 
+    def test_defensive_return_touchdown_does_not_require_yardage(self):
+        credits = _stat_values_for_participant(
+            {
+                "event_type": EVENT_SCRIMMAGE,
+                "description": "Fumble recovered and returned for a touchdown",
+                "result": "touchdown",
+            },
+            "defensive_returner",
+        )
+        self.assertEqual(credits["defensive_touchdowns"], 1)
+        self.assertNotIn("fumble_return_yards", credits)
+
     def test_interception_returner_receives_both_stat_roles(self):
         description = (
             "#7 J.Smith pass intercepted by #12 D.Williams "

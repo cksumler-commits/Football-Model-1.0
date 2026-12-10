@@ -64,6 +64,7 @@ from player_statistics_page import PlayerStatisticsPage
 from play_by_play_import_dialog import PlayByPlayImportDialog
 from play_log_calculations import calculate_play_log_updates
 from organization_membership_dialog import OrganizationMembershipDialog
+from stat_catalog_management import StatCatalogManagementDialog
 
 
 
@@ -2653,12 +2654,6 @@ class FootballApp(QMainWindow):
         self.team_perspective_selector = QComboBox()
         self.team_perspective_selector.addItem("All Teams", None)
         perspective_layout.addWidget(self.team_perspective_selector)
-        set_main_team_button = QPushButton("Set as Main Team")
-        set_main_team_button.clicked.connect(self.set_main_team)
-        perspective_layout.addWidget(set_main_team_button)
-        clear_main_team_button = QPushButton("Clear Main Team")
-        clear_main_team_button.clicked.connect(self.clear_main_team)
-        perspective_layout.addWidget(clear_main_team_button)
         manage_teams_button = QPushButton("Manage Teams")
         manage_teams_button.clicked.connect(self.open_team_management)
         perspective_layout.addWidget(manage_teams_button)
@@ -3689,6 +3684,49 @@ class FootballApp(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(description)
 
+        main_team_title = QLabel("Primary Team")
+        main_team_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        main_team_description = QLabel(
+            "Choose the organization's default team. This sets the initial "
+            "team perspective when opening the Games workspace."
+        )
+        main_team_description.setWordWrap(True)
+        self.main_team_setting_selector = QComboBox()
+        self.main_team_setting_selector.setMinimumWidth(280)
+        main_team_actions = QHBoxLayout()
+        save_main_team_button = QPushButton("Save Primary Team")
+        save_main_team_button.clicked.connect(self.set_main_team)
+        clear_main_team_button = QPushButton("Clear Primary Team")
+        clear_main_team_button.clicked.connect(self.clear_main_team)
+        main_team_actions.addWidget(save_main_team_button)
+        main_team_actions.addWidget(clear_main_team_button)
+        main_team_actions.addStretch()
+        layout.addWidget(main_team_title)
+        layout.addWidget(main_team_description)
+        layout.addWidget(self.main_team_setting_selector)
+        layout.addLayout(main_team_actions)
+        self.refresh_main_team_setting()
+
+        statistics_title = QLabel("Statistics Catalog")
+        statistics_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        statistics_description = QLabel(
+            "Create organization-specific player and team statistics, "
+            "override built-in labels or aggregation, and deactivate stats "
+            "that should no longer appear in entry grids."
+        )
+        statistics_description.setWordWrap(True)
+        manage_statistics_button = QPushButton("Manage Custom Statistics")
+        manage_statistics_button.clicked.connect(
+            self.open_stat_catalog_management
+        )
+        layout.addWidget(statistics_title)
+        layout.addWidget(statistics_description)
+        layout.addWidget(manage_statistics_button)
+
     # Team Management
         team_management_title = QLabel("Team Management")
         team_management_title.setStyleSheet(
@@ -3776,6 +3814,14 @@ class FootballApp(QMainWindow):
 
 
 
+
+    def open_stat_catalog_management(self):
+        dialog = StatCatalogManagementDialog(
+            self.organization_id,
+            get_connection,
+            self,
+        )
+        dialog.exec()
 
     def open_organization_membership(self):
         dialog = OrganizationMembershipDialog(
@@ -3870,13 +3916,45 @@ class FootballApp(QMainWindow):
         self._team_perspective_initialized = True
         self.team_perspective_selector.blockSignals(False)
 
+    def refresh_main_team_setting(self):
+        selector = getattr(self, "main_team_setting_selector", None)
+        if selector is None:
+            return
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT t.id, t.name
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                    ORDER BY t.name
+                    """,
+                    (self.organization_id,),
+                )
+                rows = cur.fetchall()
+                cur.execute(
+                    "SELECT main_team_id FROM organizations WHERE id = %s",
+                    (self.organization_id,),
+                )
+                organization = cur.fetchone()
+        main_team_id = organization[0] if organization else None
+        selector.blockSignals(True)
+        selector.clear()
+        selector.addItem("No primary team selected", None)
+        for team_id, team_name in rows:
+            selector.addItem(team_name, team_id)
+        index = selector.findData(main_team_id)
+        selector.setCurrentIndex(index if index >= 0 else 0)
+        selector.blockSignals(False)
+
     def set_main_team(self):
-        team_id = self.team_perspective_selector.currentData()
+        selector = getattr(self, "main_team_setting_selector", None)
+        team_id = selector.currentData() if selector is not None else None
         if team_id is None:
             QMessageBox.information(
                 self,
                 "Select a Team",
-                "Choose a team perspective before setting the main team.",
+                "Choose a primary team in Settings before saving.",
             )
             return
         try:
@@ -3891,15 +3969,22 @@ class FootballApp(QMainWindow):
                         """,
                         (team_id, self.organization_id),
                     )
+            self.refresh_team_perspectives()
+            perspective_index = self.team_perspective_selector.findData(team_id)
+            if perspective_index >= 0:
+                self.team_perspective_selector.setCurrentIndex(perspective_index)
+            self.refresh_main_team_setting()
+            self.refresh_games()
+            self.update_dashboard()
             QMessageBox.information(
                 self,
-                "Main Team Updated",
+                "Primary Team Updated",
                 "The selected team is now the organization's default team.",
             )
         except Exception as error:
             QMessageBox.critical(
                 self,
-                "Could Not Set Main Team",
+                "Could Not Set Primary Team",
                 str(error),
             )
 
@@ -3916,9 +4001,13 @@ class FootballApp(QMainWindow):
                         """,
                         (self.organization_id,),
                     )
+            self.refresh_team_perspectives()
+            self.refresh_main_team_setting()
+            self.refresh_games()
+            self.update_dashboard()
             QMessageBox.information(
                 self,
-                "Main Team Cleared",
+                "Primary Team Cleared",
                 "The organization no longer has a default team.",
             )
         except Exception as error:
@@ -3937,6 +4026,7 @@ class FootballApp(QMainWindow):
         dialog.exec()
         previous = self.team_perspective_selector.currentData()
         self.refresh_team_perspectives()
+        self.refresh_main_team_setting()
         index = self.team_perspective_selector.findData(previous)
         if index >= 0:
             self.team_perspective_selector.setCurrentIndex(index)
@@ -6323,17 +6413,26 @@ class FootballApp(QMainWindow):
                                 yardline,
                                 possession_team_id,
                                 organization_id,
-                                game_id
+                                game_id,
+                                down_origin,
+                                distance_origin,
+                                yards_gained_origin
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s, %s, %s, %s
+                                %s, %s, %s, %s, %s, %s, %s, %s,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                                CASE WHEN %s THEN 'manual' ELSE 'unset' END
                             )
                             RETURNING id
                             """,
                                 fields + (
                                     self.organization_id,
                                     game_id,
+                                    4 in self._pending_autosave_columns.get(row, set()),
+                                    5 in self._pending_autosave_columns.get(row, set()),
+                                    9 in self._pending_autosave_columns.get(row, set()),
                                 ),
                             )
 
@@ -6593,17 +6692,26 @@ class FootballApp(QMainWindow):
                             yardline,
                             possession_team_id,
                             organization_id,
-                            game_id
+                            game_id,
+                            down_origin,
+                            distance_origin,
+                            yards_gained_origin
                         )
                         VALUES (
                             %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s
+                            %s, %s, %s, %s, %s, %s, %s, %s,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END,
+                            CASE WHEN %s THEN 'manual' ELSE 'unset' END
                         )
                         RETURNING id
                         """,
                             fields + (
                                 self.organization_id,
                                 game_id,
+                                4 in edited_columns,
+                                5 in edited_columns,
+                                9 in edited_columns,
                             ),
                         )
 

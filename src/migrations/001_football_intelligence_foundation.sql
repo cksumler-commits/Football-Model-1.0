@@ -34,6 +34,36 @@ ALTER TABLE plays
 
 
 -- Membership is historical state, not account existence. Removed users remain accounts.
+-- Older application databases used org_members(org_id, user_id).
+-- Normalize that legacy name before applying the current membership model.
+DO $compat$
+BEGIN
+    IF to_regclass('organization_members') IS NULL
+       AND to_regclass('org_members') IS NOT NULL THEN
+        ALTER TABLE org_members RENAME TO organization_members;
+    END IF;
+
+    IF to_regclass('organization_members') IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'organization_members'
+             AND column_name = 'org_id'
+       )
+       AND NOT EXISTS (
+           SELECT 1
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'organization_members'
+             AND column_name = 'organization_id'
+       ) THEN
+        ALTER TABLE organization_members
+            RENAME COLUMN org_id TO organization_id;
+    END IF;
+END
+$compat$;
+
 ALTER TABLE organization_members
     ADD COLUMN IF NOT EXISTS membership_status VARCHAR(20) NOT NULL DEFAULT 'active',
     ADD COLUMN IF NOT EXISTS joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -42,7 +72,10 @@ ALTER TABLE organization_members
 
 ALTER TABLE organization_members
     DROP CONSTRAINT IF EXISTS organization_members_user_id_key;
+ALTER TABLE organization_members
+    DROP CONSTRAINT IF EXISTS org_members_user_id_key;
 DROP INDEX IF EXISTS organization_members_user_id_key;
+DROP INDEX IF EXISTS org_members_user_id_key;
 
 ALTER TABLE organization_members
     ADD CONSTRAINT organization_members_membership_status_check
@@ -166,13 +199,36 @@ CREATE TABLE IF NOT EXISTS play_participants (
         REFERENCES game_player_participation(id) ON DELETE CASCADE,
     participation_role VARCHAR(64) NOT NULL,
     side_of_ball VARCHAR(24) NOT NULL DEFAULT 'unknown',
+    data_origin VARCHAR(32) NOT NULL DEFAULT 'manual',
     notes TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT play_participants_side_check
         CHECK (side_of_ball IN ('offense', 'defense', 'special_teams', 'unknown')),
+    CONSTRAINT play_participants_origin_check
+        CHECK (data_origin IN ('manual', 'play_by_play_import', 'coach_adjusted')),
     CONSTRAINT play_participants_play_player_role_key
         UNIQUE (play_id, game_player_participation_id, participation_role)
 );
+
+ALTER TABLE play_participants
+    ADD COLUMN IF NOT EXISTS data_origin VARCHAR(32) NOT NULL DEFAULT 'manual';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'play_participants_origin_check'
+          AND conrelid = 'play_participants'::regclass
+    ) THEN
+        ALTER TABLE play_participants
+            ADD CONSTRAINT play_participants_origin_check
+            CHECK (data_origin IN (
+                'manual', 'play_by_play_import', 'coach_adjusted'
+            ));
+    END IF;
+END
+$$;
 
 CREATE INDEX IF NOT EXISTS idx_play_participants_game
     ON play_participants (organization_id, game_id, play_id);
@@ -182,8 +238,8 @@ CREATE TABLE IF NOT EXISTS player_stat_credits (
     organization_id INTEGER NOT NULL REFERENCES organizations(id),
     game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
     game_player_participation_id BIGINT NOT NULL
-        REFERENCES game_player_participation(id),
-    play_id INTEGER REFERENCES plays(id) ON DELETE SET NULL,
+        REFERENCES game_player_participation(id) ON DELETE CASCADE,
+    play_id INTEGER REFERENCES plays(id) ON DELETE CASCADE,
     stat_definition_id BIGINT NOT NULL REFERENCES stat_definitions(id),
     stat_value NUMERIC(14, 3) NOT NULL,
     data_origin VARCHAR(32) NOT NULL DEFAULT 'manual',
