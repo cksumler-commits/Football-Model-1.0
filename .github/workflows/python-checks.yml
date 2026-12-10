@@ -108,6 +108,7 @@ jobs:
         run: |
           python -m unittest test_play_by_play_core
           python -m unittest test_play_by_play_import
+          python -m unittest test_team_identity
 
       - name: Test spreadsheet roster paste
         env:
@@ -289,7 +290,7 @@ jobs:
           from database_migrations import apply_database_migrations
           first = apply_database_migrations()
           second = apply_database_migrations()
-          if len(first) != 4 or second:
+          if len(first) != 5 or second:
               raise SystemExit(
                   f"Desktop migration idempotence failed: {first!r}, {second!r}"
               )
@@ -298,6 +299,7 @@ jobs:
               "organization_membership_events",
               "game_player_participation",
               "player_identity_aliases",
+              "team_identity_aliases",
               "stat_definitions",
               "play_participants",
               "player_stat_credits",
@@ -348,6 +350,10 @@ jobs:
               "plays": {"event_type", "possession_team_id"},
               "play_participants": {"data_origin"},
               "players": {"needs_identity_review", "identity_review_notes"},
+              "team_identity_aliases": {
+                  "team_id", "alias_type", "alias_value",
+                  "normalized_value", "verification_status"
+              },
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:
