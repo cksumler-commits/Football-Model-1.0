@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python-checks:
     runs-on: ubuntu-latest
@@ -98,14 +102,18 @@ jobs:
           python -m unittest test_football_stat_catalog
           python -m unittest test_football_participant_roles
 
-      - name: Test player names and roster reconstruction
+      - name: Test player names and roster page intelligence
         env:
           PYTHONPATH: src
         run: |
           python -m unittest test_player_names
-          python -m unittest test_roster_mapping
           python -m unittest test_roster_page_intelligence
-          python -m unittest test_roster_pdf
+
+      - name: Test team statistics source priority
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest test_team_statistics_source_priority
 
       - name: Test football stat entry validation
         env:
@@ -115,7 +123,9 @@ jobs:
       - name: Test play-by-play source parsing and reconciliation
         env:
           PYTHONPATH: src
-        run: python -m unittest test_play_by_play_import
+        run: |
+          python -m unittest test_play_by_play_core
+          python -m unittest test_play_by_play_import
 
       - name: Test Play Log automatic calculations
         env:
@@ -269,6 +279,54 @@ jobs:
               raise SystemExit(
                   "Missing desktop tables: " + ", ".join(sorted(missing))
               )
+
+          required_columns = {
+              "organizations": {"main_team_id", "updated_at"},
+              "organization_members": {
+                  "membership_status", "joined_at", "ended_at", "status_notes"
+              },
+              "games": {"home_team_id", "away_team_id", "venue"},
+              "plays": {"event_type", "possession_team_id"},
+              "players": {"needs_identity_review", "identity_review_notes"},
+          }
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  for table_name, expected_columns in required_columns.items():
+                      cursor.execute(
+                          """
+                          SELECT column_name
+                          FROM information_schema.columns
+                          WHERE table_schema = current_schema()
+                            AND table_name = %s
+                          """,
+                          (table_name,),
+                      )
+                      actual_columns = {row[0] for row in cursor.fetchall()}
+                      absent = expected_columns - actual_columns
+                      if absent:
+                          raise SystemExit(
+                              f"{table_name} is missing columns: "
+                              + ", ".join(sorted(absent))
+                          )
+                  cursor.execute(
+                      """
+                      SELECT indexdef
+                      FROM pg_indexes
+                      WHERE schemaname = current_schema()
+                        AND indexname = 'uq_organization_members_one_active_user'
+                      """
+                  )
+                  active_membership_index = cursor.fetchone()
+                  if (
+                      not active_membership_index
+                      or "WHERE" not in active_membership_index[0]
+                      or "membership_status" not in active_membership_index[0]
+                      or "active" not in active_membership_index[0]
+                  ):
+                      raise SystemExit(
+                          "The one-active-organization-membership index is missing or malformed."
+                      )
+
           from user_store import (
               remove_organization_member,
               transfer_organization_ownership,

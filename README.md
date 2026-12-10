@@ -106,6 +106,15 @@ The desktop application loads this file when `python-dotenv` is installed. Insta
 python -m pip install PySide6 "psycopg[binary]" python-dotenv PyMuPDF requests beautifulsoup4
 ```
 
+For JavaScript-rendered play-by-play websites, install the optional browser fallback:
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+```
+
+Static HTML website imports, clipboard imports, and selectable-text PDF imports do not require Playwright. Scanned PDFs still require OCR before they can be imported.
+
 On application startup, the desktop app applies pending, checksum-verified SQL migrations from `src/migrations`. Applied migration files are immutable; later schema changes must use a new numbered migration. Existing game location text and existing play records are not rewritten by the foundation migration.
 
 **Security:** if a database password was ever committed to source control, rotate it in PostgreSQL before configuring the new environment variable. Removing it from the current source does not erase it from Git history.

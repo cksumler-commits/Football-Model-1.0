@@ -599,10 +599,12 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         )
         if role is None:
             continue
-        key = (jersey, source_name.casefold(), role)
-        if key in seen:
-            continue
-        seen.add(key)
+        roles = [(role, side)]
+        prefix = description[max(0, match.start() - 48):match.start()].casefold()
+        if role == "defensive_returner" and (
+            "intercepted by" in prefix or "interception by" in prefix
+        ):
+            roles.append(("interceptor", "defense"))
 
         segment = description[match.end():next_start]
         yard_match = re.search(
@@ -660,22 +662,27 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         else:
             notes = "No matching game participant; manual identity review required."
 
-        candidates.append({
-            "source_jersey_number": jersey,
-            "source_player_name": source_name,
-            "participant_yards": participant_yards,
-            "role_guess": role,
-            "side_of_ball": side,
-            "match_status": status,
-            "confidence": confidence,
-            "game_player_participation_id": (
-                selected.get("participation_id") if selected else None
-            ),
-            "player_id": selected.get("player_id") if selected else None,
-            "team_id": selected.get("team_id") if selected else None,
-            "team_name": selected.get("team_name") if selected else None,
-            "notes": notes,
-        })
+        for candidate_role, candidate_side in roles:
+            key = (jersey, source_name.casefold(), candidate_role)
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append({
+                "source_jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_yards": participant_yards,
+                "role_guess": candidate_role,
+                "side_of_ball": candidate_side,
+                "match_status": status,
+                "confidence": confidence,
+                "game_player_participation_id": (
+                    selected.get("participation_id") if selected else None
+                ),
+                "player_id": selected.get("player_id") if selected else None,
+                "team_id": selected.get("team_id") if selected else None,
+                "team_name": selected.get("team_name") if selected else None,
+                "notes": notes,
+            })
     return candidates
 
 def build_reconciliation_plan(
@@ -1365,7 +1372,10 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
         if touchdown:
             values["punt_return_touchdowns"] = 1
     elif role == "defensive_returner" and yards is not None:
-        values["fumble_return_yards"] = int(yards)
+        if "intercept" in description:
+            values["interception_return_yards"] = int(yards)
+        else:
+            values["fumble_return_yards"] = int(yards)
         if touchdown:
             values["defensive_touchdowns"] = 1
     return values

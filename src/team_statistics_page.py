@@ -3,6 +3,40 @@
 from statistics_repository import seed_global_stat_catalog
 from game_statistics_entry import _resolve_manual_data_origin
 
+_REFERENCE_ONLY_ORIGINS = {
+    "official_box_score",
+    "box_score",
+    "external_reference",
+    "source_reported",
+}
+
+
+def _choose_game_stat_values(records, manual_origin):
+    """Prefer coach entries, then calculated values, then other sources."""
+    manual_values = [
+        value for value, origin, _updated in records
+        if origin == manual_origin
+    ]
+    if manual_values:
+        return manual_values[:1]
+
+    calculated_values = [
+        value for value, origin, _updated in records
+        if origin == "calculated"
+    ]
+    if calculated_values:
+        return calculated_values[:1]
+
+    non_reference_values = [
+        value for value, origin, _updated in records
+        if origin not in _REFERENCE_ONLY_ORIGINS
+    ]
+    if non_reference_values:
+        return non_reference_values[:1]
+
+    return [records[0][0]] if records else []
+
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -232,13 +266,8 @@ class TeamStatisticsDialog(QDialog):
             for (
                 team_id_value, code, name, category, aggregation, game_id
             ), records in by_game_stat.items():
-                manual_values = [
-                    value for value, origin, _updated in records
-                    if origin == manual_origin
-                ]
-                chosen = (
-                    manual_values[:1] if manual_values
-                    else [records[0][0]]
+                chosen = _choose_game_stat_values(
+                    records, manual_origin
                 )
                 if aggregation == "max":
                     game_value = max(chosen)

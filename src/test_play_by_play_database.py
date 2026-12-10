@@ -94,6 +94,12 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     cursor, organization_id, game_id
                 )
         self.assertEqual(inserted, 2)
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted_again = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted_again, 0)
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
