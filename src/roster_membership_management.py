@@ -32,6 +32,11 @@ from PySide6.QtWidgets import (
 from roster_pdf_reconstruction import analyze_roster_pdf
 from roster_import_dialog import RosterImportDialog
 from roster_import_mapping import build_pdf_mapping_result
+from roster_field_normalization import (
+    normalize_roster_import_record,
+    parse_height_inches,
+    parse_weight_lbs,
+)
 
 from player_names import (
     build_full_name,
@@ -1285,40 +1290,13 @@ class RosterMembershipManagementDialog(QDialog):
 
     @staticmethod
     def _parse_pdf_height_inches(value):
-        text = str(value or "").strip()
-        if not text:
-            return None
-
-        normalized = (
-            text.replace("′", "'")
-            .replace("’", "'")
-            .replace("″", '"')
-            .replace("”", '"')
-        )
-
-        match = re.search(
-            r"(?<!\\d)([4-8])\\s*[-']\\s*(\\d{1,2})",
-            normalized,
-        )
-
-        if not match:
-            return None
-
-        feet = int(match.group(1))
-        inches = int(match.group(2))
-        if inches > 11:
-            return None
-
-        return feet * 12 + inches
+        # Kept as a compatibility wrapper for the existing PDF import path.
+        return parse_height_inches(value)
 
     @staticmethod
     def _parse_pdf_weight(value):
-        match = re.search(r"\\b(\\d{2,3})\\b", str(value or ""))
-        if not match:
-            return None
-
-        weight = int(match.group(1))
-        return weight if 50 <= weight <= 500 else None
+        # The same normalizer is used for website, clipboard, and PDF sources.
+        return parse_weight_lbs(value)
 
     @staticmethod
     def _split_import_name(full_name, first_name=None, last_name=None):
@@ -1338,7 +1316,7 @@ class RosterMembershipManagementDialog(QDialog):
         """Confirm and persist one preview through the shared roster importer."""
         normalized = []
         for source_record in records or []:
-            record = dict(source_record)
+            record = normalize_roster_import_record(source_record)
             full_name = str(
                 record.get("full_name") or record.get("name") or ""
             ).strip()
@@ -1472,6 +1450,10 @@ class RosterMembershipManagementDialog(QDialog):
 
     def review_existing_player_updates(self, records):
         """Compare incoming player and staff values with saved seasonal memberships."""
+        records = [
+            normalize_roster_import_record(record)
+            for record in (records or [])
+        ]
         changes = []
         try:
             with self.get_connection() as conn:
@@ -1973,6 +1955,10 @@ class RosterMembershipManagementDialog(QDialog):
         tables. Imported source evidence is retained separately and never
         overwrites an existing coach-maintained membership.
         """
+        records = [
+            normalize_roster_import_record(record)
+            for record in (records or [])
+        ]
         import_batch_id = str(uuid4())
         counts = {
             "imported": 0,
