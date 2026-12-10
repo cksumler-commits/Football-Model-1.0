@@ -147,7 +147,11 @@ class TeamStatisticsDialog(QDialog):
                 selected_team = (
                     self.initial_team_id
                     if self.initial_team_id is not None
-                    else main_team_id
+                    else (
+                        main_team_id
+                        if main_team_id is not None
+                        else (teams[0][0] if teams else None)
+                    )
                 )
             self.team_selector.blockSignals(True)
             self.team_selector.clear()
