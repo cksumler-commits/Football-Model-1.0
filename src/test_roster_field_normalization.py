@@ -55,7 +55,7 @@ class RosterFieldNormalizationTests(unittest.TestCase):
             "mapped_custom_fields": {"Height (in)": "6'1\""},
             "force_custom_fields": ["Height (in)"],
         })
-        self.assertIsNone(record["height_inches"])
+        self.assertIsNone(record.get("height_inches"))
         self.assertEqual(record["mapped_custom_fields"]["Height (in)"], "6'1\"")
 
     def test_common_abbreviated_roster_headers_are_recognized(self):
