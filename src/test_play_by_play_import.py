@@ -28,6 +28,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["clock"], "12:00")
         self.assertEqual(records[0]["yards_gained"], "5")
 
+    def test_wrapped_multi_action_play_stays_one_source_record(self):
+        records = parse_clipboard_text(
+            "1st and 10 at PVU35 Q1 12:00 #21 T.Carter rush middle\n"
+            "for 1 yard gain to AMU02 fumbled by #21 T.Carter\n"
+            "at AMU02 forced by #54 D.Williams recovered by AMU #53 J.Robinson\n"
+            "#53 J.Robinson return 61 yards to PVU37 lateral to #13 P.Clendenin\n"
+            "2nd and 9 at PVU38 Q1 11:15 #10 J.Smith pass incomplete"
+        )
+        self.assertEqual(len(records), 2)
+        self.assertIn("lateral to #13 P.Clendenin", records[0]["description"])
+        self.assertEqual(records[0]["yards_gained"], "1")
+        self.assertEqual(records[1]["down"], "2")
+
     def test_tabular_clipboard_uses_headers(self):
         records = parse_clipboard_text(
             "Qtr\tTime\tDown\tDistance\tPlay\n"
