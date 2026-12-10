@@ -119,7 +119,9 @@ jobs:
       - name: Test play-by-play source parsing and reconciliation
         env:
           PYTHONPATH: src
-        run: python -m unittest test_play_by_play_import
+        run: |
+          python -m unittest test_play_by_play_core
+          python -m unittest test_play_by_play_import
 
       - name: Test desktop database migrations
         env:
