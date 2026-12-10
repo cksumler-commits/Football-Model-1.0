@@ -105,6 +105,43 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
         self.assertEqual(inserted_again, 0)
 
+        # A later roster transfer must not rewrite this game's historical team.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE team_rosters SET status = 'archived' WHERE id = %s",
+                    (home_roster_id,),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    )
+                    VALUES (%s, %s, %s, '11')
+                    """,
+                    (organization_id, away_roster_id, home_player_id),
+                )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted_after_transfer = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted_after_transfer, 0)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT team_id
+                    FROM game_player_participation
+                    WHERE organization_id = %s
+                      AND game_id = %s
+                      AND player_id = %s
+                    """,
+                    (organization_id, game_id, home_player_id),
+                )
+                self.assertEqual(cursor.fetchone()[0], home_team_id)
+
         with get_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
