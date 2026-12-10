@@ -440,6 +440,7 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
 
     document = fitz.open(pdf_path)
     records: list[dict[str, Any]] = []
+    page_texts: list[tuple[int, str]] = []
     unreadable_pages: list[int] = []
     try:
         for page_number, page in enumerate(document, start=1):
@@ -460,6 +461,7 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
                 unreadable_pages.append(page_number)
                 continue
 
+            page_texts.append((page_number, page_text))
             report = parse_clipboard_text_with_report(page_text)
             page_records = report["records"]
             for record in page_records:
@@ -483,6 +485,25 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         )
     if not records:
         raise ValueError("The PDF was readable, but no play-by-play records were found.")
+
+    full_document_text = "\\n\\n".join(
+        f"--- Page {page_number} ---\\n{page_text}"
+        for page_number, page_text in page_texts
+    )
+    pages_with_records = sorted({
+        int(record["source_page"])
+        for record in records
+        if record.get("source_page") is not None
+    })
+    pages_without_records = sorted(
+        page_number for page_number, _page_text in page_texts
+        if page_number not in pages_with_records
+    )
+    for record in records:
+        record["source_document_text"] = full_document_text
+        record["source_document_page_count"] = len(page_texts)
+        record["source_pages_with_records"] = pages_with_records
+        record["source_pages_without_records"] = pages_without_records
     return records
 
 
