@@ -69,6 +69,7 @@ from play_log_calculations import (
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
+from player_identity import normalize_team_name, resolve_team, save_team_alias
 
 
 
@@ -3969,6 +3970,44 @@ class FootballApp(QMainWindow):
         dialog.exec()
 
 
+    def _ensure_uapb_team_option(self, cur):
+        """Expose UAPB as one canonical program with Golden Lions as its alias."""
+        resolution = resolve_team(cur, self.organization_id, "UAPB")
+        if resolution["status"] == "ambiguous":
+            return None
+        if resolution["status"] == "matched":
+            team_id = resolution["team_id"]
+        else:
+            archived = resolve_team(
+                cur, self.organization_id, "UAPB", include_archived=True
+            )
+            if archived["status"] == "matched":
+                return None
+            if archived["status"] == "ambiguous":
+                return None
+            cur.execute(
+                """
+                INSERT INTO teams (organization_id, name, abbreviation)
+                VALUES (%s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    self.organization_id,
+                    "University of Arkansas at Pine Bluff",
+                    "UAPB",
+                ),
+            )
+            team_id = cur.fetchone()[0]
+        try:
+            save_team_alias(
+                cur, self.organization_id, team_id, "Golden Lions",
+                alias_type="nickname",
+            )
+        except ValueError:
+            # Preserve conflicting historical identities for manual cleanup.
+            pass
+        return team_id
+
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
         was_initialized = getattr(
@@ -3982,28 +4021,49 @@ class FootballApp(QMainWindow):
 
         with get_connection() as conn:
             with conn.cursor() as cur:
+                uapb_team_id = self._ensure_uapb_team_option(cur)
                 cur.execute(
                     """
-                    SELECT id, name
-                    FROM teams
-                    WHERE organization_id = %s
-                      AND archived_at IS NULL
-                    ORDER BY name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias)
+                            FROM team_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                        ), '')
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                      AND t.archived_at IS NULL
+                    ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                teams = cur.fetchall()
+                teams = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
 
                 cur.execute(
                     """
-                    SELECT id, name
-                    FROM teams
-                    WHERE organization_id = %s
-                    ORDER BY name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias)
+                            FROM team_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                        ), '')
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                    ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                all_teams = cur.fetchall()
+                all_teams = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
 
                 cur.execute(
                     """
@@ -4027,7 +4087,10 @@ class FootballApp(QMainWindow):
         target_id = current_team_id if was_initialized else main_team_id
         available_team_ids = {team_id for team_id, _name in teams}
         if target_id not in available_team_ids:
-            target_id = teams[0][0] if teams else None
+            target_id = next(
+                (team_id for team_id, _name in teams if team_id != uapb_team_id),
+                teams[0][0] if teams else None,
+            )
         index = self.team_perspective_selector.findData(target_id)
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
         self._team_perspective_initialized = True
@@ -4043,8 +4106,20 @@ class FootballApp(QMainWindow):
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT t.id, t.name
+                    SELECT
+                        t.id,
+                        t.name || CASE
+                            WHEN aliases.alias_text IS NULL OR aliases.alias_text = ''
+                                THEN ''
+                            ELSE ' (' || aliases.alias_text || ')'
+                        END
                     FROM teams t
+                    LEFT JOIN LATERAL (
+                        SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias) AS alias_text
+                        FROM team_aliases a
+                        WHERE a.organization_id = t.organization_id
+                          AND a.team_id = t.id
+                    ) aliases ON TRUE
                     WHERE t.organization_id = %s
                     ORDER BY t.name
                     """,
