@@ -32,6 +32,45 @@ ALTER TABLE plays
 
 
 
+-- Membership is historical state, not account existence. Removed users remain accounts.
+ALTER TABLE organization_members
+    ADD COLUMN IF NOT EXISTS membership_status VARCHAR(20) NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS ended_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS status_notes TEXT;
+
+ALTER TABLE organization_members
+    DROP CONSTRAINT IF EXISTS organization_members_user_id_key;
+DROP INDEX IF EXISTS organization_members_user_id_key;
+
+ALTER TABLE organization_members
+    ADD CONSTRAINT organization_members_membership_status_check
+    CHECK (membership_status IN ('active', 'removed', 'suspended'));
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_members_one_active_user
+    ON organization_members (user_id)
+    WHERE membership_status = 'active';
+
+CREATE TABLE IF NOT EXISTS organization_membership_events (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES app_users(id),
+    actor_user_id INTEGER REFERENCES app_users(id),
+    event_type VARCHAR(32) NOT NULL,
+    previous_role VARCHAR(32),
+    new_role VARCHAR(32),
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT organization_membership_events_type_check
+        CHECK (event_type IN (
+            'joined', 'reinstated', 'removed', 'suspended',
+            'reactivated', 'role_changed', 'owner_transferred'
+        ))
+);
+
+CREATE INDEX IF NOT EXISTS idx_organization_membership_events_history
+    ON organization_membership_events (organization_id, user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS game_player_participation (
     id BIGSERIAL PRIMARY KEY,
     organization_id INTEGER NOT NULL REFERENCES organizations(id),
