@@ -19,6 +19,7 @@ from play_by_play_import import (
     parse_pdf_file,
     fetch_website_records,
     _detect_source_team_prefix,
+    _source_names_compatible,
 )
 
 
@@ -201,6 +202,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 teams,
             )
         )
+
+    def test_import_identity_reuses_full_name_and_initial_surname_variants(self):
+        self.assertTrue(_source_names_compatible("T.Carter", "Thomas Carter"))
+        self.assertTrue(_source_names_compatible("Thomas A. Carter", "T.Carter"))
+        self.assertFalse(_source_names_compatible("T.Carter", "D.Williams"))
 
     def test_player_name_match_does_not_override_conflicting_roster_jersey(self):
         participants = [{
