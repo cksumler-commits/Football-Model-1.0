@@ -710,7 +710,7 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
         return True
 
     initial_surname = re.fullmatch(
-        r"([a-z])\\.?\\s*([a-z'-]+)",
+        r"([a-z])\.?\s*([a-z'-]+)",
         _clean(source_name).casefold(),
     )
     if initial_surname:
