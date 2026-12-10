@@ -619,6 +619,7 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
                 static_records = _parse_website_text_fallback(html)
         except ValueError as error:
             static_parse_error = error
+            static_records = _parse_website_text_fallback(html)
 
         # Static pages with actual football events do not need a browser.
         # Metadata-only shells and empty JavaScript app roots must continue to
