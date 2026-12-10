@@ -2139,6 +2139,7 @@ def create_import_batch(
                             candidate.get("team_id") is not None
                             and candidate["team_id"] != referenced_team_id
                         ):
+                            unresolved_team_references.add(team_reference)
                             candidate["match_status"] = "ambiguous"
                             candidate["notes"] = (
                                 "The source's explicit recovery-team label conflicts "
