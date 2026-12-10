@@ -222,7 +222,10 @@ class RosterImportVerificationDialog(QDialog):
                     retained_source_values[f"Source: {label}"] = value
                 else:
                     record[target] = value
-                    retained_source_values[label] = value
+                    if detected and target != detected:
+                        retained_source_values[f"Source: {label}"] = value
+                    else:
+                        retained_source_values[label] = value
 
             # Keep provenance without allowing a deliberately ignored/custom
             # alias to be promoted back into a standard field by normalization.
