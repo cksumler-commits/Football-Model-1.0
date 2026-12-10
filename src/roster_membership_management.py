@@ -38,6 +38,7 @@ from roster_field_normalization import (
     normalize_roster_import_record,
     parse_height_inches,
     parse_weight_lbs,
+    standard_roster_field_for_label,
 )
 
 from player_names import (
@@ -2046,7 +2047,11 @@ class RosterMembershipManagementDialog(QDialog):
         for display_name, value in (record.get("mapped_custom_fields") or {}).items():
             display_name = str(display_name or "").strip()
             field_value = str(value or "").strip()
-            if not display_name or not field_value:
+            if (
+                not display_name
+                or not field_value
+                or standard_roster_field_for_label(display_name)
+            ):
                 continue
             field_key = re.sub(r"[^a-z0-9]+", "_", display_name.casefold()).strip("_")
             if not field_key:
