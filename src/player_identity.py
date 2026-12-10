@@ -450,7 +450,8 @@ def resolve_player(
 # in the existing team_aliases table; no parallel alias table is introduced.
 def normalize_team_name(value):
     text = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    return "".join(character for character in text if character.isalnum())
+    # Match the ASCII normalization used by team_aliases.alias_key in SQL.
+    return re.sub(r"[^a-z0-9]", "", text)
 
 
 def resolve_team(cur, organization_id, value, allowed_team_ids=None, include_archived=False):
