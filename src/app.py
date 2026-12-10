@@ -2657,6 +2657,9 @@ class FootballApp(QMainWindow):
         manage_teams_button = QPushButton("Manage Teams")
         manage_teams_button.clicked.connect(self.open_team_management)
         perspective_layout.addWidget(manage_teams_button)
+        team_stats_button = QPushButton("Team Season Stats")
+        team_stats_button.clicked.connect(self.open_team_statistics_analysis)
+        perspective_layout.addWidget(team_stats_button)
         perspective_layout.addStretch()
         layout.addLayout(perspective_layout)
 
@@ -5431,8 +5434,16 @@ class FootballApp(QMainWindow):
 
 
     def open_team_statistics_analysis(self):
+        selected_team_id = (
+            self.team_perspective_selector.currentData()
+            if hasattr(self, "team_perspective_selector")
+            else None
+        )
         dialog = TeamStatisticsDialog(
-            self.organization_id, get_connection, self
+            self.organization_id,
+            get_connection,
+            self,
+            initial_team_id=selected_team_id,
         )
         dialog.exec()
 
