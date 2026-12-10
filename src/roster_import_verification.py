@@ -51,7 +51,7 @@ def _display_value(record, field):
         if value not in (None, ""):
             try:
                 inches = int(value)
-                return f"{inches // 12}'{inches % 12}\\""
+                return f"{inches // 12}'{inches % 12}\""
             except (TypeError, ValueError):
                 return str(value)
     if field == "weight":
