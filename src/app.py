@@ -5641,6 +5641,60 @@ class FootballApp(QMainWindow):
                     if home_team_id is not None and home_team_id == away_team_id:
                         raise ValueError("Home Team and Away Team must be different.")
 
+                    roster_context_changed = (
+                        home_team_id != game_data["home_team_id"]
+                        or away_team_id != game_data["away_team_id"]
+                        or updated_data["season"] != game_data["season"]
+                    )
+                    if roster_context_changed:
+                        cur.execute(
+                            """
+                            SELECT COUNT(*)
+                            FROM game_player_participation gp
+                            LEFT JOIN roster_memberships rm
+                              ON rm.id = gp.roster_membership_id
+                             AND rm.organization_id = gp.organization_id
+                            WHERE gp.organization_id = %s
+                              AND gp.game_id = %s
+                              AND (
+                                  gp.roster_membership_id IS NULL
+                                  OR rm.id IS NULL
+                                  OR gp.participation_status <> 'unknown'
+                                  OR gp.is_starter
+                                  OR gp.notes IS NOT NULL
+                                  OR gp.position_snapshot IS NOT NULL
+                                  OR gp.jersey_number_snapshot IS DISTINCT FROM rm.jersey_number
+                                  OR EXISTS (
+                                      SELECT 1
+                                      FROM play_participants pp
+                                      WHERE pp.game_player_participation_id = gp.id
+                                  )
+                                  OR EXISTS (
+                                      SELECT 1
+                                      FROM player_stat_credits credits
+                                      WHERE credits.game_player_participation_id = gp.id
+                                  )
+                              )
+                            """,
+                            (self.organization_id, game_id),
+                        )
+                        protected_participants = cur.fetchone()[0]
+                        if protected_participants:
+                            raise ValueError(
+                                "This game already has reviewed or manually edited "
+                                "participant/stat records. Its teams or season cannot "
+                                "be changed without risking historical data. Create a "
+                                "new game for a different matchup or resolve those "
+                                "records first."
+                            )
+                        cur.execute(
+                            """
+                            DELETE FROM game_player_participation
+                            WHERE organization_id = %s AND game_id = %s
+                            """,
+                            (self.organization_id, game_id),
+                        )
+
                     cur.execute(
                         """
                         UPDATE games
@@ -5681,6 +5735,9 @@ class FootballApp(QMainWindow):
                           AND organization_id = %s
                         """,
                         (updated_data["name"], game_id, self.organization_id),
+                    )
+                    sync_game_roster_participants(
+                        cur, self.organization_id, game_id
                     )
 
             self.refresh_team_perspectives()
