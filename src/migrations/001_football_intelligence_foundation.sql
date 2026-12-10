@@ -242,6 +242,53 @@ CREATE TABLE IF NOT EXISTS play_import_source_records (
 CREATE INDEX IF NOT EXISTS idx_play_import_source_records_batch_status
     ON play_import_source_records (import_batch_id, record_status);
 
+CREATE TABLE IF NOT EXISTS play_import_participant_candidates (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    source_record_id BIGINT NOT NULL
+        REFERENCES play_import_source_records(id) ON DELETE CASCADE,
+    source_jersey_number VARCHAR(12),
+    source_player_name TEXT NOT NULL,
+    role_guess VARCHAR(64),
+    side_of_ball VARCHAR(24) NOT NULL DEFAULT 'unknown',
+    match_status VARCHAR(24) NOT NULL DEFAULT 'unmatched',
+    confidence NUMERIC(5, 4) NOT NULL DEFAULT 0,
+    game_player_participation_id BIGINT
+        REFERENCES game_player_participation(id) ON DELETE SET NULL,
+    player_id INTEGER REFERENCES players(id) ON DELETE SET NULL,
+    team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+    reviewer_user_id INTEGER,
+    reviewed_at TIMESTAMPTZ,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT play_import_participant_side_check
+        CHECK (side_of_ball IN ('offense', 'defense', 'special_teams', 'unknown')),
+    CONSTRAINT play_import_participant_match_check
+        CHECK (match_status IN ('matched', 'ambiguous', 'unmatched', 'confirmed', 'rejected')),
+    CONSTRAINT play_import_participant_confidence_check
+        CHECK (confidence >= 0 AND confidence <= 1)
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_import_participants_source
+    ON play_import_participant_candidates (organization_id, source_record_id);
+CREATE INDEX IF NOT EXISTS idx_play_import_participants_review
+    ON play_import_participant_candidates (organization_id, match_status);
+
+CREATE TABLE IF NOT EXISTS play_import_record_play_links (
+    id BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    source_record_id BIGINT NOT NULL
+        REFERENCES play_import_source_records(id) ON DELETE CASCADE,
+    play_id INTEGER NOT NULL REFERENCES plays(id) ON DELETE CASCADE,
+    relationship_type VARCHAR(24) NOT NULL DEFAULT 'matched',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT play_import_record_play_links_relationship_check
+        CHECK (relationship_type IN ('matched', 'split', 'combined')),
+    CONSTRAINT play_import_record_play_links_unique
+        UNIQUE (source_record_id, play_id)
+);
+
 CREATE TABLE IF NOT EXISTS play_import_reconciliations (
     id BIGSERIAL PRIMARY KEY,
     organization_id INTEGER NOT NULL REFERENCES organizations(id),
