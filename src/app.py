@@ -69,7 +69,7 @@ from play_log_calculations import (
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
-from team_identity import resolve_team
+from team_identity import normalize_team_name, resolve_team, save_team_alias
 
 
 
@@ -4129,15 +4129,34 @@ class FootballApp(QMainWindow):
                 f"'{name}' matches multiple archived team identities. Resolve them first."
             )
 
+        normalized_name = normalize_team_name(name)
+        is_uapb = normalized_name in {
+            "uapb", "goldenlions", "universityofarkansasatpinebluff"
+        }
+        canonical_name = (
+            "University of Arkansas at Pine Bluff" if is_uapb else name
+        )
+        abbreviation = "UAPB" if is_uapb else None
         cur.execute(
             """
-            INSERT INTO teams (organization_id, name)
-            VALUES (%s, %s)
+            INSERT INTO teams (organization_id, name, abbreviation)
+            VALUES (%s, %s, %s)
             RETURNING id
             """,
-            (self.organization_id, name),
+            (self.organization_id, canonical_name, abbreviation),
         )
-        return cur.fetchone()[0]
+        created_team_id = cur.fetchone()[0]
+        if is_uapb:
+            for alias in (
+                "UAPB",
+                "Golden Lions",
+                "University of Arkansas at Pine Bluff",
+            ):
+                save_team_alias(
+                    cur, self.organization_id, created_team_id,
+                    alias, alias_type="nickname",
+                )
+        return created_team_id
 
     def refresh_games(self, *_):
         current_game_id = self.game_selector.currentData()
