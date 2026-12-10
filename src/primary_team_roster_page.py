@@ -150,19 +150,14 @@ class PrimaryTeamRosterPage(QWidget):
                             label = f"{season} ({str(status).title()})"
                             self.season_selector.addItem(label, (roster_id, season, status))
                         if rosters:
-                            index = self.season_selector.findData(
-                                next(
-                                    (
-                                        (rid, season, status)
-                                        for rid, season, status in rosters
-                                        if rid == selected_roster
-                                    ),
-                                    None,
-                                )
-                            )
-                            self.season_selector.setCurrentIndex(
-                                index if index >= 0 else 0
-                            )
+                            selected_index = 0
+                            if selected_roster is not None:
+                                for index in range(self.season_selector.count()):
+                                    item_data = self.season_selector.itemData(index)
+                                    if item_data and item_data[0] == selected_roster:
+                                        selected_index = index
+                                        break
+                            self.season_selector.setCurrentIndex(selected_index)
                     self.season_selector.blockSignals(False)
 
             if self.primary_team_id is None:
