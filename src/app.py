@@ -3342,7 +3342,7 @@ class FootballApp(QMainWindow):
 
         metrics = [
             ("games", "Games Scouted", "0"),
-            ("plays", "Total Plays", "0"),
+            ("plays", "Offensive Plays", "0"),
             ("runs", "Run Plays", "0"),
             ("passes", "Pass Plays", "0"),
             ("run_pct", "Run Percentage", "N/A"),
