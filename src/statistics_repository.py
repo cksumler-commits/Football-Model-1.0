@@ -140,6 +140,29 @@ def create_custom_stat_definition(
         return cursor.fetchone()[0]
 
 
+def set_custom_stat_active(
+    connection,
+    organization_id,
+    stat_code,
+    is_active,
+):
+    """Activate or deactivate one organization-owned custom stat definition."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE stat_definitions
+            SET is_active = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE organization_id = %s
+              AND stat_code = %s
+            """,
+            (bool(is_active), organization_id, str(stat_code).strip().lower()),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError("The organization-specific statistic was not found.")
+    return True
+
+
 def load_stat_definitions(
     connection,
     organization_id,
