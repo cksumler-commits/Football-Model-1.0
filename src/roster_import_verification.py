@@ -151,6 +151,7 @@ class RosterImportVerificationDialog(QDialog):
                 ("Yes / No", "boolean"),
                 ("Dropdown / Choice", "dropdown"),
                 ("Multiple Values", "multi_select"),
+                ("URL / Link", "url"),
             ):
                 type_combo.addItem(type_label, type_value)
             existing_type = next(
@@ -161,8 +162,24 @@ class RosterImportVerificationDialog(QDialog):
                 ),
                 "text",
             )
-            type_index = type_combo.findData(existing_type)
-            type_combo.setCurrentIndex(max(0, type_index))
+            type_aliases = {
+                "string": "text", "varchar": "text", "integer": "number",
+                "int": "number", "float": "number", "decimal": "number",
+                "numeric": "number", "bool": "boolean", "yes_no": "boolean",
+                "choice": "dropdown", "select": "dropdown",
+                "multi": "multi_select", "multiselect": "multi_select",
+                "url": "url", "link": "url",
+            }
+            normalized_type = type_aliases.get(existing_type.casefold(), existing_type.casefold())
+            type_index = type_combo.findData(normalized_type)
+            if type_index < 0:
+                type_combo.setCurrentIndex(type_combo.findData("text"))
+                type_combo.setToolTip(
+                    f"Existing type '{existing_type}' is not recognized. "
+                    "It will be treated as text unless you select another supported type."
+                )
+            else:
+                type_combo.setCurrentIndex(type_index)
             type_combo.setEnabled(combo.currentData() == "custom")
             combo.currentIndexChanged.connect(
                 lambda _index, control=type_combo, target=combo:
