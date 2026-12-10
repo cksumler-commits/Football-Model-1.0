@@ -7,7 +7,8 @@ ALTER TABLE games
     ADD COLUMN IF NOT EXISTS venue TEXT;
 
 ALTER TABLE organizations
-    ADD COLUMN IF NOT EXISTS main_team_id INTEGER;
+    ADD COLUMN IF NOT EXISTS main_team_id INTEGER,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP;
 
 ALTER TABLE plays
     ADD COLUMN IF NOT EXISTS event_type VARCHAR(32),
@@ -25,7 +26,7 @@ ALTER TABLE games
         FOREIGN KEY (away_team_id) REFERENCES teams(id);
 ALTER TABLE organizations
     ADD CONSTRAINT organizations_main_team_id_fkey
-        FOREIGN KEY (main_team_id) REFERENCES teams(id);
+        FOREIGN KEY (main_team_id) REFERENCES teams(id) ON DELETE SET NULL;
 ALTER TABLE plays
     ADD CONSTRAINT plays_possession_team_id_fkey
         FOREIGN KEY (possession_team_id) REFERENCES teams(id);
