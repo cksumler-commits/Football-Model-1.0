@@ -134,10 +134,15 @@ class RosterManagementDialog(QDialog):
         self.archive_button = QPushButton(
             "Archive Selected Roster"
             )
+        self.archive_button.clicked.connect(self.archive_roster)
 
-        self.archive_button.clicked.connect(
-            self.archive_roster
-            )
+        self.delete_button = QPushButton("Delete Archived Roster")
+        self.delete_button.setEnabled(False)
+        self.delete_button.setToolTip(
+            "Permanently delete an archived seasonal roster and its roster-specific records. "
+            "Player and staff identities are retained."
+        )
+        self.delete_button.clicked.connect(self.delete_archived_roster)
 
         self.refresh_button = QPushButton("Refresh")
 
@@ -158,6 +163,7 @@ class RosterManagementDialog(QDialog):
         action_layout.addWidget(
             self.archive_button
                 )
+        action_layout.addWidget(self.delete_button)
 
         action_layout.addWidget(
             self.refresh_button
@@ -432,12 +438,126 @@ class RosterManagementDialog(QDialog):
 # --------------------------------------------------
 
     def update_manage_members_button(self):
-
         selected_row = self.roster_table.currentRow()
+        has_selection = selected_row >= 0
+        self.manage_members_button.setEnabled(has_selection)
 
-        self.manage_members_button.setEnabled(
-            selected_row >= 0
+        status_item = (
+            self.roster_table.item(selected_row, 1)
+            if has_selection else None
         )
+        is_archived = bool(
+            status_item and status_item.text().strip().casefold() == "archived"
+        )
+        self.delete_button.setEnabled(is_archived)
+        self.archive_button.setEnabled(has_selection and not is_archived)
+
+    def delete_archived_roster(self):
+        selected_row = self.roster_table.currentRow()
+        if selected_row < 0:
+            QMessageBox.information(
+                self, "Select a Roster",
+                "Select an archived roster before deleting it.",
+            )
+            return
+
+        roster_item = self.roster_table.item(selected_row, 0)
+        status_item = self.roster_table.item(selected_row, 1)
+        if roster_item is None or status_item is None:
+            return
+        if status_item.text().strip().casefold() != "archived":
+            QMessageBox.warning(
+                self, "Roster Must Be Archived",
+                "Only archived rosters can be permanently deleted.",
+            )
+            return
+
+        roster_id = roster_item.data(Qt.ItemDataRole.UserRole)
+        season = roster_item.text()
+        answer = QMessageBox.question(
+            self,
+            "Permanently Delete Archived Roster",
+            (
+                f"Permanently delete the archived {season} roster?\n\n"
+                "This removes that season's roster memberships, staff memberships, "
+                "custom roster values, and import-source records. Player and staff "
+                "identities, other seasons, games, and historical game participation "
+                "are not deleted. This cannot be undone."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT status
+                        FROM team_rosters
+                        WHERE id = %s AND organization_id = %s
+                        FOR UPDATE
+                        """,
+                        (roster_id, self.organization_id),
+                    )
+                    roster = cur.fetchone()
+                    if roster is None:
+                        raise ValueError("The selected roster no longer exists.")
+                    if str(roster[0]).casefold() != "archived":
+                        raise ValueError("The roster must be archived before deletion.")
+
+                    # These evidence/value tables intentionally do not cascade
+                    # through every legacy schema, so remove their scoped rows first.
+                    for table_name in (
+                        "roster_membership_import_sources",
+                        "roster_staff_import_sources",
+                        "roster_membership_import_fields",
+                        "roster_membership_custom_field_values",
+                        "roster_staff_custom_field_values",
+                    ):
+                        cur.execute(
+                            f"DELETE FROM {table_name} "
+                            "WHERE organization_id = %s AND roster_id = %s",
+                            (self.organization_id, roster_id),
+                        )
+
+                    cur.execute(
+                        """
+                        DELETE FROM roster_staff_memberships
+                        WHERE organization_id = %s AND roster_id = %s
+                        """,
+                        (self.organization_id, roster_id),
+                    )
+                    cur.execute(
+                        """
+                        DELETE FROM roster_memberships
+                        WHERE organization_id = %s AND roster_id = %s
+                        """,
+                        (self.organization_id, roster_id),
+                    )
+                    cur.execute(
+                        """
+                        DELETE FROM team_rosters
+                        WHERE id = %s AND organization_id = %s
+                          AND status = 'archived'
+                        """,
+                        (roster_id, self.organization_id),
+                    )
+                    if cur.rowcount != 1:
+                        raise ValueError("The archived roster could not be deleted.")
+
+            self.refresh_rosters()
+            self.status_label.setText(
+                f"Permanently deleted the archived {season} roster. Player and staff identities were retained."
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Roster Deletion Failed",
+                f"Could not delete the archived roster. No partial deletion was committed.\n\n{type(error).__name__}: {error}",
+            )
 
 
     def manage_roster_members(self):
