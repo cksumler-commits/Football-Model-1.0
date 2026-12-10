@@ -280,6 +280,7 @@ jobs:
               },
               "games": {"home_team_id", "away_team_id", "venue"},
               "plays": {"event_type", "possession_team_id"},
+              "play_participants": {"data_origin"},
               "players": {"needs_identity_review", "identity_review_notes"},
           }
           with get_connection() as connection:
