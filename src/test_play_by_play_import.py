@@ -32,8 +32,9 @@ from player_identity import detect_team_mentions, normalize_team_name, resolve_p
 
 
 class _WeakIdentityCursor:
-    def __init__(self, rows):
+    def __init__(self, rows, canonical_rows=None):
         self.rows = rows
+        self.canonical_rows = canonical_rows or []
         self.last_query = ""
         self.inserted_player = False
 
@@ -43,6 +44,8 @@ class _WeakIdentityCursor:
             self.inserted_player = True
 
     def fetchall(self):
+        if "SELECT id, full_name, first_name, last_name, archived_at" in self.last_query:
+            return self.canonical_rows
         if (
             "SELECT id, full_name, first_name, last_name" in self.last_query
             and "archived_at IS NULL" in self.last_query
@@ -1082,6 +1085,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
             create_if_missing=False,
         )
         self.assertEqual(result["status"], "missing_name")
+        self.assertFalse(cursor.inserted_player)
+
+
+    def test_exact_initial_name_is_ambiguous_when_full_name_variant_also_exists(self):
+        cursor = _WeakIdentityCursor(
+            rows=[(22, "Thomas Carter", "Thomas", "Carter")],
+            canonical_rows=[(11, "T. Carter", "T", "Carter", None)],
+        )
+        result = resolve_player(
+            cursor,
+            organization_id=1,
+            full_name="T. Carter",
+            create_if_missing=True,
+        )
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual(
+            {item["player_id"] for item in result["candidates"]},
+            {11, 22},
+        )
         self.assertFalse(cursor.inserted_player)
 
 
