@@ -144,15 +144,10 @@ class TeamStatisticsDialog(QDialog):
                     seasons = [row[0] for row in cur.fetchall()]
 
             if not self._filters_initialized:
-                selected_team = (
-                    self.initial_team_id
-                    if self.initial_team_id is not None
-                    else (
-                        main_team_id
-                        if main_team_id is not None
-                        else (teams[0][0] if teams else None)
-                    )
-                )
+                available_team_ids = {team_id for team_id, _name in teams}
+                selected_team = self.initial_team_id or main_team_id
+                if selected_team not in available_team_ids:
+                    selected_team = teams[0][0] if teams else None
             self.team_selector.blockSignals(True)
             self.team_selector.clear()
             self.team_selector.addItem("All Teams", None)
