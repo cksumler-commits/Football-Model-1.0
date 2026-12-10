@@ -1,11 +1,6 @@
-from dbm import error
-from operator import index
 import sys
 import csv
-from tkinter import dialog
 import traceback
-from turtle import title
-from unittest import result
 import psycopg
 
 from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject
