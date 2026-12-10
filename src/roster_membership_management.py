@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from roster_pdf_reconstruction import analyze_roster_pdf
 from roster_import_dialog import RosterImportDialog
+from roster_import_verification import RosterImportVerificationDialog
 from roster_import_mapping import build_pdf_mapping_result
 from roster_field_normalization import (
     normalize_roster_import_record,
@@ -1641,6 +1642,11 @@ class RosterMembershipManagementDialog(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+
+        verification_dialog = RosterImportVerificationDialog(normalized, self)
+        if verification_dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        normalized = verification_dialog.get_records()
 
         if not self.review_existing_player_updates(normalized):
             return
