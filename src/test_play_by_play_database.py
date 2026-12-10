@@ -12,6 +12,71 @@ from play_by_play_import import (
 
 
 class PlayByPlayDatabaseTests(unittest.TestCase):
+    def test_archived_season_roster_still_populates_historical_game(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("archived-season-roster-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO teams (organization_id, name) VALUES (%s, %s) RETURNING id",
+                    (organization_id, "Historical Team"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    )
+                    VALUES (%s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Historic Player", "Historic", "Player"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    )
+                    VALUES (%s, %s, 2024, 'archived')
+                    RETURNING id
+                    """,
+                    (organization_id, team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id,
+                        jersey_number, archived_at
+                    )
+                    VALUES (%s, %s, %s, '44', CURRENT_TIMESTAMP)
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    )
+                    VALUES (%s, %s, 2024, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Historical roster game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                inserted = sync_game_roster_participants(
+                    cursor, organization_id, game_id
+                )
+        self.assertEqual(inserted, 1)
+
     def test_game_roster_sync_includes_players_imported_after_game_creation(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
