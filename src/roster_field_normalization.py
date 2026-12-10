@@ -19,7 +19,7 @@ FIELD_ALIASES = {
     "hometown": {"hometown", "home", "citystate", "hometownlocation"},
     "high_school": {"highschool", "hs", "secondaryschool"},
     "previous_school": {
-        "previousschool", "prevschool", "previouscollege", "previousinstitution",
+        "previousschool", "previousschools", "prevschool", "previouscollege", "previousinstitution",
         "lastschool", "college", "transferfrom",
     },
     "major": {"major", "academicmajor", "fieldofstudy"},
