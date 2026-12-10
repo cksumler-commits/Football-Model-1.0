@@ -595,7 +595,203 @@ jobs:
                           "New blank play fields must default to unset for auto-calculation."
                       )
 
-          print("Desktop schema, migration idempotence, Play Log field provenance, and membership rules passed")
+          # Verify that deleting one game removes only that game's record graph.
+          with get_connection() as connection:
+              with connection.cursor() as cursor:
+                  cursor.execute(
+                      """
+                      INSERT INTO games (
+                          organization_id, name, season, scouting_focus
+                      )
+                      VALUES (%s, %s, 2099, 'All')
+                      RETURNING id
+                      """,
+                      (migration_test_org_id, "Game deletion cascade test"),
+                  )
+                  cascade_game_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO teams (organization_id, name)
+                      VALUES (%s, %s)
+                      RETURNING id
+                      """,
+                      (migration_test_org_id, "Game deletion cascade team"),
+                  )
+                  cascade_team_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO players (
+                          organization_id, full_name, first_name, last_name
+                      )
+                      VALUES (%s, %s, %s, %s)
+                      RETURNING id
+                      """,
+                      (
+                          migration_test_org_id,
+                          "Cascade Test Player",
+                          "Cascade",
+                          "Test Player",
+                      ),
+                  )
+                  cascade_player_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO team_rosters (
+                          organization_id, team_id, season
+                      )
+                      VALUES (%s, %s, 2099)
+                      RETURNING id
+                      """,
+                      (migration_test_org_id, cascade_team_id),
+                  )
+                  cascade_roster_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO roster_memberships (
+                          organization_id, roster_id, player_id, jersey_number
+                      )
+                      VALUES (%s, %s, %s, '99')
+                      RETURNING id
+                      """,
+                      (
+                          migration_test_org_id,
+                          cascade_roster_id,
+                          cascade_player_id,
+                      ),
+                  )
+                  cascade_membership_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO game_player_participation (
+                          organization_id, game_id, team_id, player_id,
+                          roster_membership_id, participation_status
+                      )
+                      VALUES (%s, %s, %s, %s, %s, 'unknown')
+                      RETURNING id
+                      """,
+                      (
+                          migration_test_org_id,
+                          cascade_game_id,
+                          cascade_team_id,
+                          cascade_player_id,
+                          cascade_membership_id,
+                      ),
+                  )
+                  cascade_participation_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO plays (
+                          organization_id, game_id, game_name, play_number
+                      )
+                      VALUES (%s, %s, %s, 1)
+                      RETURNING id
+                      """,
+                      (
+                          migration_test_org_id,
+                          cascade_game_id,
+                          "Game deletion cascade test",
+                      ),
+                  )
+                  cursor.execute(
+                      """
+                      SELECT id FROM stat_definitions
+                      WHERE organization_id IS NULL AND scope = 'player'
+                      ORDER BY id LIMIT 1
+                      """
+                  )
+                  cascade_player_stat_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      SELECT id FROM stat_definitions
+                      WHERE organization_id IS NULL AND scope = 'team'
+                      ORDER BY id LIMIT 1
+                      """
+                  )
+                  cascade_team_stat_id = cursor.fetchone()[0]
+                  cursor.execute(
+                      """
+                      INSERT INTO player_stat_credits (
+                          organization_id, game_id, game_player_participation_id,
+                          stat_definition_id, stat_value
+                      )
+                      VALUES (%s, %s, %s, %s, 12)
+                      """,
+                      (
+                          migration_test_org_id,
+                          cascade_game_id,
+                          cascade_participation_id,
+                          cascade_player_stat_id,
+                      ),
+                  )
+                  cursor.execute(
+                      """
+                      INSERT INTO team_game_stat_records (
+                          organization_id, game_id, team_id,
+                          stat_definition_id, stat_value
+                      )
+                      VALUES (%s, %s, %s, %s, 24)
+                      """,
+                      (
+                          migration_test_org_id,
+                          cascade_game_id,
+                          cascade_team_id,
+                          cascade_team_stat_id,
+                      ),
+                  )
+                  cursor.execute(
+                      """
+                      INSERT INTO play_import_batches (
+                          organization_id, game_id, source_type
+                      )
+                      VALUES (%s, %s, 'manual')
+                      """,
+                      (migration_test_org_id, cascade_game_id),
+                  )
+
+                  cursor.execute(
+                      """
+                      DELETE FROM games
+                      WHERE id = %s AND organization_id = %s
+                      """,
+                      (cascade_game_id, migration_test_org_id),
+                  )
+                  for table_name in (
+                      "plays",
+                      "game_player_participation",
+                      "player_stat_credits",
+                      "team_game_stat_records",
+                      "play_import_batches",
+                  ):
+                      cursor.execute(
+                          f"SELECT COUNT(*) FROM {table_name} "
+                          "WHERE organization_id = %s AND game_id = %s",
+                          (migration_test_org_id, cascade_game_id),
+                      )
+                      if cursor.fetchone()[0] != 0:
+                          raise SystemExit(
+                              f"Deleting a game left dependent rows in {table_name}."
+                          )
+
+                  cursor.execute(
+                      "SELECT COUNT(*) FROM players WHERE id = %s",
+                      (cascade_player_id,),
+                  )
+                  if cursor.fetchone()[0] != 1:
+                      raise SystemExit("Game deletion removed a player identity.")
+                  cursor.execute(
+                      "SELECT COUNT(*) FROM roster_memberships WHERE id = %s",
+                      (cascade_membership_id,),
+                  )
+                  if cursor.fetchone()[0] != 1:
+                      raise SystemExit("Game deletion removed a seasonal roster membership.")
+                  cursor.execute(
+                      "SELECT COUNT(*) FROM teams WHERE id = %s",
+                      (cascade_team_id,),
+                  )
+                  if cursor.fetchone()[0] != 1:
+                      raise SystemExit("Game deletion removed a team.")
+
+          print("Desktop schema, migration idempotence, game deletion cascade, Play Log field provenance, and membership rules passed")
           PY
 
       - name: Test database-backed play-by-play staging
