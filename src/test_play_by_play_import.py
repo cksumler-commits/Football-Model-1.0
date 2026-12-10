@@ -584,6 +584,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["description"], "QB rush for 4 yards")
         self.assertEqual(records[1]["description"], "Pass incomplete")
         self.assertIn("QB rush for 4 yards", records[0]["source_document_text"])
+        self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
+        self.assertIn("Playwright is not installed", records[0]["extraction_warning"])
 
 
 
