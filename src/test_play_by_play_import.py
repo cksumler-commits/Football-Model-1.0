@@ -1,4 +1,5 @@
 import unittest
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from play_by_play_core import (
@@ -170,6 +171,68 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
+
+    def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
+        static_html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+        </table>
+        """
+        rendered_html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          <tr><td>1</td><td>11:20</td><td>2</td><td>6</td><td>Pass incomplete</td></tr>
+        </table>
+        """
+        response = Mock()
+        response.text = static_html
+        response.raise_for_status.return_value = None
+
+        class FakePage:
+            def goto(self, *args, **kwargs):
+                return None
+
+            def wait_for_timeout(self, *_args):
+                return None
+
+            def content(self):
+                return rendered_html
+
+        class FakeBrowser:
+            def new_page(self):
+                return FakePage()
+
+        class FakePlaywrightContext:
+            def __enter__(self):
+                return SimpleNamespace(
+                    chromium=SimpleNamespace(
+                        launch=lambda **_kwargs: FakeBrowser()
+                    )
+                )
+
+            def __exit__(self, *_args):
+                return False
+
+        playwright_module = ModuleType("playwright")
+        sync_api_module = ModuleType("playwright.sync_api")
+        sync_api_module.sync_playwright = FakePlaywrightContext
+
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict(
+                "sys.modules",
+                {
+                    "playwright": playwright_module,
+                    "playwright.sync_api": sync_api_module,
+                },
+            ):
+                records = fetch_website_records("https://example.test/dynamic-pbp")
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[1]["description"], "Pass incomplete")
+        self.assertNotIn("extraction_warning", records[0])
+        self.assertIn("Pass incomplete", records[0]["source_document_text"])
 
     def test_website_static_and_rendered_rows_merge_without_duplicates(self):
         static_records = [{
