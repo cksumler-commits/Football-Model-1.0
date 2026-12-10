@@ -278,19 +278,31 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
         # Continuation lines commonly carry the second half of a single play:
         # forced/recovered fumbles, returns, laterals, and wrapped descriptions.
         continuation_marker = bool(re.search(
-            r"\b(?:fumbled by|forced by|recovered by|lateral to|"
-            r"return(?:ed)?\s+\d+\s+yards?|tackled by|pass broken up by)\b",
+            r"^(?:for\b|at\b|to\b|forced by\b|recovered by\b|"
+            r"fumbled by\b|lateral to\b|tackled by\b|assisted by\b|"
+            r"pass broken up by\b|return(?:ed)?\b)",
             line, re.I,
-        ))
+        )) or bool(
+            line.startswith("#")
+            and continuation_of_multi_action if "continuation_of_multi_action" in locals() else False
+        )
         continuation_of_multi_action = any(
             marker in previous_lower
             for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
+        )
+        # A line that is neither a play start nor a recognizable continuation
+        # is retained as its own unknown event. This prevents officials' notes,
+        # provider annotations, and unfamiliar event labels from disappearing
+        # inside the preceding play description.
+        player_continuation = bool(
+            line.startswith("#") and continuation_of_multi_action
         )
         starts_new_record = (
             previous is None
             or has_sequence_context
             or timeline_or_stoppage
             or (player_action_line and not continuation_marker and not continuation_of_multi_action)
+            or (previous is not None and not continuation_marker and not player_continuation)
         )
 
         if starts_new_record:
