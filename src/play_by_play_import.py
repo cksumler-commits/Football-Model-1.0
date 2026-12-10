@@ -302,7 +302,6 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             + detail
         ) from error
 
-    browser = None
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
@@ -327,9 +326,6 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
             "Could not read the website with either the static HTML or browser "
             f"importer: {error}"
         ) from error
-    finally:
-        if browser is not None:
-            browser.close()
 
 
 def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
