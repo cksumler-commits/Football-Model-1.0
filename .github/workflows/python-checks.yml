@@ -81,70 +81,6 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -c "import app; print('Desktop application imports passed')"
 
-      - name: Test contextual intelligence rules
-        run: python -m unittest intelligence_service.test_contextual_interpretation
-
-      - name: Test website roster extraction regressions
-        env:
-          PYTHONPATH: src
-        run: python -m unittest intelligence_service.test_website_roster_regressions
-
-      - name: Smoke-test PDF reconstruction imports
-        env:
-          PYTHONPATH: src
-        run: |
-          python -c "import pymupdf; from roster_pdf_reconstruction import analyze_roster_pdf; from roster_pdf_reconstruction_pipeline import RosterReconstructionPipeline; print('PDF reconstruction imports passed')"
-          python src/roster_pdf_diagnostics.py --help
-
-
-      - name: Test statistics catalog and participant roles
-        env:
-          PYTHONPATH: src
-        run: |
-          python -m unittest test_football_stat_catalog
-          python -m unittest test_football_participant_roles
-
-      - name: Test spreadsheet roster paste
-        env:
-          PYTHONPATH: src
-          QT_QPA_PLATFORM: offscreen
-        run: python -m unittest test_roster_sheet
-
-      - name: Test roster import field normalization
-        env:
-          PYTHONPATH: src
-        run: python -m unittest test_roster_field_normalization
-
-      - name: Test player names and roster page intelligence
-        env:
-          PYTHONPATH: src
-        run: |
-          python -m unittest test_player_names
-          python -m unittest test_roster_page_intelligence
-
-      - name: Test team statistics source priority
-        env:
-          PYTHONPATH: src
-          QT_QPA_PLATFORM: offscreen
-        run: python -m unittest test_team_statistics_source_priority
-
-      - name: Test football stat entry validation
-        env:
-          PYTHONPATH: src
-        run: python -m unittest test_stat_entry_grid
-
-      - name: Test play-by-play source parsing and reconciliation
-        env:
-          PYTHONPATH: src
-        run: |
-          python -m unittest test_play_by_play_core
-          python -m unittest test_play_by_play_import
-
-      - name: Test Play Log automatic calculations
-        env:
-          PYTHONPATH: src
-        run: python -m unittest test_play_log_calculations
-
       - name: Test desktop database migrations
         env:
           PYTHONPATH: src
@@ -793,6 +729,70 @@ jobs:
 
           print("Desktop schema, migration idempotence, game deletion cascade, Play Log field provenance, and membership rules passed")
           PY
+
+      - name: Test contextual intelligence rules
+        run: python -m unittest intelligence_service.test_contextual_interpretation
+
+      - name: Test website roster extraction regressions
+        env:
+          PYTHONPATH: src
+        run: python -m unittest intelligence_service.test_website_roster_regressions
+
+      - name: Smoke-test PDF reconstruction imports
+        env:
+          PYTHONPATH: src
+        run: |
+          python -c "import pymupdf; from roster_pdf_reconstruction import analyze_roster_pdf; from roster_pdf_reconstruction_pipeline import RosterReconstructionPipeline; print('PDF reconstruction imports passed')"
+          python src/roster_pdf_diagnostics.py --help
+
+
+      - name: Test statistics catalog and participant roles
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_football_stat_catalog
+          python -m unittest test_football_participant_roles
+
+      - name: Test spreadsheet roster paste
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest test_roster_sheet
+
+      - name: Test roster import field normalization
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_roster_field_normalization
+
+      - name: Test player names and roster page intelligence
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_player_names
+          python -m unittest test_roster_page_intelligence
+
+      - name: Test team statistics source priority
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest test_team_statistics_source_priority
+
+      - name: Test football stat entry validation
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_stat_entry_grid
+
+      - name: Test play-by-play source parsing and reconciliation
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m unittest test_play_by_play_core
+          python -m unittest test_play_by_play_import
+
+      - name: Test Play Log automatic calculations
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_play_log_calculations
 
       - name: Test database-backed play-by-play staging
         env:
