@@ -768,11 +768,16 @@ def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> floa
     return score
 
 
-def _event_payload(event: NormalizedPbpEvent) -> dict[str, Any]:
+def _event_payload(
+    event: NormalizedPbpEvent,
+    team_labels: Iterable[str] | None = None,
+) -> dict[str, Any]:
     payload = event.to_dict()
     payload["fingerprint"] = event.fingerprint
     payload["combined_event_suspected"] = _is_combined_event(event.description)
-    payload["action_sequence"] = _extract_action_sequence(event.description)
+    payload["action_sequence"] = _extract_action_sequence(
+        event.description, team_labels=team_labels
+    )
     return payload
 
 
@@ -783,14 +788,17 @@ _PLAYER_MENTION = re.compile(
 
 
 
-def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
+def _extract_action_sequence(
+    description: str,
+    team_labels: Iterable[str] | None = None,
+) -> list[dict[str, Any]]:
     """Represent recognizable actions in source order without splitting the play.
 
     The action list is stored with the normalized source event. It is an
     interpretation of the provider description, not an official stat ruling.
     """
     text = str(description or "")
-    mentions = _collect_player_mentions(text, [])
+    mentions = _collect_player_mentions(text, [], team_labels=team_labels)
     actions: list[dict[str, Any]] = []
     for index, mention in enumerate(mentions):
         start = mention["start"]
@@ -1533,9 +1541,15 @@ def _ensure_import_player_membership(
 def _collect_player_mentions(
     description: str,
     participants: list[Mapping[str, Any]],
+    team_labels: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Collect jersey-tagged and roster-supported name references in source order."""
     text = str(description or "")
+    team_keys = {
+        re.sub(r"[^a-z0-9]", "", str(label or "").casefold())
+        for label in (team_labels or [])
+        if re.sub(r"[^a-z0-9]", "", str(label or "").casefold())
+    }
     mentions: list[dict[str, Any]] = []
     occupied: list[tuple[int, int]] = []
 
@@ -1636,6 +1650,15 @@ def _collect_player_mentions(
         r"forces?|forced|intercepts?|intercepted|punts?|kicks?"
     )
     for match in full_name_pattern.finditer(text):
+        matched_key = re.sub(
+            r"[^a-z0-9]", "", match.group("name").casefold()
+        )
+        if any(
+            matched_key == team_key
+            or (len(matched_key) >= 6 and matched_key in team_key)
+            for team_key in team_keys
+        ):
+            continue
         prefix = text[max(0, match.start() - 24):match.start()]
         suffix = text[match.end():match.end() + 48]
         if (
@@ -1650,11 +1673,14 @@ def _collect_player_mentions(
 def _participant_candidates(
     description: str,
     participants: list[Mapping[str, Any]],
+    team_labels: Iterable[str] | None = None,
 ):
     text = str(description or "")
     candidates = []
     seen = set()
-    mentions = _collect_player_mentions(text, participants)
+    mentions = _collect_player_mentions(
+        text, participants, team_labels=team_labels
+    )
 
     for mention_index, mention in enumerate(mentions):
         jersey = mention["jersey"]
@@ -1870,6 +1896,7 @@ def _resolve_candidate_team_context(
 def build_reconciliation_plan(
     events: list[NormalizedPbpEvent],
     existing_plays: list[Mapping[str, Any]],
+    team_labels: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Align source events to existing plays while retaining missing/extra issues."""
     candidates = [
@@ -1925,7 +1952,7 @@ def build_reconciliation_plan(
                 "conflict_type": conflict,
                 "match_score": score,
                 "before_payload": existing,
-                "proposed_payload": _event_payload(event),
+                "proposed_payload": _event_payload(event, team_labels=team_labels),
                 "decision_status": "pending",
             })
             i -= 1
@@ -1943,7 +1970,7 @@ def build_reconciliation_plan(
                 ),
                 "match_score": None,
                 "before_payload": {},
-                "proposed_payload": _event_payload(event),
+                "proposed_payload": _event_payload(event, team_labels=team_labels),
                 "decision_status": "pending",
             })
             i -= 1
@@ -1974,7 +2001,7 @@ def build_reconciliation_plan(
                 "conflict_type": f"timeline_{event.event_type}",
                 "match_score": None,
                 "before_payload": {},
-                "proposed_payload": _event_payload(event),
+                "proposed_payload": _event_payload(event, team_labels=team_labels),
                 "decision_status": "accepted",
             })
         elif event.event_type == EVENT_UNKNOWN:
@@ -1986,7 +2013,7 @@ def build_reconciliation_plan(
                     "conflict_type": "unclassified_event",
                     "match_score": None,
                     "before_payload": {},
-                    "proposed_payload": _event_payload(event),
+                    "proposed_payload": _event_payload(event, team_labels=team_labels),
                     "decision_status": "pending",
                 })
 
