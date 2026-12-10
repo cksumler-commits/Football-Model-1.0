@@ -38,6 +38,7 @@ from roster_import_dialog import RosterImportDialog
 from roster_import_verification import RosterImportVerificationDialog
 from roster_import_mapping import build_pdf_mapping_result
 from roster_field_normalization import (
+    normalize_custom_field_data_type,
     normalize_roster_import_record,
     parse_height_inches,
     parse_weight_lbs,
