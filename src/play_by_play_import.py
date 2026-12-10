@@ -263,23 +263,73 @@ def parse_website_html(html: str) -> list[dict[str, Any]]:
 
 
 def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
-    """Fetch a public play-by-play page; unsupported JS-only pages fail clearly."""
+    """Fetch a public PBP page, with optional Playwright fallback for JS sites."""
     normalized_url = _clean(url)
     if not re.match(r"^https?://", normalized_url, re.I):
         raise ValueError("Enter a complete http:// or https:// play-by-play URL.")
-    response = requests.get(
-        normalized_url,
-        timeout=timeout,
-        headers={"User-Agent": "FootballModel/1.0 play-by-play importer"},
-    )
-    response.raise_for_status()
-    records = parse_website_html(response.text)
-    if not records:
-        raise ValueError(
-            "No play records were found in the page HTML. This site may render "
-            "its play-by-play with JavaScript or require authentication."
+
+    request_error = None
+    html = None
+    try:
+        response = requests.get(
+            normalized_url,
+            timeout=timeout,
+            headers={"User-Agent": "FootballModel/1.0 play-by-play importer"},
         )
-    return records
+        response.raise_for_status()
+        html = response.text
+    except requests.RequestException as error:
+        request_error = error
+
+    if html is not None:
+        records = parse_website_html(html)
+        if records:
+            return records
+
+    # Many athletics and live-stat pages render their tables client-side.
+    # Playwright is optional; static HTML import remains available without it.
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as error:
+        detail = (
+            f" The static request also failed: {request_error}"
+            if request_error is not None else ""
+        )
+        raise ValueError(
+            "No play records were found in the static page HTML. This site may "
+            "render its play-by-play with JavaScript. Install Playwright and its "
+            "Chromium browser to use the dynamic-page fallback."
+            + detail
+        ) from error
+
+    browser = None
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(
+                normalized_url,
+                wait_until="domcontentloaded",
+                timeout=timeout * 1000,
+            )
+            page.wait_for_timeout(1200)
+            rendered_html = page.content()
+            records = parse_website_html(rendered_html)
+            if not records:
+                raise ValueError(
+                    "The rendered page did not contain recognizable play-by-play rows."
+                )
+            return records
+    except Exception as error:
+        if isinstance(error, ValueError):
+            raise
+        raise ValueError(
+            "Could not read the website with either the static HTML or browser "
+            f"importer: {error}"
+        ) from error
+    finally:
+        if browser is not None:
+            browser.close()
 
 
 def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
