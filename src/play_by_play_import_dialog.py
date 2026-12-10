@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -107,7 +108,29 @@ class PlayByPlayImportDialog(QDialog):
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setColumnWidth(2, 430)
+        self.table.itemSelectionChanged.connect(self._show_selected_detail)
         layout.addWidget(self.table, 1)
+
+        self.detail_preview = QTextEdit()
+        self.detail_preview.setReadOnly(True)
+        self.detail_preview.setMaximumHeight(180)
+        self.detail_preview.setPlaceholderText(
+            "Select a reconciliation row to inspect the before/after data "
+            "and player identity candidates."
+        )
+        layout.addWidget(self.detail_preview)
+
+        self.apply_participants_check = QCheckBox(
+            "Apply high-confidence player-role matches when accepting events"
+        )
+        self.apply_participants_check.setChecked(False)
+        layout.addWidget(self.apply_participants_check)
+
+        self.overwrite_check = QCheckBox(
+            "Allow corrected imports to replace already populated play fields"
+        )
+        self.overwrite_check.setChecked(False)
+        layout.addWidget(self.overwrite_check)
 
         review_row = QHBoxLayout()
         self.accept_button = QPushButton("Accept Selected")
@@ -261,6 +284,45 @@ class PlayByPlayImportDialog(QDialog):
                 f"Could not load reconciliation items.\\n\\n{error}",
             )
 
+    def _show_selected_detail(self):
+        selected = self._selected_reconciliation_ids()
+        if len(selected) != 1:
+            self.detail_preview.clear()
+            return
+        try:
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            r.conflict_type,
+                            r.decision_status,
+                            r.before_payload,
+                            r.proposed_payload
+                        FROM play_import_reconciliations r
+                        WHERE r.id = %s AND r.organization_id = %s
+                        """,
+                        (selected[0], self.organization_id),
+                    )
+                    row = cursor.fetchone()
+            if row is None:
+                self.detail_preview.clear()
+                return
+            conflict, decision, before, proposed = row
+            detail = {
+                "issue": conflict,
+                "decision": decision,
+                "existing_play": before or {},
+                "proposed_source_event": proposed or {},
+            }
+            self.detail_preview.setPlainText(
+                json.dumps(detail, indent=2, ensure_ascii=False, default=str)
+            )
+        except Exception as error:
+            self.detail_preview.setPlainText(
+                f"Could not load review details: {error}"
+            )
+
     def _selected_reconciliation_ids(self):
         rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
         selected = []
@@ -289,6 +351,7 @@ class PlayByPlayImportDialog(QDialog):
                     reconciliation_id,
                     decision,
                     reviewer_user_id=self.user_id,
+                    apply_participants=self.apply_participants_check.isChecked(),
                 )
                 applied += 1
             except Exception as error:
@@ -347,7 +410,8 @@ class PlayByPlayImportDialog(QDialog):
                 "corrected",
                 reviewer_user_id=self.user_id,
                 corrected_event=corrected_event,
-                overwrite_existing=True,
+                overwrite_existing=self.overwrite_check.isChecked(),
+                apply_participants=self.apply_participants_check.isChecked(),
             )
             self.refresh_review()
             self.status_label.setText("Corrected event applied.")
