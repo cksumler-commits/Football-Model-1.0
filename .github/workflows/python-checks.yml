@@ -156,6 +156,27 @@ jobs:
                       )
                   """)
                   cursor.execute("""
+                      CREATE TABLE IF NOT EXISTS team_rosters (
+                          id SERIAL PRIMARY KEY,
+                          organization_id INTEGER NOT NULL
+                              REFERENCES organizations(id),
+                          team_id INTEGER NOT NULL REFERENCES teams(id),
+                          season INTEGER NOT NULL,
+                          status TEXT NOT NULL DEFAULT 'active'
+                      )
+                  """)
+                  cursor.execute("""
+                      CREATE TABLE IF NOT EXISTS roster_memberships (
+                          id SERIAL PRIMARY KEY,
+                          organization_id INTEGER NOT NULL
+                              REFERENCES organizations(id),
+                          roster_id INTEGER NOT NULL REFERENCES team_rosters(id),
+                          player_id INTEGER NOT NULL REFERENCES players(id),
+                          jersey_number VARCHAR(20),
+                          archived_at TIMESTAMPTZ
+                      )
+                  """)
+                  cursor.execute("""
                       CREATE TABLE IF NOT EXISTS games (
                           id SERIAL PRIMARY KEY,
                           organization_id INTEGER NOT NULL
