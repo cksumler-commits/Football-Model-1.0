@@ -264,6 +264,19 @@ class TeamManagementDialog(QDialog):
         if normalize_team_name(name) in {
             "uapb", "goldenlions", "universityofarkansasatpinebluff"
         }:
+            if (
+                self.selected_team_id is not None
+                and normalize_team_name(name) not in {
+                    "uapb", "universityofarkansasatpinebluff"
+                }
+            ):
+                QMessageBox.warning(
+                    self,
+                    "Use the Canonical Team",
+                    "Golden Lions is an alias of University of Arkansas at Pine Bluff. "
+                    "Do not rename another existing team to this nickname; add it as an alias to the UAPB team instead.",
+                )
+                return
             name = "University of Arkansas at Pine Bluff"
             abbreviation = abbreviation or "UAPB"
         conference = self.conference_input.text().strip() or None
