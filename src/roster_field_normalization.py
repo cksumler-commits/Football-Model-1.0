@@ -44,6 +44,10 @@ def parse_height_inches(value):
         .replace("feet", "ft").replace("foot", "ft")
         .replace("inches", "in").replace("inch", "in")
     )
+    if text.isdigit():
+        inches = int(text)
+        return inches if 48 <= inches <= 96 else None
+
     patterns = (
         r"^\s*([4-8])\s*(?:ft|')\s*(\d{1,2})?\s*(?:in|\")?\s*$",
         r"^\s*([4-8])\s*-\s*(\d{1,2})\s*$",
