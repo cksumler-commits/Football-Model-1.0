@@ -210,8 +210,9 @@ class GameStatisticsEntryDialog(QDialog):
         root.addWidget(self.main_tabs, 1)
 
         self.status_label = QLabel(
-            "Players are loaded from both teams' game participation pools. "
-            "Blank values remain unknown; zero is a recorded value."
+            "Players already assigned to this game are listed below. Use Add Player "
+            "to include anyone from the selected team's roster, including players "
+            "from another season. Blank values remain unknown; zero is recorded."
         )
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
