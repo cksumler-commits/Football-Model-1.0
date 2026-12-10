@@ -1284,11 +1284,9 @@ def _ensure_import_player_membership(
         cur.execute(
             """
             INSERT INTO roster_memberships (
-                organization_id, roster_id, player_id, jersey_number,
-                height_inches, weight_lbs, classification, major, hometown,
-                high_school, previous_school
+                organization_id, roster_id, player_id, jersey_number
             )
-            VALUES (%s, %s, %s, %s, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
+            VALUES (%s, %s, %s, %s)
             RETURNING id
             """,
             (organization_id, roster_id, player_id, jersey),
