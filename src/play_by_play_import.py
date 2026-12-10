@@ -1537,7 +1537,7 @@ def _apply_split_correction(
             cur.execute(
                 """
                 SELECT quarter, game_time, down, distance, rpn,
-                       yards_gained, result_reason, event_type
+                       yards_gained, result_reason, event_type, possession_team_id
                 FROM plays
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 FOR UPDATE
@@ -1551,6 +1551,9 @@ def _apply_split_correction(
                 values["quarter"], values["game_time"], values["down"],
                 values["distance"], values["rpn"], values["yards_gained"],
                 values["result_reason"], values["event_type"],
+                _resolve_possession_team_id(
+                    cur, organization_id, event.get("possession_team_name")
+                ),
             ]
             if not overwrite_existing and any(
                 old not in (None, "") and new not in (None, "") and old != new
@@ -1561,7 +1564,7 @@ def _apply_split_correction(
                     "Enable the explicit overwrite option and try again."
                 )
             merged = [
-                new if overwrite_existing or old in (None, "") else old
+                new if new is not None and (overwrite_existing or old in (None, "")) else old
                 for old, new in zip(current, proposed)
             ]
             cur.execute(
@@ -1569,7 +1572,8 @@ def _apply_split_correction(
                 UPDATE plays
                 SET quarter = %s, game_time = %s, down = %s,
                     distance = %s, rpn = %s, yards_gained = %s,
-                    result_reason = %s, event_type = %s
+                    result_reason = %s, event_type = %s,
+                    possession_team_id = %s
                 WHERE id = %s AND organization_id = %s AND game_id = %s
                 """,
                 tuple(merged) + (existing_play_id, organization_id, game_id),
