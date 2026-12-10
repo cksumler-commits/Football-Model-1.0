@@ -26,7 +26,7 @@ from player_identity import resolve_player
 
 
 def sync_game_roster_participants(cur, organization_id, game_id):
-    """Idempotently add active seasonal-roster players to a game's player pool."""
+    """Idempotently add seasonal-roster players, including archived seasons, to a game."""
     cur.execute(
         """
         SELECT season, home_team_id, away_team_id
