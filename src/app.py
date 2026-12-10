@@ -3827,11 +3827,23 @@ class FootballApp(QMainWindow):
                     SELECT id, name
                     FROM teams
                     WHERE organization_id = %s
+                      AND archived_at IS NULL
                     ORDER BY name
                     """,
                     (self.organization_id,),
                 )
                 teams = cur.fetchall()
+
+                cur.execute(
+                    """
+                    SELECT id, name
+                    FROM teams
+                    WHERE organization_id = %s
+                    ORDER BY name
+                    """,
+                    (self.organization_id,),
+                )
+                all_teams = cur.fetchall()
 
                 cur.execute(
                     """
@@ -3845,6 +3857,7 @@ class FootballApp(QMainWindow):
                 main_team_id = row[0] if row else None
 
         self._team_options = teams
+        self._all_team_options = all_teams
         self.team_perspective_selector.blockSignals(True)
         self.team_perspective_selector.clear()
         self.team_perspective_selector.addItem("All Teams", None)
@@ -3936,7 +3949,9 @@ class FootballApp(QMainWindow):
                 """
                 SELECT id
                 FROM teams
-                WHERE id = %s AND organization_id = %s
+                WHERE id = %s
+                  AND organization_id = %s
+                  AND archived_at IS NULL
                 """,
                 (team_id, self.organization_id),
             )
@@ -3954,6 +3969,7 @@ class FootballApp(QMainWindow):
             SELECT id
             FROM teams
             WHERE organization_id = %s
+              AND archived_at IS NULL
               AND LOWER(TRIM(name)) = LOWER(TRIM(%s))
             ORDER BY id
             LIMIT 2
@@ -4019,13 +4035,14 @@ class FootballApp(QMainWindow):
         for game_id, game_name, home_id, away_id in games:
             label = game_name
             if home_id is not None or away_id is not None:
+                team_labels = getattr(self, "_all_team_options", self._team_options)
                 home_name = next(
-                    (name for team_id, name in self._team_options if team_id == home_id),
-                    "Unassigned",
+                    (name for team_id, name in team_labels if team_id == home_id),
+                    "Archived / unavailable team" if home_id is not None else "Unassigned",
                 )
                 away_name = next(
-                    (name for team_id, name in self._team_options if team_id == away_id),
-                    "Unassigned",
+                    (name for team_id, name in team_labels if team_id == away_id),
+                    "Archived / unavailable team" if away_id is not None else "Unassigned",
                 )
                 label = f"{game_name} — {away_name} at {home_name}"
             self.game_selector.addItem(label, game_id)
