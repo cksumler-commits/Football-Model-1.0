@@ -3364,61 +3364,6 @@ class RosterMembershipManagementDialog(QDialog):
                 f"Could not {action} membership:\n\n{error}",
             )
 
-                             THEN CAST(rm.jersey_number AS INTEGER) END NULLS LAST,
-                             LOWER(p.full_name), rm.id
-                    """
-                    cur.execute(query, params)
-                    records = cur.fetchall()
-
-            table = self.roster_sheet_table
-            table.setRowCount(len(records) + 5)
-            for row, record in enumerate(records):
-                (
-                    membership_id, player_id, jersey, full_name, position,
-                    height_inches, weight, classification, hometown,
-                    high_school, previous_school, major, archived_at,
-                ) = record
-                height = (
-                    f"{height_inches // 12}'{height_inches % 12}\""
-                    if height_inches else ""
-                )
-                values = [
-                    jersey or "", full_name or "", position or "", height,
-                    weight or "", classification or "", hometown or "",
-                    high_school or "", previous_school or "", major or "",
-                    "Archived" if archived_at else "Active",
-                ]
-                for column, value in enumerate(values):
-                    item = QTableWidgetItem(str(value))
-                    if column == 10:
-                        item.setFlags(
-                            Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-                        )
-                    table.setItem(row, column, item)
-                header_item = QTableWidgetItem(str(row + 1))
-                header_item.setData(Qt.ItemDataRole.UserRole, membership_id)
-                header_item.setData(Qt.ItemDataRole.UserRole + 1, player_id)
-                table.setVerticalHeaderItem(row, header_item)
-            for row in range(len(records), table.rowCount()):
-                for column in range(table.columnCount() - 1):
-                    if table.item(row, column) is None:
-                        table.setItem(row, column, QTableWidgetItem(""))
-                header_item = QTableWidgetItem(str(row + 1))
-                header_item.setData(Qt.ItemDataRole.UserRole, None)
-                header_item.setData(Qt.ItemDataRole.UserRole + 1, None)
-                table.setVerticalHeaderItem(row, header_item)
-                status_item = QTableWidgetItem("")
-                status_item.setFlags(
-                    Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-                )
-                table.setItem(row, 10, status_item)
-            table.resizeColumnsToContents()
-            table.setCurrentCell(len(records), 0)
-        except Exception as error:
-            QMessageBox.critical(
-                self, "Roster Sheet Load Error",
-                f"Could not load the editable roster sheet:\n\n{error}",
-            )
 
     def save_roster_sheet(self):
         table = self.roster_sheet_table
