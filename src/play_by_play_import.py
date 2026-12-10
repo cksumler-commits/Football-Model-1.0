@@ -1530,6 +1530,7 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         )
         if role is None:
             continue
+        segment = description[match.end():next_start]
         roles = [(role, side)]
         prefix = description[max(0, match.start() - 72):match.start()].casefold()
         if role == "defensive_returner" and (
@@ -1545,7 +1546,6 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
         ):
             roles.append(("lateral_passer", side))
 
-        segment = description[match.end():next_start]
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
             r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
