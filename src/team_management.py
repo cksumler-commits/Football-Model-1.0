@@ -1,4 +1,6 @@
-from PySide6.QtCore import Qt
+import re\n\nfrom PySide6.QtCore import Qt
+from team_identity import normalize_team_name, save_team_alias
+
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -43,9 +45,9 @@ class TeamManagementDialog(QDialog):
         main_layout.addWidget(explanation)
 
         content_layout = QHBoxLayout()
-        self.team_table = QTableWidget(0, 5)
+        self.team_table = QTableWidget(0, 6)
         self.team_table.setHorizontalHeaderLabels(
-            ["Team Name", "Abbreviation", "Conference", "Division", "Status"]
+            ["Team Name", "Abbreviation", "Conference", "Division", "Alternate Names", "Status"]
         )
         self.team_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -72,6 +74,11 @@ class TeamManagementDialog(QDialog):
         self.abbreviation_input = QLineEdit()
         self.abbreviation_input.setPlaceholderText("e.g. ARST")
         editor_layout.addWidget(self.abbreviation_input)
+
+        editor_layout.addWidget(QLabel("Alternate Names / Nicknames"))
+        self.aliases_input = QLineEdit()
+        self.aliases_input.setPlaceholderText("Comma-separated: Golden Lions, UAPB")
+        editor_layout.addWidget(self.aliases_input)
 
         editor_layout.addWidget(QLabel("Conference"))
         self.conference_input = QLineEdit()
@@ -146,6 +153,13 @@ class TeamManagementDialog(QDialog):
                             COALESCE(abbreviation, ''),
                             COALESCE(conference, ''),
                             COALESCE(division, ''),
+                            COALESCE((
+                                SELECT STRING_AGG(alias_value, ', ' ORDER BY alias_value)
+                                FROM team_identity_aliases a
+                                WHERE a.organization_id = teams.organization_id
+                                  AND a.team_id = teams.id
+                                  AND a.verification_status = 'verified'
+                            ), ''),
                             archived_at
                         FROM teams
                         WHERE organization_id = %s
@@ -156,11 +170,11 @@ class TeamManagementDialog(QDialog):
                     teams = cur.fetchall()
 
             self.team_table.setRowCount(0)
-            for team_id, name, abbreviation, conference, division, archived_at in teams:
+            for team_id, name, abbreviation, conference, division, aliases, archived_at in teams:
                 row = self.team_table.rowCount()
                 self.team_table.insertRow(row)
                 values = [
-                    name, abbreviation, conference, division,
+                    name, abbreviation, conference, division, aliases,
                     "Archived" if archived_at is not None else "Active",
                 ]
                 for column, value in enumerate(values):
@@ -205,6 +219,7 @@ class TeamManagementDialog(QDialog):
         self.abbreviation_input.setText(self.team_table.item(row, 1).text())
         self.conference_input.setText(self.team_table.item(row, 2).text())
         self.division_input.setText(self.team_table.item(row, 3).text())
+        self.aliases_input.setText(self.team_table.item(row, 4).text())
         self.status_label.setText(
             f"Editing {'archived' if self.selected_team_archived else 'active'} "
             f"team ID {team_id}."
@@ -219,6 +234,7 @@ class TeamManagementDialog(QDialog):
         self.abbreviation_input.clear()
         self.conference_input.clear()
         self.division_input.clear()
+        self.aliases_input.clear()
         self.name_input.setFocus()
         self.status_label.setText("New team. Enter its information and save.")
         self._update_lifecycle_buttons()
@@ -228,6 +244,11 @@ class TeamManagementDialog(QDialog):
         abbreviation = self.abbreviation_input.text().strip() or None
         conference = self.conference_input.text().strip() or None
         division = self.division_input.text().strip() or None
+        alias_values = [
+            value.strip()
+            for value in re.split(r"[,;\\n]+", self.aliases_input.text())
+            if value.strip()
+        ]
         if not name:
             QMessageBox.warning(
                 self, "Team Name Required",
@@ -281,6 +302,31 @@ class TeamManagementDialog(QDialog):
                             )
                         team_id = result[0]
                         message = f"Updated team: {name}"
+
+                    cur.execute(
+                        """
+                        DELETE FROM team_identity_aliases
+                        WHERE organization_id = %s AND team_id = %s
+                        """,
+                        (self.organization_id, team_id),
+                    )
+                    canonical_values = {
+                        normalize_team_name(name),
+                        normalize_team_name(abbreviation),
+                    }
+                    if canonical_values.intersection({
+                        "uapb", "universityofarkansasatpinebluff", "goldenlions"
+                    }):
+                        alias_values.extend([
+                            "UAPB",
+                            "Golden Lions",
+                            "University of Arkansas at Pine Bluff",
+                        ])
+                    for alias in dict.fromkeys(alias_values):
+                        save_team_alias(
+                            cur, self.organization_id, team_id, alias,
+                            alias_type="nickname",
+                        )
 
             self.refresh_teams(select_team_id=team_id)
             self.status_label.setText(message)
