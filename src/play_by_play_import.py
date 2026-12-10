@@ -518,7 +518,11 @@ def _infer_participant_role(
         return "holder", "special_teams"
     if "lateral" in prefix and "to" in suffix:
         return "lateral_passer", "offense"
-    if "caught by" in prefix or "reception by" in prefix:
+    if (
+        "caught by" in prefix
+        or "reception by" in prefix
+        or re.search(r"\b(?:complete(?:d)?\s+to|pass\s+to|intended\s+for|targeted\s+to)\s*$", prefix)
+    ):
         return "receiver", "offense"
     if "pass" in suffix and not re.search(r"\b(?:incomplete|complete)\b", suffix):
         return "passer", "offense"
