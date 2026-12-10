@@ -1605,10 +1605,8 @@ class RosterMembershipManagementDialog(QDialog):
 
     def review_existing_player_updates(self, records):
         """Compare incoming player and staff values with saved seasonal memberships."""
-        records = [
-            normalize_roster_import_record(record)
-            for record in (records or [])
-        ]
+        for record_index, record in enumerate(records or []):
+            records[record_index] = normalize_roster_import_record(record)
         changes = []
         try:
             with self.get_connection() as conn:
