@@ -3971,28 +3971,49 @@ class FootballApp(QMainWindow):
 
 
     def _ensure_uapb_team_option(self, cur):
-        """Expose UAPB as one canonical program with Golden Lions as its alias."""
+        """Expose UAPB as one canonical program with its known aliases."""
+        alias_labels = (
+            "Golden Lions",
+            "Arkansas-Pine Bluff",
+            "University of Arkansas-Pine Bluff",
+        )
+        uapb_keys = {
+            "uapb",
+            "goldenlions",
+            "arkansaspinebluff",
+            "universityofarkansasatpinebluff",
+            "universityofarkansaspinebluff",
+        }
+
         resolution = resolve_team(cur, self.organization_id, "UAPB")
         if resolution["status"] == "ambiguous":
             return None
         if resolution["status"] == "matched":
             team_id = resolution["team_id"]
         else:
-            nickname_resolution = resolve_team(
-                cur, self.organization_id, "Golden Lions"
-            )
-            if nickname_resolution["status"] == "ambiguous":
-                return None
-            if nickname_resolution["status"] == "matched":
-                team_id = nickname_resolution["team_id"]
-            else:
-                archived = resolve_team(
-                    cur, self.organization_id, "UAPB", include_archived=True
+            matched_ids = set()
+            for alias in alias_labels:
+                alias_resolution = resolve_team(
+                    cur, self.organization_id, alias
                 )
-                if archived["status"] == "matched":
+                if alias_resolution["status"] == "ambiguous":
                     return None
-                if archived["status"] == "ambiguous":
-                    return None
+                if alias_resolution["status"] == "matched":
+                    matched_ids.add(alias_resolution["team_id"])
+            if len(matched_ids) > 1:
+                return None
+            if matched_ids:
+                team_id = next(iter(matched_ids))
+            else:
+                for alias in ("UAPB", *alias_labels):
+                    archived = resolve_team(
+                        cur,
+                        self.organization_id,
+                        alias,
+                        include_archived=True,
+                    )
+                    if archived["status"] in {"matched", "ambiguous"}:
+                        return None
                 cur.execute(
                     """
                     INSERT INTO teams (organization_id, name, abbreviation)
@@ -4016,31 +4037,44 @@ class FootballApp(QMainWindow):
             (team_id, self.organization_id),
         )
         canonical_row = cur.fetchone()
-        if canonical_row and normalize_team_name(canonical_row[0]) in {
-            "uapb", "goldenlions"
-        }:
-            cur.execute(
-                """
-                UPDATE teams
-                SET name = %s,
-                    abbreviation = COALESCE(NULLIF(abbreviation, ''), 'UAPB')
-                WHERE id = %s AND organization_id = %s
-                """,
-                (
-                    "University of Arkansas at Pine Bluff",
-                    team_id,
+        if canonical_row is None:
+            return None
+        existing_name, existing_abbreviation = canonical_row
+        existing_key = normalize_team_name(existing_name)
+        abbreviation_key = normalize_team_name(existing_abbreviation)
+        if existing_key not in uapb_keys and abbreviation_key != "uapb":
+            # A stray alias should never cause an unrelated team to be renamed.
+            return None
+
+        cur.execute(
+            """
+            UPDATE teams
+            SET name = %s, abbreviation = 'UAPB'
+            WHERE id = %s AND organization_id = %s
+            """,
+            (
+                "University of Arkansas at Pine Bluff",
+                team_id,
+                self.organization_id,
+            ),
+        )
+        aliases_to_save = list(alias_labels)
+        if existing_abbreviation and abbreviation_key != "uapb":
+            aliases_to_save.append(existing_abbreviation)
+        for alias in aliases_to_save:
+            try:
+                save_team_alias(
+                    cur,
                     self.organization_id,
-                ),
-            )
-        try:
-            save_team_alias(
-                cur, self.organization_id, team_id, "Golden Lions",
-                alias_type="nickname",
-            )
-        except ValueError:
-            # Preserve conflicting historical identities for manual cleanup.
-            pass
+                    team_id,
+                    alias,
+                    alias_type="nickname",
+                )
+            except ValueError:
+                # Preserve conflicting historical identities for manual cleanup.
+                pass
         return team_id
+
 
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
