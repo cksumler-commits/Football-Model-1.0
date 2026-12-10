@@ -5220,9 +5220,16 @@ class FootballApp(QMainWindow):
             self.refresh_team_perspectives()
             self.refresh_games()
             index = self.game_selector.findData(created_game[0])
+            if index < 0:
+                # A previously selected team perspective can hide a newly
+                # created matchup. Switch to All Teams so its prepared plays
+                # are immediately available in the Play Log.
+                self.team_perspective_selector.setCurrentIndex(0)
+                self.refresh_games()
+                index = self.game_selector.findData(created_game[0])
             if index >= 0:
                 self.game_selector.setCurrentIndex(index)
-            self.load_game()
+                self.load_game()
             self.refresh_central_report_games()
             self.refresh_season_selector()
             self.refresh_central_report_seasons()
