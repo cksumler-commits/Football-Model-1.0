@@ -14,39 +14,38 @@ from PySide6.QtWidgets import (
 
 
 class TeamManagementDialog(QDialog):
-    """
-    Organization-scoped team management.
-
-    Pass the existing application's get_connection function into this dialog
-    rather than creating a second database configuration.
-    """
+    """Organization-scoped team management with archive and safe purge."""
 
     def __init__(self, organization_id, get_connection, parent=None):
         super().__init__(parent)
-
         self.organization_id = organization_id
         self.get_connection = get_connection
         self.selected_team_id = None
+        self.selected_team_archived = False
 
         self.setWindowTitle("Team Management")
-        self.resize(900, 560)
-
+        self.resize(1050, 620)
         self.build_ui()
         self.refresh_teams()
 
     def build_ui(self):
         main_layout = QVBoxLayout(self)
-
         heading = QLabel("Team Management")
         heading.setStyleSheet("font-size: 20px; font-weight: bold;")
         main_layout.addWidget(heading)
 
-        content_layout = QHBoxLayout()
+        explanation = QLabel(
+            "Archived teams are hidden from active team selectors but remain "
+            "available to preserve historical games and statistics. Permanent "
+            "deletion is allowed only when no historical records reference the team."
+        )
+        explanation.setWordWrap(True)
+        main_layout.addWidget(explanation)
 
-        # Team list
-        self.team_table = QTableWidget(0, 4)
+        content_layout = QHBoxLayout()
+        self.team_table = QTableWidget(0, 5)
         self.team_table.setHorizontalHeaderLabels(
-            ["Team Name", "Abbreviation", "Conference", "Division"]
+            ["Team Name", "Abbreviation", "Conference", "Division", "Status"]
         )
         self.team_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -62,10 +61,8 @@ class TeamManagementDialog(QDialog):
         self.team_table.cellClicked.connect(self.load_selected_team)
         content_layout.addWidget(self.team_table, 3)
 
-        # Team editor
         editor = QWidget()
         editor_layout = QVBoxLayout(editor)
-
         editor_layout.addWidget(QLabel("Team Name *"))
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("e.g. Arkansas State")
@@ -87,7 +84,6 @@ class TeamManagementDialog(QDialog):
         editor_layout.addWidget(self.division_input)
 
         editor_layout.addSpacing(12)
-
         self.new_button = QPushButton("New Team")
         self.new_button.clicked.connect(self.clear_form)
         editor_layout.addWidget(self.new_button)
@@ -96,30 +92,47 @@ class TeamManagementDialog(QDialog):
         self.save_button.clicked.connect(self.save_team)
         editor_layout.addWidget(self.save_button)
 
-        self.delete_button = QPushButton("Delete Team")
+        self.archive_button = QPushButton("Archive Team")
+        self.archive_button.clicked.connect(self.archive_team)
+        editor_layout.addWidget(self.archive_button)
+
+        self.restore_button = QPushButton("Restore Team")
+        self.restore_button.clicked.connect(self.restore_team)
+        editor_layout.addWidget(self.restore_button)
+
+        self.delete_button = QPushButton("Permanently Delete Archived Team")
         self.delete_button.clicked.connect(self.delete_team)
         editor_layout.addWidget(self.delete_button)
 
         self.refresh_button = QPushButton("Refresh Teams")
         self.refresh_button.clicked.connect(self.refresh_teams)
         editor_layout.addWidget(self.refresh_button)
-
         editor_layout.addStretch()
         content_layout.addWidget(editor, 2)
-
         main_layout.addLayout(content_layout)
 
         self.status_label = QLabel("Ready.")
         main_layout.addWidget(self.status_label)
-
         close_layout = QHBoxLayout()
         close_layout.addStretch()
-
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.accept)
         close_layout.addWidget(close_button)
-
         main_layout.addLayout(close_layout)
+
+        self._update_lifecycle_buttons()
+
+    def _update_lifecycle_buttons(self):
+        has_selection = self.selected_team_id is not None
+        self.archive_button.setEnabled(
+            has_selection and not self.selected_team_archived
+        )
+        self.restore_button.setEnabled(
+            has_selection and self.selected_team_archived
+        )
+        self.delete_button.setEnabled(
+            has_selection and self.selected_team_archived
+        )
 
     def refresh_teams(self, select_team_id=None):
         try:
@@ -132,24 +145,24 @@ class TeamManagementDialog(QDialog):
                             name,
                             COALESCE(abbreviation, ''),
                             COALESCE(conference, ''),
-                            COALESCE(division, '')
+                            COALESCE(division, ''),
+                            archived_at
                         FROM teams
                         WHERE organization_id = %s
-                        ORDER BY name
+                        ORDER BY (archived_at IS NOT NULL), name
                         """,
                         (self.organization_id,),
                     )
                     teams = cur.fetchall()
 
             self.team_table.setRowCount(0)
-
-            for team in teams:
-                team_id, name, abbreviation, conference, division = team
+            for team_id, name, abbreviation, conference, division, archived_at in teams:
                 row = self.team_table.rowCount()
                 self.team_table.insertRow(row)
-
-                values = [name, abbreviation, conference, division]
-
+                values = [
+                    name, abbreviation, conference, division,
+                    "Archived" if archived_at is not None else "Active",
+                ]
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value or ""))
                     if column == 0:
@@ -157,7 +170,6 @@ class TeamManagementDialog(QDialog):
                     self.team_table.setItem(row, column, item)
 
             self.team_table.resizeColumnsToContents()
-
             if select_team_id is not None:
                 for row in range(self.team_table.rowCount()):
                     item = self.team_table.item(row, 0)
@@ -166,65 +178,63 @@ class TeamManagementDialog(QDialog):
                         self.load_selected_team(row, 0)
                         break
 
-            self.status_label.setText(f"{len(teams)} team(s) loaded.")
-
+            self.status_label.setText(
+                f"{len(teams)} team(s) loaded, including archived records."
+            )
+            if select_team_id is None:
+                self.clear_form()
         except Exception as error:
             QMessageBox.critical(
-                self,
-                "Team Load Error",
+                self, "Team Load Error",
                 f"Could not load teams:\n\n{error}",
             )
 
     def load_selected_team(self, row, column=0):
         item = self.team_table.item(row, 0)
-
         if item is None:
             return
-
         team_id = item.data(Qt.ItemDataRole.UserRole)
-
         if team_id is None:
             return
 
         self.selected_team_id = team_id
-
+        self.selected_team_archived = (
+            self.team_table.item(row, 4).text() == "Archived"
+        )
         self.name_input.setText(self.team_table.item(row, 0).text())
         self.abbreviation_input.setText(self.team_table.item(row, 1).text())
         self.conference_input.setText(self.team_table.item(row, 2).text())
         self.division_input.setText(self.team_table.item(row, 3).text())
-
-        self.status_label.setText(f"Editing team ID {team_id}.")
+        self.status_label.setText(
+            f"Editing {'archived' if self.selected_team_archived else 'active'} "
+            f"team ID {team_id}."
+        )
+        self._update_lifecycle_buttons()
 
     def clear_form(self):
         self.selected_team_id = None
+        self.selected_team_archived = False
         self.team_table.clearSelection()
-
         self.name_input.clear()
         self.abbreviation_input.clear()
         self.conference_input.clear()
         self.division_input.clear()
-
         self.name_input.setFocus()
         self.status_label.setText("New team. Enter its information and save.")
+        self._update_lifecycle_buttons()
 
     def save_team(self):
         name = self.name_input.text().strip()
-        abbreviation = self.abbreviation_input.text().strip()
-        conference = self.conference_input.text().strip()
-        division = self.division_input.text().strip()
-
+        abbreviation = self.abbreviation_input.text().strip() or None
+        conference = self.conference_input.text().strip() or None
+        division = self.division_input.text().strip() or None
         if not name:
             QMessageBox.warning(
-                self,
-                "Team Name Required",
+                self, "Team Name Required",
                 "Enter a team name before saving.",
             )
             self.name_input.setFocus()
             return
-
-        abbreviation = abbreviation or None
-        conference = conference or None
-        division = division or None
 
         try:
             with self.get_connection() as conn:
@@ -233,32 +243,24 @@ class TeamManagementDialog(QDialog):
                         cur.execute(
                             """
                             INSERT INTO teams (
-                                organization_id,
-                                name,
-                                abbreviation,
-                                conference,
-                                division
+                                organization_id, name, abbreviation,
+                                conference, division
                             )
                             VALUES (%s, %s, %s, %s, %s)
                             RETURNING id
                             """,
                             (
-                                self.organization_id,
-                                name,
-                                abbreviation,
-                                conference,
-                                division,
+                                self.organization_id, name, abbreviation,
+                                conference, division,
                             ),
                         )
                         team_id = cur.fetchone()[0]
                         message = f"Created team: {name}"
-
                     else:
                         cur.execute(
                             """
                             UPDATE teams
-                            SET
-                                name = %s,
+                            SET name = %s,
                                 abbreviation = %s,
                                 conference = %s,
                                 division = %s,
@@ -268,123 +270,220 @@ class TeamManagementDialog(QDialog):
                             RETURNING id
                             """,
                             (
-                                name,
-                                abbreviation,
-                                conference,
-                                division,
-                                self.selected_team_id,
-                                self.organization_id,
+                                name, abbreviation, conference, division,
+                                self.selected_team_id, self.organization_id,
                             ),
                         )
-
                         result = cur.fetchone()
-
                         if result is None:
                             raise ValueError(
-                                "The selected team was not found in your "
-                                "organization. Refresh the list and try again."
+                                "The selected team was not found in your organization."
                             )
-
                         team_id = result[0]
                         message = f"Updated team: {name}"
 
             self.refresh_teams(select_team_id=team_id)
             self.status_label.setText(message)
-
         except Exception as error:
             QMessageBox.critical(
-                self,
-                "Team Save Error",
+                self, "Team Save Error",
                 (
-                    "Could not save the team.\n\n"
-                    "Check that the team name isn't already being used "
-                    "in your organization.\n\n"
-                    f"Details: {error}"
+                    "Could not save the team. Check whether its name is already "
+                    f"in use in your organization.\n\nDetails: {error}"
                 ),
             )
 
-    def delete_team(self):
-        if self.selected_team_id is None:
-            QMessageBox.information(
-                self,
-                "Select a Team",
-                "Select a team before deleting it.",
-            )
+    def archive_team(self):
+        if self.selected_team_id is None or self.selected_team_archived:
             return
-
         team_name = self.name_input.text().strip()
-
+        answer = QMessageBox.question(
+            self, "Archive Team",
+            (
+                f"Archive {team_name}?\n\n"
+                "It will disappear from active team selectors. Existing games, "
+                "rosters, and statistics will remain intact."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
                         """
-                        SELECT COUNT(*)
-                        FROM team_rosters
-                        WHERE team_id = %s
+                        UPDATE teams
+                        SET archived_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s
                           AND organization_id = %s
+                          AND archived_at IS NULL
+                        RETURNING id
                         """,
-                        (
-                            self.selected_team_id,
-                            self.organization_id,
-                        ),
+                        (self.selected_team_id, self.organization_id),
                     )
-                    roster_count = cur.fetchone()[0]
-
-            if roster_count > 0:
-                QMessageBox.warning(
-                    self,
-                    "Team Cannot Be Deleted",
-                    (
-                        f"{team_name} has {roster_count} roster(s) attached.\n\n"
-                        "Teams with roster history cannot be deleted. "
-                        "Roster archiving and team lifecycle management "
-                        "will be added in a later step."
-                    ),
-                )
-                return
-
-            answer = QMessageBox.question(
-                self,
-                "Confirm Team Deletion",
-                (
-                    f"Delete {team_name} permanently?\n\n"
-                    "This cannot be undone."
-                ),
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
+                    if cur.fetchone() is None:
+                        raise ValueError("The team is no longer active.")
+                    cur.execute(
+                        """
+                        UPDATE organizations
+                        SET main_team_id = NULL,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s AND main_team_id = %s
+                        """,
+                        (self.organization_id, self.selected_team_id),
+                    )
+            self.refresh_teams(select_team_id=self.selected_team_id)
+            self.status_label.setText(f"Archived team: {team_name}")
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Team Archive Error",
+                f"Could not archive the team:\n\n{error}",
             )
 
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-
+    def restore_team(self):
+        if self.selected_team_id is None or not self.selected_team_archived:
+            return
+        team_name = self.name_input.text().strip()
+        try:
             with self.get_connection() as conn:
                 with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE teams
+                        SET archived_at = NULL,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s
+                          AND organization_id = %s
+                          AND archived_at IS NOT NULL
+                        RETURNING id
+                        """,
+                        (self.selected_team_id, self.organization_id),
+                    )
+                    if cur.fetchone() is None:
+                        raise ValueError("The team is no longer archived.")
+            self.refresh_teams(select_team_id=self.selected_team_id)
+            self.status_label.setText(f"Restored team: {team_name}")
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Team Restore Error",
+                f"Could not restore the team:\n\n{error}",
+            )
+
+    def delete_team(self):
+        if self.selected_team_id is None:
+            QMessageBox.information(
+                self, "Select a Team",
+                "Select an archived team before deleting it.",
+            )
+            return
+        if not self.selected_team_archived:
+            QMessageBox.warning(
+                self, "Team Must Be Archived",
+                "Only archived teams can be permanently deleted.",
+            )
+            return
+
+        team_id = self.selected_team_id
+        team_name = self.name_input.text().strip()
+        try:
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT archived_at
+                        FROM teams
+                        WHERE id = %s AND organization_id = %s
+                        FOR UPDATE
+                        """,
+                        (team_id, self.organization_id),
+                    )
+                    row = cur.fetchone()
+                    if row is None or row[0] is None:
+                        raise ValueError(
+                            "The team must still be archived before deletion."
+                        )
+
+                    # Historical references are deliberately not cascaded or nulled.
+                    cur.execute(
+                        """
+                        SELECT
+                            (SELECT COUNT(*) FROM team_rosters
+                             WHERE team_id = %s AND organization_id = %s),
+                            (SELECT COUNT(*) FROM games
+                             WHERE organization_id = %s
+                               AND (home_team_id = %s OR away_team_id = %s)),
+                            (SELECT COUNT(*) FROM plays
+                             WHERE organization_id = %s AND possession_team_id = %s),
+                            (SELECT COUNT(*) FROM game_player_participation
+                             WHERE organization_id = %s AND team_id = %s),
+                            (SELECT COUNT(*) FROM play_import_participant_candidates
+                             WHERE organization_id = %s AND team_id = %s),
+                            (SELECT COUNT(*) FROM team_game_stat_records
+                             WHERE organization_id = %s AND team_id = %s),
+                            (SELECT COUNT(*) FROM organizations
+                             WHERE id = %s AND main_team_id = %s)
+                        """,
+                        (
+                            team_id, self.organization_id,
+                            self.organization_id, team_id, team_id,
+                            self.organization_id, team_id,
+                            self.organization_id, team_id,
+                            self.organization_id, team_id,
+                            self.organization_id, team_id,
+                        ),
+                    )
+                    counts = cur.fetchone()
+                    labels = [
+                        "seasonal rosters", "home/away game records",
+                        "play possession records", "game participation records",
+                        "import participant evidence",
+                        "team game statistics", "organization main-team settings",
+                    ]
+                    references = [
+                        f"{label}: {count}"
+                        for label, count in zip(labels, counts)
+                        if count
+                    ]
+                    if references:
+                        raise ValueError(
+                            "This archived team still has historical references. "
+                            "They must be retained to protect game and player history:\n"
+                            + "\n".join(references)
+                        )
+
+                    answer = QMessageBox.question(
+                        self, "Permanently Delete Archived Team",
+                        (
+                            f"Permanently delete {team_name}?\n\n"
+                            "This action cannot be undone. No historical records "
+                            "reference this team."
+                        ),
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No,
+                    )
+                    if answer != QMessageBox.StandardButton.Yes:
+                        return
+
                     cur.execute(
                         """
                         DELETE FROM teams
                         WHERE id = %s
                           AND organization_id = %s
+                          AND archived_at IS NOT NULL
                         """,
-                        (
-                            self.selected_team_id,
-                            self.organization_id,
-                        ),
+                        (team_id, self.organization_id),
                     )
-
                     if cur.rowcount != 1:
-                        raise ValueError(
-                            "The team was not found or was already deleted."
-                        )
+                        raise ValueError("The archived team was not deleted.")
 
             self.clear_form()
             self.refresh_teams()
-            self.status_label.setText(f"Deleted team: {team_name}")
-
+            self.status_label.setText(f"Permanently deleted archived team: {team_name}")
         except Exception as error:
-            QMessageBox.critical(
-                self,
-                "Team Delete Error",
-                f"Could not delete the team:\n\n{error}",
+            QMessageBox.warning(
+                self, "Team Could Not Be Deleted",
+                str(error),
             )
