@@ -68,7 +68,7 @@ class RosterSheetTable(QTableWidget):
             for row_offset, values in enumerate(matrix):
                 for column_offset, value in enumerate(values):
                     column = start_column + column_offset
-                    if column >= self.columnCount():
+                    if column >= self.columnCount() - 1:
                         continue
                     self.setItem(
                         start_row + row_offset,
@@ -1654,7 +1654,7 @@ class RosterMembershipManagementDialog(QDialog):
                             continue
                         cur.execute(
                             """
-                            SELECT rm.id, rm.jersey_number, rm.height_inches,
+                            SELECT rm.id, rm.jersey_number, rm.position, rm.height_inches,
                                    rm.weight_lbs, rm.classification, rm.major,
                                    rm.hometown, rm.high_school, rm.previous_school
                             FROM players p
@@ -1678,18 +1678,20 @@ class RosterMembershipManagementDialog(QDialog):
                         membership_id = membership[0]
                         existing = {
                             "jersey_number": membership[1],
-                            "height_inches": membership[2],
-                            "weight_lbs": membership[3],
-                            "classification": membership[4],
-                            "major": membership[5],
-                            "hometown": membership[6],
-                            "high_school": membership[7],
-                            "previous_school": membership[8],
+                            "position": membership[2],
+                            "height_inches": membership[3],
+                            "weight_lbs": membership[4],
+                            "classification": membership[5],
+                            "major": membership[6],
+                            "hometown": membership[7],
+                            "high_school": membership[8],
+                            "previous_school": membership[9],
                         }
                         incoming = {
                             "jersey_number": str(record.get("jersey_number") or "").strip() or None,
-                            "height_inches": self._parse_pdf_height_inches(record.get("height")),
-                            "weight_lbs": self._parse_pdf_weight(record.get("weight")),
+                            "position": str(record.get("position") or "").strip() or None,
+                            "height_inches": self._parse_pdf_height_inches(record.get("height") or record.get("height_inches")),
+                            "weight_lbs": self._parse_pdf_weight(record.get("weight") or record.get("weight_lbs")),
                             "classification": str(record.get("classification") or "").strip() or None,
                             "major": str(record.get("major") or "").strip() or None,
                             "hometown": str(record.get("hometown") or "").strip() or None,
@@ -1698,6 +1700,7 @@ class RosterMembershipManagementDialog(QDialog):
                         }
                         labels = {
                             "jersey_number": "Jersey Number",
+                            "position": "Position",
                             "height_inches": "Height",
                             "weight_lbs": "Weight",
                             "classification": "Classification",
@@ -2437,10 +2440,10 @@ class RosterMembershipManagementDialog(QDialog):
                     existing_membership = cur.fetchone()
                     is_new_membership = existing_membership is None
                     height_inches = self._parse_pdf_height_inches(
-                        record.get("height")
+                        record.get("height") or record.get("height_inches")
                     )
                     weight_lbs = self._parse_pdf_weight(
-                        record.get("weight")
+                        record.get("weight") or record.get("weight_lbs")
                     )
 
                     if is_new_membership:
@@ -2449,6 +2452,7 @@ class RosterMembershipManagementDialog(QDialog):
                         jersey_number = str(
                             record.get("jersey_number") or ""
                         ).strip().lstrip("#").strip() or None
+                        position = str(record.get("position") or "").strip() or None
                         classification = str(
                             record.get("classification") or ""
                         ).strip() or None
@@ -2502,7 +2506,7 @@ class RosterMembershipManagementDialog(QDialog):
                         counts["already_present"] += 1
                         accepted_updates = record.get("accepted_updates") or {}
                         allowed_update_fields = {
-                            "jersey_number", "height_inches", "weight_lbs",
+                            "jersey_number", "position", "height_inches", "weight_lbs",
                             "classification", "major", "hometown",
                             "high_school", "previous_school",
                         }
@@ -3007,6 +3011,7 @@ class RosterMembershipManagementDialog(QDialog):
                                 roster_id,
                                 player_id,
                                 jersey_number,
+                                position,
                                 height_inches,
                                 weight_lbs,
                                 classification,
@@ -3026,6 +3031,7 @@ class RosterMembershipManagementDialog(QDialog):
                                 self.roster_id,
                                 player_id,
                                 jersey_number,
+                                position,
                                 height_inches,
                                 weight_lbs,
                                 classification,
@@ -3062,6 +3068,7 @@ class RosterMembershipManagementDialog(QDialog):
                             """,
                             (
                                 jersey_number,
+                                position,
                                 height_inches,
                                 weight_lbs,
                                 classification,
@@ -3239,19 +3246,23 @@ class RosterMembershipManagementDialog(QDialog):
                 ]
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(str(value))
-                    if column == 0:
-                        item.setData(Qt.ItemDataRole.UserRole, membership_id)
-                    if column == 1:
-                        item.setData(Qt.ItemDataRole.UserRole, player_id)
                     if column == 10:
                         item.setFlags(
                             Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
                         )
                     table.setItem(row, column, item)
+                header_item = QTableWidgetItem(str(row + 1))
+                header_item.setData(Qt.ItemDataRole.UserRole, membership_id)
+                header_item.setData(Qt.ItemDataRole.UserRole + 1, player_id)
+                table.setVerticalHeaderItem(row, header_item)
             for row in range(len(records), table.rowCount()):
                 for column in range(table.columnCount() - 1):
                     if table.item(row, column) is None:
                         table.setItem(row, column, QTableWidgetItem(""))
+                header_item = QTableWidgetItem(str(row + 1))
+                header_item.setData(Qt.ItemDataRole.UserRole, None)
+                header_item.setData(Qt.ItemDataRole.UserRole + 1, None)
+                table.setVerticalHeaderItem(row, header_item)
                 status_item = QTableWidgetItem("")
                 status_item.setFlags(
                     Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
@@ -3279,6 +3290,8 @@ class RosterMembershipManagementDialog(QDialog):
                         jersey, full_name, position, height_text, weight_text, classification, hometown, high_school, previous_school, major = values
                         if not any(values):
                             continue
+                        if full_name.casefold() in {"player name", "name", "player"}:
+                            continue
                         if not full_name:
                             raise ValueError(
                                 f"Row {row + 1} has roster data but no player name."
@@ -3298,16 +3311,18 @@ class RosterMembershipManagementDialog(QDialog):
                         previous_school = previous_school or None
                         major = major or None
 
-                        membership_item = table.item(row, 0)
+                        header_item = table.verticalHeaderItem(row)
                         membership_id = (
-                            membership_item.data(Qt.ItemDataRole.UserRole)
-                            if membership_item else None
+                            header_item.data(Qt.ItemDataRole.UserRole)
+                            if header_item else None
                         )
-                        player_item = table.item(row, 1)
                         player_id = (
-                            player_item.data(Qt.ItemDataRole.UserRole)
-                            if player_item else None
+                            header_item.data(Qt.ItemDataRole.UserRole + 1)
+                            if header_item else None
                         )
+                        status_item = table.item(row, 10)
+                        if status_item and status_item.text().strip().casefold() == "archived":
+                            continue
 
                         if membership_id:
                             if not player_id:
@@ -4986,6 +5001,7 @@ class RosterMembershipManagementDialog(QDialog):
                                 roster_id,
                                 player_id,
                                 jersey_number,
+                                position,
                                 height_inches,
                                 weight_lbs,
                                 classification,
@@ -4996,7 +5012,7 @@ class RosterMembershipManagementDialog(QDialog):
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s
+                                %s, %s, %s, %s, %s, %s
                             )
                             RETURNING id
                             """,
@@ -5041,6 +5057,7 @@ class RosterMembershipManagementDialog(QDialog):
                             """,
                             (
                                 jersey_number,
+                                position,
                                 height_inches,
                                 weight_lbs,
                                 classification,
