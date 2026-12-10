@@ -1695,6 +1695,17 @@ class RosterMembershipManagementDialog(QDialog):
             for record in normalized
         )
         missing_count = len(normalized) - named_count
+        # Let the coach inspect and map the parser's actual output before
+        # presenting the final save confirmation. This is deliberately the
+        # last correction point before any roster records are written.
+        verification_dialog = RosterImportVerificationDialog(normalized, self)
+        if verification_dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        normalized = verification_dialog.get_records()
+
+        if not self.review_existing_player_updates(normalized):
+            return
+
         answer = QMessageBox.question(
             self,
             f"Confirm {source_type.title()} Roster Import",
@@ -1702,21 +1713,15 @@ class RosterMembershipManagementDialog(QDialog):
                 f"Import {player_count} player and {staff_count} staff candidate(s) "
                 f"into the {self.team_name} {self.season} roster?\n"
                 f"Records missing names and skipped: {missing_count}\n\n"
-                "Existing values change only when you explicitly approve them in the update review. "
-                "Missing source values are ignored, and source evidence is retained."
+                "Missing standard roster fields will be filled automatically. "
+                "Existing non-empty coach-entered values are preserved unless you "
+                "explicitly approve an update. Unrecognized fields are saved as "
+                "organization-specific custom fields, and source evidence is retained."
             ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        verification_dialog = RosterImportVerificationDialog(normalized, self)
-        if verification_dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        normalized = verification_dialog.get_records()
-
-        if not self.review_existing_player_updates(normalized):
             return
 
         try:
