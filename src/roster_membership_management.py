@@ -3022,7 +3022,7 @@ class RosterMembershipManagementDialog(QDialog):
                             )
                             VALUES (
                                 %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s
+                                %s, %s, %s, %s, %s, %s
                             )
                             RETURNING id
                             """,
