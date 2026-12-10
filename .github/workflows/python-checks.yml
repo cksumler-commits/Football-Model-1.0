@@ -8,6 +8,7 @@ on:
       - feature/roster-import-session-foundation
       - integration/complete-football-intelligence-platform-v2
       - feature/play-log-workflow-completion
+      - fix/play-by-play-extraction-completeness
   pull_request:
     branches:
       - feature/pdf-roster-import-integration
