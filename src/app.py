@@ -69,6 +69,7 @@ from play_log_calculations import (
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
+from player_identity import normalize_team_name, resolve_team, save_team_alias
 
 
 
@@ -3969,6 +3970,116 @@ class FootballApp(QMainWindow):
         dialog.exec()
 
 
+    def _ensure_uapb_team_option(self, cur):
+        """Expose UAPB as one canonical program with its known aliases."""
+        alias_labels = (
+            "Golden Lions",
+            "Arkansas-Pine Bluff",
+            "University of Arkansas-Pine Bluff",
+        )
+        lookup_labels = (
+            "University of Arkansas at Pine Bluff",
+            *alias_labels,
+        )
+        uapb_keys = {
+            "uapb",
+            "goldenlions",
+            "arkansaspinebluff",
+            "universityofarkansasatpinebluff",
+            "universityofarkansaspinebluff",
+        }
+
+        resolution = resolve_team(cur, self.organization_id, "UAPB")
+        if resolution["status"] == "ambiguous":
+            return None
+        if resolution["status"] == "matched":
+            team_id = resolution["team_id"]
+        else:
+            matched_ids = set()
+            for alias in lookup_labels:
+                alias_resolution = resolve_team(
+                    cur, self.organization_id, alias
+                )
+                if alias_resolution["status"] == "ambiguous":
+                    return None
+                if alias_resolution["status"] == "matched":
+                    matched_ids.add(alias_resolution["team_id"])
+            if len(matched_ids) > 1:
+                return None
+            if matched_ids:
+                team_id = next(iter(matched_ids))
+            else:
+                for alias in ("UAPB", *lookup_labels):
+                    archived = resolve_team(
+                        cur,
+                        self.organization_id,
+                        alias,
+                        include_archived=True,
+                    )
+                    if archived["status"] in {"matched", "ambiguous"}:
+                        return None
+                cur.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        self.organization_id,
+                        "University of Arkansas at Pine Bluff",
+                        "UAPB",
+                    ),
+                )
+                team_id = cur.fetchone()[0]
+
+        cur.execute(
+            """
+            SELECT name, COALESCE(abbreviation, '')
+            FROM teams
+            WHERE id = %s AND organization_id = %s
+            """,
+            (team_id, self.organization_id),
+        )
+        canonical_row = cur.fetchone()
+        if canonical_row is None:
+            return None
+        existing_name, existing_abbreviation = canonical_row
+        existing_key = normalize_team_name(existing_name)
+        abbreviation_key = normalize_team_name(existing_abbreviation)
+        if existing_key not in uapb_keys and abbreviation_key != "uapb":
+            # A stray alias should never cause an unrelated team to be renamed.
+            return None
+
+        cur.execute(
+            """
+            UPDATE teams
+            SET name = %s, abbreviation = 'UAPB'
+            WHERE id = %s AND organization_id = %s
+            """,
+            (
+                "University of Arkansas at Pine Bluff",
+                team_id,
+                self.organization_id,
+            ),
+        )
+        aliases_to_save = list(alias_labels)
+        if existing_abbreviation and abbreviation_key != "uapb":
+            aliases_to_save.append(existing_abbreviation)
+        for alias in aliases_to_save:
+            try:
+                save_team_alias(
+                    cur,
+                    self.organization_id,
+                    team_id,
+                    alias,
+                    alias_type="nickname",
+                )
+            except ValueError:
+                # Preserve conflicting historical identities for manual cleanup.
+                pass
+        return team_id
+
+
     def refresh_team_perspectives(self):
         """Load organization teams and preserve the selected perspective."""
         was_initialized = getattr(
@@ -3982,28 +4093,49 @@ class FootballApp(QMainWindow):
 
         with get_connection() as conn:
             with conn.cursor() as cur:
+                uapb_team_id = self._ensure_uapb_team_option(cur)
                 cur.execute(
                     """
-                    SELECT id, name
-                    FROM teams
-                    WHERE organization_id = %s
-                      AND archived_at IS NULL
-                    ORDER BY name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias)
+                            FROM team_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                        ), '')
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                      AND t.archived_at IS NULL
+                    ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                teams = cur.fetchall()
+                teams = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
 
                 cur.execute(
                     """
-                    SELECT id, name
-                    FROM teams
-                    WHERE organization_id = %s
-                    ORDER BY name
+                    SELECT
+                        t.id, t.name,
+                        COALESCE((
+                            SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias)
+                            FROM team_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                        ), '')
+                    FROM teams t
+                    WHERE t.organization_id = %s
+                    ORDER BY t.name
                     """,
                     (self.organization_id,),
                 )
-                all_teams = cur.fetchall()
+                all_teams = [
+                    (team_id, f"{name} ({aliases})" if aliases else name)
+                    for team_id, name, aliases in cur.fetchall()
+                ]
 
                 cur.execute(
                     """
@@ -4027,7 +4159,10 @@ class FootballApp(QMainWindow):
         target_id = current_team_id if was_initialized else main_team_id
         available_team_ids = {team_id for team_id, _name in teams}
         if target_id not in available_team_ids:
-            target_id = teams[0][0] if teams else None
+            target_id = next(
+                (team_id for team_id, _name in teams if team_id != uapb_team_id),
+                teams[0][0] if teams else None,
+            )
         index = self.team_perspective_selector.findData(target_id)
         self.team_perspective_selector.setCurrentIndex(index if index >= 0 else 0)
         self._team_perspective_initialized = True
@@ -4043,8 +4178,20 @@ class FootballApp(QMainWindow):
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT t.id, t.name
+                    SELECT
+                        t.id,
+                        t.name || CASE
+                            WHEN aliases.alias_text IS NULL OR aliases.alias_text = ''
+                                THEN ''
+                            ELSE ' (' || aliases.alias_text || ')'
+                        END
                     FROM teams t
+                    LEFT JOIN LATERAL (
+                        SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias) AS alias_text
+                        FROM team_aliases a
+                        WHERE a.organization_id = t.organization_id
+                          AND a.team_id = t.id
+                    ) aliases ON TRUE
                     WHERE t.organization_id = %s
                     ORDER BY t.name
                     """,
@@ -4156,7 +4303,7 @@ class FootballApp(QMainWindow):
     def _resolve_game_team(
         self, cur, team_id, team_name, allow_archived_team_id=None
     ):
-        """Resolve a selected team, preserving an unchanged archived game team."""
+        """Resolve canonical names and aliases without creating duplicate team identities."""
         if team_id is not None:
             cur.execute(
                 """
@@ -4180,54 +4327,66 @@ class FootballApp(QMainWindow):
         if not name:
             return None
 
-        normalized_name = "".join(
-            character for character in name.casefold() if character in "abcdefghijklmnopqrstuvwxyz0123456789"
-        )
-        if not normalized_name:
-            raise ValueError("Enter a valid team name, abbreviation, or alias.")
-
-        cur.execute(
-            """
-            SELECT DISTINCT t.id, t.archived_at, t.name
-            FROM teams t
-            LEFT JOIN team_aliases a
-              ON a.team_id = t.id
-             AND a.organization_id = t.organization_id
-            WHERE t.organization_id = %s
-              AND (
-                    regexp_replace(LOWER(t.name), '[^a-z0-9]', '', 'g') = %s
-                 OR regexp_replace(LOWER(COALESCE(t.abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
-                 OR a.alias_key = %s
-              )
-            ORDER BY t.id
-            """,
-            (self.organization_id, normalized_name, normalized_name, normalized_name),
-        )
-        matches = cur.fetchall()
-        if len(matches) > 1:
-            names = ", ".join(row[2] for row in matches)
+        self._ensure_uapb_team_option(cur)
+        resolution = resolve_team(cur, self.organization_id, name)
+        if resolution["status"] == "matched":
+            return resolution["team_id"]
+        if resolution["status"] == "ambiguous":
             raise ValueError(
-                f"'{name}' matches multiple team records ({names}). "
-                "Resolve the conflicting team names, abbreviations, or aliases in Team Management."
+                f"'{name}' matches multiple team identities. Resolve the conflicting "
+                "team names, abbreviations, or aliases in Team Management."
             )
-        if matches:
-            matched_id, archived_at, canonical_name = matches[0]
-            if archived_at is not None:
-                raise ValueError(
-                    f"'{name}' resolves to archived team '{canonical_name}'. "
-                    "Restore that team in Team Management before assigning it to a new game."
-                )
-            return matched_id
 
+        archived = resolve_team(
+            cur, self.organization_id, name, include_archived=True
+        )
+        if archived["status"] == "matched":
+            raise ValueError(
+                f"'{name}' belongs to an archived team. Restore that team in "
+                "Team Management before assigning it to a new game."
+            )
+        if archived["status"] == "ambiguous":
+            raise ValueError(
+                f"'{name}' matches multiple archived team identities. Resolve them first."
+            )
+
+        is_uapb = normalize_team_name(name) in {
+            "uapb",
+            "goldenlions",
+            "arkansaspinebluff",
+            "universityofarkansasatpinebluff",
+            "universityofarkansaspinebluff",
+        }
+        canonical_name = (
+            "University of Arkansas at Pine Bluff" if is_uapb else name
+        )
+        abbreviation = "UAPB" if is_uapb else None
         cur.execute(
             """
-            INSERT INTO teams (organization_id, name)
-            VALUES (%s, %s)
+            INSERT INTO teams (organization_id, name, abbreviation)
+            VALUES (%s, %s, %s)
             RETURNING id
             """,
-            (self.organization_id, name),
+            (self.organization_id, canonical_name, abbreviation),
         )
-        return cur.fetchone()[0]
+        created_team_id = cur.fetchone()[0]
+        if is_uapb:
+            for alias in (
+                "Golden Lions",
+                "Arkansas-Pine Bluff",
+                "University of Arkansas-Pine Bluff",
+            ):
+                try:
+                    save_team_alias(
+                        cur,
+                        self.organization_id,
+                        created_team_id,
+                        alias,
+                        alias_type="nickname",
+                    )
+                except ValueError:
+                    pass
+        return created_team_id
 
     @staticmethod
     def _format_stat_analysis_value(value):

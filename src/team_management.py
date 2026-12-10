@@ -1,5 +1,6 @@
 import re
 import traceback
+import unicodedata
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -15,6 +16,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+
+
+from player_identity import normalize_team_name, resolve_team, save_team_alias, detect_team_mentions
 
 class TeamManagementDialog(QDialog):
     """Organization-scoped team management with archive and safe purge."""
@@ -46,9 +50,9 @@ class TeamManagementDialog(QDialog):
         main_layout.addWidget(explanation)
 
         content_layout = QHBoxLayout()
-        self.team_table = QTableWidget(0, 5)
+        self.team_table = QTableWidget(0, 6)
         self.team_table.setHorizontalHeaderLabels(
-            ["Team Name", "Abbreviation", "Conference", "Division", "Status"]
+            ["Team Name", "Abbreviation", "Conference", "Division", "Alternate Names", "Status"]
         )
         self.team_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
@@ -157,6 +161,12 @@ class TeamManagementDialog(QDialog):
                             COALESCE(abbreviation, ''),
                             COALESCE(conference, ''),
                             COALESCE(division, ''),
+                            COALESCE((
+                                SELECT STRING_AGG(alias, ', ' ORDER BY alias)
+                                FROM team_aliases a
+                                WHERE a.organization_id = teams.organization_id
+                                  AND a.team_id = teams.id
+                            ), ''),
                             archived_at
                         FROM teams
                         WHERE organization_id = %s
@@ -167,11 +177,11 @@ class TeamManagementDialog(QDialog):
                     teams = cur.fetchall()
 
             self.team_table.setRowCount(0)
-            for team_id, name, abbreviation, conference, division, archived_at in teams:
+            for team_id, name, abbreviation, conference, division, aliases, archived_at in teams:
                 row = self.team_table.rowCount()
                 self.team_table.insertRow(row)
                 values = [
-                    name, abbreviation, conference, division,
+                    name, abbreviation, conference, division, aliases,
                     "Archived" if archived_at is not None else "Active",
                 ]
                 for column, value in enumerate(values):
@@ -211,7 +221,7 @@ class TeamManagementDialog(QDialog):
 
         self.selected_team_id = team_id
         self.selected_team_archived = (
-            self.team_table.item(row, 4).text() == "Archived"
+            self.team_table.item(row, 5).text() == "Archived"
         )
         self.name_input.setText(self.team_table.item(row, 0).text())
         self.abbreviation_input.setText(self.team_table.item(row, 1).text())
@@ -251,6 +261,67 @@ class TeamManagementDialog(QDialog):
     def save_team(self):
         name = self.name_input.text().strip()
         abbreviation = self.abbreviation_input.text().strip() or None
+        uapb_alias_keys = {
+            "uapb",
+            "goldenlions",
+            "arkansaspinebluff",
+            "universityofarkansasatpinebluff",
+            "universityofarkansaspinebluff",
+        }
+        requested_uapb_identity = normalize_team_name(name) in uapb_alias_keys
+        if requested_uapb_identity and self.selected_team_id is not None:
+            try:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT name, COALESCE(abbreviation, '')
+                            FROM teams
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (self.selected_team_id, self.organization_id),
+                        )
+                        existing_team = cursor.fetchone()
+                        cursor.execute(
+                            """
+                            SELECT alias_key
+                            FROM team_aliases
+                            WHERE organization_id = %s AND team_id = %s
+                            """,
+                            (self.organization_id, self.selected_team_id),
+                        )
+                        existing_alias_keys = {
+                            row[0] for row in cursor.fetchall()
+                        }
+                existing_identity_keys = {
+                    normalize_team_name(existing_team[0]) if existing_team else "",
+                    normalize_team_name(existing_team[1]) if existing_team else "",
+                    *existing_alias_keys,
+                }
+                if not existing_identity_keys.intersection(uapb_alias_keys):
+                    QMessageBox.warning(
+                        self,
+                        "Cannot Repurpose an Existing Team",
+                        "This team is not the UAPB identity. Create a separate UAPB team "
+                        "or add a nickname as an alias; do not rename another program.",
+                    )
+                    return
+            except Exception as error:
+                QMessageBox.warning(
+                    self,
+                    "Could Not Verify Team Identity",
+                    str(error),
+                )
+                return
+
+        if requested_uapb_identity:
+            if abbreviation and normalize_team_name(abbreviation) != "uapb":
+                current_aliases = self.aliases_input.text().strip()
+                self.aliases_input.setText(
+                    ", ".join(value for value in (current_aliases, abbreviation) if value)
+                )
+            name = "University of Arkansas at Pine Bluff"
+            abbreviation = "UAPB"
         conference = self.conference_input.text().strip() or None
         division = self.division_input.text().strip() or None
         aliases = []
@@ -269,6 +340,16 @@ class TeamManagementDialog(QDialog):
             if alias_key not in seen_alias_keys:
                 aliases.append((alias, alias_key))
                 seen_alias_keys.add(alias_key)
+        if normalize_team_name(name) == "universityofarkansasatpinebluff":
+            for canonical_alias in (
+                "Golden Lions",
+                "Arkansas-Pine Bluff",
+                "University of Arkansas-Pine Bluff",
+            ):
+                alias_key = normalize_team_name(canonical_alias)
+                if alias_key not in seen_alias_keys:
+                    aliases.append((canonical_alias, alias_key))
+                    seen_alias_keys.add(alias_key)
         if not name:
             QMessageBox.warning(
                 self, "Team Name Required",

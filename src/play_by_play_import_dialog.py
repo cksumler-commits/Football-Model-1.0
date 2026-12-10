@@ -26,6 +26,7 @@ from play_by_play_import import (
     apply_reconciliation_decision,
     create_import_batch,
     create_missing_player_from_candidate,
+    resolve_existing_player_candidate,
     parse_source,
     parse_clipboard_text,
 )
@@ -123,9 +124,9 @@ class PlayByPlayImportDialog(QDialog):
         layout.addWidget(self.detail_preview)
 
         self.apply_participants_check = QCheckBox(
-            "Apply high-confidence player-role matches when accepting events"
+            "Apply matched player roles and stat credits when accepting events"
         )
-        self.apply_participants_check.setChecked(False)
+        self.apply_participants_check.setChecked(True)
         layout.addWidget(self.apply_participants_check)
 
         self.overwrite_check = QCheckBox(
@@ -209,8 +210,43 @@ class PlayByPlayImportDialog(QDialog):
                 source_file_name=source_file_name,
                 created_by_user_id=self.user_id,
             )
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_metadata
+                        FROM play_import_batches
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (self.batch_id, self.organization_id),
+                    )
+                    metadata_row = cursor.fetchone()
+            metadata = metadata_row[0] if metadata_row else {}
+            if isinstance(metadata, str):
+                metadata = json.loads(metadata)
+            detected_names = metadata.get("detected_team_names") or []
+            team_summary = (
+                "Teams detected: " + " / ".join(detected_names)
+                if detected_names
+                else "No explicit game-team aliases detected in source text."
+            )
+            unresolved_team_names = (
+                metadata.get("unresolved_team_references") or []
+            )
+            unresolved_team_summary = (
+                " Unresolved team labels: "
+                + " / ".join(unresolved_team_names)
+                + ". Add or correct team aliases in Team Management."
+                if unresolved_team_names else ""
+            )
+            warnings = metadata.get("extraction_warnings") or []
+            warning_summary = (
+                " Extraction warning: " + " ".join(warnings)
+                if warnings else ""
+            )
             self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(records)} source records staged"
+                f"Import #{self.batch_id} — {len(records)} source records staged. "
+                f"{team_summary}{unresolved_team_summary}{warning_summary}"
             )
             self.refresh_review()
         except Exception as error:
@@ -302,8 +338,25 @@ class PlayByPlayImportDialog(QDialog):
                             r.conflict_type,
                             r.decision_status,
                             r.before_payload,
-                            r.proposed_payload
+                            r.proposed_payload,
+                            r.source_record_id,
+                            s.source_sequence,
+                            s.source_text,
+                            s.normalized_event_type,
+                            s.source_fingerprint,
+                            s.raw_payload,
+                            b.source_type,
+                            b.source_reference,
+                            b.source_url,
+                            b.source_file_name,
+                            b.created_at
                         FROM play_import_reconciliations r
+                        JOIN play_import_batches b
+                          ON b.id = r.import_batch_id
+                         AND b.organization_id = r.organization_id
+                        LEFT JOIN play_import_source_records s
+                          ON s.id = r.source_record_id
+                         AND s.organization_id = r.organization_id
                         WHERE r.id = %s AND r.organization_id = %s
                         """,
                         (selected[0], self.organization_id),
@@ -312,12 +365,96 @@ class PlayByPlayImportDialog(QDialog):
             if row is None:
                 self.detail_preview.clear()
                 return
-            conflict, decision, before, proposed = row
+            (
+                conflict, decision, before, proposed, source_record_id,
+                source_sequence, source_text, normalized_type, fingerprint,
+                raw_payload, source_type, source_reference, source_url,
+                source_file_name, imported_at,
+            ) = row
+            if isinstance(raw_payload, str):
+                try:
+                    raw_payload = json.loads(raw_payload)
+                except (TypeError, ValueError):
+                    raw_payload = {"raw_value": raw_payload}
+            raw_payload = raw_payload or {}
+            if not isinstance(raw_payload, dict):
+                raw_payload = {"raw_value": raw_payload}
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            source_jersey_number,
+                            source_player_name,
+                            role_guess,
+                            side_of_ball,
+                            match_status,
+                            confidence,
+                            player_id,
+                            team_id,
+                            notes
+                        FROM play_import_participant_candidates
+                        WHERE organization_id = %s
+                          AND source_record_id = %s
+                        ORDER BY id
+                        """,
+                        (self.organization_id, source_record_id),
+                    )
+                    current_candidates = cursor.fetchall()
+            source_detail = {
+                "current_player_resolutions": [
+                    {
+                        "source_jersey_number": item[0],
+                        "source_player_name": item[1],
+                        "role": item[2],
+                        "side_of_ball": item[3],
+                        "match_status": item[4],
+                        "confidence": float(item[5]),
+                        "player_id": item[6],
+                        "team_id": item[7],
+                        "notes": item[8],
+                    }
+                    for item in current_candidates
+                ],
+                "import_source": {
+                    "type": source_type,
+                    "reference": source_reference,
+                    "url": source_url,
+                    "file_name": source_file_name,
+                    "imported_at": imported_at,
+                },
+                "sequence": source_sequence,
+                "source_text": source_text,
+                "normalized_event_type": normalized_type,
+                "fingerprint": fingerprint,
+                "source_document_text_excerpt": str(
+                    raw_payload.get("source_document_text")
+                    or raw_payload.get("source_page_text")
+                    or ""
+                )[:8000],
+                "source_page_text_excerpt": str(
+                    raw_payload.get("source_page_text") or ""
+                )[:5000],
+                "original_html_excerpt": str(
+                    raw_payload.get("source_html")
+                    or raw_payload.get("source_static_html")
+                    or raw_payload.get("source_rendered_html")
+                    or ""
+                )[:5000],
+                "source_metadata": {
+                    key: value for key, value in raw_payload.items()
+                    if key not in {
+                        "source_document_text", "source_page_text",
+                        "source_html", "source_static_html", "source_rendered_html",
+                    }
+                },
+            }
             detail = {
                 "issue": conflict,
                 "decision": decision,
+                "original_source_record": source_detail,
                 "existing_play": before or {},
-                "proposed_source_event": proposed or {},
+                "interpreted_source_event": proposed or {},
             }
             self.detail_preview.setPlainText(
                 json.dumps(detail, indent=2, ensure_ascii=False, default=str)
@@ -396,11 +533,11 @@ class PlayByPlayImportDialog(QDialog):
                     cursor.execute(
                         """
                         SELECT id, source_jersey_number, source_player_name,
-                               role_guess, match_status, notes
+                               role_guess, match_status, notes, team_id
                         FROM play_import_participant_candidates
                         WHERE organization_id = %s
                           AND source_record_id = %s
-                          AND match_status = 'unmatched'
+                          AND match_status IN ('unmatched', 'ambiguous')
                         ORDER BY id
                         """,
                         (self.organization_id, source_record_id),
@@ -408,11 +545,23 @@ class PlayByPlayImportDialog(QDialog):
                     candidates = cursor.fetchall()
                     cursor.execute(
                         """
-                        SELECT t.id, t.name
+                        SELECT
+                            t.id,
+                            t.name || CASE
+                                WHEN aliases.alias_text IS NULL OR aliases.alias_text = ''
+                                    THEN ''
+                                ELSE ' (' || aliases.alias_text || ')'
+                            END
                         FROM games g
                         JOIN teams t
                           ON t.organization_id = g.organization_id
                          AND t.id IN (g.home_team_id, g.away_team_id)
+                        LEFT JOIN LATERAL (
+                            SELECT STRING_AGG(a.alias, ' / ' ORDER BY a.alias) AS alias_text
+                            FROM team_aliases a
+                            WHERE a.organization_id = t.organization_id
+                              AND a.team_id = t.id
+                        ) aliases ON TRUE
                         WHERE g.organization_id = %s AND g.id = %s
                         ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
                         """,
@@ -423,61 +572,183 @@ class PlayByPlayImportDialog(QDialog):
             if not candidates:
                 QMessageBox.information(
                     self, "No Unresolved Players",
-                    "No clearly unmatched player candidates are available. Ambiguous jersey/name matches must be resolved against the existing roster first.",
+                    "There are no unmatched or ambiguous player candidates in this event.",
                 )
                 return
             if not teams:
                 raise ValueError(
-                    "Assign both teams to the game before adding imported players."
+                    "Assign both teams to the game before resolving imported players."
                 )
 
             candidate_labels = [
-                f"#{row[1] or '?'} {row[2]} — {row[3] or 'role unknown'} "
-                f"({row[4]})"
+                f"#{row[1] or '?'} {row[2] or '[name not supplied]'} — "
+                f"{row[3] or 'role unknown'} ({row[4]})"
                 for row in candidates
             ]
             candidate_label, accepted = QInputDialog.getItem(
                 self, "Select Player Candidate",
-                "Choose the unresolved player to add to a team:",
+                "Choose the unresolved player reference:",
                 candidate_labels, 0, False,
             )
             if not accepted:
                 return
             candidate = candidates[candidate_labels.index(candidate_label)]
 
-            team_labels = [row[1] for row in teams]
-            team_label, accepted = QInputDialog.getItem(
-                self, "Assign Player to Team",
-                "Choose which game team this player belongs to:",
-                team_labels, 0, False,
-            )
-            if not accepted:
-                return
-            team_id = teams[team_labels.index(team_label)][0]
+            # Ambiguous references and jersey-only references must be bound to
+            # an existing identity. Never create another player to hide ambiguity.
+            if candidate[4] == "ambiguous" or not candidate[2]:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT DISTINCT
+                                p.id,
+                                p.full_name,
+                                COALESCE(gp.team_id, tr.team_id) AS team_id,
+                                COALESCE(t.name, 'Unassigned') AS team_name,
+                                COALESCE(gp.jersey_number_snapshot, rm.jersey_number, '')
+                                    AS jersey_number
+                            FROM games g
+                            JOIN players p
+                              ON p.organization_id = g.organization_id
+                            LEFT JOIN game_player_participation gp
+                              ON gp.organization_id = g.organization_id
+                             AND gp.game_id = g.id
+                             AND gp.player_id = p.id
+                            LEFT JOIN roster_memberships rm
+                              ON rm.organization_id = p.organization_id
+                             AND rm.player_id = p.id
+                             AND rm.archived_at IS NULL
+                            LEFT JOIN team_rosters tr
+                              ON tr.id = rm.roster_id
+                             AND tr.organization_id = rm.organization_id
+                             AND tr.season = g.season
+                            LEFT JOIN teams t
+                              ON t.organization_id = g.organization_id
+                             AND t.id = COALESCE(gp.team_id, tr.team_id)
+                            WHERE g.organization_id = %s
+                              AND g.id = %s
+                              AND p.archived_at IS NULL
+                              AND (
+                                  gp.id IS NOT NULL
+                                  OR tr.team_id IN (g.home_team_id, g.away_team_id)
+                                  OR NOT EXISTS (
+                                      SELECT 1
+                                      FROM roster_memberships rm_other
+                                      JOIN team_rosters tr_other
+                                        ON tr_other.id = rm_other.roster_id
+                                       AND tr_other.organization_id = rm_other.organization_id
+                                      WHERE rm_other.organization_id = p.organization_id
+                                        AND rm_other.player_id = p.id
+                                        AND rm_other.archived_at IS NULL
+                                        AND tr_other.season = g.season
+                                        AND tr_other.team_id NOT IN (
+                                            g.home_team_id, g.away_team_id
+                                        )
+                                  )
+                              )
+                            ORDER BY team_name, jersey_number, p.full_name, p.id
+                            """,
+                            (self.organization_id, self.game_id),
+                        )
+                        player_options = cursor.fetchall()
 
-            result = create_missing_player_from_candidate(
-                self.get_connection,
-                self.organization_id,
-                candidate[0],
-                team_id,
-                reviewer_user_id=self.user_id,
-            )
-            message = (
-                f"Player added to {result['team_name']} and this game's participant list."
-            )
-            if result["created_new_identity"]:
-                message += (
-                    "\n\nA new player identity was created and flagged for verification. "
-                    "Confirm the player's full name and roster details in Player Management."
+                if not player_options:
+                    QMessageBox.information(
+                        self, "No Existing Player Candidates",
+                        "No eligible existing player identity is available. "
+                        "Add or correct the player in Player Management before resolving this ambiguous reference.",
+                    )
+                    return
+
+                player_labels = [
+                    f"{row[3]} — #{row[4] or '?'} {row[1]} [Player ID {row[0]}]"
+                    for row in player_options
+                ]
+                player_label, accepted = QInputDialog.getItem(
+                    self, "Confirm Existing Player",
+                    "Select the actual player. Names and jersey numbers may repeat across teams:",
+                    player_labels, 0, False,
                 )
-            QMessageBox.information(self, "Player Added", message)
+                if not accepted:
+                    return
+                player_option = player_options[player_labels.index(player_label)]
+                selected_player_id = player_option[0]
+                selected_team_id = player_option[2] or candidate[6]
+
+                if selected_team_id is None:
+                    team_labels = [row[1] for row in teams]
+                    team_label, accepted = QInputDialog.getItem(
+                        self, "Assign Player to Team",
+                        "This identity has no team association for the game season. Choose its team:",
+                        team_labels, 0, False,
+                    )
+                    if not accepted:
+                        return
+                    selected_team_id = teams[team_labels.index(team_label)][0]
+
+                result = resolve_existing_player_candidate(
+                    self.get_connection,
+                    self.organization_id,
+                    candidate[0],
+                    selected_player_id,
+                    selected_team_id,
+                    reviewer_user_id=self.user_id,
+                )
+                QMessageBox.information(
+                    self,
+                    "Player Identity Resolved",
+                    f"The source reference is now linked to {player_option[1]} "
+                    f"on {result['team_name']}. The statistical credits will be "
+                    "applied only when the associated play is accepted.",
+                )
+            else:
+                team_labels = [row[1] for row in teams]
+                team_label, accepted = QInputDialog.getItem(
+                    self, "Assign Player to Team",
+                    "Choose which game team this new or unmatched player belongs to:",
+                    team_labels, 0, False,
+                )
+                if not accepted:
+                    return
+                team_id = teams[team_labels.index(team_label)][0]
+
+                result = create_missing_player_from_candidate(
+                    self.get_connection,
+                    self.organization_id,
+                    candidate[0],
+                    team_id,
+                    reviewer_user_id=self.user_id,
+                )
+                if result.get("status") == "ambiguous":
+                    QMessageBox.information(
+                        self,
+                        "Possible Existing Player",
+                        result["reason"]
+                        + "\n\nThe candidate is now marked for identity review. "
+                        "Select it again to bind it to the correct existing player.",
+                    )
+                    self.refresh_review()
+                    self._show_selected_detail()
+                    return
+                message = (
+                    f"Player added to {result['team_name']} and this game's participant list."
+                )
+                if result["created_new_identity"]:
+                    message += (
+                        "\n\nA new player identity was created and flagged for verification. "
+                        "Confirm the player's full name and roster details in Player Management."
+                    )
+                QMessageBox.information(self, "Player Added", message)
+
             self.refresh_review()
             self._show_selected_detail()
         except Exception as error:
             QMessageBox.warning(
                 self, "Player Resolution Error",
-                f"Could not resolve this imported player.\\n\\n{error}",
+                f"Could not resolve this imported player.\n\n{error}",
             )
+
 
     def _correct_selected(self):
         selected = self._selected_reconciliation_ids()

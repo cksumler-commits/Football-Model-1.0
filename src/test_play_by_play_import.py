@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
 
 from play_by_play_core import (
     EVENT_NO_PLAY,
@@ -12,8 +15,46 @@ from play_by_play_import import (
     _stat_values_for_participant,
     build_reconciliation_plan,
     parse_clipboard_text,
+    parse_clipboard_text_with_report,
     parse_website_html,
+    parse_website_html_with_report,
+    parse_pdf_file,
+    fetch_website_records,
+    _detect_source_team_prefix,
+    _source_names_compatible,
+    _merge_website_record_sets,
+    _extract_action_sequence,
+    _resolve_candidate_team_context,
 )
+from player_identity import detect_team_mentions, normalize_team_name, resolve_player
+
+
+
+
+class _WeakIdentityCursor:
+    def __init__(self, rows, canonical_rows=None):
+        self.rows = rows
+        self.canonical_rows = canonical_rows or []
+        self.last_query = ""
+        self.inserted_player = False
+
+    def execute(self, query, params=None):
+        self.last_query = query
+        if "INSERT INTO players" in query:
+            self.inserted_player = True
+
+    def fetchall(self):
+        if "SELECT id, full_name, first_name, last_name, archived_at" in self.last_query:
+            return self.canonical_rows
+        if (
+            "SELECT id, full_name, first_name, last_name" in self.last_query
+            and "archived_at IS NULL" in self.last_query
+        ):
+            return self.rows
+        return []
+
+    def fetchone(self):
+        return None
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
@@ -163,6 +204,227 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
 
+    def test_website_fetcher_parses_text_only_html_sources(self):
+        html = """
+        <html><body>
+          <div>1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards</div>
+          <div>2nd and 5 at UAPB40 Q1 11:20 Pass incomplete</div>
+        </body></html>
+        """
+        response = Mock()
+        response.text = html
+        response.raise_for_status.return_value = None
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records("https://example.test/text-pbp")
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
+        self.assertIn("1st and 10", records[0]["source_document_text"])
+        self.assertIn("T.Carter", records[0]["description"])
+
+    def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
+        static_html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+        </table>
+        """
+        rendered_html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          <tr><td>1</td><td>11:20</td><td>2</td><td>6</td><td>Pass incomplete</td></tr>
+        </table>
+        """
+        response = Mock()
+        response.text = static_html
+        response.raise_for_status.return_value = None
+
+        class FakePage:
+            def goto(self, *args, **kwargs):
+                return None
+
+            def wait_for_load_state(self, *_args, **_kwargs):
+                return None
+
+            def wait_for_timeout(self, *_args):
+                return None
+
+            def content(self):
+                return rendered_html
+
+        class FakeBrowser:
+            def new_page(self):
+                return FakePage()
+
+        class FakePlaywrightContext:
+            def __enter__(self):
+                return SimpleNamespace(
+                    chromium=SimpleNamespace(
+                        launch=lambda **_kwargs: FakeBrowser()
+                    )
+                )
+
+            def __exit__(self, *_args):
+                return False
+
+        playwright_module = ModuleType("playwright")
+        playwright_module.__path__ = []
+        sync_api_module = ModuleType("playwright.sync_api")
+        sync_api_module.sync_playwright = FakePlaywrightContext
+        playwright_module.sync_api = sync_api_module
+
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict(
+                "sys.modules",
+                {
+                    "playwright": playwright_module,
+                    "playwright.sync_api": sync_api_module,
+                },
+            ):
+                records = fetch_website_records("https://example.test/dynamic-pbp")
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[1]["description"], "Pass incomplete")
+        self.assertNotIn("extraction_warning", records[0])
+        self.assertIn("Pass incomplete", records[0]["source_document_text"])
+
+    def test_website_static_and_rendered_rows_merge_without_duplicates(self):
+        static_records = [{
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "UAPB",
+            "description": "QB rush for 4 yards",
+            "source_sequence": "1",
+            "source_document_text": "static page",
+        }]
+        rendered_records = [{
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "UAPB",
+            "description": "QB rush for 4 yards",
+            "source_sequence": "1",
+            "source_document_text": "rendered full page with complete source context",
+        }, {
+            "quarter": 1,
+            "clock": "11:20",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAPB",
+            "description": "Pass incomplete",
+            "source_sequence": "2",
+            "source_document_text": "rendered full page with complete source context",
+        }]
+        merged = _merge_website_record_sets(static_records, rendered_records)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            [record["description"] for record in merged],
+            ["QB rush for 4 yards", "Pass incomplete"],
+        )
+        self.assertIn("rendered full page", merged[0]["source_document_text"])
+
+    def test_source_team_prefix_recognizes_uapb_and_golden_lions_aliases(self):
+        teams = [{
+            "id": 7,
+            "name": "University of Arkansas at Pine Bluff",
+            "abbreviation": "UAPB",
+            "aliases": ["Golden Lions"],
+        }, {
+            "id": 8,
+            "name": "Alcorn State",
+            "abbreviation": "ALCN",
+            "aliases": ["Braves"],
+        }]
+        self.assertEqual(
+            _detect_source_team_prefix(
+                "UAPB 1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush",
+                teams,
+            )["id"],
+            7,
+        )
+        self.assertEqual(
+            _detect_source_team_prefix(
+                "Golden Lions: #21 T.Carter rush for 4 yards",
+                teams,
+            )["id"],
+            7,
+        )
+        self.assertIsNone(
+            _detect_source_team_prefix(
+                "Rush to UAPB35 by #21 T.Carter",
+                teams,
+            )
+        )
+
+    def test_import_identity_reuses_full_name_and_initial_surname_variants(self):
+        self.assertTrue(_source_names_compatible("T.Carter", "Thomas Carter"))
+        self.assertTrue(_source_names_compatible("Thomas A. Carter", "T.Carter"))
+        self.assertFalse(_source_names_compatible("T.Carter", "D.Williams"))
+
+    def test_middle_initials_match_full_roster_identity_with_jersey(self):
+        participants = [{
+            "participation_id": 1,
+            "player_id": 101,
+            "team_id": 7,
+            "jersey_number_snapshot": "22",
+            "full_name": "Thomas Carter",
+            "first_name": "Thomas",
+            "last_name": "Carter",
+            "team_name": "UAPB",
+        }]
+        candidates = _participant_candidates(
+            "#22 Thomas A Carter rush middle for 6 yards",
+            participants,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["match_status"], "matched")
+        self.assertEqual(candidates[0]["player_id"], 101)
+
+    def test_player_name_match_does_not_override_conflicting_roster_jersey(self):
+        participants = [{
+            "participation_id": 1,
+            "player_id": 101,
+            "team_id": 7,
+            "jersey_number_snapshot": "22",
+            "full_name": "Thomas Carter",
+            "first_name": "Thomas",
+            "last_name": "Carter",
+            "team_name": "UAPB",
+        }]
+        candidates = _participant_candidates(
+            "#21 Thomas Carter rush middle for 6 yards",
+            participants,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["match_status"], "ambiguous")
+        self.assertEqual(candidates[0]["player_id"], 101)
+        self.assertIn("jersey number conflicts", candidates[0]["notes"])
+
+    def test_full_player_names_with_three_tokens_are_extracted(self):
+        participants = [{
+            "participation_id": 1,
+            "player_id": 101,
+            "team_id": 7,
+            "jersey_number_snapshot": "22",
+            "full_name": "Thomas A Carter",
+            "first_name": "Thomas",
+            "last_name": "Carter",
+            "team_name": "UAPB",
+        }]
+        candidates = _participant_candidates(
+            "#22 Thomas A Carter rush middle for 6 yards",
+            participants,
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["source_player_name"], "Thomas A Carter")
+        self.assertEqual(candidates[0]["player_id"], 101)
+        self.assertEqual(candidates[0]["match_status"], "matched")
+
     def test_player_mentions_support_multiple_roles_and_return_yards(self):
         description = (
             "#21 T.Carter rush middle for 1 yard gain to AMU02 "
@@ -199,6 +461,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn(("54", "forced_fumble"), roles)
         self.assertIn(("53", "fumble_recovery"), roles)
         self.assertIn(("53", "defensive_returner"), roles)
+        recovery_candidate = next(
+            item for item in candidates
+            if item["source_jersey_number"] == "53"
+            and item["role_guess"] == "fumble_recovery"
+        )
+        self.assertEqual(recovery_candidate["team_reference"], "AMU")
         self.assertIn(("13", "lateral_receiver"), roles)
 
         returner = next(
@@ -216,7 +484,20 @@ class PlayByPlayParsingTests(unittest.TestCase):
             },
             "defensive_returner",
         )
-        self.assertEqual(credits["fumble_return_yards"], 61)
+        self.assertEqual(
+            credits["fumble_recovery_advancement_yards"], 61
+        )
+        defensive_credits = _stat_values_for_participant(
+            {
+                "event_type": EVENT_SCRIMMAGE,
+                "description": description,
+                "yards_gained": returner["participant_yards"],
+                "result": "fumble",
+            },
+            "defensive_returner",
+            side_of_ball="defense",
+        )
+        self.assertEqual(defensive_credits["fumble_return_yards"], 61)
 
     def test_defensive_return_touchdown_does_not_require_yardage(self):
         credits = _stat_values_for_participant(
@@ -226,6 +507,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "result": "touchdown",
             },
             "defensive_returner",
+            side_of_ball="defense",
         )
         self.assertEqual(credits["defensive_touchdowns"], 1)
         self.assertNotIn("fumble_return_yards", credits)
@@ -309,6 +591,554 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(
             plan["proposals"][0]["conflict_type"],
             "combined_play_suspected",
+        )
+
+
+    def test_full_clipboard_source_has_auditable_line_coverage(self):
+        source = (
+            "Play by Play\n"
+            "1st and 10 at PVU35 Q1 12:00 #21 T.Carter rush middle\n"
+            "for 1 yard gain to AMU02 fumbled by #21 T.Carter\n"
+            "at AMU02 forced by #54 D.Williams recovered by AMU #53 J.Robinson\n"
+            "#53 J.Robinson return 61 yards to PVU37 lateral to #13 P.Clendenin\n"
+            "2nd and 9 at PVU38 Q1 11:15 #10 J.Smith pass incomplete\n"
+            "Team timeout\n"
+            "Officials conference - ruling confirmed\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        records = report["records"]
+
+        self.assertTrue(report["coverage_complete"])
+        self.assertTrue(all(record["source_document_text"] == source for record in records))
+        self.assertEqual(report["source_line_count"], 8)
+        self.assertEqual(report["covered_line_count"], 8)
+        self.assertEqual(len(records), 4)
+        self.assertIn("lateral to #13 P.Clendenin", records[0]["description"])
+        self.assertEqual(records[0]["source_line_start"], 2)
+        self.assertEqual(records[0]["source_line_end"], 5)
+        self.assertEqual(records[1]["down"], "2")
+        self.assertEqual(records[2]["record_kind"], "event")
+        self.assertIn("Officials conference", records[3]["description"])
+        self.assertIn("Officials conference", records[3]["source_text"])
+
+    def test_unknown_source_line_is_preserved_as_its_own_record(self):
+        records = parse_clipboard_text(
+            "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards\n"
+            "Provider note: possession data unavailable"
+        )
+        self.assertEqual(len(records), 2)
+        self.assertIn("Provider note", records[1]["description"])
+        self.assertEqual(records[1]["extraction_status"], "extracted")
+
+    def test_html_parser_extracts_multiple_play_tables_and_retains_document(self):
+        html = """
+        <html><body>
+          <h1>Game Play by Play</h1>
+          <table>
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          </table>
+          <table>
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>2</td><td>08:15</td><td>2</td><td>6</td><td>Pass incomplete</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        self.assertEqual(len(report["records"]), 2)
+        self.assertEqual(report["records"][0]["quarter"], "1")
+        self.assertEqual(report["records"][1]["quarter"], "2")
+        self.assertTrue(all(
+            "Game Play by Play" in record["source_document_text"]
+            for record in report["records"]
+        ))
+
+    def test_pdf_parser_reads_every_text_page_and_keeps_page_provenance(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest("PyMuPDF is not installed")
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "multi-page-pbp.pdf"
+            document = fitz.open()
+            for page_text in (
+                "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards",
+                "Box Score",
+                "2nd and 6 at PVU39 Q1 11:20 QB pass complete for 8 yards",
+            ):
+                page = document.new_page()
+                page.insert_text((72, 72), page_text)
+            document.save(path)
+            document.close()
+
+            records = parse_pdf_file(path)
+
+        self.assertEqual(len(records), 3)
+        self.assertEqual([record["source_page"] for record in records], [1, 2, 3])
+        self.assertIn("QB rush", records[0]["source_page_text"])
+        self.assertEqual(records[1]["event_type"], "unknown")
+        self.assertEqual(records[1]["record_kind"], "source_page_context")
+        self.assertIn("Box Score", records[1]["source_page_text"])
+        self.assertIn("QB pass", records[2]["source_page_text"])
+        self.assertEqual(records[0]["source_extraction_mode"], "pdf_text")
+        self.assertEqual(records[0]["source_document_page_count"], 3)
+        self.assertEqual(records[0]["source_pages_without_records"], [2])
+        self.assertIn("Box Score", records[0]["source_document_text"])
+
+    def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest("PyMuPDF is not installed")
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scanned-pbp.pdf"
+            document = fitz.open()
+            document.new_page()
+            page = document.new_page()
+            page.insert_text((72, 72), "1st and 10 Q1 12:00 QB rush for 4 yards")
+            document.save(path)
+            document.close()
+
+            with self.assertRaisesRegex(ValueError, "pages 1"):
+                parse_pdf_file(path)
+
+
+
+    def test_pdf_parser_uses_ocr_for_image_only_pages(self):
+        class FakePixmap:
+            def tobytes(self, _format):
+                return b"fake-png"
+
+        class FakePage:
+            def get_text(self, _kind):
+                return ""
+
+            def get_pixmap(self, **_kwargs):
+                return FakePixmap()
+
+        class FakeDocument:
+            def __iter__(self):
+                return iter([FakePage()])
+
+            def close(self):
+                return None
+
+        fitz_module = ModuleType("fitz")
+        fitz_module.open = lambda _path: FakeDocument()
+        fitz_module.Matrix = lambda *_args: object()
+
+        pytesseract_module = ModuleType("pytesseract")
+        pytesseract_module.image_to_string = lambda _image: (
+            "1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards"
+        )
+
+        pil_module = ModuleType("PIL")
+        pil_module.__path__ = []
+        image_module = ModuleType("PIL.Image")
+        image_module.open = lambda _stream: object()
+        pil_module.Image = image_module
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf_file:
+            with patch.dict(
+                "sys.modules",
+                {
+                    "fitz": fitz_module,
+                    "pytesseract": pytesseract_module,
+                    "PIL": pil_module,
+                    "PIL.Image": image_module,
+                },
+            ):
+                records = parse_pdf_file(pdf_file.name)
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["source_extraction_mode"], "pdf_ocr")
+        self.assertEqual(records[0]["source_page"], 1)
+        self.assertIn("T.Carter", records[0]["source_document_text"])
+
+    def test_website_fetcher_returns_complete_static_play_table(self):
+        html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          <tr><td>1</td><td>11:20</td><td>2</td><td>6</td><td>Pass incomplete</td></tr>
+        </table>
+        """
+        response = Mock()
+        response.text = html
+        response.raise_for_status.return_value = None
+
+        with patch("play_by_play_import.requests.get", return_value=response) as request:
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records("https://example.test/game/pbp")
+
+        request.assert_called_once()
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["description"], "QB rush for 4 yards")
+        self.assertEqual(records[1]["description"], "Pass incomplete")
+        self.assertIn("QB rush for 4 yards", records[0]["source_document_text"])
+        self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
+        self.assertIn("Playwright is not installed", records[0]["extraction_warning"])
+
+
+
+    def test_swac_multi_action_fumble_return_and_lateral_remain_one_play(self):
+        description = (
+            "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
+            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
+            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
+            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
+            "gain to the PVU02 (#19 D.McDaniel)"
+        )
+        actions = _extract_action_sequence(description)
+        action_types = [item["action_type"] for item in actions]
+        self.assertEqual(
+            action_types,
+            [
+                "rush_or_ball_advance",
+                "fumble",
+                "forced_fumble",
+                "fumble_recovery",
+                "fumble_or_interception_return",
+                "lateral",
+                "lateral_reception",
+            ],
+            [
+                (item["action_type"], item["participant_reference"], item["participant_role"])
+                for item in actions
+            ],
+        )
+        self.assertEqual(actions[0]["yards"], 1)
+        self.assertEqual(actions[4]["yards"], 61)
+        self.assertIsNone(actions[5]["yards"])
+        self.assertEqual(actions[6]["yards"], 35)
+        self.assertEqual(
+            [item["action_sequence"] for item in actions],
+            list(range(1, len(actions) + 1)),
+        )
+
+        candidates = _participant_candidates(description, [])
+        roles_by_player = {}
+        for item in candidates:
+            roles_by_player.setdefault(item["source_player_name"], set()).add(
+                item["role_guess"]
+            )
+        self.assertIn("ball_carrier", roles_by_player["T.Carter"])
+        self.assertIn("forced_fumble", roles_by_player["D.Williams"])
+        self.assertIn("fumble_recovery", roles_by_player["J.Robinson"])
+        self.assertIn("defensive_returner", roles_by_player["J.Robinson"])
+        self.assertIn("lateral_passer", roles_by_player["J.Robinson"])
+        self.assertIn("lateral_receiver", roles_by_player["P.Clendenin"])
+        self.assertNotIn("AMU", roles_by_player)
+        self.assertNotIn("PVU", roles_by_player)
+        lateral_receiver = next(
+            item for item in candidates
+            if item["source_player_name"] == "P.Clendenin"
+            and item["role_guess"] == "lateral_receiver"
+        )
+        self.assertEqual(lateral_receiver["side_of_ball"], "unknown")
+        self.assertNotIn("tackler", roles_by_player.get("D.McDaniel", set()))
+
+    def test_multi_action_stat_credits_keep_lateral_advancement_separate(self):
+        event = {
+            "event_type": "scrimmage",
+            "play_type": "run",
+            "description": (
+                "rush for 1 yard fumbled forced by recovered by return "
+                "61 yards lateral to player for 35 yards gain"
+            ),
+            "yards_gained": 1,
+        }
+        rush = _stat_values_for_participant(event, "ball_carrier")
+        recovery = _stat_values_for_participant(event, "fumble_recovery")
+        return_event = dict(event, yards_gained=61)
+        returned = _stat_values_for_participant(
+            return_event, "defensive_returner", side_of_ball="defense"
+        )
+        lateral_event = dict(event, yards_gained=35)
+        lateral = _stat_values_for_participant(lateral_event, "lateral_receiver")
+        self.assertEqual(rush["rush_attempts"], 1)
+        self.assertEqual(rush["rush_yards"], 1)
+        self.assertEqual(rush["rush_fumbles"], 1)
+        self.assertEqual(recovery["fumble_recoveries"], 1)
+        self.assertEqual(returned["fumble_return_yards"], 61)
+        self.assertEqual(lateral["lateral_advances"], 1)
+        self.assertEqual(lateral["lateral_advancement_yards"], 35)
+        self.assertNotIn("receptions", lateral)
+
+    def test_team_alias_detection_resolves_uapb_and_golden_lions_to_one_team(self):
+        self.assertEqual(normalize_team_name("U.A.P.B."), "uapb")
+        self.assertEqual(
+            normalize_team_name("University of Arkansas at Pine Bluff"),
+            "universityofarkansasatpinebluff",
+        )
+        teams = [
+            {
+                "id": 2,
+                "name": "University of Arkansas at Pine Bluff",
+                "abbreviation": "UAPB",
+                "aliases": ["Golden Lions"],
+            },
+            {
+                "id": 4,
+                "name": "Prairie View A&M",
+                "abbreviation": "PVU",
+                "aliases": ["Panthers"],
+            },
+        ]
+        self.assertEqual(
+            detect_team_mentions(
+                "Golden Lions fumble return to PVU37",
+                teams,
+            ),
+            [2, 4],
+        )
+
+
+    def test_html_table_records_retain_original_html_document(self):
+        html = """
+        <html><body>
+          <h1>Game Notes</h1>
+          <table>
+            <tr><th>Quarter</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>#21 T.Carter rush for 5 yards</td></tr>
+          </table>
+          <p>Provider note: official statistics are subject to review.</p>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["source_html"], html)
+        self.assertIn("Provider note", report["records"][0]["source_document_text"])
+
+
+    def test_unnumbered_player_name_variants_use_existing_game_identities(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            }
+        ]
+        for reference in ("T. Carter", "T.Carter", "Thomas Carter", "Carter"):
+            candidates = _participant_candidates(
+                f"{reference} rush middle for 5 yards",
+                participants,
+            )
+            carrier = next(
+                item for item in candidates if item["role_guess"] == "ball_carrier"
+            )
+            self.assertEqual(carrier["match_status"], "matched", reference)
+            self.assertEqual(carrier["player_id"], 11, reference)
+            self.assertIsNone(carrier["source_jersey_number"], reference)
+
+        full_name_actions = _extract_action_sequence(
+            "Thomas Carter rush middle for 4 yards"
+        )
+        self.assertEqual(full_name_actions[0]["source_player_name"], "Thomas Carter")
+        self.assertEqual(full_name_actions[0]["action_type"], "rush_or_ball_advance")
+
+    def test_duplicate_player_names_are_resolved_by_possession_team_context(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            },
+            {
+                "participation_id": 202,
+                "player_id": 22,
+                "team_id": 4,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "Prairie View",
+            },
+        ]
+        teams = [
+            {"id": 2, "name": "UAPB"},
+            {"id": 4, "name": "Prairie View"},
+        ]
+        candidates = _participant_candidates(
+            "T. Carter rush middle for 5 yards",
+            participants,
+        )
+        carrier = next(
+            item for item in candidates if item["role_guess"] == "ball_carrier"
+        )
+        self.assertEqual(carrier["match_status"], "ambiguous")
+        _resolve_candidate_team_context(candidates, 2, teams)
+        self.assertEqual(carrier["match_status"], "matched")
+        self.assertEqual(carrier["player_id"], 11)
+        self.assertEqual(carrier["team_id"], 2)
+
+    def test_jersey_only_player_reference_requires_team_context(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            },
+            {
+                "participation_id": 202,
+                "player_id": 22,
+                "team_id": 4,
+                "jersey_number_snapshot": "21",
+                "full_name": "Jordan Smith",
+                "first_name": "Jordan",
+                "last_name": "Smith",
+                "team_name": "Prairie View",
+            },
+        ]
+        teams = [
+            {"id": 2, "name": "UAPB"},
+            {"id": 4, "name": "Prairie View"},
+        ]
+        candidates = _participant_candidates("#21 rush middle", participants)
+        carrier = next(
+            item for item in candidates if item["role_guess"] == "ball_carrier"
+        )
+        self.assertEqual(carrier["match_status"], "ambiguous")
+        self.assertIsNone(carrier["player_id"])
+        _resolve_candidate_team_context(candidates, 2, teams)
+        self.assertEqual(carrier["match_status"], "matched")
+        self.assertEqual(carrier["player_id"], 11)
+        self.assertEqual(carrier["team_id"], 2)
+
+    def test_same_surname_is_not_treated_as_a_unique_player_reference(self):
+        participants = [
+            {
+                "participation_id": 101,
+                "player_id": 11,
+                "team_id": 2,
+                "jersey_number_snapshot": "21",
+                "full_name": "Thomas Carter",
+                "first_name": "Thomas",
+                "last_name": "Carter",
+                "team_name": "UAPB",
+            },
+            {
+                "participation_id": 202,
+                "player_id": 22,
+                "team_id": 4,
+                "jersey_number_snapshot": "22",
+                "full_name": "Jordan Carter",
+                "first_name": "Jordan",
+                "last_name": "Carter",
+                "team_name": "Prairie View",
+            },
+        ]
+        candidates = _participant_candidates("Carter rush middle", participants)
+        self.assertEqual(candidates, [])
+
+
+    def test_player_identity_initial_and_full_name_variants_require_review(self):
+        cases = [
+            (
+                "Thomas Carter",
+                [(11, "T. Carter", "T", "Carter")],
+            ),
+            (
+                "T. Carter",
+                [(12, "Thomas Carter", "Thomas", "Carter")],
+            ),
+        ]
+        for source_name, existing_rows in cases:
+            cursor = _WeakIdentityCursor(existing_rows)
+            result = resolve_player(
+                cursor,
+                organization_id=1,
+                full_name=source_name,
+                create_if_missing=True,
+            )
+            self.assertEqual(result["status"], "ambiguous", source_name)
+            self.assertFalse(cursor.inserted_player, source_name)
+            self.assertTrue(result["candidates"], source_name)
+
+    def test_different_full_first_names_with_same_initial_are_not_auto_merged(self):
+        cursor = _WeakIdentityCursor([(13, "Trey Carter", "Trey", "Carter")])
+        result = resolve_player(
+            cursor,
+            organization_id=1,
+            full_name="Thomas Carter",
+            create_if_missing=False,
+        )
+        self.assertEqual(result["status"], "missing_name")
+        self.assertFalse(cursor.inserted_player)
+
+
+    def test_exact_initial_name_is_ambiguous_when_full_name_variant_also_exists(self):
+        cursor = _WeakIdentityCursor(
+            rows=[(22, "Thomas Carter", "Thomas", "Carter")],
+            canonical_rows=[(11, "T. Carter", "T", "Carter", None)],
+        )
+        result = resolve_player(
+            cursor,
+            organization_id=1,
+            full_name="T. Carter",
+            create_if_missing=True,
+        )
+        self.assertEqual(result["status"], "ambiguous")
+        self.assertEqual(
+            {item["player_id"] for item in result["candidates"]},
+            {11, 22},
+        )
+        self.assertFalse(cursor.inserted_player)
+
+
+    def test_uapb_school_and_nickname_aliases_normalize_consistently(self):
+        self.assertEqual(
+            normalize_team_name("UAPB"),
+            "uapb",
+        )
+        self.assertEqual(
+            normalize_team_name("Arkansas-Pine Bluff"),
+            "arkansaspinebluff",
+        )
+        self.assertEqual(
+            normalize_team_name("University of Arkansas-Pine Bluff"),
+            "universityofarkansaspinebluff",
+        )
+        self.assertEqual(
+            normalize_team_name("Golden Lions"),
+            "goldenlions",
+        )
+
+
+    def test_known_team_nicknames_are_not_parsed_as_player_names(self):
+        description = "Golden Lions rush middle for 5 yards"
+        self.assertEqual(
+            _participant_candidates(
+                description, [], team_labels=["Golden Lions"]
+            ),
+            [],
+        )
+        self.assertEqual(
+            _extract_action_sequence(
+                description, team_labels=["Golden Lions"]
+            ),
+            [],
         )
 
 

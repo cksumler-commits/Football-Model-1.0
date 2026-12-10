@@ -7,6 +7,7 @@ The caller owns the connection/transaction.
 """
 
 import unicodedata
+import re
 
 
 def normalize_player_name(value):
@@ -150,6 +151,52 @@ def record_player_alias(
         source_record_id,
         notes,
     )
+
+
+def _find_weak_player_identity_candidates(
+    cur,
+    organization_id: int,
+    source_name: str,
+) -> list[dict[str, Any]]:
+    """Find plausible initial/full-name variants without silently merging them."""
+    tokens = re.findall(r"[a-z]+", str(source_name or "").casefold())
+    if len(tokens) < 2:
+        return []
+    source_first = tokens[0]
+    source_last = tokens[-1]
+    cur.execute(
+        """
+        SELECT id, full_name, first_name, last_name
+        FROM players
+        WHERE organization_id = %s
+          AND archived_at IS NULL
+        ORDER BY id
+        """,
+        (organization_id,),
+    )
+    candidates = []
+    for player_id, full_name, first_name, last_name in cur.fetchall():
+        player_first = str(first_name or "").strip().casefold().rstrip(".")
+        player_last = str(last_name or "").strip().casefold().rstrip(".")
+        if not player_first or not player_last:
+            parts = str(full_name or "").casefold().split()
+            if len(parts) >= 2:
+                player_first = player_first or parts[0].rstrip(".")
+                player_last = player_last or parts[-1].rstrip(".")
+        if (
+            player_last == source_last
+            and player_first
+            and player_first != source_first
+            and player_first[0] == source_first[0]
+            and (len(player_first) == 1 or len(source_first) == 1)
+        ):
+            candidates.append({
+                "player_id": player_id,
+                "full_name": full_name,
+                "first_name": first_name,
+                "last_name": last_name,
+            })
+    return candidates
 
 
 def resolve_player(
@@ -301,6 +348,31 @@ def resolve_player(
 
     if len(canonical_matches) == 1:
         player = canonical_matches[0]
+        source_tokens = re.findall(r"[a-z]+", source_name.casefold())
+        if len(source_tokens) >= 2 and len(source_tokens[0]) == 1:
+            abbreviated_variants = _find_weak_player_identity_candidates(
+                cur, organization_id, source_name
+            )
+            if abbreviated_variants:
+                return {
+                    "status": "ambiguous",
+                    "player_id": None,
+                    "player": None,
+                    "candidates": [
+                        {
+                            "player_id": player[0],
+                            "full_name": player[1],
+                            "first_name": player[2],
+                            "last_name": player[3],
+                        },
+                        *abbreviated_variants,
+                    ],
+                    "reason": (
+                        "The abbreviated source name exactly matches one record but "
+                        "could also refer to another player with the same first initial "
+                        "and surname. Confirm the identity before applying statistics."
+                    ),
+                }
         if player[4] is not None:
             return {
                 "status": "archived_review",
@@ -395,6 +467,21 @@ def resolve_player(
                 "reason": "Matched verified player name alias.",
             }
 
+    possible_variants = _find_weak_player_identity_candidates(
+        cur, organization_id, source_name
+    ) if source_name else []
+    if possible_variants:
+        return {
+            "status": "ambiguous",
+            "player_id": None,
+            "player": None,
+            "candidates": possible_variants,
+            "reason": (
+                "This source name may be an initial/full-name variant of an existing "
+                "player. Review the existing identity before creating another player."
+            ),
+        }
+
     if not create_if_missing or not source_name:
         return {
             "status": "missing_name",
@@ -442,3 +529,128 @@ def resolve_player(
         "candidates": [],
         "reason": "Created a new organization-level player identity.",
     }
+
+
+# Team identity helpers share this identity service so import and UI paths use
+# the same organization-scoped canonical team/alias rules. Aliases are stored
+# in the existing team_aliases table; no parallel alias table is introduced.
+def normalize_team_name(value):
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    # Match the ASCII normalization used by team_aliases.alias_key in SQL.
+    return re.sub(r"[^a-z0-9]", "", text)
+
+
+def resolve_team(cur, organization_id, value, allowed_team_ids=None, include_archived=False):
+    key = normalize_team_name(value)
+    if not key:
+        return {"status": "missing", "team_id": None, "candidates": []}
+    restricted = allowed_team_ids is not None
+    allowed = list(dict.fromkeys(
+        int(item) for item in (allowed_team_ids or []) if item is not None
+    ))
+    if restricted and not allowed:
+        return {"status": "unmatched", "team_id": None, "candidates": []}
+    cur.execute(
+        """
+        SELECT id
+        FROM teams
+        WHERE organization_id = %s
+          AND (%s OR archived_at IS NULL)
+          AND (
+              REGEXP_REPLACE(LOWER(name), '[^a-z0-9]', '', 'g') = %s
+              OR REGEXP_REPLACE(LOWER(COALESCE(abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
+          )
+          AND (%s = FALSE OR id = ANY(%s))
+        UNION
+        SELECT a.team_id
+        FROM team_aliases a
+        JOIN teams t
+          ON t.id = a.team_id AND t.organization_id = a.organization_id
+        WHERE a.organization_id = %s
+          AND a.alias_key = %s
+          AND (%s OR t.archived_at IS NULL)
+          AND (%s = FALSE OR a.team_id = ANY(%s))
+        ORDER BY id
+        """,
+        (
+            organization_id, include_archived, key, key,
+            restricted, allowed,
+            organization_id, key, include_archived,
+            restricted, allowed,
+        ),
+    )
+    matches = [row[0] for row in cur.fetchall()]
+    if len(matches) == 1:
+        return {"status": "matched", "team_id": matches[0], "candidates": matches}
+    if len(matches) > 1:
+        return {"status": "ambiguous", "team_id": None, "candidates": matches}
+    return {"status": "unmatched", "team_id": None, "candidates": []}
+
+
+def save_team_alias(cur, organization_id, team_id, alias_value, alias_type="nickname"):
+    value = str(alias_value or "").strip()
+    key = normalize_team_name(value)
+    if not key:
+        return None
+    cur.execute(
+        "SELECT name, COALESCE(abbreviation, '') FROM teams WHERE id = %s AND organization_id = %s",
+        (team_id, organization_id),
+    )
+    team = cur.fetchone()
+    if team is None:
+        raise ValueError("The selected team does not belong to this organization.")
+    if key in {normalize_team_name(team[0]), normalize_team_name(team[1])}:
+        return None
+    cur.execute(
+        """
+        SELECT name FROM teams
+        WHERE organization_id = %s AND id <> %s
+          AND (
+              REGEXP_REPLACE(LOWER(name), '[^a-z0-9]', '', 'g') = %s
+              OR REGEXP_REPLACE(LOWER(COALESCE(abbreviation, '')), '[^a-z0-9]', '', 'g') = %s
+          )
+        LIMIT 1
+        """,
+        (organization_id, team_id, key, key),
+    )
+    conflict = cur.fetchone()
+    if conflict:
+        raise ValueError(
+            f"Team alias '{value}' is already the canonical name or abbreviation of {conflict[0]}."
+        )
+    cur.execute(
+        """
+        INSERT INTO team_aliases (organization_id, team_id, alias, alias_key)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (organization_id, alias_key)
+        DO UPDATE SET alias = EXCLUDED.alias
+        WHERE team_aliases.team_id = EXCLUDED.team_id
+        RETURNING id
+        """,
+        (organization_id, team_id, value, key),
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"Team alias '{value}' is already assigned to another team.")
+    return row[0]
+
+
+def detect_team_mentions(text, teams):
+    source = str(text or "")
+    matches = set()
+    for team in teams:
+        labels = [team.get("name"), team.get("abbreviation"), *(team.get("aliases") or [])]
+        for label in labels:
+            words = re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKC", str(label or "")).casefold())
+            if not words:
+                continue
+            pattern = (
+                r"(?<![a-z0-9])"
+                + r"[^a-z0-9]*".join(re.escape(word) for word in words)
+                + r"(?:\s*\d{1,2})?(?![a-z0-9])"
+            )
+            if re.search(pattern, source, re.I):
+                matches.add(team["id"])
+                break
+    return sorted(matches)
+

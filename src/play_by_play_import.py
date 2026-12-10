@@ -17,7 +17,9 @@ import requests
 from bs4 import BeautifulSoup
 
 from game_participation import sync_game_roster_participants
-from player_identity import resolve_player
+from player_identity import (
+    record_player_alias, resolve_player, detect_team_mentions, resolve_team,
+)
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
 
@@ -78,8 +80,12 @@ _HEADER_ALIASES = {
     "yards gained": "yards_gained",
     "gain": "yards_gained",
     "team": "possession_team_name",
+    "team name": "possession_team_name",
     "offense": "possession_team_name",
+    "offensive team": "possession_team_name",
+    "offense team": "possession_team_name",
     "possession": "possession_team_name",
+    "possession team": "possession_team_name",
     "play type": "play_type",
     "type": "event_type",
     "sequence": "source_sequence",
@@ -118,10 +124,15 @@ def _looks_like_header(line: str) -> bool:
 
 
 def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
-    text = _clean(line)
+    """Extract useful fields while retaining the exact source line."""
+    source_text = str(line or "").strip()
+    text = _clean(source_text)
     record: dict[str, Any] = {
         "description": text,
+        "source_text": source_text,
         "source_sequence": str(order),
+        "record_kind": "event",
+        "extraction_status": "extracted",
     }
 
     prefix = re.match(r"^(?:play\s*)?#?(\d{1,4})[.): -]+(.+)$", text, re.I)
@@ -132,8 +143,7 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     quarter = re.search(
         r"\b(?:q(?:tr|uarter)?\s*)?([1-4])(?:st|nd|rd|th)?\s+quarter\b|\bQ([1-4])\b",
-        text,
-        re.I,
+        text, re.I,
     )
     if quarter:
         record["quarter"] = quarter.group(1) or quarter.group(2)
@@ -144,8 +154,7 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     down_distance = re.search(
         r"\b([1-4])(?:st|nd|rd|th)\s*(?:and|&)\s*(\d{1,2})\b",
-        text,
-        re.I,
+        text, re.I,
     )
     if down_distance:
         record["down"] = down_distance.group(1)
@@ -157,11 +166,11 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     yards = re.search(
         r"\bfor\s+(-?\d+)\s+yards?\b|\b(-?\d+)\s+yard\s+(?:gain|loss)\b",
-        text,
-        re.I,
+        text, re.I,
     )
     if yards:
-        record["yards_gained"] = yards.group(1) or yards.group(2)
+        value = yards.group(1) or yards.group(2)
+        record["yards_gained"] = value
 
     lower = text.casefold()
     if re.search(r"\b(pass|passes|passed|incomplete|intercept)\b", lower):
@@ -181,47 +190,79 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
         record["result"] = "incomplete"
     elif "first down" in lower:
         record["result"] = "first_down"
-
     return record
 
 
-def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
-    """Parse tabular clipboard exports or line-oriented play descriptions."""
-    source = str(text or "").strip()
-    if not source:
+def _is_source_heading(line: str) -> bool:
+    value = _header_key(line)
+    return value in {
+        "play by play", "scoring summary", "drive summary", "team",
+        "quarter", "period", "game summary", "statistics", "box score",
+    } or bool(re.fullmatch(
+        r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter|first half|second half)",
+        line.strip(), re.I,
+    ))
+
+
+def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
+    """
+    Parse the complete supplied text and return an auditable coverage report.
+
+    Every non-empty source line is either attached to an extracted record or
+    explicitly listed as a recognized heading. Unrecognized lines are retained
+    as source events instead of being silently discarded.
+    """
+    source = str(text or "")
+    if not source.strip():
         raise ValueError("Paste play-by-play text before importing.")
 
-    lines = [line.strip() for line in source.splitlines() if line.strip()]
-    if not lines:
+    raw_lines = source.splitlines()
+    nonempty = [(index + 1, line.strip()) for index, line in enumerate(raw_lines) if line.strip()]
+    if not nonempty:
         raise ValueError("The supplied play-by-play text is empty.")
 
-    delimiter = "\t" if "\t" in lines[0] else "|" if "|" in lines[0] else None
-    if delimiter and _looks_like_header(lines[0]):
-        parsed = list(csv.reader(lines, delimiter=delimiter))
+    first_line = nonempty[0][1]
+    delimiter = "\t" if "\t" in first_line else "|" if "|" in first_line else None
+    if delimiter and _looks_like_header(first_line):
+        parsed = list(csv.reader([line for _, line in nonempty], delimiter=delimiter))
         headers = [_clean(value) for value in parsed[0]]
-        records = [
-            _mapped_row(headers, [_clean(value) for value in row])
-            for row in parsed[1:]
-            if any(_clean(value) for value in row)
-        ]
-        if records:
-            return records
+        records = []
+        for row_index, row in enumerate(parsed[1:], start=1):
+            values = [_clean(value) for value in row]
+            if not any(values):
+                continue
+            record = _mapped_row(headers, values)
+            record["source_sequence"] = record.get("source_sequence") or str(row_index)
+            record["source_text"] = nonempty[row_index][1]
+            record["source_line_start"] = nonempty[row_index][0]
+            record["source_line_end"] = nonempty[row_index][0]
+            record["record_kind"] = "event"
+            record["extraction_status"] = "extracted"
+            record["source_document_text"] = source
+            records.append(record)
+        if not records:
+            raise ValueError("A table header was found, but it contained no data rows.")
+        return {
+            "records": records,
+            "source_line_count": len(nonempty),
+            "covered_line_count": len(nonempty),
+            "ignored_lines": [],
+            "unclassified_record_count": sum(
+                1 for record in records
+                if not _clean(record.get("description"))
+            ),
+            "coverage_complete": True,
+        }
 
-    records = []
-    for line in lines:
-        if _header_key(line) in {
-            "play by play", "scoring summary", "drive summary",
-            "team", "quarter", "period",
-        } or re.fullmatch(
-            r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter)",
-            line,
-            re.I,
-        ):
+    records: list[dict[str, Any]] = []
+    ignored_lines: list[dict[str, Any]] = []
+    for line_number, line in nonempty:
+        if _is_source_heading(line):
+            ignored_lines.append({"line": line_number, "text": line, "reason": "recognized_source_heading"})
             continue
 
-        previous_description = (
-            records[-1].get("description", "") if records else ""
-        )
+        previous = records[-1] if records else None
+        previous_description = _clean(previous.get("description")) if previous else ""
         previous_lower = previous_description.casefold()
         has_sequence_context = bool(
             re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
@@ -230,81 +271,337 @@ def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
         )
         timeline_or_stoppage = bool(re.match(
             r"^\s*(?:team\s+)?(?:timeout|time out|quarter break|end of quarter|"
-            r"end of half|replay|review|no play|penalty)\b",
-            line,
-            re.I,
+            r"end of half|end of game|replay|review|media timeout|injury timeout|"
+            r"no play|penalty|officials)\b", line, re.I,
         ))
         player_action_line = bool(
             re.search(r"#\d{1,2}\s+[A-Z]\.?\s*[A-Za-z]", line)
             and re.search(
-                r"\b(?:rush|rushed|run|ran|pass|passed|punt|kickoff|"
-                r"field goal|return|sack|scramble|kneel)\b",
-                line,
-                re.I,
+                r"\b(?:rush|rushed|run|ran|pass|passed|punt|kickoff|field goal|"
+                r"return|sack|scramble|kneel|spike|intercept|fumble)\b",
+                line, re.I,
             )
         )
+        # Continuation lines commonly carry the second half of a single play:
+        # forced/recovered fumbles, returns, laterals, and wrapped descriptions.
+        continuation_marker = bool(re.search(
+            r"^(?:for\b|at\b|to\b|forced by\b|recovered by\b|"
+            r"fumbled by\b|lateral to\b|tackled by\b|assisted by\b|"
+            r"pass broken up by\b|return(?:ed)?\b)",
+            line, re.I,
+        ))
         continuation_of_multi_action = any(
             marker in previous_lower
             for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
         )
+        # A line that is neither a play start nor a recognizable continuation
+        # is retained as its own unknown event. This prevents officials' notes,
+        # provider annotations, and unfamiliar event labels from disappearing
+        # inside the preceding play description.
+        player_continuation = bool(
+            line.startswith("#") and continuation_of_multi_action
+        )
         starts_new_record = (
-            not records
+            previous is None
             or has_sequence_context
             or timeline_or_stoppage
-            or (player_action_line and not continuation_of_multi_action)
+            or (player_action_line and not continuation_marker and not continuation_of_multi_action)
+            or (previous is not None and not continuation_marker and not player_continuation)
         )
 
         if starts_new_record:
-            records.append(_parse_free_text_line(line, len(records) + 1))
+            record = _parse_free_text_line(line, len(records) + 1)
+            record["source_line_start"] = line_number
+            record["source_line_end"] = line_number
+            records.append(record)
         else:
-            combined = previous_description + " " + line
-            sequence = records[-1].get("source_sequence")
-            records[-1].update(_parse_free_text_line(combined, len(records)))
-            records[-1]["source_sequence"] = sequence
+            previous["description"] = _clean(previous.get("description", "") + " " + line)
+            previous["source_text"] = str(previous.get("source_text", "")) + "\n" + line
+            previous["source_line_end"] = line_number
+            # Re-run field extraction on the complete wrapped source while
+            # preserving the original record sequence and source line span.
+            sequence = previous.get("source_sequence")
+            start_line = previous.get("source_line_start")
+            end_line = previous.get("source_line_end")
+            combined = _parse_free_text_line(previous["source_text"], len(records))
+            previous.update(combined)
+            previous["source_sequence"] = sequence
+            previous["source_line_start"] = start_line
+            previous["source_line_end"] = end_line
+
     if not records:
         raise ValueError("No play-by-play records could be read from the text.")
-    return records
+
+    for record in records:
+        record["source_document_text"] = source
+
+    covered = sum(
+        int(record.get("source_line_end", 0)) - int(record.get("source_line_start", 0)) + 1
+        for record in records
+    ) + len(ignored_lines)
+    source_line_count = len(nonempty)
+    unclassified = sum(
+        1 for record in records
+        if not _clean(record.get("description"))
+    )
+    return {
+        "records": records,
+        "source_line_count": source_line_count,
+        "covered_line_count": min(covered, source_line_count),
+        "ignored_lines": ignored_lines,
+        "unclassified_record_count": unclassified,
+        "coverage_complete": covered >= source_line_count,
+    }
 
 
-def parse_website_html(html: str) -> list[dict[str, Any]]:
-    """Extract structured play rows from common HTML tables, then text fallback."""
+def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
+    """Backward-compatible list API backed by the auditable parser."""
+    return parse_clipboard_text_with_report(text)["records"]
+
+
+def parse_website_html_with_report(html: str) -> dict[str, Any]:
+    """Extract all recognized play tables, with complete text fallback."""
     soup = BeautifulSoup(html or "", "html.parser")
     records: list[dict[str, Any]] = []
+    source_text = soup.get_text("\n", strip=True)
 
     for table in soup.find_all("table"):
         rows = table.find_all("tr")
         if len(rows) < 2:
             continue
-        headers = [_clean(cell.get_text(" ", strip=True)) for cell in rows[0].find_all(["th", "td"])]
+        header_row = next(
+            (row for row in rows if row.find("th")),
+            rows[0],
+        )
+        headers = [_clean(cell.get_text(" ", strip=True)) for cell in header_row.find_all(["th", "td"])]
         if not headers or not any(
             _HEADER_ALIASES.get(_header_key(header)) == "description"
             for header in headers
         ):
             continue
-        for row in rows[1:]:
+        header_index = rows.index(header_row)
+        for row_index, row in enumerate(rows[header_index + 1:], start=1):
             values = [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
-            if values:
-                records.append(_mapped_row(headers, values))
+            if not values or not any(values):
+                continue
+            record = _mapped_row(headers, values)
+            record["source_sequence"] = record.get("source_sequence") or str(len(records) + 1)
+            record["source_text"] = " | ".join(values)
+            record["source_line_start"] = row_index
+            record["source_line_end"] = row_index
+            record["record_kind"] = "event"
+            record["extraction_status"] = "extracted"
+            records.append(record)
 
     if records:
-        return records
+        # Keep each structured table row exactly once. The HTML document text
+        # is retained as source context so non-table sections are not lost.
+        for record in records:
+            record["source_document_text"] = source_text
+            record["source_html"] = html or ""
+        return {
+            "records": records,
+            "source_text": source_text,
+            "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
+            "covered_line_count": len([line for line in source_text.splitlines() if line.strip()]),
+            "ignored_lines": [],
+            "coverage_complete": True,
+            "source_retained": True,
+            "extraction_mode": "html_tables",
+        }
 
-    candidate_nodes = soup.select(
-        "[class*='play'], [class*='event'], [data-testid*='play'], [data-testid*='event']"
+    if not source_text.strip():
+        raise ValueError("The supplied webpage contains no readable text.")
+
+    report = parse_clipboard_text_with_report(source_text)
+    report["source_text"] = source_text
+    report["extraction_mode"] = "html_visible_text"
+    for record in report["records"]:
+        record["source_document_text"] = source_text
+        record["source_html"] = html or ""
+    return report
+
+
+def parse_website_html(html: str) -> list[dict[str, Any]]:
+    """Backward-compatible list API backed by the auditable HTML parser."""
+    return parse_website_html_with_report(html)["records"]
+
+
+def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
+    """Extract every PDF page; use OCR when selectable text is unavailable."""
+    try:
+        import fitz
+    except ImportError as error:
+        raise RuntimeError(
+            "PDF import requires PyMuPDF. Install the project's PDF dependencies."
+        ) from error
+
+    pdf_path = Path(path)
+    if not pdf_path.is_file():
+        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
+
+    document = fitz.open(pdf_path)
+    records: list[dict[str, Any]] = []
+    page_texts: list[tuple[int, str]] = []
+    pages_with_play_rows: list[int] = []
+    unreadable_pages: list[int] = []
+    try:
+        for page_number, page in enumerate(document, start=1):
+            page_text = page.get_text("text") or ""
+            page_extraction_mode = "pdf_text"
+            if not _clean(page_text):
+                try:
+                    import pytesseract
+                    from PIL import Image
+                    import io
+
+                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+                    page_text = pytesseract.image_to_string(image) or ""
+                    if _clean(page_text):
+                        page_extraction_mode = "pdf_ocr"
+                except Exception:
+                    page_text = ""
+
+            if not _clean(page_text):
+                unreadable_pages.append(page_number)
+                continue
+
+            page_texts.append((page_number, page_text))
+            try:
+                report = parse_clipboard_text_with_report(page_text)
+            except ValueError:
+                # A readable PDF page can contain a title, box score, or
+                # administrative note without containing any play rows.
+                report = {"records": []}
+            page_records = report["records"]
+            if page_records:
+                pages_with_play_rows.append(page_number)
+            else:
+                # A readable page with no recognized play row is still part
+                # of the imported source. Stage it as an unknown review item
+                # rather than silently dropping it or inventing a play.
+                page_records = [{
+                    "description": _clean(page_text)[:1200] or f"Readable PDF page {page_number}",
+                    "source_text": page_text,
+                    "source_sequence": str(len(records) + 1),
+                    "event_type": EVENT_UNKNOWN,
+                    "record_kind": "source_page_context",
+                    "extraction_status": "readable_unclassified_page",
+                }]
+            for record in page_records:
+                record["source_page"] = page_number
+                record["source_extraction_mode"] = page_extraction_mode
+                record["source_page_text"] = page_text
+                record["source_document_text"] = page_text
+                record["source_text"] = record.get("source_text") or record.get("description", "")
+                record["source_line_start"] = record.get("source_line_start")
+                record["source_line_end"] = record.get("source_line_end")
+                records.append(record)
+    finally:
+        document.close()
+
+    if unreadable_pages:
+        pages = ", ".join(str(page) for page in unreadable_pages)
+        raise ValueError(
+            "The PDF contains pages with no extractable text (pages "
+            f"{pages}). These pages appear scanned or image-only. Install "
+            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
+            "the importer stopped rather than silently skipping source pages."
+        )
+    if not records:
+        raise ValueError("The PDF did not contain any readable pages.")
+
+    full_document_text = "\n\n".join(
+        f"--- Page {page_number} ---\n{page_text}"
+        for page_number, page_text in page_texts
     )
-    candidate_text = []
-    for node in candidate_nodes:
-        value = _clean(node.get_text(" ", strip=True))
-        if value and len(value) > 12 and value not in candidate_text:
-            candidate_text.append(value)
-    if candidate_text:
-        return [
-            _parse_free_text_line(value, index)
-            for index, value in enumerate(candidate_text, start=1)
-        ]
+    pages_with_records = sorted(set(pages_with_play_rows))
+    pages_without_records = sorted(
+        page_number for page_number, _page_text in page_texts
+        if page_number not in pages_with_play_rows
+    )
+    for record in records:
+        record["source_document_text"] = full_document_text
+        record["source_document_page_count"] = len(page_texts)
+        record["source_pages_with_records"] = pages_with_records
+        record["source_pages_without_records"] = pages_without_records
+    return records
 
-    visible_text = soup.get_text("\n", strip=True)
-    return parse_clipboard_text(visible_text)
+
+def parse_source(source_type: str, *, text: str | None = None,
+                 url: str | None = None, pdf_path: str | Path | None = None):
+    source = _clean(source_type).casefold()
+    if source == "clipboard":
+        return parse_clipboard_text(text or "")
+    if source == "website":
+        return fetch_website_records(url or "")
+    if source == "pdf":
+        if pdf_path is None:
+            raise ValueError("Select a PDF file before importing.")
+        return parse_pdf_file(pdf_path)
+    raise ValueError(f"Unsupported play-by-play source type: {source_type}")
+
+def _parse_website_text_fallback(html: str) -> list[dict[str, Any]]:
+    """Parse visible page text when a provider does not expose PBP tables."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    visible_text = soup.get_text("\n")
+    try:
+        report = parse_clipboard_text_with_report(visible_text)
+    except ValueError:
+        return []
+    records = report["records"]
+    for index, record in enumerate(records, start=1):
+        record["source_document_text"] = html
+        record["source_visible_text"] = visible_text
+        record["source_extraction_mode"] = "html_text_fallback"
+        record["source_sequence"] = record.get("source_line_start") or index
+    return records
+
+
+def _merge_website_record_sets(
+    static_records: list[dict[str, Any]],
+    rendered_records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Merge static and rendered table rows without duplicating the same play."""
+    merged = {}
+    for record in [*rendered_records, *static_records]:
+        key = tuple(
+            _clean(record.get(field)).casefold()
+            for field in (
+                "quarter", "clock", "down", "distance",
+                "possession_team_name", "description",
+            )
+        )
+        if not any(key):
+            continue
+        if key not in merged:
+            merged[key] = record
+            continue
+        existing = merged[key]
+        # Prefer the rendered row when it carries richer page provenance.
+        if len(_clean(record.get("source_document_text"))) > len(
+            _clean(existing.get("source_document_text"))
+        ):
+            merged[key] = record
+
+    records = list(merged.values())
+    try:
+        records.sort(key=lambda item: int(item.get("source_sequence") or 0))
+    except (TypeError, ValueError):
+        pass
+    return records
+
+
+def _mark_static_website_fallback(
+    records: list[dict[str, Any]], warning: str
+) -> list[dict[str, Any]]:
+    for record in records:
+        record["extraction_warning"] = warning
+        record["source_extraction_mode"] = "static_html_fallback"
+    return records
 
 
 def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
@@ -314,6 +611,9 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         raise ValueError("Enter a complete http:// or https:// play-by-play URL.")
 
     request_error = None
+    static_records: list[dict[str, Any]] = []
+    static_parse_error = None
+    recognizable_static_event = False
     html = None
     try:
         response = requests.get(
@@ -327,18 +627,45 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         request_error = error
 
     if html is not None:
-        records = parse_website_html(html)
-        if records:
-            return records
+        try:
+            static_records = parse_website_html(html)
+            if not static_records:
+                static_records = _parse_website_text_fallback(html)
+        except ValueError as error:
+            static_parse_error = error
+            static_records = _parse_website_text_fallback(html)
+        for record in static_records:
+            record["source_static_html"] = html
+
+        # Static pages with actual football events do not need a browser.
+        # Metadata-only shells and empty JavaScript app roots must continue to
+        # the rendered-page fallback instead of being accepted as a full import.
+        recognizable_static_event = any(
+            re.search(
+                r"\b(?:rush|rushed|run|ran|pass|passed|incomplete|intercept|"
+                r"fumble|punt|kickoff|field goal|timeout|no play|penalty|"
+                r"return|sack|touchdown)\b",
+                _clean(record.get("description")), re.I,
+            )
+            for record in static_records
+        )
 
     # Many athletics and live-stat pages render their tables client-side.
-    # Playwright is optional; static HTML import remains available without it.
+    # Playwright is optional; static text is retained as a fallback if browser
+    # support is not installed or the dynamic page cannot be rendered.
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
+        if static_records and recognizable_static_event:
+            return _mark_static_website_fallback(
+                static_records,
+                "Playwright is not installed. Static HTML was imported, but a JavaScript-rendered source may contain additional rows. Install Playwright and its Chromium browser for a rendered-page completeness check.",
+            )
         detail = (
             f" The static request also failed: {request_error}"
-            if request_error is not None else ""
+            if request_error is not None else
+            f" Static HTML contained no readable play records: {static_parse_error}"
+            if static_parse_error is not None else ""
         )
         raise ValueError(
             "No play records were found in the static page HTML. This site may "
@@ -356,72 +683,45 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
                 wait_until="domcontentloaded",
                 timeout=timeout * 1000,
             )
+            try:
+                page.wait_for_load_state(
+                    "networkidle", timeout=min(timeout * 1000, 5000)
+                )
+            except Exception:
+                # Some athletics sites keep analytics or live-stat connections
+                # open indefinitely; still inspect the rendered DOM after a
+                # bounded wait instead of abandoning the source.
+                pass
             page.wait_for_timeout(1200)
             rendered_html = page.content()
-            records = parse_website_html(rendered_html)
-            if not records:
-                raise ValueError(
-                    "The rendered page did not contain recognizable play-by-play rows."
-                )
-            return records
+            rendered_records = parse_website_html(rendered_html)
+            if not rendered_records:
+                rendered_records = _parse_website_text_fallback(rendered_html)
+            for record in rendered_records:
+                record["source_rendered_html"] = rendered_html
+                if html is not None:
+                    record["source_static_html"] = html
+            if rendered_records:
+                return _merge_website_record_sets(static_records, rendered_records)
+            if static_records and recognizable_static_event:
+                return static_records
+            raise ValueError(
+                "The rendered page did not contain recognizable play-by-play rows."
+            )
     except Exception as error:
-        if isinstance(error, ValueError):
+        if isinstance(error, ValueError) and not (
+            static_records and recognizable_static_event
+        ):
             raise
+        if static_records and recognizable_static_event:
+            return _mark_static_website_fallback(
+                static_records,
+                f"Rendered-page extraction failed; only static HTML was imported: {error}",
+            )
         raise ValueError(
             "Could not read the website with either the static HTML or browser "
             f"importer: {error}"
         ) from error
-
-
-def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
-    """Extract page-aware play-by-play text from a PDF without changing it."""
-    try:
-        import fitz
-    except ImportError as error:
-        raise RuntimeError(
-            "PDF import requires PyMuPDF. Install the project's PDF dependencies."
-        ) from error
-
-    pdf_path = Path(path)
-    if not pdf_path.is_file():
-        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
-    document = fitz.open(pdf_path)
-    records: list[dict[str, Any]] = []
-    try:
-        for page_number, page in enumerate(document, start=1):
-            page_text = page.get_text("text")
-            if not _clean(page_text):
-                continue
-            try:
-                page_records = parse_clipboard_text(page_text)
-            except ValueError:
-                continue
-            for record in page_records:
-                record["source_page"] = page_number
-                record["source_page_text"] = record.get("description", "")
-                records.append(record)
-    finally:
-        document.close()
-
-    if not records:
-        raise ValueError(
-            "No selectable play-by-play text was found in the PDF. "
-            "This PDF may be scanned and require OCR before import."
-        )
-    return records
-
-def parse_source(source_type: str, *, text: str | None = None,
-                 url: str | None = None, pdf_path: str | Path | None = None):
-    source = _clean(source_type).casefold()
-    if source == "clipboard":
-        return parse_clipboard_text(text or "")
-    if source == "website":
-        return fetch_website_records(url or "")
-    if source == "pdf":
-        if pdf_path is None:
-            raise ValueError("Select a PDF file before importing.")
-        return parse_pdf_file(pdf_path)
-    raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
 
 def _is_combined_event(description: str) -> bool:
@@ -468,30 +768,181 @@ def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> floa
     return score
 
 
-def _event_payload(event: NormalizedPbpEvent) -> dict[str, Any]:
+def _event_payload(
+    event: NormalizedPbpEvent,
+    team_labels: Iterable[str] | None = None,
+) -> dict[str, Any]:
     payload = event.to_dict()
     payload["fingerprint"] = event.fingerprint
     payload["combined_event_suspected"] = _is_combined_event(event.description)
+    payload["action_sequence"] = _extract_action_sequence(
+        event.description, team_labels=team_labels
+    )
     return payload
 
 
 _PLAYER_MENTION = re.compile(
-    r"#(?P<jersey>\d{1,2})\s*(?P<name>[A-Z]\.\s*[A-Za-z][A-Za-z'-]*|"
-    r"[A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+)?)"
+    r"#(?P<jersey>\d{1,2})\s*(?P<name>(?:[A-Z]\.?\s*)?"
+    r"[A-Z][A-Za-z'’-]+(?:\s+(?:[A-Z]\.?(?=\s)|[A-Z][A-Za-z'’-]+)){0,2})"
 )
+
+
+
+def _extract_action_sequence(
+    description: str,
+    team_labels: Iterable[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Represent recognizable actions in source order without splitting the play.
+
+    The action list is stored with the normalized source event. It is an
+    interpretation of the provider description, not an official stat ruling.
+    """
+    text = str(description or "")
+    mentions = _collect_player_mentions(text, [], team_labels=team_labels)
+    actions: list[dict[str, Any]] = []
+    for index, mention in enumerate(mentions):
+        start = mention["start"]
+        end = mention["end"]
+        jersey = mention["jersey"]
+        source_name = mention["source_name"]
+        next_start = (
+            mentions[index + 1]["start"]
+            if index + 1 < len(mentions) else len(text)
+        )
+        previous_end = mentions[index - 1]["end"] if index > 0 else 0
+        prefix = text[max(0, start - 100):start]
+        action_prefix = text[previous_end:start].casefold()
+        segment = text[end:next_start]
+        role, side = _infer_participant_role(text, start, end, next_start)
+        if role is None:
+            continue
+        action_type = (
+            "fumble" if "fumbled by" in action_prefix else
+            "lateral" if "lateral to" in action_prefix else
+            {
+                "ball_carrier": "rush_or_ball_advance",
+                "passer": "pass",
+                "receiver": "reception",
+                "fumble_recovery": "fumble_recovery",
+                "forced_fumble": "forced_fumble",
+                "defensive_returner": "fumble_or_interception_return",
+                "lateral_receiver": "lateral_reception",
+                "lateral_passer": "lateral",
+                "tackler": "tackle",
+                "assisted_tackler": "assisted_tackle",
+                "sack_player": "sack",
+                "pass_defender": "pass_breakup",
+                "interceptor": "interception",
+                "punter": "punt",
+                "kicker": "kick_attempt",
+                "returner": "return",
+            }.get(role, role)
+        )
+        yard_match = re.search(
+            r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
+            r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
+            segment,
+            re.I,
+        )
+        yards = (
+            yard_match.group(1) or yard_match.group(2)
+            if yard_match else None
+        )
+        spot_match = re.search(
+            r"\b(?:at|to)\s+(?:the\s+)?([A-Z]{2,5}\s*\d{1,2})\b",
+            segment,
+            re.I,
+        )
+        reference = text[start:end]
+        actions.append({
+            "action_sequence": len(actions) + 1,
+            "action_type": (
+                "lateral_reception"
+                if role == "lateral_receiver" and "lateral to" in action_prefix
+                else action_type
+            ),
+            "participant_reference": reference,
+            "jersey_number": jersey,
+            "source_player_name": source_name,
+            "participant_role": role,
+            "side_of_ball": side,
+            "yards": int(yards) if yards is not None else None,
+            "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
+            "source_context_before": _clean(prefix),
+            "source_context_after": _clean(segment[:240]),
+            "_source_offset": start,
+        })
+        lateral_match = re.search(r"\blateral\s+to\b", segment, re.I)
+        if lateral_match and role in {"defensive_returner", "returner"}:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "lateral",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_role": "lateral_passer",
+                "side_of_ball": side,
+                "yards": None,
+                "field_position": None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[lateral_match.start():lateral_match.start()+180]),
+                "_source_offset": end + lateral_match.start(),
+            })
+    # Preserve explicit action markers even when a provider omits a named actor.
+    marker_patterns = (
+        ("fumble", r"\bfumbled by\b"),
+        ("forced_fumble", r"\bforced by\b"),
+        ("fumble_recovery", r"\brecovered by\b"),
+        ("lateral", r"\blateral to\b"),
+    )
+    for action_type, pattern in marker_patterns:
+        for match in re.finditer(pattern, text, re.I):
+            if not any(
+                item["action_type"] == action_type
+                and abs(item.get("_source_offset", len(text)) - match.start()) <= 100
+                for item in actions
+            ):
+                actions.append({
+                    "action_sequence": 0,
+                    "action_type": action_type,
+                    "participant_reference": None,
+                    "jersey_number": None,
+                    "source_player_name": None,
+                    "participant_role": None,
+                    "side_of_ball": "unknown",
+                    "yards": None,
+                    "field_position": None,
+                    "source_context_before": _clean(text[max(0, match.start()-100):match.start()]),
+                    "source_context_after": _clean(text[match.start():match.start()+180]),
+                    "_source_offset": match.start(),
+                })
+    actions.sort(key=lambda item: item.pop("_source_offset", len(text)))
+    for sequence, action in enumerate(actions, start=1):
+        action["action_sequence"] = sequence
+    return actions
+
 
 
 def _infer_participant_role(
     description: str, start: int, end: int, context_end: int | None = None
 ):
-    prefix = description[max(0, start - 42):start].casefold()
+    raw_prefix = description[max(0, start - 100):start].casefold()
+    # Use all recognized player references, not only jersey-tagged references,
+    # so action verbs do not leak across unnumbered names.
+    prior_mentions = _collect_player_mentions(description[:start], [])
+    prefix = (
+        description[prior_mentions[-1]["end"]:start].casefold()
+        if prior_mentions else raw_prefix
+    )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
+    # A fumble recovery is a distinct action even when the same player
+    # subsequently advances the ball. Do not let a later return verb erase it.
+    if "recovered by" in prefix:
+        return "fumble_recovery", "unknown"
     if "return" in suffix and (
         "fumble" in description.casefold() or "intercept" in description.casefold()
     ):
         return "defensive_returner", "defense"
-    if "recovered by" in prefix:
-        return "fumble_recovery", "defense"
     if "forced by" in prefix:
         return "forced_fumble", "defense"
     if "fumbled by" in prefix:
@@ -507,7 +958,14 @@ def _infer_participant_role(
     if "tackled by" in prefix or "tackle by" in prefix:
         return "tackler", "defense"
     if "lateral to" in prefix:
-        return "lateral_receiver", "offense"
+        # A lateral during a fumble return belongs to the recovering side,
+        # not automatically to the original offense.
+        lateral_side = (
+            "unknown"
+            if "fumble" in description.casefold() and "return" in description.casefold()
+            else "offense"
+        )
+        return "lateral_receiver", lateral_side
     if "field goal" in suffix or "extra point" in suffix:
         return "kicker", "special_teams"
     if re.search(r"\b(?:punt|punts|punting)\b", suffix):
@@ -541,7 +999,10 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
     if source and source == full:
         return True
 
-    initial_surname = re.fullmatch(r"([a-z])([a-z'-]+)", _clean(source_name).replace(".", "").replace(" ", "").casefold())
+    initial_surname = re.fullmatch(
+        r"([a-z])\.?\s*([a-z'-]+)",
+        _clean(source_name).casefold(),
+    )
     if initial_surname:
         initial, surname = initial_surname.groups()
         first = re.sub(r"[^a-z]", "", _clean(participant.get("first_name")).casefold())
@@ -550,7 +1011,55 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
 
     source_parts = _tokens(source_name)
     player_parts = _tokens(participant.get("full_name"))
-    return len(source_parts) >= 2 and source_parts.issubset(player_parts)
+    if len(source_parts) >= 2 and source_parts.issubset(player_parts):
+        return True
+    source_ordered = re.findall(r"[a-z0-9]+", _clean(source_name).casefold())
+    player_ordered = re.findall(
+        r"[a-z0-9]+", _clean(participant.get("full_name")).casefold()
+    )
+    if len(source_ordered) >= 3 and len(player_ordered) >= 2:
+        source_first = source_ordered[0]
+        player_first = player_ordered[0]
+        first_matches = (
+            source_first == player_first
+            or (len(source_first) == 1 and player_first.startswith(source_first))
+        )
+        middle_initials_only = all(
+            len(part) == 1 for part in source_ordered[1:-1]
+        )
+        return bool(
+            first_matches
+            and middle_initials_only
+            and source_ordered[-1] == player_ordered[-1]
+        )
+    return False
+
+
+def _source_names_compatible(first_name: str, second_name: str) -> bool:
+    """Compare provider full names and initial-plus-surname variants safely."""
+    first_parts = _clean(first_name).split()
+    second_parts = _clean(second_name).split()
+
+    def identity_record(value):
+        parts = _clean(value).split()
+        if len(parts) >= 2:
+            return {
+                "full_name": value,
+                "first_name": parts[0].replace(".", ""),
+                "last_name": parts[-1],
+            }
+        return {"full_name": value, "first_name": None, "last_name": None}
+
+    return (
+        _name_matches(first_name, identity_record(second_name))
+        or _name_matches(second_name, identity_record(first_name))
+        or (
+            len(first_parts) >= 2
+            and len(second_parts) >= 2
+            and first_parts[-1].casefold() == second_parts[-1].casefold()
+            and first_parts[0][:1].casefold() == second_parts[0][:1].casefold()
+        )
+    )
 
 
 def _load_game_participants(cur, organization_id: int, game_id: int):
@@ -579,34 +1088,645 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
         (organization_id, game_id),
     )
     columns = [column.name for column in cur.description]
-    return [dict(zip(columns, row)) for row in cur.fetchall()]
+    participants = [dict(zip(columns, row)) for row in cur.fetchall()]
+    cur.execute(
+        """
+        SELECT p.id, p.full_name, p.first_name, p.last_name
+        FROM players p
+        JOIN games g
+          ON g.organization_id = p.organization_id
+         AND g.id = %s
+        WHERE p.organization_id = %s
+          AND p.archived_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM game_player_participation gp
+              WHERE gp.organization_id = p.organization_id
+                AND gp.game_id = g.id
+                AND gp.player_id = p.id
+          )
+          AND g.season IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM roster_memberships rm
+              JOIN team_rosters tr
+                ON tr.id = rm.roster_id
+               AND tr.organization_id = rm.organization_id
+              WHERE rm.organization_id = p.organization_id
+                AND rm.player_id = p.id
+                AND rm.archived_at IS NULL
+                AND tr.season = g.season
+                AND tr.team_id IS DISTINCT FROM g.home_team_id
+                AND tr.team_id IS DISTINCT FROM g.away_team_id
+          )
+        ORDER BY p.id
+        """,
+        (game_id, organization_id),
+    )
+    for player_id, full_name, first_name, last_name in cur.fetchall():
+        participants.append({
+            "participation_id": None,
+            "player_id": player_id,
+            "team_id": None,
+            "jersey_number_snapshot": None,
+            "full_name": full_name,
+            "first_name": first_name,
+            "last_name": last_name,
+            "team_name": None,
+            "identity_only": True,
+        })
+    return participants
 
 
-def _participant_candidates(description: str, participants: list[Mapping[str, Any]]):
+
+def _load_game_team_context(cur, organization_id: int, game_id: int):
+    cur.execute(
+        """
+        SELECT t.id, t.name, COALESCE(t.abbreviation, '')
+        FROM games g
+        JOIN teams t
+          ON t.organization_id = g.organization_id
+         AND t.id IN (g.home_team_id, g.away_team_id)
+        WHERE g.organization_id = %s AND g.id = %s
+        ORDER BY CASE WHEN t.id = g.home_team_id THEN 0 ELSE 1 END
+        """,
+        (organization_id, game_id),
+    )
+    teams = []
+    for team_id, name, abbreviation in cur.fetchall():
+        cur.execute(
+            """
+            SELECT alias
+            FROM team_aliases
+            WHERE organization_id = %s
+              AND team_id = %s
+            ORDER BY alias
+            """,
+            (organization_id, team_id),
+        )
+        aliases = [row[0] for row in cur.fetchall()]
+        teams.append({
+            "id": team_id,
+            "name": name,
+            "abbreviation": abbreviation,
+            "aliases": aliases,
+        })
+    return teams
+
+
+def _opponent_team_id(team_id: int | None, teams: list[Mapping[str, Any]]):
+    if team_id is None:
+        return None
+    other_ids = [item["id"] for item in teams if item["id"] != team_id]
+    return other_ids[0] if len(other_ids) == 1 else None
+
+
+def _detect_source_team_prefix(description: str, teams: list[Mapping[str, Any]]):
+    """Recognize a team explicitly labeling the start of a source play row."""
+    text = str(description or "")
+    for team in teams:
+        values = [team.get("name"), team.get("abbreviation"), *(team.get("aliases") or [])]
+        for value in values:
+            alias = _clean(value)
+            if not alias:
+                continue
+            pattern = (
+                r"^\s*" + re.escape(alias)
+                + r"\s*(?::|\||—|-)?\s+"
+                + r"(?=(?:[1-4](?:st|nd|rd|th)\b|Q[1-4]\b|#\d{1,2}\b|"
+                  r"\d{1,2}:[0-5]\d\b))"
+            )
+            if re.search(pattern, text, re.I):
+                return team
+    return None
+
+
+def _infer_event_possession_team(
+    cur,
+    organization_id: int,
+    game_id: int,
+    event: NormalizedPbpEvent,
+    candidates: list[dict[str, Any]],
+    teams: list[Mapping[str, Any]],
+):
+    team_ids = [item["id"] for item in teams]
+    explicit_name = event.possession_team_name
+    if not explicit_name:
+        prefixed_team = _detect_source_team_prefix(event.description, teams)
+        explicit_name = prefixed_team["name"] if prefixed_team else None
+    if explicit_name:
+        resolution = resolve_team(
+            cur, organization_id, explicit_name, allowed_team_ids=team_ids
+        )
+        if resolution["status"] == "matched":
+            return resolution["team_id"], "source_explicit"
+        if resolution["status"] == "ambiguous":
+            return None, "ambiguous_source_team"
+
+    # A matched offensive player establishes possession; a matched defender
+    # establishes the opposite team's possession. Conflicting evidence stays
+    # unassigned rather than guessing from home/away or field position.
+    evidence = set()
+    for candidate in candidates:
+        team_id = candidate.get("team_id")
+        if team_id not in team_ids or candidate.get("match_status") not in {
+            "matched", "confirmed"
+        }:
+            continue
+        side = candidate.get("side_of_ball")
+        if side == "offense":
+            evidence.add(team_id)
+        elif side == "defense":
+            opponent = _opponent_team_id(team_id, teams)
+            if opponent is not None:
+                evidence.add(opponent)
+
+    if len(evidence) == 1:
+        return next(iter(evidence)), "roster_inferred"
+    if len(evidence) > 1:
+        return None, "conflicting_roster_evidence"
+    return None, "unassigned"
+
+
+def _ensure_import_player_membership(
+    cur,
+    organization_id: int,
+    game_id: int,
+    source_name: str,
+    jersey: str | None,
+    team_id: int,
+    candidate_player_id: int | None = None,
+    reviewer_user_id: int | None = None,
+):
+    """Create/reuse a player and attach it to the detected team-season and game."""
+    cur.execute(
+        """
+        SELECT season, home_team_id, away_team_id
+        FROM games
+        WHERE id = %s AND organization_id = %s
+        """,
+        (game_id, organization_id),
+    )
+    game = cur.fetchone()
+    if game is None:
+        return {"status": "unmatched", "reason": "Game was not found."}
+    season, home_id, away_id = game
+    if team_id not in {home_id, away_id}:
+        return {"status": "ambiguous", "reason": "Detected team is not a participant in this game."}
+    if season is None:
+        return {"status": "unmatched", "reason": "Game season is required for roster membership."}
+
+    source_name = _clean(source_name)
+    if not source_name and candidate_player_id is not None:
+        cur.execute(
+            """
+            SELECT full_name
+            FROM players
+            WHERE id = %s AND organization_id = %s
+              AND archived_at IS NULL
+            """,
+            (candidate_player_id, organization_id),
+        )
+        existing_player = cur.fetchone()
+        source_name = _clean(existing_player[0]) if existing_player else ""
+    if not source_name:
+        return {"status": "unmatched", "reason": "Source player name is missing."}
+
+    if jersey:
+        cur.execute(
+            """
+            SELECT rm.player_id, p.full_name, p.first_name, p.last_name
+            FROM team_rosters tr
+            JOIN roster_memberships rm
+              ON rm.organization_id = tr.organization_id
+             AND rm.roster_id = tr.id
+            JOIN players p
+              ON p.organization_id = rm.organization_id
+             AND p.id = rm.player_id
+            WHERE tr.organization_id = %s
+              AND tr.team_id = %s
+              AND tr.season = %s
+              AND tr.status = 'active'
+              AND rm.archived_at IS NULL
+              AND p.archived_at IS NULL
+              AND REGEXP_REPLACE(COALESCE(rm.jersey_number, ''), '^0+', '') =
+                  REGEXP_REPLACE(%s, '^0+', '')
+            ORDER BY rm.id
+            """,
+            (organization_id, team_id, season, jersey),
+        )
+        jersey_owners = cur.fetchall()
+        if len(jersey_owners) > 1:
+            return {
+                "status": "ambiguous",
+                "reason": f"Jersey #{jersey} is assigned to multiple players on this team-season roster.",
+            }
+        if jersey_owners:
+            jersey_owner = {
+                "player_id": jersey_owners[0][0],
+                "full_name": jersey_owners[0][1],
+                "first_name": jersey_owners[0][2],
+                "last_name": jersey_owners[0][3],
+            }
+            if candidate_player_id is None and _name_matches(source_name, jersey_owner):
+                candidate_player_id = jersey_owner["player_id"]
+            elif candidate_player_id != jersey_owner["player_id"]:
+                return {
+                    "status": "ambiguous",
+                    "reason": (
+                        f"Jersey #{jersey} already belongs to {jersey_owner['full_name']} "
+                        "on this team-season roster."
+                    ),
+                }
+
+    if candidate_player_id is not None:
+        cur.execute(
+            """
+            SELECT id, full_name
+            FROM players
+            WHERE id = %s AND organization_id = %s AND archived_at IS NULL
+            """,
+            (candidate_player_id, organization_id),
+        )
+        player_row = cur.fetchone()
+        resolved = (
+            {"status": "matched", "player_id": player_row[0]}
+            if player_row else {"status": "missing_name", "player_id": None}
+        )
+    else:
+        compact = re.fullmatch(
+            r"([A-Za-z])\.?\s*([A-Za-z][A-Za-z'-]*)",
+            source_name,
+        )
+        if compact:
+            first_name, last_name = compact.group(1), compact.group(2)
+        else:
+            parts = source_name.split()
+            first_name = parts[0] if parts else None
+            last_name = " ".join(parts[1:]) if len(parts) > 1 else None
+        resolved = resolve_player(
+            cur,
+            organization_id,
+            source_name,
+            first_name=first_name,
+            last_name=last_name,
+            create_if_missing=True,
+            create_aliases=False,
+        )
+
+    if resolved["status"] in {"ambiguous", "archived_review", "external_id_conflict"}:
+        return {"status": "ambiguous", "reason": resolved.get("reason")}
+    player_id = resolved.get("player_id")
+    if player_id is None:
+        return {"status": "unmatched", "reason": resolved.get("reason")}
+
+    cur.execute(
+        """
+        SELECT DISTINCT tr.team_id
+        FROM team_rosters tr
+        JOIN roster_memberships rm
+          ON rm.organization_id = tr.organization_id
+         AND rm.roster_id = tr.id
+        WHERE tr.organization_id = %s
+          AND tr.season = %s
+          AND rm.player_id = %s
+          AND rm.archived_at IS NULL
+          AND tr.team_id <> %s
+        LIMIT 2
+        """,
+        (organization_id, season, player_id, team_id),
+    )
+    if cur.fetchall():
+        return {
+            "status": "ambiguous",
+            "reason": "This existing player is rostered to a different team in the same season.",
+        }
+
+    created_new = resolved["status"] == "created"
+    if not created_new:
+        cur.execute(
+            "SELECT full_name FROM players WHERE id = %s AND organization_id = %s",
+            (player_id, organization_id),
+        )
+        canonical_row = cur.fetchone()
+        if canonical_row and _clean(canonical_row[0]).casefold() != source_name.casefold():
+            record_player_alias(
+                cur,
+                organization_id,
+                player_id,
+                source_name,
+                alias_type="name",
+                verification_status="pending",
+                notes="Abbreviated or provider-formatted name observed in a play-by-play import; verify before treating as a trusted alias.",
+            )
+    if created_new:
+        cur.execute(
+            """
+            UPDATE players
+            SET needs_identity_review = TRUE,
+                identity_review_notes = %s
+            WHERE id = %s AND organization_id = %s
+            """,
+            (
+                "Created from play-by-play participant evidence. Verify full name, "
+                "team, jersey number, and identity before relying on the statistics.",
+                player_id, organization_id,
+            ),
+        )
+
+    cur.execute(
+        """
+        SELECT id
+        FROM team_rosters
+        WHERE organization_id = %s AND team_id = %s
+          AND season = %s AND status = 'active'
+        ORDER BY id DESC LIMIT 1
+        """,
+        (organization_id, team_id, season),
+    )
+    roster = cur.fetchone()
+    if roster is None:
+        cur.execute(
+            """
+            INSERT INTO team_rosters (organization_id, team_id, season, status)
+            VALUES (%s, %s, %s, 'active')
+            RETURNING id
+            """,
+            (organization_id, team_id, season),
+        )
+        roster_id = cur.fetchone()[0]
+    else:
+        roster_id = roster[0]
+
+    cur.execute(
+        """
+        SELECT id
+        FROM roster_memberships
+        WHERE organization_id = %s AND roster_id = %s
+          AND player_id = %s AND archived_at IS NULL
+        ORDER BY id DESC LIMIT 1
+        """,
+        (organization_id, roster_id, player_id),
+    )
+    membership = cur.fetchone()
+    if membership is None:
+        cur.execute(
+            """
+            INSERT INTO roster_memberships (
+                organization_id, roster_id, player_id, jersey_number
+            )
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+            """,
+            (organization_id, roster_id, player_id, jersey),
+        )
+        membership_id = cur.fetchone()[0]
+    else:
+        membership_id = membership[0]
+        cur.execute(
+            """
+            UPDATE roster_memberships
+            SET jersey_number = COALESCE(NULLIF(jersey_number, ''), %s)
+            WHERE id = %s AND organization_id = %s
+            """,
+            (jersey, membership_id, organization_id),
+        )
+
+    cur.execute(
+        """
+        SELECT id, team_id
+        FROM game_player_participation
+        WHERE organization_id = %s AND game_id = %s AND player_id = %s
+        FOR UPDATE
+        """,
+        (organization_id, game_id, player_id),
+    )
+    participation = cur.fetchone()
+    if participation and participation[1] != team_id:
+        return {
+            "status": "ambiguous",
+            "reason": "This player is already assigned to the opposing team in this game.",
+        }
+    if participation:
+        participation_id = participation[0]
+    else:
+        cur.execute(
+            """
+            INSERT INTO game_player_participation (
+                organization_id, game_id, team_id, player_id,
+                roster_membership_id, participation_status, is_starter,
+                jersey_number_snapshot, notes
+            )
+            VALUES (%s, %s, %s, %s, %s, 'unknown', FALSE, %s, %s)
+            RETURNING id
+            """,
+            (
+                organization_id, game_id, team_id, player_id,
+                membership_id, jersey,
+                "Detected from play-by-play source; identity should be verified."
+                if created_new else "Added from play-by-play source evidence.",
+            ),
+        )
+        participation_id = cur.fetchone()[0]
+
+    return {
+        "status": "created" if created_new else "matched",
+        "player_id": player_id,
+        "team_id": team_id,
+        "roster_membership_id": membership_id,
+        "participation_id": participation_id,
+        "created_new_identity": created_new,
+    }
+
+def _collect_player_mentions(
+    description: str,
+    participants: list[Mapping[str, Any]],
+    team_labels: Iterable[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect jersey-tagged and roster-supported name references in source order."""
+    text = str(description or "")
+    team_keys = {
+        re.sub(r"[^a-z0-9]", "", str(label or "").casefold())
+        for label in (team_labels or [])
+        if re.sub(r"[^a-z0-9]", "", str(label or "").casefold())
+    }
+    mentions: list[dict[str, Any]] = []
+    occupied: list[tuple[int, int]] = []
+
+    def add(start, end, jersey, source_name, mention_kind):
+        if any(start < other_end and end > other_start for other_start, other_end in occupied):
+            return
+        key = (start, end)
+        if any((item["start"], item["end"]) == key for item in mentions):
+            return
+        mentions.append({
+            "start": start,
+            "end": end,
+            "jersey": jersey,
+            "source_name": _clean(source_name),
+            "mention_kind": mention_kind,
+        })
+        occupied.append(key)
+
+    # Provider-standard jersey + name references.
+    for match in _PLAYER_MENTION.finditer(text):
+        add(
+            match.start(), match.end(),
+            match.group("jersey"), match.group("name"), "jersey_and_name",
+        )
+
+    # A jersey-only reference is useful only when later team context can
+    # disambiguate it against the game rosters.
+    for match in re.finditer(r"#(?P<jersey>\d{1,2})", text):
+        add(match.start(), match.end(), match.group("jersey"), "", "jersey_only")
+
+    # Build name variants from actual organization/game identities. A surname
+    # alone is considered only when it is unique among the available players.
+    player_ids_by_surname: dict[str, set[Any]] = {}
+    for participant in participants:
+        last = _clean(participant.get("last_name"))
+        if not last:
+            full_parts = _clean(participant.get("full_name")).split()
+            last = full_parts[-1] if len(full_parts) > 1 else ""
+        if last:
+            player_ids_by_surname.setdefault(last.casefold(), set()).add(
+                participant.get("player_id")
+            )
+
+    variants: set[str] = set()
+    for participant in participants:
+        full_name = _clean(participant.get("full_name"))
+        first = _clean(participant.get("first_name"))
+        last = _clean(participant.get("last_name"))
+        middle = _clean(participant.get("middle_name"))
+        if not first or not last:
+            parts = full_name.split()
+            if len(parts) >= 2:
+                first = first or parts[0]
+                last = last or parts[-1]
+        if full_name:
+            variants.add(full_name)
+        if first and last:
+            variants.add(f"{first} {last}")
+            variants.add(f"{first[0]}. {last}")
+            variants.add(f"{first[0]}.{last}")
+        if first and middle and last:
+            variants.add(f"{first} {middle} {last}")
+            variants.add(f"{first} {middle[:1]}. {last}")
+        if last and len(player_ids_by_surname.get(last.casefold(), set())) == 1:
+            variants.add(last)
+
+    for variant in sorted(variants, key=len, reverse=True):
+        words = re.findall(r"[A-Za-z]+(?:['’-][A-Za-z]+)*", variant)
+        if not words:
+            continue
+        pattern = (
+            r"(?<![A-Za-z])"
+            + r"(?:\s+|\.\s*)".join(re.escape(word) for word in words)
+            + r"(?![A-Za-z])"
+        )
+        for match in re.finditer(pattern, text, re.I):
+            add(match.start(), match.end(), None, match.group(0), "roster_name")
+
+    # Initial + surname is sufficiently structured to stage even when the
+    # player is not yet in the roster. Such a new identity remains review-flagged.
+    initial_pattern = re.compile(
+        r"(?<![A-Za-z])(?P<name>(?:[A-Z]\.\s*|[A-Z]\s+)[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
+    )
+    for match in initial_pattern.finditer(text):
+        add(match.start(), match.end(), None, match.group("name"), "initial_name")
+
+    # Full names not yet known to the organization can be recognized when
+    # they occur in a clear player-action context ("by Thomas Carter",
+    # "to Thomas Carter", or "Thomas Carter rushes").
+    full_name_pattern = re.compile(
+        r"(?<![A-Za-z])(?P<name>[A-Z][A-Za-z'’-]+"
+        r"(?:\s+[A-Z]\.?)?\s+[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
+    )
+    action_words = (
+        r"rush|rushed|runs?|ran|passes?|passed|throws?|threw|"
+        r"catches|caught|receives?|received|returns?|returned|"
+        r"fumbles?|fumbled|recovers?|recovered|tackles?|tackled|"
+        r"forces?|forced|intercepts?|intercepted|punts?|kicks?"
+    )
+    for match in full_name_pattern.finditer(text):
+        matched_key = re.sub(
+            r"[^a-z0-9]", "", match.group("name").casefold()
+        )
+        if any(
+            matched_key == team_key
+            or (len(matched_key) >= 6 and matched_key in team_key)
+            for team_key in team_keys
+        ):
+            continue
+        prefix = text[max(0, match.start() - 24):match.start()]
+        suffix = text[match.end():match.end() + 48]
+        if (
+            re.search(r"\b(?:by|to|from)\s*$", prefix, re.I)
+            or re.match(rf"\s+(?:{action_words})\b", suffix, re.I)
+        ):
+            add(match.start(), match.end(), None, match.group("name"), "full_name")
+
+    return sorted(mentions, key=lambda item: (item["start"], item["end"]))
+
+
+def _participant_candidates(
+    description: str,
+    participants: list[Mapping[str, Any]],
+    team_labels: Iterable[str] | None = None,
+):
+    text = str(description or "")
     candidates = []
     seen = set()
-    mentions = list(_PLAYER_MENTION.finditer(description or ""))
-    for mention_index, match in enumerate(mentions):
-        jersey = match.group("jersey")
-        source_name = _clean(match.group("name"))
+    mentions = _collect_player_mentions(
+        text, participants, team_labels=team_labels
+    )
+
+    for mention_index, mention in enumerate(mentions):
+        jersey = mention["jersey"]
+        source_name = mention["source_name"]
+        start = mention["start"]
+        end = mention["end"]
         next_start = (
-            mentions[mention_index + 1].start()
+            mentions[mention_index + 1]["start"]
             if mention_index + 1 < len(mentions)
-            else len(description)
+            else len(text)
         )
-        role, side = _infer_participant_role(
-            description, match.start(), match.end(), next_start
-        )
+        role, side = _infer_participant_role(text, start, end, next_start)
         if role is None:
             continue
+        segment = text[end:next_start]
         roles = [(role, side)]
-        prefix = description[max(0, match.start() - 48):match.start()].casefold()
+        prefix_text = text[max(0, start - 100):start]
+        prefix = prefix_text.casefold()
+        team_reference = None
+        recovery_team_match = re.search(
+            r"\brecovered\s+by\s+(.+?)\s*$",
+            prefix_text,
+            re.I,
+        )
+        if recovery_team_match:
+            candidate_team_label = _clean(recovery_team_match.group(1)).strip(" ,;:-")
+            candidate_team_label = re.sub(
+                r"(?<=[A-Za-z])\d{1,2}$", "", candidate_team_label
+            )
+            if (
+                candidate_team_label
+                and not re.match(r"^#?\d", candidate_team_label)
+                and not re.search(r"#\d", candidate_team_label)
+            ):
+                team_reference = candidate_team_label
         if role == "defensive_returner" and (
             "intercepted by" in prefix or "interception by" in prefix
         ):
             roles.append(("interceptor", "defense"))
+        if role == "defensive_returner" and "recovered by" in prefix:
+            roles.append(("fumble_recovery", "unknown"))
+        if role in {"defensive_returner", "returner"} and re.search(
+            r"\blateral\s+to\b", segment, re.I
+        ):
+            roles.append(("lateral_passer", side))
 
-        segment = description[match.end():next_start]
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
             r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
@@ -618,30 +1738,46 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
             if yard_match else None
         )
 
+        jersey_key = str(jersey or "").lstrip("0")
         jersey_matches = [
             item for item in participants
-            if _clean(item.get("jersey_number_snapshot")).lstrip("0") == jersey.lstrip("0")
+            if jersey is not None
+            and _clean(item.get("jersey_number_snapshot")).lstrip("0") == jersey_key
         ]
         name_matches = [
             item for item in participants
-            if _name_matches(source_name, item)
+            if source_name and (
+                _name_matches(source_name, item)
+                or (
+                    len(re.findall(r"[A-Za-z]+", source_name)) == 1
+                    and _clean(item.get("last_name")).casefold() == source_name.casefold()
+                )
+            )
         ]
         exact_matches = [
             item for item in jersey_matches
-            if _name_matches(source_name, item)
+            if source_name and _name_matches(source_name, item)
         ]
 
         selected = None
+        possible_matches: list[Mapping[str, Any]] = []
         status = "unmatched"
         confidence = 0.0
         notes = None
-        if len(exact_matches) == 1:
+
+        if not source_name and jersey_matches:
+            status = "ambiguous"
+            confidence = 0.35
+            possible_matches = jersey_matches
+            notes = "Jersey-only reference requires team context; jersey number is not a global identity."
+        elif len(exact_matches) == 1:
             selected = exact_matches[0]
             status = "matched"
             confidence = 1.0
         elif len(exact_matches) > 1:
             status = "ambiguous"
             confidence = 0.5
+            possible_matches = exact_matches
             notes = "Multiple roster participants share this jersey/name match."
         elif len(jersey_matches) == 1:
             status = "ambiguous"
@@ -652,18 +1788,44 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
             )
         elif len(name_matches) == 1 and not jersey_matches:
             selected = name_matches[0]
-            status = "matched"
-            confidence = 0.85
-            notes = "Matched by name; source jersey number was not found."
-        elif len(name_matches) > 1 or len(jersey_matches) > 1:
+            known_jersey = _clean(selected.get("jersey_number_snapshot")).lstrip("0")
+            if jersey_key and known_jersey and known_jersey != jersey_key:
+                status = "ambiguous"
+                confidence = 0.4
+                notes = (
+                    "Player name matches, but the source jersey number conflicts "
+                    "with this player's game roster number."
+                )
+            else:
+                status = "matched"
+                confidence = 0.9 if mention["mention_kind"] != "jersey_and_name" else 0.85
+                notes = "Matched by source name; no conflicting roster jersey was found."
+        elif len(name_matches) > 1 and not jersey_matches:
             status = "ambiguous"
             confidence = 0.35
-            notes = "Multiple possible roster participants."
+            possible_matches = name_matches
+            notes = "Multiple players share this source name; use team and game context to disambiguate."
+        elif len(jersey_matches) > 1:
+            status = "ambiguous"
+            confidence = 0.35
+            notes = "Multiple game participants share this jersey number."
         else:
             notes = "No matching game participant; manual identity review required."
 
+        possible_payload = [
+            {
+                "participation_id": item.get("participation_id"),
+                "player_id": item.get("player_id"),
+                "team_id": item.get("team_id"),
+                "team_name": item.get("team_name"),
+                "full_name": item.get("full_name"),
+                "jersey_number_snapshot": item.get("jersey_number_snapshot"),
+            }
+            for item in possible_matches
+        ]
+
         for candidate_role, candidate_side in roles:
-            key = (jersey, source_name.casefold(), candidate_role)
+            key = (jersey_key, source_name.casefold(), candidate_role)
             if key in seen:
                 continue
             seen.add(key)
@@ -681,13 +1843,60 @@ def _participant_candidates(description: str, participants: list[Mapping[str, An
                 "player_id": selected.get("player_id") if selected else None,
                 "team_id": selected.get("team_id") if selected else None,
                 "team_name": selected.get("team_name") if selected else None,
+                "team_reference": team_reference,
+                "possible_matches": possible_payload,
                 "notes": notes,
             })
     return candidates
 
+
+def _resolve_candidate_team_context(
+    candidates: list[dict[str, Any]],
+    possession_team_id: int | None,
+    teams: list[Mapping[str, Any]],
+) -> None:
+    """Resolve duplicate roster identities only when possession-side evidence is clear."""
+    if possession_team_id is None:
+        return
+    for candidate in candidates:
+        if candidate.get("match_status") != "ambiguous":
+            continue
+        if candidate.get("side_of_ball") not in {"offense", "defense"}:
+            continue
+        expected_team_id = (
+            possession_team_id
+            if candidate["side_of_ball"] == "offense"
+            else _opponent_team_id(possession_team_id, teams)
+        )
+        if expected_team_id is None:
+            continue
+        possible = [
+            item for item in candidate.get("possible_matches", [])
+            if item.get("team_id") == expected_team_id
+            and item.get("participation_id") is not None
+        ]
+        if len(possible) != 1:
+            continue
+        selected = possible[0]
+        candidate.update({
+            "match_status": "matched",
+            "confidence": 0.97,
+            "game_player_participation_id": selected["participation_id"],
+            "player_id": selected["player_id"],
+            "team_id": selected["team_id"],
+            "team_name": selected["team_name"],
+            "notes": (
+                "Disambiguated using the player's game team and the supported "
+                "possession/side-of-ball context."
+            ),
+        })
+
+
+
 def build_reconciliation_plan(
     events: list[NormalizedPbpEvent],
     existing_plays: list[Mapping[str, Any]],
+    team_labels: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Align source events to existing plays while retaining missing/extra issues."""
     candidates = [
@@ -743,7 +1952,7 @@ def build_reconciliation_plan(
                 "conflict_type": conflict,
                 "match_score": score,
                 "before_payload": existing,
-                "proposed_payload": _event_payload(event),
+                "proposed_payload": _event_payload(event, team_labels=team_labels),
                 "decision_status": "pending",
             })
             i -= 1
@@ -761,7 +1970,7 @@ def build_reconciliation_plan(
                 ),
                 "match_score": None,
                 "before_payload": {},
-                "proposed_payload": _event_payload(event),
+                "proposed_payload": _event_payload(event, team_labels=team_labels),
                 "decision_status": "pending",
             })
             i -= 1
@@ -792,7 +2001,7 @@ def build_reconciliation_plan(
                 "conflict_type": f"timeline_{event.event_type}",
                 "match_score": None,
                 "before_payload": {},
-                "proposed_payload": _event_payload(event),
+                "proposed_payload": _event_payload(event, team_labels=team_labels),
                 "decision_status": "accepted",
             })
         elif event.event_type == EVENT_UNKNOWN:
@@ -804,7 +2013,7 @@ def build_reconciliation_plan(
                     "conflict_type": "unclassified_event",
                     "match_score": None,
                     "before_payload": {},
-                    "proposed_payload": _event_payload(event),
+                    "proposed_payload": _event_payload(event, team_labels=team_labels),
                     "decision_status": "pending",
                 })
 
@@ -873,20 +2082,268 @@ def create_import_batch(
             sync_game_roster_participants(cur, organization_id, game_id)
             existing = _load_existing_plays(cur, organization_id, game_id)
             participants = _load_game_participants(cur, organization_id, game_id)
-            participant_cache = {
-                index: _participant_candidates(event.description, participants)
-                for index, event in enumerate(events)
-            }
-            plan = build_reconciliation_plan(events, existing)
+            game_teams = _load_game_team_context(cur, organization_id, game_id)
+            team_ids = [team["id"] for team in game_teams]
+            game_team_labels = [
+                label
+                for team in game_teams
+                for label in (
+                    team.get("name"),
+                    team.get("abbreviation"),
+                    *(team.get("aliases") or []),
+                )
+                if _clean(label)
+            ]
+            source_documents = []
+            for record in records:
+                for field in (
+                    "source_document_text", "document_text",
+                    "source_text", "page_title", "title",
+                    "possession_team_name", "team_name", "team",
+                    "offensive_team", "offense_team",
+                ):
+                    value = _clean(record.get(field))
+                    if value and value not in source_documents:
+                        source_documents.append(value)
+            if not source_documents:
+                source_documents = [
+                    event.description for event in events if event.description
+                ]
+            source_document_text = "\n".join(source_documents)
+            detected_team_ids = detect_team_mentions(source_document_text, game_teams)
+            detected_teams = [
+                team for team in game_teams if team["id"] in detected_team_ids
+            ]
+            if not game_teams:
+                team_detection_status = "game_teams_not_assigned"
+            elif len(detected_teams) == len(game_teams):
+                team_detection_status = "all_game_teams_detected"
+            elif detected_teams:
+                team_detection_status = "some_game_teams_detected"
+            else:
+                team_detection_status = "no_team_aliases_found_in_source"
+            cur.execute(
+                """
+                UPDATE play_import_batches
+                SET source_metadata = %s::jsonb
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    json.dumps({
+                        "record_count": len(records),
+                        "team_detection_status": team_detection_status,
+                        "detected_team_ids": detected_team_ids,
+                        "detected_team_names": [
+                            team["name"] for team in detected_teams
+                        ],
+                        "game_team_ids": [team["id"] for team in game_teams],
+                        "extraction_warnings": sorted({
+                            _clean(record.get("extraction_warning"))
+                            for record in records
+                            if _clean(record.get("extraction_warning"))
+                        }),
+                        "source_extraction_modes": sorted({
+                            _clean(record.get("source_extraction_mode"))
+                            for record in records
+                            if _clean(record.get("source_extraction_mode"))
+                        }),
+                    }),
+                    batch_id, organization_id,
+                ),
+            )
+
+            participant_cache = {}
+            event_payloads = {}
+            unresolved_team_references = set()
+            for index, event in enumerate(events):
+                candidates = (
+                    []
+                    if event.event_type == EVENT_UNKNOWN
+                    else _participant_candidates(
+                        event.description,
+                        participants,
+                        team_labels=game_team_labels,
+                    )
+                )
+                for candidate in candidates:
+                    team_reference = candidate.get("team_reference")
+                    if not team_reference:
+                        continue
+                    team_resolution = resolve_team(
+                        cur,
+                        organization_id,
+                        team_reference,
+                        allowed_team_ids=team_ids,
+                    )
+                    if team_resolution["status"] == "matched":
+                        referenced_team_id = team_resolution["team_id"]
+                        if (
+                            candidate.get("team_id") is not None
+                            and candidate["team_id"] != referenced_team_id
+                        ):
+                            unresolved_team_references.add(team_reference)
+                            candidate["match_status"] = "ambiguous"
+                            candidate["notes"] = (
+                                "The source's explicit recovery-team label conflicts "
+                                "with the matched player's roster team."
+                            )
+                        else:
+                            candidate["team_id"] = referenced_team_id
+                            candidate["team_name"] = team_resolution["team_name"]
+                    elif team_resolution["status"] == "ambiguous":
+                        unresolved_team_references.add(team_reference)
+                        candidate["match_status"] = "ambiguous"
+                        candidate["notes"] = (
+                            "The recovery-team label matches multiple teams in this game."
+                        )
+                    else:
+                        unresolved_team_references.add(team_reference)
+                        candidate["notes"] = (
+                            f"Source identifies the recovery team as '{team_reference}', "
+                            "but that label is not mapped to a team in this game."
+                        )
+
+                possession_team_id, possession_confidence = _infer_event_possession_team(
+                    cur, organization_id, game_id, event, candidates, game_teams
+                )
+                _resolve_candidate_team_context(
+                    candidates, possession_team_id, game_teams
+                )
+                source_possession_label = _clean(
+                    getattr(event, "possession_team_name", None)
+                )
+                if source_possession_label and possession_team_id is None:
+                    unresolved_team_references.add(source_possession_label)
+                possession_team = next(
+                    (team for team in game_teams if team["id"] == possession_team_id),
+                    None,
+                )
+                for candidate in candidates:
+                    if candidate.get("team_id") is None:
+                        if candidate.get("side_of_ball") == "offense":
+                            candidate["team_id"] = possession_team_id
+                        elif candidate.get("side_of_ball") == "defense":
+                            candidate["team_id"] = _opponent_team_id(
+                                possession_team_id, game_teams
+                            )
+
+                    role_guess = candidate.get("role_guess")
+                    related = None
+                    if role_guess in {
+                        "defensive_returner", "fumble_recovery", "lateral_passer"
+                    }:
+                        related_roles = (
+                            {"fumble_recovery", "defensive_returner", "lateral_passer"}
+                            - {role_guess}
+                        )
+                        related = next(
+                            (
+                                item for item in candidates
+                                if item.get("source_jersey_number") == candidate.get("source_jersey_number")
+                                and _source_names_compatible(
+                                    item.get("source_player_name", ""),
+                                    candidate.get("source_player_name", ""),
+                                )
+                                and item.get("role_guess") in related_roles
+                                and item.get("team_id") is not None
+                            ),
+                            None,
+                        )
+                    elif role_guess == "lateral_receiver":
+                        related = next(
+                            (
+                                item for item in candidates
+                                if item.get("role_guess") == "lateral_passer"
+                                and item.get("team_id") is not None
+                            ),
+                            None,
+                        )
+
+                    if candidate.get("team_id") is None and related:
+                        candidate["team_id"] = related["team_id"]
+                        candidate["team_name"] = related.get("team_name")
+
+                    if (
+                        candidate.get("team_id") is not None
+                        and possession_team_id is not None
+                        and role_guess in {
+                            "fumble_recovery", "defensive_returner",
+                            "lateral_passer", "lateral_receiver",
+                        }
+                    ):
+                        candidate["side_of_ball"] = (
+                            "offense"
+                            if candidate["team_id"] == possession_team_id
+                            else "defense"
+                        )
+
+                    expected_team_id = (
+                        possession_team_id
+                        if candidate.get("side_of_ball") == "offense"
+                        else _opponent_team_id(possession_team_id, game_teams)
+                        if candidate.get("side_of_ball") == "defense"
+                        else None
+                    )
+                    if (
+                        possession_team_id is not None
+                        and candidate.get("team_id") is not None
+                        and expected_team_id is not None
+                        and candidate["team_id"] != expected_team_id
+                        and candidate.get("match_status") in {"matched", "confirmed"}
+                    ):
+                        candidate["match_status"] = "ambiguous"
+                        candidate["notes"] = (
+                            "The matched roster team conflicts with the source's "
+                            "possession team and inferred side of the ball."
+                        )
+                    elif possession_confidence == "conflicting_roster_evidence":
+                        candidate["match_status"] = "ambiguous"
+                        candidate["notes"] = (
+                            "Players in this event imply conflicting possession teams; "
+                            "review the team assignments before applying statistics."
+                        )
+                    assigned = next(
+                        (team for team in game_teams if team["id"] == candidate.get("team_id")),
+                        None,
+                    )
+                    candidate["team_name"] = assigned["name"] if assigned else candidate.get("team_name")
+                    candidate["team_assignment_status"] = (
+                        "needs_review"
+                        if candidate.get("match_status") == "ambiguous" or not assigned
+                        else "detected"
+                    )
+
+                participant_cache[index] = candidates
+                event_payload = _event_payload(
+                    event, team_labels=game_team_labels
+                )
+                if not event.possession_team_name:
+                    prefixed_team = _detect_source_team_prefix(
+                        event.description, game_teams
+                    )
+                    if prefixed_team is not None:
+                        event_payload["possession_team_name"] = prefixed_team["name"]
+                if possession_team is not None:
+                    event_payload["possession_team_name"] = possession_team["name"]
+                    event_payload["possession_team_id"] = possession_team["id"]
+                    event_payload["possession_confidence"] = possession_confidence
+                else:
+                    event_payload["possession_confidence"] = possession_confidence
+                event_payloads[index] = event_payload
+
+            plan = build_reconciliation_plan(
+                events, existing, team_labels=game_team_labels
+            )
             for proposal in plan["proposals"]:
-                proposal["proposed_payload"]["participant_candidates"] = (
-                    participant_cache.get(proposal["source_index"], [])
+                proposal["proposed_payload"] = dict(
+                    event_payloads[proposal["source_index"]]
                 )
 
             source_ids: dict[int, int] = {}
+            auto_player_cache = {}
             for index, (record, event) in enumerate(zip(records, events)):
                 raw_payload = dict(record)
-                normalized = _event_payload(event)
+                normalized = event_payloads[index]
                 cur.execute(
                     """
                     INSERT INTO play_import_source_records (
@@ -920,6 +2377,7 @@ def create_import_batch(
                             game_player_participation_id, player_id, team_id, notes
                         )
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
                         """,
                         (
                             organization_id, game_id, source_ids[index],
@@ -933,6 +2391,143 @@ def create_import_batch(
                             candidate["notes"],
                         ),
                     )
+                    candidate_id = cur.fetchone()[0]
+                    candidate["candidate_id"] = candidate_id
+
+                    can_auto_resolve = (
+                        candidate.get("team_id") is not None
+                        and candidate.get("role_guess")
+                        and candidate.get("match_status") in {"unmatched", "matched"}
+                        and (
+                            bool(_stat_values_for_participant(
+                                event_payloads[index], candidate["role_guess"]
+                            ))
+                            or candidate["role_guess"] == "lateral_passer"
+                        )
+                    )
+                    cache_key = (
+                        re.sub(r"[^a-z0-9]", "", candidate["source_player_name"].casefold()),
+                        str(candidate.get("source_jersey_number") or "").lstrip("0"),
+                        candidate["team_id"],
+                    )
+                    resolved_player = auto_player_cache.get(cache_key)
+                    if can_auto_resolve and resolved_player is None:
+                        source_jersey_key = str(
+                            candidate.get("source_jersey_number") or ""
+                        ).lstrip("0")
+                        for cached_player in auto_player_cache.values():
+                            if (
+                                cached_player.get("_team_id") == candidate["team_id"]
+                                and cached_player.get("_jersey_key") == source_jersey_key
+                                and _source_names_compatible(
+                                    candidate["source_player_name"],
+                                    cached_player.get("_source_name", ""),
+                                )
+                            ):
+                                resolved_player = cached_player
+                                break
+                    if can_auto_resolve and resolved_player is None:
+                        if (
+                            candidate.get("match_status") == "matched"
+                            and candidate.get("game_player_participation_id") is not None
+                        ):
+                            cur.execute(
+                                """
+                                SELECT full_name
+                                FROM players
+                                WHERE id = %s AND organization_id = %s
+                                """,
+                                (candidate["player_id"], organization_id),
+                            )
+                            canonical_player = cur.fetchone()
+                            if (
+                                canonical_player
+                                and _clean(canonical_player[0]).casefold()
+                                != candidate["source_player_name"].casefold()
+                            ):
+                                record_player_alias(
+                                    cur,
+                                    organization_id,
+                                    candidate["player_id"],
+                                    candidate["source_player_name"],
+                                    alias_type="name",
+                                    verification_status="pending",
+                                    notes="PBP source spelling matched by roster name and jersey evidence; verify as a player alias.",
+                                )
+                            resolved_player = {
+                                "status": "matched",
+                                "player_id": candidate["player_id"],
+                                "team_id": candidate["team_id"],
+                                "participation_id": candidate["game_player_participation_id"],
+                                "created_new_identity": False,
+                            }
+                        else:
+                            resolved_player = _ensure_import_player_membership(
+                                cur,
+                                organization_id,
+                                game_id,
+                                candidate["source_player_name"],
+                                candidate.get("source_jersey_number"),
+                                candidate["team_id"],
+                                candidate_player_id=candidate.get("player_id"),
+                                reviewer_user_id=created_by_user_id,
+                            )
+                        if resolved_player.get("status") in {"created", "matched"}:
+                            resolved_player["_source_name"] = candidate["source_player_name"]
+                            resolved_player["_jersey_key"] = str(
+                                candidate.get("source_jersey_number") or ""
+                            ).lstrip("0")
+                            resolved_player["_team_id"] = candidate["team_id"]
+                            auto_player_cache[cache_key] = resolved_player
+
+                    if can_auto_resolve:
+                        if resolved_player and resolved_player.get("status") in {"created", "matched"}:
+                            candidate.update({
+                                "match_status": "confirmed",
+                                "player_id": resolved_player["player_id"],
+                                "team_id": resolved_player["team_id"],
+                                "game_player_participation_id": resolved_player["participation_id"],
+                                "confidence": 0.98 if not resolved_player.get("created_new_identity") else 0.9,
+                                "notes": (
+                                    "Automatically matched existing player and confirmed team-season "
+                                    "membership from source evidence."
+                                    if not resolved_player.get("created_new_identity")
+                                    else "Automatically created and roster-added from a credited PBP "
+                                    "participant; identity flagged for verification."
+                                ),
+                            })
+                        elif resolved_player:
+                            candidate["match_status"] = (
+                                "ambiguous"
+                                if resolved_player.get("status") == "ambiguous"
+                                else "unmatched"
+                            )
+                            candidate["notes"] = resolved_player.get("reason")
+                        if candidate.get("match_status") == "ambiguous":
+                            candidate["team_assignment_status"] = "needs_review"
+                        cur.execute(
+                            """
+                            UPDATE play_import_participant_candidates
+                            SET match_status = %s,
+                                confidence = %s,
+                                game_player_participation_id = %s,
+                                player_id = %s,
+                                team_id = %s,
+                                notes = %s
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                candidate["match_status"], candidate["confidence"],
+                                candidate.get("game_player_participation_id"),
+                                candidate.get("player_id"), candidate.get("team_id"),
+                                candidate.get("notes"), candidate_id, organization_id,
+                            ),
+                        )
+
+            for proposal in plan["proposals"]:
+                proposal["proposed_payload"]["participant_candidates"] = (
+                    participant_cache.get(proposal["source_index"], [])
+                )
 
             pending_count = 0
             for proposal in plan["proposals"]:
@@ -978,6 +2573,26 @@ def create_import_batch(
                         organization_id, batch_id, missing["existing_play_id"],
                         missing["conflict_type"],
                         json.dumps(missing["before_payload"], default=str),
+                    ),
+                )
+
+            if unresolved_team_references:
+                cur.execute(
+                    """
+                    UPDATE play_import_batches
+                    SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                        || %s::jsonb
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        json.dumps({
+                            "unresolved_team_references": sorted(
+                                unresolved_team_references,
+                                key=str.casefold,
+                            )
+                        }),
+                        batch_id,
+                        organization_id,
                     ),
                 )
 
@@ -1075,10 +2690,28 @@ def create_missing_player_from_candidate(
                     create_aliases=False,
                 )
                 if resolved["status"] == "ambiguous":
-                    raise ValueError(
-                        "Multiple existing player identities match this source name. "
-                        "Resolve the identity in Player Management instead of creating another."
+                    reason = resolved.get("reason") or (
+                        "This source name may match an existing player identity."
                     )
+                    cur.execute(
+                        """
+                        UPDATE play_import_participant_candidates
+                        SET match_status = 'ambiguous',
+                            confidence = 0.35,
+                            notes = %s
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (
+                            reason,
+                            participant_candidate_id,
+                            organization_id,
+                        ),
+                    )
+                    return {
+                        "status": "ambiguous",
+                        "reason": reason,
+                        "candidate_id": participant_candidate_id,
+                    }
                 player_id = resolved.get("player_id")
                 if player_id is None:
                     raise ValueError("The player identity could not be resolved.")
@@ -1255,6 +2888,100 @@ def create_missing_player_from_candidate(
                 }
 
 
+
+def resolve_existing_player_candidate(
+    connection_factory,
+    organization_id: int,
+    participant_candidate_id: int,
+    player_id: int,
+    team_id: int,
+    reviewer_user_id: int | None = None,
+):
+    """Manually bind an ambiguous source mention to an existing player identity."""
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        game_id, source_player_name, source_jersey_number,
+                        match_status, notes
+                    FROM play_import_participant_candidates
+                    WHERE id = %s AND organization_id = %s
+                    FOR UPDATE
+                    """,
+                    (participant_candidate_id, organization_id),
+                )
+                candidate = cur.fetchone()
+                if candidate is None:
+                    raise ValueError("The player candidate was not found.")
+                game_id, source_name, jersey, match_status, previous_notes = candidate
+                if match_status not in {"ambiguous", "unmatched"}:
+                    raise ValueError(
+                        "Only unresolved or ambiguous player candidates can be manually bound."
+                    )
+
+                result = _ensure_import_player_membership(
+                    cur,
+                    organization_id,
+                    game_id,
+                    source_name,
+                    jersey,
+                    team_id,
+                    candidate_player_id=player_id,
+                    reviewer_user_id=reviewer_user_id,
+                )
+                if result.get("status") not in {"created", "matched"}:
+                    raise ValueError(
+                        result.get("reason")
+                        or "The selected player could not be associated with this game team."
+                    )
+
+                note = (
+                    "Manually resolved to an existing player identity by the reviewer."
+                )
+                if previous_notes:
+                    note += f" Previous automated review: {previous_notes}"
+                cur.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET match_status = 'confirmed',
+                        confidence = 1.0,
+                        game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        notes = %s
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        result["participation_id"],
+                        result["player_id"],
+                        result["team_id"],
+                        reviewer_user_id,
+                        note,
+                        participant_candidate_id,
+                        organization_id,
+                    ),
+                )
+                cur.execute(
+                    """
+                    SELECT name
+                    FROM teams
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (result["team_id"], organization_id),
+                )
+                team_row = cur.fetchone()
+                return {
+                    **result,
+                    "team_name": team_row[0] if team_row else None,
+                    "manually_resolved": True,
+                }
+
+
+
 def _event_to_play_values(event: Mapping[str, Any], game_name: str):
     event_type = _clean(event.get("event_type")) or EVENT_UNKNOWN
     description = _clean(event.get("description"))
@@ -1281,7 +3008,12 @@ def _event_to_play_values(event: Mapping[str, Any], game_name: str):
 
 
 
-def _stat_values_for_participant(event: Mapping[str, Any], role: str):
+
+def _stat_values_for_participant(
+    event: Mapping[str, Any],
+    role: str,
+    side_of_ball: str | None = None,
+):
     """Return only conservative player stat credits supported by the source text."""
     description = _clean(event.get("description")).casefold()
     result = _clean(event.get("result")).casefold()
@@ -1375,14 +3107,26 @@ def _stat_values_for_participant(event: Mapping[str, Any], role: str):
             values["punt_return_yards"] = int(yards)
         if touchdown:
             values["punt_return_touchdowns"] = 1
+    elif role == "lateral_receiver":
+        # This is a source-reported ball-advancement event, not a reception.
+        values["lateral_advances"] = 1
+        if yards is not None:
+            values["lateral_advancement_yards"] = int(yards)
     elif role == "defensive_returner":
         if yards is not None:
             if "intercept" in description:
                 values["interception_return_yards"] = int(yards)
-            else:
+            elif side_of_ball == "defense":
                 values["fumble_return_yards"] = int(yards)
+            else:
+                # Do not label an uncertain/offensive fumble advancement as
+                # defensive return production before the recovering side is known.
+                values["fumble_recovery_advancement_yards"] = int(yards)
         if touchdown:
-            values["defensive_touchdowns"] = 1
+            if "intercept" in description or side_of_ball == "defense":
+                values["defensive_touchdowns"] = 1
+            else:
+                values["fumble_recovery_touchdowns"] = 1
     return values
 
 
@@ -1396,8 +3140,9 @@ def _persist_participant_stat_credits(
     event: Mapping[str, Any],
     role: str,
     created_by_user_id: int | None,
+    side_of_ball: str | None = None,
 ):
-    values = _stat_values_for_participant(event, role)
+    values = _stat_values_for_participant(event, role, side_of_ball)
     if not values:
         return 0
     inserted = 0
@@ -1594,26 +3339,36 @@ def _recalculate_team_game_stats(
                 )
 
 
-def _resolve_possession_team_id(cur, organization_id: int, team_name: str | None):
+def _resolve_possession_team_id(
+    cur,
+    organization_id: int,
+    team_name: str | None,
+    game_id: int | None = None,
+):
     name = _clean(team_name)
     if not name:
         return None
-    cur.execute(
-        """
-        SELECT id
-        FROM teams
-        WHERE organization_id = %s
-          AND (
-              LOWER(name) = LOWER(%s)
-              OR LOWER(COALESCE(abbreviation, '')) = LOWER(%s)
-          )
-        ORDER BY id
-        LIMIT 2
-        """,
-        (organization_id, name, name),
+    allowed_team_ids = None
+    if game_id is not None:
+        cur.execute(
+            """
+            SELECT home_team_id, away_team_id
+            FROM games
+            WHERE organization_id = %s AND id = %s
+            """,
+            (organization_id, game_id),
+        )
+        game = cur.fetchone()
+        if game is None:
+            return None
+        allowed_team_ids = [team_id for team_id in game if team_id is not None]
+    resolution = resolve_team(
+        cur,
+        organization_id,
+        name,
+        allowed_team_ids=allowed_team_ids,
     )
-    matches = cur.fetchall()
-    return matches[0][0] if len(matches) == 1 else None
+    return resolution["team_id"] if resolution["status"] == "matched" else None
 
 
 def _insert_imported_play(
@@ -1627,7 +3382,7 @@ def _insert_imported_play(
 ):
     values = _event_to_play_values(event, game_name)
     possession_team_id = _resolve_possession_team_id(
-        cur, organization_id, event.get("possession_team_name")
+        cur, organization_id, event.get("possession_team_name"), game_id
     )
     cur.execute(
         """
@@ -1785,7 +3540,7 @@ def _apply_split_correction(
                 values["distance"], values["rpn"], values["yards_gained"],
                 values["result_reason"], values["event_type"],
                 _resolve_possession_team_id(
-                    cur, organization_id, event.get("possession_team_name")
+                    cur, organization_id, event.get("possession_team_name"), game_id
                 ),
             ]
             def split_field_is_auto(index):
@@ -1917,6 +3672,18 @@ def _apply_split_correction(
                     notes="Imported from reviewed split play-by-play event.",
                     data_origin="play_by_play_import",
                 )
+                cur.execute(
+                    """
+                    UPDATE game_player_participation
+                    SET participation_status = 'played',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s AND game_id = %s AND id = %s
+                    """,
+                    (
+                        organization_id, game_id,
+                        candidate["game_player_participation_id"],
+                    ),
+                )
                 seed_global_stat_catalog(connection)
                 participant_event = dict(event)
                 if candidate["participant_yards"] is not None:
@@ -1926,6 +3693,7 @@ def _apply_split_correction(
                     candidate["game_player_participation_id"],
                     source_record_id, participant_event,
                     candidate["role_guess"], reviewer_user_id,
+                    side_of_ball=candidate["side_of_ball"],
                 )
 
     first_play_id = play_ids[0]
@@ -2117,21 +3885,10 @@ def apply_reconciliation_decision(
                         (organization_id, game_id),
                     )
                     next_play_number = cur.fetchone()[0]
-                    possession_team_id = None
-                    possession_name = _clean(event.get("possession_team_name"))
-                    if possession_name:
-                        cur.execute(
-                            """
-                            SELECT id FROM teams
-                            WHERE organization_id = %s
-                              AND LOWER(name) = LOWER(%s)
-                            ORDER BY id LIMIT 2
-                            """,
-                            (organization_id, possession_name),
-                        )
-                        team_matches = cur.fetchall()
-                        if len(team_matches) == 1:
-                            possession_team_id = team_matches[0][0]
+                    possession_team_id = _resolve_possession_team_id(
+                        cur, organization_id,
+                        event.get("possession_team_name"), game_id
+                    )
                     cur.execute(
                         """
                         INSERT INTO plays (
@@ -2211,7 +3968,7 @@ def apply_reconciliation_decision(
                         ):
                             merged[index] = proposed_value
                     possession_team_id = _resolve_possession_team_id(
-                        cur, organization_id, event.get("possession_team_name")
+                        cur, organization_id, event.get("possession_team_name"), game_id
                     )
                     if possession_team_id is not None and (
                         overwrite_existing or existing_values[8] is None
@@ -2321,11 +4078,11 @@ def apply_reconciliation_decision(
                                         source_player_name, role_guess, side_of_ball,
                                         match_status, confidence,
                                         game_player_participation_id, player_id,
-                                        team_id, team_name, notes
+                                        team_id, notes
                                     )
                                     VALUES (
                                         %s, %s, %s, %s, %s, %s, %s, %s,
-                                        %s, %s, %s, %s, %s, %s, %s
+                                        %s, %s, %s, %s, %s, %s
                                     )
                                     """,
                                     (
@@ -2340,7 +4097,6 @@ def apply_reconciliation_decision(
                                         candidate.get("game_player_participation_id"),
                                         candidate.get("player_id"),
                                         candidate.get("team_id"),
-                                        candidate.get("team_name"),
                                         candidate.get("notes"),
                                     ),
                                 )
@@ -2422,6 +4178,15 @@ def apply_reconciliation_decision(
                                     notes="Imported from reviewed play-by-play source.",
                                     data_origin="play_by_play_import",
                                 )
+                                cur.execute(
+                                    """
+                                    UPDATE game_player_participation
+                                    SET participation_status = 'played',
+                                        updated_at = CURRENT_TIMESTAMP
+                                    WHERE organization_id = %s AND game_id = %s AND id = %s
+                                    """,
+                                    (organization_id, game_id, participation_id),
+                                )
                                 participant_event = dict(event)
                                 if participant_yards is not None:
                                     participant_event["yards_gained"] = participant_yards
@@ -2435,6 +4200,7 @@ def apply_reconciliation_decision(
                                     participant_event,
                                     role_guess,
                                     reviewer_user_id,
+                                    side_of_ball=side,
                                 )
                 cur.execute(
                     """
