@@ -867,6 +867,7 @@ def apply_reconciliation_decision(
     reviewer_user_id: int | None = None,
     corrected_event: Mapping[str, Any] | None = None,
     overwrite_existing: bool = False,
+    apply_participants: bool = False,
 ) -> int | None:
     """Apply one reviewed proposal without silently replacing populated fields."""
     decision = _clean(decision).casefold()
@@ -1077,31 +1078,32 @@ def apply_reconciliation_decision(
                                 "split" if proposed_action == "split" else "matched",
                             ),
                         )
-                        cur.execute(
-                            """
-                            SELECT game_player_participation_id, role_guess,
-                                   side_of_ball
-                            FROM play_import_participant_candidates
-                            WHERE organization_id = %s
-                              AND source_record_id = %s
-                              AND match_status IN ('matched', 'confirmed')
-                              AND game_player_participation_id IS NOT NULL
-                              AND role_guess IS NOT NULL
-                            ORDER BY id
-                            """,
-                            (organization_id, source_record_id),
-                        )
-                        for participation_id, role_guess, side in cur.fetchall():
-                            save_play_participant(
-                                cur,
-                                organization_id,
-                                game_id,
-                                play_id,
-                                participation_id,
-                                role_guess,
-                                side_of_ball=side,
-                                notes="Imported from reviewed play-by-play source.",
+                        if apply_participants:
+                            cur.execute(
+                                """
+                                SELECT game_player_participation_id, role_guess,
+                                       side_of_ball
+                                FROM play_import_participant_candidates
+                                WHERE organization_id = %s
+                                  AND source_record_id = %s
+                                  AND match_status IN ('matched', 'confirmed')
+                                  AND game_player_participation_id IS NOT NULL
+                                  AND role_guess IS NOT NULL
+                                ORDER BY id
+                                """,
+                                (organization_id, source_record_id),
                             )
+                            for participation_id, role_guess, side in cur.fetchall():
+                                save_play_participant(
+                                    cur,
+                                    organization_id,
+                                    game_id,
+                                    play_id,
+                                    participation_id,
+                                    role_guess,
+                                    side_of_ball=side,
+                                    notes="Imported from reviewed play-by-play source.",
+                                )
                 cur.execute(
                     """
                     UPDATE play_import_batches b
