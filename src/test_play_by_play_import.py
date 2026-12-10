@@ -26,7 +26,32 @@ from play_by_play_import import (
     _extract_action_sequence,
     _resolve_candidate_team_context,
 )
-from player_identity import detect_team_mentions, normalize_team_name
+from player_identity import detect_team_mentions, normalize_team_name, resolve_player
+
+
+
+
+class _WeakIdentityCursor:
+    def __init__(self, rows):
+        self.rows = rows
+        self.last_query = ""
+        self.inserted_player = False
+
+    def execute(self, query, params=None):
+        self.last_query = query
+        if "INSERT INTO players" in query:
+            self.inserted_player = True
+
+    def fetchall(self):
+        if (
+            "SELECT id, full_name, first_name, last_name" in self.last_query
+            and "archived_at IS NULL" in self.last_query
+        ):
+            return self.rows
+        return []
+
+    def fetchone(self):
+        return None
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
@@ -1023,6 +1048,41 @@ class PlayByPlayParsingTests(unittest.TestCase):
         ]
         candidates = _participant_candidates("Carter rush middle", participants)
         self.assertEqual(candidates, [])
+
+
+    def test_player_identity_initial_and_full_name_variants_require_review(self):
+        cases = [
+            (
+                "Thomas Carter",
+                [(11, "T. Carter", "T", "Carter")],
+            ),
+            (
+                "T. Carter",
+                [(12, "Thomas Carter", "Thomas", "Carter")],
+            ),
+        ]
+        for source_name, existing_rows in cases:
+            cursor = _WeakIdentityCursor(existing_rows)
+            result = resolve_player(
+                cursor,
+                organization_id=1,
+                full_name=source_name,
+                create_if_missing=True,
+            )
+            self.assertEqual(result["status"], "ambiguous", source_name)
+            self.assertFalse(cursor.inserted_player, source_name)
+            self.assertTrue(result["candidates"], source_name)
+
+    def test_different_full_first_names_with_same_initial_are_not_auto_merged(self):
+        cursor = _WeakIdentityCursor([(13, "Trey Carter", "Trey", "Carter")])
+        result = resolve_player(
+            cursor,
+            organization_id=1,
+            full_name="Thomas Carter",
+            create_if_missing=False,
+        )
+        self.assertEqual(result["status"], "missing_name")
+        self.assertFalse(cursor.inserted_player)
 
 
 if __name__ == "__main__":
