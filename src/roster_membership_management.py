@@ -535,13 +535,12 @@ class RosterMembershipManagementDialog(QDialog):
         self.staff_tab = QWidget()
         self.editor_tab = QWidget()
 
+        self.sheet_tab = QWidget()
+        self.workspace_tabs.addTab(self.sheet_tab, "Roster Sheet")
         self.workspace_tabs.addTab(
             self.players_tab,
             "Players",
         )
-
-        self.sheet_tab = QWidget()
-        self.workspace_tabs.addTab(self.sheet_tab, "Roster Sheet")
         self.workspace_tabs.addTab(
             self.staff_tab,
             "Staff",
