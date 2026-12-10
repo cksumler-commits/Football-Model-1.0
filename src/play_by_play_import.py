@@ -868,7 +868,15 @@ def _extract_action_sequence(description: str) -> list[dict[str, Any]]:
 def _infer_participant_role(
     description: str, start: int, end: int, context_end: int | None = None
 ):
-    prefix = description[max(0, start - 42):start].casefold()
+    raw_prefix = description[max(0, start - 100):start].casefold()
+    previous_mentions = list(re.finditer(r"#\d{1,2}", raw_prefix))
+    # Interpret only the text after the immediately preceding player mention.
+    # Otherwise an earlier "recovered by" or "forced by" can leak onto a
+    # later player who merely returns or receives a lateral.
+    prefix = (
+        raw_prefix[previous_mentions[-1].end():]
+        if previous_mentions else raw_prefix
+    )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
     # A fumble recovery is a distinct action even when the same player
     # subsequently advances the ball. Do not let a later return verb erase it.
