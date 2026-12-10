@@ -534,6 +534,28 @@ class RosterManagementDialog(QDialog):
                             """,
                             (self.organization_id, roster_id),
                         )
+                    cur.execute("SELECT to_regclass('game_player_participation')")
+                    if cur.fetchone()[0] is not None:
+                        # Preserve historical game participation while detaching
+                        # the seasonal membership that is about to be deleted.
+                        cur.execute(
+                            """
+                            UPDATE game_player_participation gpp
+                            SET roster_membership_id = NULL,
+                                jersey_number_snapshot = COALESCE(
+                                    gpp.jersey_number_snapshot, rm.jersey_number
+                                ),
+                                position_snapshot = COALESCE(
+                                    gpp.position_snapshot, rm.position
+                                )
+                            FROM roster_memberships rm
+                            WHERE gpp.roster_membership_id = rm.id
+                              AND rm.organization_id = %s
+                              AND rm.roster_id = %s
+                            """,
+                            (self.organization_id, roster_id),
+                        )
+
                     cur.execute(
                         """
                         DELETE FROM roster_memberships
