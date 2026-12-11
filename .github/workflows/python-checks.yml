@@ -18,6 +18,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/pbp-intelligence-hardening
       - feature/complete-play-by-play-ingestion
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
