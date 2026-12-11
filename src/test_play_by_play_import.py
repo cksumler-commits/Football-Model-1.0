@@ -113,8 +113,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         records = parse_source(
             "clipboard",
             text=(
-                "Play by Play\\n"
-                "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards\\n"
+                "Play by Play\n"
+                "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards\n"
                 "2nd and 6 at PVU39 Q1 11:20 QB pass incomplete"
             ),
         )
