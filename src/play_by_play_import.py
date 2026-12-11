@@ -3206,6 +3206,18 @@ def _stat_values_for_participant(
     event_type = _clean(event.get("event_type")).casefold()
     play_type = _clean(event.get("play_type")).casefold()
     yards = event.get("yards_gained")
+    # A player may visibly perform an action on a no-play/penalty/timeline
+    # record, but that action must not become an official statistical credit.
+    if event_type in {
+        EVENT_NO_PLAY,
+        EVENT_PENALTY_ONLY,
+        EVENT_ADMIN,
+        EVENT_TIMEOUT,
+        EVENT_QUARTER_BREAK,
+        EVENT_REPLAY,
+        EVENT_UNKNOWN,
+    }:
+        return {}
     complete = bool(
         re.search(r"\b(?:complete|completed|caught|reception|touchdown)\b", description)
         or result in {"complete", "completion", "touchdown"}
