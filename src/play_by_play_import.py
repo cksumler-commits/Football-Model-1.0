@@ -8,8 +8,10 @@ to the manual play log only after explicit review.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
+import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -815,11 +817,101 @@ def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> floa
     return score
 
 
+_SOURCE_DOCUMENT_FIELDS = (
+    "source_rendered_html",
+    "source_static_html",
+    "source_html",
+    "source_document_text",
+    "source_visible_text",
+    "source_page_text",
+    "document_text",
+    "original_clipboard",
+)
+
+_SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
+    *_SOURCE_DOCUMENT_FIELDS,
+    "source_document_page_count",
+    "source_pages_with_records",
+    "source_pages_without_records",
+})
+
+
+def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep a compact pointer from an event to its original source location."""
+    keys = (
+        "source_sequence", "source_event_id", "source_page",
+        "source_line_start", "source_line_end", "source_row_index",
+        "source_table_index", "source_record_index", "source_extraction_mode",
+    )
+    return {key: record[key] for key in keys if record.get(key) is not None}
+
+
+def _strip_source_document_fields(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Remove document/page blobs from event-level JSON while retaining evidence."""
+    return {
+        key: value for key, value in dict(record).items()
+        if key not in _SOURCE_DOCUMENT_RECORD_FIELDS
+    }
+
+
+def _prepare_source_document(
+    records: list[Mapping[str, Any]],
+    source_type: str,
+    supplied_content: bytes | str | None = None,
+) -> tuple[bytes | None, str | None, dict[str, Any]]:
+    """Build one source archive payload per import, never one per event."""
+    metadata: dict[str, Any] = {"source_type": source_type}
+    if supplied_content is not None:
+        raw = (
+            supplied_content.encode("utf-8")
+            if isinstance(supplied_content, str)
+            else bytes(supplied_content)
+        )
+        metadata["capture_method"] = (
+            "original_file_bytes" if source_type == "pdf"
+            else "original_clipboard_text" if source_type == "clipboard"
+            else "supplied_source_bytes"
+        )
+    else:
+        representations: dict[str, Any] = {}
+        for field in _SOURCE_DOCUMENT_FIELDS:
+            values = []
+            seen = set()
+            for record in records:
+                value = record.get(field)
+                if value is None or value == "":
+                    continue
+                if isinstance(value, bytes):
+                    identity = hashlib.sha256(value).hexdigest()
+                else:
+                    identity = hashlib.sha256(
+                        str(value).encode("utf-8", errors="replace")
+                    ).hexdigest()
+                if identity not in seen:
+                    seen.add(identity)
+                    values.append(value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value))
+            if values:
+                representations[field] = values[0] if len(values) == 1 else values
+        if not representations:
+            return None, None, metadata
+        raw = json.dumps(
+            representations, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        metadata["capture_method"] = "document_level_extraction_snapshot"
+        metadata["representations"] = sorted(representations)
+    if not raw:
+        return None, None, metadata
+    return raw, hashlib.sha256(raw).hexdigest(), metadata
+
+
 def _event_payload(
     event: NormalizedPbpEvent,
     team_labels: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     payload = event.to_dict()
+    # The exact source is archived once at document scope. It must never be
+    # nested again inside every normalized event and reconciliation proposal.
+    payload.pop("raw_payload", None)
     payload["fingerprint"] = event.fingerprint
     payload["combined_event_suspected"] = _is_combined_event(event.description)
     payload["action_sequence"] = _extract_action_sequence(
@@ -2118,29 +2210,66 @@ def create_import_batch(
     source_url: str | None = None,
     source_file_name: str | None = None,
     created_by_user_id: int | None = None,
+    source_document_content: bytes | str | None = None,
 ) -> int:
     """Persist raw source records and a reviewable reconciliation plan."""
     if not records:
         raise ValueError("No play-by-play records were parsed.")
     events = normalize_events(records)
+    archive_content, archive_hash, archive_metadata = _prepare_source_document(
+        records, source_type, supplied_content=source_document_content
+    )
+    compressed_archive = (
+        zlib.compress(archive_content, level=9) if archive_content is not None else None
+    )
 
     with connection_factory() as connection:
         with connection.cursor() as cur:
+            source_document_id = None
+            if archive_content is not None and archive_hash is not None:
+                cur.execute(
+                    """
+                    INSERT INTO source_documents (
+                        organization_id, source_type, content_sha256,
+                        content_encoding, content_bytes, original_size_bytes,
+                        compressed_size_bytes, source_metadata
+                    )
+                    VALUES (%s, %s, %s, 'zlib', %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (organization_id, content_sha256)
+                    DO UPDATE SET
+                        last_seen_at = CURRENT_TIMESTAMP,
+                        expires_at = GREATEST(
+                            source_documents.expires_at,
+                            CURRENT_TIMESTAMP + INTERVAL '1 year'
+                        )
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, source_type, archive_hash,
+                        compressed_archive, len(archive_content),
+                        len(compressed_archive),
+                        json.dumps(archive_metadata, ensure_ascii=False),
+                    ),
+                )
+                source_document_id = cur.fetchone()[0]
             cur.execute(
                 """
                 INSERT INTO play_import_batches (
                     organization_id, game_id, source_type, source_reference,
                     source_url, source_file_name, import_status, source_metadata,
-                    created_by_user_id
+                    created_by_user_id, source_document_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, 'parsed', %s::jsonb, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, 'parsed', %s::jsonb, %s, %s)
                 RETURNING id
                 """,
                 (
                     organization_id, game_id, source_type, source_reference,
                     source_url, source_file_name,
-                    json.dumps({"record_count": len(records)}),
-                    created_by_user_id,
+                    json.dumps({
+                        "record_count": len(records),
+                        "source_document_sha256": archive_hash,
+                    }),
+                    created_by_user_id, source_document_id,
                 ),
             )
             batch_id = cur.fetchone()[0]
@@ -2196,6 +2325,9 @@ def create_import_batch(
                 (
                     json.dumps({
                         "record_count": len(records),
+                        "source_document_id": source_document_id,
+                        "source_document_sha256": archive_hash,
+                        "source_document_retention_days": 365 if source_document_id else None,
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
@@ -2233,6 +2365,10 @@ def create_import_batch(
             event_payloads = {}
             unresolved_team_references = set()
             for index, event in enumerate(events):
+                event_payload = _event_payload(
+                    event, team_labels=game_team_labels
+                )
+                event_payload["source_locator"] = _source_locator(records[index])
                 candidates = (
                     []
                     if event.event_type == EVENT_UNKNOWN
@@ -2425,7 +2561,8 @@ def create_import_batch(
             source_ids: dict[int, int] = {}
             auto_player_cache = {}
             for index, (record, event) in enumerate(zip(records, events)):
-                raw_payload = dict(record)
+                raw_payload = _strip_source_document_fields(record)
+                locator = _source_locator(record)
                 normalized = event_payloads[index]
                 cur.execute(
                     """
@@ -2433,9 +2570,11 @@ def create_import_batch(
                         organization_id, import_batch_id, source_sequence,
                         source_record_key, source_text, raw_payload,
                         normalized_event_type, normalized_payload,
-                        source_fingerprint, record_status
+                        source_fingerprint, record_status,
+                        source_document_id, source_locator
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb,
+                            %s, %s, %s, %s::jsonb)
                     RETURNING id
                     """,
                     (
@@ -2447,6 +2586,8 @@ def create_import_batch(
                         json.dumps(normalized, ensure_ascii=False),
                         event.fingerprint,
                         "ignored" if event.event_type in _TIMELINE_ONLY else "pending",
+                        source_document_id,
+                        json.dumps(locator, ensure_ascii=False),
                     ),
                 )
                 source_ids[index] = cur.fetchone()[0]
