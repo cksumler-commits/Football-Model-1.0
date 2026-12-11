@@ -389,9 +389,25 @@ class PlayByPlayImportDialog(QDialog):
             " Extraction warning: " + " ".join(warnings)
             if warnings else ""
         )
+        coverage = metadata.get("extraction_coverage") or {}
+        if coverage.get("page_count") is not None:
+            coverage_summary = (
+                f" PDF pages readable: {coverage.get('readable_page_count', 0)}"
+                f"/{coverage.get('page_count')}; pages with play rows: "
+                f"{len(coverage.get('pages_with_play_rows') or [])}; OCR pages: "
+                f"{len(coverage.get('ocr_pages') or [])}."
+            )
+        elif coverage.get("source_line_count") is not None:
+            coverage_summary = (
+                f" Source lines covered: {coverage.get('covered_line_count', 0)}"
+                f"/{coverage.get('source_line_count')}; record classification: "
+                f"{'complete' if coverage.get('record_coverage_complete') else 'partial'}."
+            )
+        else:
+            coverage_summary = ""
         self.batch_label.setText(
             f"Import #{batch_id} — {record_count} source records staged. "
-            f"{team_summary}{unresolved_summary}{warning_summary}"
+            f"{team_summary}{unresolved_summary}{coverage_summary}{warning_summary}"
         )
         self.refresh_review()
         self.status_label.setText("Extraction and staging completed.")
