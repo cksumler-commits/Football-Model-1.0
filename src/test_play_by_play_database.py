@@ -356,6 +356,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             "down": 1,
             "distance": 10,
             "possession_team_name": "Role Test Team",
+            "source_document_text": "A large provider document repeated on every extracted event.",
         }]
         batch_ids = []
         for _ in range(2):
