@@ -175,7 +175,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(metadata["capture_method"], "original_file_bytes")
         self.assertEqual(len(fingerprint), 64)
 
-        clipboard = "Qtr\\tTime\\tPlay\\n1\\t12:00\\tQB rush"
+        clipboard = "Qtr\tTime\tPlay\n1\t12:00\tQB rush"
         content, _fingerprint, metadata = _prepare_source_document(
             [{"description": "QB rush"}], "clipboard", clipboard
         )
@@ -208,8 +208,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
     def test_tabular_clipboard_retains_column_evidence_for_pbp_intelligence(self):
         records = parse_clipboard_text(
-            "Qtr\\tTime\\tDown\\tBall On\\tPlay\\n"
-            "1\\t12:34\\t1st\\tOWN 20\\tQuarterback rushes for 4 yards"
+            "Qtr\tTime\tDown\tBall On\tPlay\n"
+            "1\t12:34\t1st\tOWN 20\tQuarterback rushes for 4 yards"
         )
         evidence = records[0]["source_field_evidence"]
         by_label = {item["source_label"]: item for item in evidence}
