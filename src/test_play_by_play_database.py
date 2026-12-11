@@ -14,6 +14,7 @@ from player_identity import save_team_alias
 from play_by_play_import import (
     _insert_imported_play,
     apply_reconciliation_decision,
+    backfill_legacy_source_documents,
     create_import_batch,
     resolve_existing_player_candidate,
     decode_source_document,
@@ -465,6 +466,71 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, batch_ids),
                 )
                 self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute(
+                    """
+                    UPDATE play_import_batches
+                    SET source_document_id = NULL
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_import_source_records
+                    SET source_document_id = NULL,
+                        raw_payload = raw_payload
+                            || '{"source_document_text":"legacy provider page snapshot"}'::jsonb,
+                        normalized_payload = normalized_payload
+                            || jsonb_build_object(
+                                'raw_payload',
+                                raw_payload
+                                    || '{"source_document_text":"legacy provider page snapshot"}'::jsonb
+                            )
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_import_reconciliations r
+                    SET proposed_payload = r.proposed_payload
+                        || jsonb_build_object(
+                            'raw_payload',
+                            sr.raw_payload
+                        )
+                    FROM play_import_source_records sr
+                    WHERE r.source_record_id = sr.id
+                      AND sr.organization_id = %s
+                      AND sr.import_batch_id = %s
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+        backfill_result = backfill_legacy_source_documents(
+            get_connection, batch_limit=1, record_page_size=10
+        )
+        self.assertEqual(backfill_result["batches_processed"], 1)
+        self.assertEqual(backfill_result["records_compacted"], 1)
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, sr.raw_payload,
+                           sr.normalized_payload, r.proposed_payload
+                    FROM play_import_batches b
+                    JOIN play_import_source_records sr
+                      ON sr.import_batch_id = b.id
+                    JOIN play_import_reconciliations r
+                      ON r.source_record_id = sr.id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    LIMIT 1
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+                legacy_document_id, legacy_raw, legacy_normalized, legacy_proposed = cursor.fetchone()
+                self.assertIsNotNone(legacy_document_id)
+                self.assertNotIn("source_document_text", legacy_raw)
+                self.assertNotIn("raw_payload", legacy_normalized)
+                self.assertNotIn("raw_payload", legacy_proposed)
                 cursor.execute(
                     """
                     UPDATE source_documents
