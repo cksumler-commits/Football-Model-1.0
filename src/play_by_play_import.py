@@ -2328,10 +2328,10 @@ def backfill_legacy_source_documents(
 ) -> dict[str, int | bool]:
     """Compact legacy PBP payloads in bounded transactions, one import batch at a time.
 
-    Only one legacy source row is read to reconstruct the document snapshot.
-    Event rows are then rewritten in small pages so a large provider webpage
-    is never loaded into memory once per play. Originals are archived before
-    event-level copies are removed.
+    Legacy source records are scanned in bounded pages to reconstruct every
+    distinct document-level representation. Event rows are then rewritten in
+    small pages so a large provider webpage is never loaded into memory once
+    per play. Originals are archived before event-level copies are removed.
     """
     safe_batch_limit = max(1, min(int(batch_limit), 25))
     safe_page_size = max(1, min(int(record_page_size), 200))
@@ -2341,6 +2341,7 @@ def backfill_legacy_source_documents(
         "documents_archived": 0,
         "original_bytes": 0,
         "compressed_bytes": 0,
+        "batches_skipped_no_source_document": 0,
         "cancelled": False,
     }
     with connection_factory() as connection:
