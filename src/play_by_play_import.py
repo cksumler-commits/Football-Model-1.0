@@ -2298,6 +2298,7 @@ def backfill_legacy_source_documents(
     record_page_size: int = 50,
     progress_callback=None,
     cancel_callback=None,
+    organization_id: int | None = None,
 ) -> dict[str, int | bool]:
     """Compact legacy PBP payloads in bounded transactions, one import batch at a time.
 
@@ -2324,10 +2325,11 @@ def backfill_legacy_source_documents(
                 FROM play_import_batches
                 WHERE source_document_id IS NULL
                   AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                  AND (%s IS NULL OR organization_id = %s)
                 ORDER BY id
                 LIMIT %s
                 """,
-                (safe_batch_limit,),
+                (organization_id, organization_id, safe_batch_limit),
             )
             batches = cur.fetchall()
 
