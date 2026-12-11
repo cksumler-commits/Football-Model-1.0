@@ -185,8 +185,15 @@ def normalize_event(record: Mapping[str, Any], source_order: int | None = None) 
     description = _clean(
         _first_present(record, "description", "play_description", "text", "play")
     )
-    explicit_type = _first_present(record, "event_type", "play_type")
+    # A provider's event_type is authoritative. A generic play_type such as
+    # "run" or "pass" is only a fallback; it must never turn a no-play,
+    # penalty, timeout, or other administrative event into a scrimmage play.
+    explicit_type = _first_present(record, "event_type")
     event_type = classify_event(description, explicit_type)
+    if event_type == EVENT_UNKNOWN:
+        play_type_hint = _normalized_text(_first_present(record, "play_type"))
+        if play_type_hint in {"run", "pass", "scrimmage"}:
+            event_type = EVENT_SCRIMMAGE
 
     # Possession is accepted only when a provider adapter explicitly supplies
     # an offense/possession team. It is never inferred from game home/away,
