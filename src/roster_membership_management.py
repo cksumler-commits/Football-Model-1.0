@@ -86,11 +86,15 @@ def _archive_roster_source_document(cur, organization_id, provenance, fallback_s
         VALUES (%s, %s, %s, 'zlib', %s, %s, %s, %s::jsonb)
         ON CONFLICT (organization_id, content_sha256)
         DO UPDATE SET
+            content_bytes = EXCLUDED.content_bytes,
+            original_size_bytes = EXCLUDED.original_size_bytes,
+            compressed_size_bytes = EXCLUDED.compressed_size_bytes,
             last_seen_at = CURRENT_TIMESTAMP,
             expires_at = GREATEST(
                 source_documents.expires_at,
                 CURRENT_TIMESTAMP + INTERVAL '1 year'
-            )
+            ),
+            deleted_at = NULL
         RETURNING id
         """,
         (
