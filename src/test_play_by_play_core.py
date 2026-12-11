@@ -47,6 +47,13 @@ class PlayByPlayCoreTests(unittest.TestCase):
         })
         self.assertEqual(event.event_type, "no_play")
 
+    def test_generic_event_type_run_does_not_override_no_play_text(self):
+        event = normalize_event({
+            "description": "No Play: #12 J.Smith rushes for 4 yards, holding",
+            "event_type": "run",
+        })
+        self.assertEqual(event.event_type, "no_play")
+
     def test_explicit_event_type_remains_authoritative(self):
         event = normalize_event({
             "description": "Team timeout",
