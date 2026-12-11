@@ -1,5 +1,6 @@
 import os
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,9 @@ PG_RESTORE = PG_BIN / "pg_restore.exe"
 BACKUP_FOLDER = Path.home() / "FootballIntelligenceBackups"
 
 
-def _create_verified_database_backup(database_settings, filename_prefix, timestamp):
+def _create_verified_database_backup(
+    database_settings, filename_prefix, timestamp, cancel_event=None
+):
     temporary_file = None
     try:
         BACKUP_FOLDER.mkdir(parents=True, exist_ok=True)
@@ -35,15 +38,35 @@ def _create_verified_database_backup(database_settings, filename_prefix, timesta
             "-f", str(temporary_file),
             "-w",
         ]
-        dump_result = subprocess.run(
+        dump_process = subprocess.Popen(
             dump_command,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=300,
             env=process_environment,
         )
-        if dump_result.returncode != 0:
-            raise RuntimeError(dump_result.stderr or "pg_dump failed.")
+        deadline = time.monotonic() + 300
+        while dump_process.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                dump_process.kill()
+                _stdout, stderr = dump_process.communicate()
+                raise RuntimeError(
+                    "Backup cancelled because the application is closing."
+                    + (f"\n{stderr.strip()}" if stderr and stderr.strip() else "")
+                )
+            if time.monotonic() >= deadline:
+                dump_process.kill()
+                _stdout, stderr = dump_process.communicate()
+                raise RuntimeError(
+                    "pg_dump exceeded its 300-second time limit."
+                    + (f"\n{stderr.strip()}" if stderr and stderr.strip() else "")
+                )
+            time.sleep(0.1)
+        _stdout, dump_stderr = dump_process.communicate()
+        if dump_process.returncode != 0:
+            raise RuntimeError(
+                dump_stderr.strip() or f"pg_dump exited with code {dump_process.returncode}."
+            )
 
         if not temporary_file.exists() or temporary_file.stat().st_size == 0:
             raise RuntimeError("The backup file is missing or empty.")
@@ -87,7 +110,7 @@ def _intelligence_database_settings():
     }
 
 
-def create_backup():
+def create_backup(cancel_event=None):
     try:
         if not PG_DUMP.exists():
             return False, f"pg_dump was not found:\n{PG_DUMP}"
@@ -100,7 +123,7 @@ def create_backup():
 
         results = [
             _create_verified_database_backup(
-                desktop_settings, "football_model", timestamp
+                desktop_settings, "football_model", timestamp, cancel_event
             )
         ]
         if intelligence_settings:
@@ -116,6 +139,7 @@ def create_backup():
                         intelligence_settings,
                         "roster_intelligence",
                         timestamp,
+                        cancel_event,
                     )
                 )
 
