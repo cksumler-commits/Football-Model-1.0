@@ -1,6 +1,7 @@
 import sys
 import csv
 import traceback
+import threading
 import psycopg
 
 from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject, QThread, Signal
@@ -77,10 +78,14 @@ from player_identity import normalize_team_name, resolve_team, save_team_alias
 class _StartupBackupWorker(QObject):
     completed = Signal(bool, str)
 
+    def __init__(self, cancel_event=None):
+        super().__init__()
+        self.cancel_event = cancel_event or threading.Event()
+
     def run(self):
         try:
-            success, message = create_backup()
-            if success:
+            success, message = create_backup(self.cancel_event)
+            if success and not self.cancel_event.is_set():
                 try:
                     expired_count = purge_expired_source_documents(
                         get_connection, limit=50
@@ -6886,6 +6891,13 @@ class FootballApp(QMainWindow):
         self._close_waiting_for_startup_backup = False
         self.close()
 
+    def _close_after_startup_backup_cancelled(self):
+        self._startup_backup_thread = None
+        self._startup_backup_worker = None
+        self._final_backup_complete = True
+        self.statusBar().clearMessage()
+        self.close()
+
     def _finish_final_backup_close(self):
         result = self._final_backup_result
         self._final_backup_thread = None
@@ -6927,18 +6939,47 @@ class FootballApp(QMainWindow):
         # then take a fresh final backup reflecting the latest edits.
         startup_thread = getattr(self, "_startup_backup_thread", None)
         if startup_thread is not None and startup_thread.isRunning():
-            if not getattr(self, "_close_waiting_for_startup_backup", False):
-                self._close_waiting_for_startup_backup = True
+            choice = QMessageBox.question(
+                self,
+                "Backup Still Running",
+                "The recovery backup is still running. Cancel it and close "
+                "the application without waiting for another backup?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if choice == QMessageBox.StandardButton.Yes:
+                cancel_event = getattr(self, "_startup_backup_cancel_event", None)
+                if cancel_event is not None:
+                    cancel_event.set()
+                self.statusBar().showMessage(
+                    "Cancelling the recovery backup before closing..."
+                )
+                try:
+                    startup_thread.finished.disconnect(
+                        self._retry_close_after_startup_backup
+                    )
+                except (RuntimeError, TypeError):
+                    pass
                 startup_thread.finished.connect(
-                    self._retry_close_after_startup_backup
+                    self._close_after_startup_backup_cancelled
                 )
             event.ignore()
             return
 
         final_thread = getattr(self, "_final_backup_thread", None)
         if final_thread is not None:
-            # The thread reference remains set until its finished callback
-            # records the result and performs the final close.
+            choice = QMessageBox.question(
+                self,
+                "Final Backup Still Running",
+                "The final backup is still running. Cancel it and close "
+                "without completing this backup?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if choice == QMessageBox.StandardButton.Yes:
+                cancel_event = getattr(self, "_final_backup_cancel_event", None)
+                if cancel_event is not None:
+                    cancel_event.set()
             event.ignore()
             return
 
@@ -6947,8 +6988,11 @@ class FootballApp(QMainWindow):
             "Creating and verifying a final database backup before closing..."
         )
         self._final_backup_result = None
+        self._final_backup_cancel_event = threading.Event()
         self._final_backup_thread = QThread(self)
-        self._final_backup_worker = _StartupBackupWorker()
+        self._final_backup_worker = _StartupBackupWorker(
+            self._final_backup_cancel_event
+        )
         self._final_backup_worker.moveToThread(self._final_backup_thread)
         self._final_backup_thread.started.connect(self._final_backup_worker.run)
         self._final_backup_worker.completed.connect(
@@ -8127,13 +8171,16 @@ if __name__ == "__main__":
             "Creating a database recovery backup in the background..."
         )
         backup_thread = QThread(app)
-        backup_worker = _StartupBackupWorker()
+        window._startup_backup_cancel_event = threading.Event()
+        backup_worker = _StartupBackupWorker(
+            window._startup_backup_cancel_event
+        )
         backup_worker.moveToThread(backup_thread)
         backup_thread.started.connect(backup_worker.run)
 
         def finish_startup_backup(success, message):
             window.statusBar().clearMessage()
-            if not success:
+            if not success and not window._startup_backup_cancel_event.is_set():
                 QMessageBox.warning(
                     window,
                     "Backup Warning",
