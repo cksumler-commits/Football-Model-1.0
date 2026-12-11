@@ -1427,21 +1427,68 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                         side_of_ball, match_status, confidence, notes
                     )
                     VALUES (
-                        %s, %s, %s, '21', 'Thomas Carter', 'ball_carrier',
-                        'offense', 'ambiguous', 0.5, 'Duplicate roster identity.'
+                        %s, %s, %s, '21', 'Thomas Carter', 'fumble_recovery',
+                        'defense', 'ambiguous', 0.5, 'Duplicate roster identity.'
                     )
                     RETURNING id
                     """,
                     (organization_id, game_id, source_record_id),
                 )
                 candidate_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, play_number,
+                        event_type, possession_team_id, result_reason
+                    )
+                    VALUES (%s, %s, %s, 1, 'scrimmage', %s, 'Fumble recovery')
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, game_id,
+                        "Manual player resolution game", home_team_id,
+                    ),
+                )
+                play_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_actions (
+                        organization_id, game_id, play_id, source_record_id,
+                        action_sequence, action_type,
+                        possession_team_before_id, possession_team_after_id
+                    )
+                    VALUES (%s, %s, %s, %s, 1, 'fumble_recovery', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, game_id, play_id, source_record_id,
+                        home_team_id, home_team_id,
+                    ),
+                )
+                action_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_action_participants (
+                        organization_id, game_id, play_id, action_id,
+                        source_record_id, participant_candidate_id,
+                        source_player_name, source_jersey_number,
+                        participant_role, side_of_ball, match_status, confidence
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, 'Thomas Carter', '21',
+                            'fumble_recovery', 'defense', 'ambiguous', 0.5)
+                    """,
+                    (
+                        organization_id, game_id, play_id, action_id,
+                        source_record_id, candidate_id,
+                    ),
+                )
 
         result = resolve_existing_player_candidate(
             get_connection,
             organization_id,
             candidate_id,
             player_id,
-            home_team_id,
+            away_team_id,
         )
 
         with get_connection() as connection:
@@ -1466,6 +1513,25 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id,),
                 )
                 identity_count = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    SELECT player_id, team_id, match_status, confidence
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND participant_candidate_id = %s
+                    """,
+                    (organization_id, candidate_id),
+                )
+                action_participant = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason
+                    FROM play_actions
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+                possession_transition = cursor.fetchone()
 
         self.assertEqual(candidate[0], "confirmed")
         self.assertEqual(candidate[1], player_id)
@@ -1473,6 +1539,13 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertIsNotNone(candidate[3])
         self.assertEqual(float(candidate[4]), 1.0)
         self.assertEqual(identity_count, 1)
+        self.assertEqual(action_participant[0], player_id)
+        self.assertEqual(action_participant[1], away_team_id)
+        self.assertEqual(action_participant[2], "confirmed")
+        self.assertEqual(float(action_participant[3]), 1.0)
+        self.assertEqual(possession_transition[0], home_team_id)
+        self.assertEqual(possession_transition[1], away_team_id)
+        self.assertEqual(possession_transition[2], "fumble_recovery")
         self.assertTrue(result["manually_resolved"])
 
 
