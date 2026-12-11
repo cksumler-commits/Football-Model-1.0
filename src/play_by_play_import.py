@@ -2817,8 +2817,6 @@ def create_missing_player_from_candidate(
     """Create or roster-add an unresolved PBP player, flagging new identities."""
     with connection_factory() as connection:
         with connection.transaction():
-            if apply_participants and seed_stat_catalog and decision != "rejected":
-                seed_global_stat_catalog(connection)
             with connection.cursor() as cur:
                 cur.execute(
                     """
@@ -3431,7 +3429,6 @@ def _recalculate_team_game_stats(
     batch_id: int,
 ):
     """Refresh calculated team totals from accepted plays without touching coach entries."""
-    seed_global_stat_catalog(connection)
     cur.execute(
         """
         SELECT
@@ -3901,7 +3898,6 @@ def _apply_split_correction(
                         candidate["game_player_participation_id"],
                     ),
                 )
-                seed_global_stat_catalog(connection)
                 participant_event = dict(event)
                 if candidate["participant_yards"] is not None:
                     participant_event["yards_gained"] = candidate["participant_yards"]
@@ -4000,6 +3996,8 @@ def apply_reconciliation_decision(
 
     with connection_factory() as connection:
         with connection.transaction():
+            if seed_stat_catalog and decision != "rejected":
+                seed_global_stat_catalog(connection)
             with connection.cursor() as cur:
                 cur.execute(
                     """
