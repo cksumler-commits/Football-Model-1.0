@@ -2569,6 +2569,22 @@ class RosterMembershipManagementDialog(QDialog):
                     ON roster_membership_import_sources (organization_id, roster_id, membership_id)
                 """)
 
+                # Archive each original clipboard/PDF source before
+                # filtering nameless or ambiguous player rows. This keeps the
+                # source even when individual records need follow-up review.
+                for source_record in records:
+                    fallback_type = str(
+                        source_record.get("active_import_source_type") or source_type
+                    )
+                    for provenance in (source_record.get("source_provenance") or []):
+                        _archive_roster_source_document(
+                            cur,
+                            self.organization_id,
+                            provenance,
+                            fallback_type,
+                            source_document_cache,
+                        )
+
                 duplicate_name_counts = {}
                 for candidate in records:
                     candidate_name = re.sub(
