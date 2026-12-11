@@ -3205,6 +3205,184 @@ def _persist_participant_stat_credits(
     return inserted
 
 
+
+def _persist_play_action_sequence(
+    cur,
+    organization_id: int,
+    game_id: int,
+    play_id: int,
+    source_record_id: int,
+    event: Mapping[str, Any],
+):
+    """Persist the ordered actions and their independent participant links.
+
+    This layer is intentionally separate from play_participants and stat
+    credits: one player may perform several actions in one play, and an
+    action may remain linked to an unresolved source identity for review.
+    """
+    actions = event.get("action_sequence") or []
+    if not isinstance(actions, list):
+        return 0
+
+    cur.execute(
+        """
+        DELETE FROM play_actions
+        WHERE organization_id = %s AND game_id = %s
+          AND play_id = %s AND source_record_id = %s
+        """,
+        (organization_id, game_id, play_id, source_record_id),
+    )
+    cur.execute(
+        """
+        SELECT
+            id, source_player_name, source_jersey_number, role_guess,
+            side_of_ball, match_status, confidence,
+            game_player_participation_id, player_id, team_id, notes
+        FROM play_import_participant_candidates
+        WHERE organization_id = %s AND game_id = %s
+          AND source_record_id = %s
+        ORDER BY id
+        """,
+        (organization_id, game_id, source_record_id),
+    )
+    candidate_rows = cur.fetchall()
+    candidates_by_identity = {}
+    for row in candidate_rows:
+        key = (
+            _clean(row[1]).casefold(),
+            _clean(row[3]).casefold(),
+        )
+        candidates_by_identity.setdefault(key, []).append(row)
+
+    current_possession = event.get("possession_team_id")
+    previous_spot = None
+    persisted = 0
+    for index, action in enumerate(actions, start=1):
+        if not isinstance(action, Mapping):
+            continue
+        sequence = int(action.get("action_sequence") or index)
+        action_type = _clean(action.get("action_type")) or "unclassified"
+        role = _clean(action.get("participant_role")) or None
+        source_name = _clean(action.get("source_player_name"))
+        jersey = _clean(action.get("jersey_number")) or None
+        match_key = (source_name.casefold(), (role or "").casefold())
+        possible = candidates_by_identity.get(match_key, [])
+        candidate = possible.pop(0) if possible else None
+
+        candidate_id = candidate[0] if candidate else None
+        participation_id = candidate[7] if candidate else None
+        player_id = candidate[8] if candidate else None
+        team_id = candidate[9] if candidate else None
+        match_status = candidate[5] if candidate else (
+            "unmatched" if source_name or role else "unmatched"
+        )
+        confidence = float(candidate[6] or 0) if candidate else 0.0
+        side = candidate[4] if candidate else (
+            _clean(action.get("side_of_ball")) or "unknown"
+        )
+        notes = candidate[10] if candidate else None
+
+        possession_before = current_possession
+        possession_after = current_possession
+        transition_reason = None
+        transition_confidence = None
+        if (
+            role == "fumble_recovery"
+            and team_id is not None
+            and current_possession is not None
+            and int(team_id) != int(current_possession)
+            and match_status in {"matched", "confirmed"}
+        ):
+            possession_after = team_id
+            transition_reason = "fumble_recovery"
+            transition_confidence = confidence
+            current_possession = team_id
+
+        field_spot = _clean(action.get("field_position")) or None
+        cur.execute(
+            """
+            INSERT INTO play_actions (
+                organization_id, game_id, play_id, source_record_id,
+                action_sequence, action_type, action_detail, yards,
+                field_position_before, field_position_after,
+                possession_team_before_id, possession_team_after_id,
+                possession_transition_reason, possession_transition_confidence,
+                source_context_before, source_context_after, source_payload
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s::jsonb
+            )
+            ON CONFLICT (organization_id, play_id, action_sequence)
+            DO UPDATE SET
+                source_record_id = EXCLUDED.source_record_id,
+                action_type = EXCLUDED.action_type,
+                action_detail = EXCLUDED.action_detail,
+                yards = EXCLUDED.yards,
+                field_position_before = EXCLUDED.field_position_before,
+                field_position_after = EXCLUDED.field_position_after,
+                possession_team_before_id = EXCLUDED.possession_team_before_id,
+                possession_team_after_id = EXCLUDED.possession_team_after_id,
+                possession_transition_reason = EXCLUDED.possession_transition_reason,
+                possession_transition_confidence = EXCLUDED.possession_transition_confidence,
+                source_context_before = EXCLUDED.source_context_before,
+                source_context_after = EXCLUDED.source_context_after,
+                source_payload = EXCLUDED.source_payload,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING id
+            """,
+            (
+                organization_id, game_id, play_id, source_record_id,
+                sequence, action_type, action.get("participant_reference"),
+                action.get("yards"), previous_spot, field_spot,
+                possession_before, possession_after, transition_reason,
+                transition_confidence, action.get("source_context_before"),
+                action.get("source_context_after"),
+                json.dumps(dict(action), ensure_ascii=False, default=str),
+            ),
+        )
+        action_id = cur.fetchone()[0]
+        previous_spot = field_spot or previous_spot
+
+        if source_name or candidate is not None:
+            cur.execute(
+                """
+                INSERT INTO play_action_participants (
+                    organization_id, game_id, play_id, action_id,
+                    source_record_id, participant_candidate_id,
+                    game_player_participation_id, player_id, team_id,
+                    source_player_name, source_jersey_number,
+                    participant_role, side_of_ball, match_status,
+                    confidence, notes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (
+                    action_id, source_player_name, participant_role
+                )
+                DO UPDATE SET
+                    participant_candidate_id = EXCLUDED.participant_candidate_id,
+                    game_player_participation_id = EXCLUDED.game_player_participation_id,
+                    player_id = EXCLUDED.player_id,
+                    team_id = EXCLUDED.team_id,
+                    source_jersey_number = EXCLUDED.source_jersey_number,
+                    side_of_ball = EXCLUDED.side_of_ball,
+                    match_status = EXCLUDED.match_status,
+                    confidence = EXCLUDED.confidence,
+                    notes = EXCLUDED.notes,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    organization_id, game_id, play_id, action_id,
+                    source_record_id, candidate_id, participation_id,
+                    player_id, team_id, source_name, jersey, role, side,
+                    match_status, confidence, notes,
+                ),
+            )
+        persisted += 1
+    return persisted
+
+
 def _recalculate_team_game_stats(
     connection,
     cur,
@@ -4202,6 +4380,15 @@ def apply_reconciliation_decision(
                                     reviewer_user_id,
                                     side_of_ball=side,
                                 )
+                if play_id is not None and source_record_id is not None:
+                    _persist_play_action_sequence(
+                        cur,
+                        organization_id,
+                        game_id,
+                        play_id,
+                        source_record_id,
+                        event,
+                    )
                 cur.execute(
                     """
                     UPDATE play_import_batches b
