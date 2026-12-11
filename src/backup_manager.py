@@ -46,7 +46,7 @@ def _create_verified_database_backup(
             env=process_environment,
         )
         deadline = time.monotonic() + 300
-        while dump_process.poll() is None:
+        while True:
             if cancel_event is not None and cancel_event.is_set():
                 dump_process.kill()
                 _stdout, stderr = dump_process.communicate()
@@ -54,18 +54,25 @@ def _create_verified_database_backup(
                     "Backup cancelled because the application is closing."
                     + (f"\n{stderr.strip()}" if stderr and stderr.strip() else "")
                 )
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 dump_process.kill()
                 _stdout, stderr = dump_process.communicate()
                 raise RuntimeError(
                     "pg_dump exceeded its 300-second time limit."
                     + (f"\n{stderr.strip()}" if stderr and stderr.strip() else "")
                 )
-            time.sleep(0.1)
-        _stdout, dump_stderr = dump_process.communicate()
+            try:
+                _stdout, dump_stderr = dump_process.communicate(
+                    timeout=min(0.1, remaining)
+                )
+                break
+            except subprocess.TimeoutExpired:
+                continue
         if dump_process.returncode != 0:
             raise RuntimeError(
-                dump_stderr.strip() or f"pg_dump exited with code {dump_process.returncode}."
+                dump_stderr.strip()
+                or f"pg_dump exited with code {dump_process.returncode}."
             )
 
         if not temporary_file.exists() or temporary_file.stat().st_size == 0:
