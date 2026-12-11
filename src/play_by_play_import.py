@@ -876,7 +876,7 @@ def _prepare_source_document(
         representations: dict[str, Any] = {}
         representation_aliases: dict[str, str] = {}
         seen_document_content: dict[str, str] = {}
-        for field in _SOURCE_DOCUMENT_FIELDS:
+        for field in sorted(_SOURCE_DOCUMENT_FIELDS):
             values = []
             seen_field = set()
             for record in records:
