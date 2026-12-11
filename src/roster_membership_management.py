@@ -3125,6 +3125,39 @@ class RosterMembershipManagementDialog(QDialog):
                     if is_new_membership:
                         counts["imported"] += 1
 
+            # The source bytes are eligible for one-year cleanup only when
+            # every named roster candidate was persisted with its source
+            # values and field-level evidence. Ambiguous or nameless records
+            # keep the original document protected for follow-up.
+            if counts["missing_name"] == 0 and counts["ambiguous"] == 0:
+                cur.execute(
+                    """
+                    UPDATE source_documents sd
+                    SET intelligence_status = 'preserved'
+                    WHERE sd.organization_id = %s
+                      AND sd.intelligence_status = 'pending'
+                      AND sd.deleted_at IS NULL
+                      AND sd.id IN (
+                          SELECT source_document_id
+                          FROM roster_membership_import_sources
+                          WHERE organization_id = %s
+                            AND import_batch_id = %s
+                            AND source_document_id IS NOT NULL
+                          UNION
+                          SELECT source_document_id
+                          FROM roster_staff_import_sources
+                          WHERE organization_id = %s
+                            AND import_batch_id = %s
+                            AND source_document_id IS NOT NULL
+                      )
+                    """,
+                    (
+                        self.organization_id,
+                        self.organization_id, import_batch_id,
+                        self.organization_id, import_batch_id,
+                    ),
+                )
+
         return counts
 
 
