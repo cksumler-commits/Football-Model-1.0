@@ -549,7 +549,8 @@ def parse_pdf_file(
             # Some sports PDFs mix selectable headers with scanned/image-based
             # play tables. OCR those sparse image pages instead of treating any
             # small amount of selectable text as proof the page was fully read.
-            page_has_images = bool(page.get_images(full=True))
+            get_page_images = getattr(page, "get_images", None)
+            page_has_images = bool(get_page_images(full=True)) if get_page_images else False
             needs_ocr = not _clean(page_text) or (
                 page_has_images and len(_clean(page_text)) < 240
             )
@@ -864,7 +865,7 @@ def fetch_website_records(
                     _merge_website_record_sets(static_records, rendered_records)
                 )
             if static_records and recognizable_static_event:
-                return static_records
+                return _deduplicate_source_document_payload(static_records)
             raise ValueError(
                 "The rendered page did not contain recognizable play-by-play rows."
             )
