@@ -3,7 +3,7 @@ import csv
 import traceback
 import psycopg
 
-from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject
+from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject, QThread, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 
 from PySide6.QtWidgets import (
@@ -47,6 +47,7 @@ from user_store import authenticate_user, create_user
 from database import get_connection
 from database_migrations import apply_database_migrations
 from backup_manager import create_backup
+from play_by_play_import import purge_expired_source_documents
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from team_statistics_page import TeamStatisticsDialog
@@ -71,6 +72,34 @@ from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
 from player_identity import normalize_team_name, resolve_team, save_team_alias
 
+
+
+class _StartupBackupWorker(QObject):
+    completed = Signal(bool, str)
+
+    def run(self):
+        try:
+            success, message = create_backup()
+            if success:
+                try:
+                    expired_count = purge_expired_source_documents(
+                        get_connection, limit=50
+                    )
+                    if expired_count:
+                        message = (
+                            f"{message}\nExpired source documents cleaned: "
+                            f"{expired_count}."
+                        )
+                except Exception as retention_error:
+                    # Backup success must not be misreported because optional
+                    # retention maintenance could not run.
+                    print(
+                        "Source retention maintenance warning:",
+                        retention_error,
+                    )
+            self.completed.emit(bool(success), str(message or ""))
+        except Exception as error:
+            self.completed.emit(False, str(error))
 
 
 class ScreenBoundsFilter(QObject):
@@ -6829,24 +6858,94 @@ class FootballApp(QMainWindow):
 
 
 
+    def _record_final_backup_result(self, success, message):
+        self._final_backup_result = (bool(success), str(message or ""))
+
+    def _retry_close_after_startup_backup(self):
+        self._close_waiting_for_startup_backup = False
+        self.close()
+
+    def _finish_final_backup_close(self):
+        result = self._final_backup_result
+        self._final_backup_thread = None
+        self._final_backup_worker = None
+        self._final_backup_complete = True
+        self.statusBar().clearMessage()
+        if result is not None and not result[0]:
+            QMessageBox.warning(
+                self,
+                "Backup Warning",
+                result[1] or "The final database backup could not be completed.",
+            )
+        self.close()
+
     def closeEvent(self, event):
-    # Flush pending autosaves before taking the final backup.
+        # Flush pending autosaves before taking the final recovery backup.
         if hasattr(self, "_autosave_timer"):
             self._autosave_timer.stop()
 
         if hasattr(self, "autosave_pending_rows"):
-            self.autosave_pending_rows()
+            if not self.autosave_pending_rows():
+                QMessageBox.warning(
+                    self,
+                    "Unsaved Play Log Changes",
+                    "Some pending Play Log edits could not be saved. "
+                    "The application will remain open so you can resolve them.",
+                )
+                if hasattr(self, "_autosave_timer"):
+                    self._autosave_timer.start()
+                event.ignore()
+                return
 
-        success, message = create_backup()
+        if getattr(self, "_final_backup_complete", False):
+            event.accept()
+            return
 
-        if not success:
-            QMessageBox.warning(
-                self,
-                "Backup Warning",
-                message,
-            )
+        # Do not run two large pg_dump operations at the same time. If the
+        # startup recovery backup is still running, wait for it to finish,
+        # then take a fresh final backup reflecting the latest edits.
+        startup_thread = getattr(self, "_startup_backup_thread", None)
+        if startup_thread is not None and startup_thread.isRunning():
+            if not getattr(self, "_close_waiting_for_startup_backup", False):
+                self._close_waiting_for_startup_backup = True
+                startup_thread.finished.connect(
+                    self._retry_close_after_startup_backup
+                )
+            event.ignore()
+            return
 
-        event.accept()
+        final_thread = getattr(self, "_final_backup_thread", None)
+        if final_thread is not None:
+            # The thread reference remains set until its finished callback
+            # records the result and performs the final close.
+            event.ignore()
+            return
+
+        event.ignore()
+        self.statusBar().showMessage(
+            "Creating and verifying a final database backup before closing..."
+        )
+        self._final_backup_result = None
+        self._final_backup_thread = QThread(self)
+        self._final_backup_worker = _StartupBackupWorker()
+        self._final_backup_worker.moveToThread(self._final_backup_thread)
+        self._final_backup_thread.started.connect(self._final_backup_worker.run)
+        self._final_backup_worker.completed.connect(
+            self._record_final_backup_result
+        )
+        self._final_backup_worker.completed.connect(
+            self._final_backup_thread.quit
+        )
+        self._final_backup_worker.completed.connect(
+            self._final_backup_worker.deleteLater
+        )
+        self._final_backup_thread.finished.connect(
+            self._finish_final_backup_close
+        )
+        self._final_backup_thread.finished.connect(
+            self._final_backup_thread.deleteLater
+        )
+        self._final_backup_thread.start()
 
 
 
@@ -7992,17 +8091,47 @@ if __name__ == "__main__":
         save_session(current_user)
 
     window = FootballApp(current_user)
-
-    # Create a recovery point before the user starts working.
-    success, message = create_backup()
-
-    if not success:
-        QMessageBox.warning(
-            window,
-            "Backup Warning",
-            message,
-        )
-
     window.showMaximized()
+
+    def start_startup_backup():
+        # The user may close the window before this zero-delay callback runs.
+        # In that case, the final-close backup already owns recovery.
+        final_thread = getattr(window, "_final_backup_thread", None)
+        if getattr(window, "_final_backup_complete", False):
+            return
+        if final_thread is not None and final_thread.isRunning():
+            return
+        # A multi-gigabyte database backup must never block the main window.
+        window.statusBar().showMessage(
+            "Creating a database recovery backup in the background..."
+        )
+        backup_thread = QThread(app)
+        backup_worker = _StartupBackupWorker()
+        backup_worker.moveToThread(backup_thread)
+        backup_thread.started.connect(backup_worker.run)
+
+        def finish_startup_backup(success, message):
+            window.statusBar().clearMessage()
+            if not success:
+                QMessageBox.warning(
+                    window,
+                    "Backup Warning",
+                    message or "The startup recovery backup could not be completed.",
+                )
+
+        backup_worker.completed.connect(finish_startup_backup)
+        backup_worker.completed.connect(backup_thread.quit)
+        backup_worker.completed.connect(backup_worker.deleteLater)
+        backup_thread.finished.connect(backup_thread.deleteLater)
+        def release_backup_references():
+            window._startup_backup_thread = None
+            window._startup_backup_worker = None
+
+        backup_thread.finished.connect(release_backup_references)
+        window._startup_backup_thread = backup_thread
+        window._startup_backup_worker = backup_worker
+        backup_thread.start()
+
+    QTimer.singleShot(0, start_startup_backup)
 
     sys.exit(app.exec())

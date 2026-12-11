@@ -88,15 +88,59 @@ INLINE_MIGRATIONS = (
             WHERE source_record_id IS NOT NULL;
         """
     ),
+    (
+        "010_source_document_archive.inline",
+        r"""
+        CREATE TABLE IF NOT EXISTS source_documents (
+            id BIGSERIAL PRIMARY KEY,
+            organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            source_type VARCHAR(24) NOT NULL,
+            content_sha256 VARCHAR(64) NOT NULL,
+            content_encoding VARCHAR(24) NOT NULL DEFAULT 'zlib',
+            content_bytes BYTEA NOT NULL,
+            original_size_bytes BIGINT NOT NULL CHECK (original_size_bytes >= 0),
+            compressed_size_bytes BIGINT NOT NULL CHECK (compressed_size_bytes >= 0),
+            source_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+            intelligence_status VARCHAR(24) NOT NULL DEFAULT 'pending'
+                CHECK (intelligence_status IN ('pending', 'preserved', 'not_required')),
+            imported_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_seen_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '1 year'),
+            deleted_at TIMESTAMPTZ,
+            CONSTRAINT source_documents_org_hash_uq
+                UNIQUE (organization_id, content_sha256)
+        );
+
+        ALTER TABLE play_import_batches
+            ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+            REFERENCES source_documents(id) ON DELETE SET NULL;
+
+        ALTER TABLE play_import_source_records
+            ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+            REFERENCES source_documents(id) ON DELETE SET NULL;
+
+        ALTER TABLE play_import_source_records
+            ADD COLUMN IF NOT EXISTS source_locator JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+        CREATE INDEX IF NOT EXISTS idx_source_documents_expiration
+            ON source_documents (expires_at)
+            WHERE deleted_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_play_import_source_records_document
+            ON play_import_source_records (organization_id, source_document_id)
+            WHERE source_document_id IS NOT NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_play_import_batches_source_document
+            ON play_import_batches (organization_id, source_document_id)
+            WHERE source_document_id IS NOT NULL;
+        """
+    ),
 )
 
-
+ 
 def apply_database_migrations(connection_factory=get_connection):
     """Apply each new SQL migration exactly once, refusing changed history."""
     migration_files = sorted(MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql"))
-    if not migration_files:
-        return []
-
     applied = []
     with connection_factory() as connection:
         with connection.cursor() as cursor:

@@ -14,9 +14,6 @@ PG_RESTORE = PG_BIN / "pg_restore.exe"
 # Store backups outside the project
 BACKUP_FOLDER = Path.home() / "FootballIntelligenceBackups"
 
-# Keep the three newest verified backups per database
-MAX_BACKUPS = 3
-
 
 def _create_verified_database_backup(database_settings, filename_prefix, timestamp):
     temporary_file = None
@@ -64,24 +61,9 @@ def _create_verified_database_backup(database_settings, filename_prefix, timesta
 
         temporary_file.replace(final_file)
 
-        backups = sorted(
-            BACKUP_FOLDER.glob(f"{filename_prefix}_*.dump"),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
-        cleanup_warnings = []
-        for old_backup in backups[MAX_BACKUPS:]:
-            try:
-                old_backup.unlink()
-            except OSError as error:
-                cleanup_warnings.append(str(error))
-
+        # Never prune existing recovery points automatically. The user explicitly
+        # controls backup retention, and compaction must not delete older backups.
         message = f"Verified {database_settings['dbname']} backup created:\n{final_file}"
-        if cleanup_warnings:
-            message += (
-                "\n\nSome older backups could not be deleted:\n"
-                + "\n".join(cleanup_warnings)
-            )
         return True, message
     except Exception as error:
         if temporary_file is not None:

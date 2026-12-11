@@ -26,6 +26,10 @@ from play_by_play_import import (
     _extract_action_sequence,
     _persist_play_action_sequence,
     _resolve_candidate_team_context,
+    _event_payload,
+    _prepare_source_document,
+    _strip_source_document_fields,
+    decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 
@@ -100,6 +104,82 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(values["sacks"], 1)
         self.assertEqual(values["sack_yards"], 7)
         self.assertNotIn("sack_yards_lost", values)
+
+    def test_document_source_is_archived_once_not_copied_into_event_payloads(self):
+        html = "<html><body>provider play-by-play source</body></html>"
+        records = [
+            {
+                "description": "QB rush for 4 yards",
+                "source_text": "QB rush for 4 yards",
+                "source_html": html,
+                "source_document_text": "provider play-by-play source",
+                "source_line_start": 4,
+            },
+            {
+                "description": "Pass incomplete",
+                "source_text": "Pass incomplete",
+                "source_html": html,
+                "source_document_text": "provider play-by-play source",
+                "source_line_start": 5,
+            },
+        ]
+        content, fingerprint, metadata = _prepare_source_document(records, "website")
+        self.assertIsNotNone(content)
+        self.assertEqual(len(fingerprint), 64)
+        self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
+        self.assertEqual(content.count(html.encode("utf-8")), 1)
+        repeated_content, repeated_fingerprint, repeated_metadata = (
+            _prepare_source_document(records, "website")
+        )
+        self.assertEqual(repeated_content, content)
+        self.assertEqual(repeated_fingerprint, fingerprint)
+        self.assertEqual(repeated_metadata, metadata)
+
+        compact = _strip_source_document_fields(records[0])
+        self.assertNotIn("source_html", compact)
+        self.assertNotIn("source_document_text", compact)
+        self.assertEqual(compact["source_text"], "QB rush for 4 yards")
+        self.assertEqual(compact["source_line_start"], 4)
+
+    def test_source_archive_decompression_verifies_fingerprint(self):
+        import hashlib
+        import zlib
+
+        original = b"source evidence must remain byte-for-byte recoverable"
+        compressed = zlib.compress(original, level=9)
+        digest = hashlib.sha256(original).hexdigest()
+        self.assertEqual(
+            decode_source_document(compressed, "zlib", digest),
+            original,
+        )
+        with self.assertRaises(ValueError):
+            decode_source_document(compressed, "zlib", "0" * 64)
+
+    def test_normalized_event_payload_does_not_embed_raw_source_document(self):
+        event = normalize_events([{
+            "description": "QB rush for 4 yards",
+            "source_html": "<html>" + ("x" * 10000) + "</html>",
+        }])[0]
+        payload = _event_payload(event)
+        self.assertNotIn("raw_payload", payload)
+        self.assertNotIn("source_html", payload)
+        self.assertEqual(payload["description"], "QB rush for 4 yards")
+
+    def test_supplied_pdf_and_clipboard_sources_are_preserved_exactly(self):
+        pdf_bytes = b"%PDF-1.7\noriginal-pdf-bytes"
+        content, fingerprint, metadata = _prepare_source_document(
+            [{"description": "Pass complete"}], "pdf", pdf_bytes
+        )
+        self.assertEqual(content, pdf_bytes)
+        self.assertEqual(metadata["capture_method"], "original_file_bytes")
+        self.assertEqual(len(fingerprint), 64)
+
+        clipboard = "Qtr\\tTime\\tPlay\\n1\\t12:00\\tQB rush"
+        content, _fingerprint, metadata = _prepare_source_document(
+            [{"description": "QB rush"}], "clipboard", clipboard
+        )
+        self.assertEqual(content, clipboard.encode("utf-8"))
+        self.assertEqual(metadata["capture_method"], "original_clipboard_text")
 
     def test_free_text_line_extracts_context(self):
         records = parse_clipboard_text(

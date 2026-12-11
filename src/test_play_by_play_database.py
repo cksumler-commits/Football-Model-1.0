@@ -1,5 +1,6 @@
 """Database-backed play-by-play staging regressions; run against the CI test DB."""
 
+import json
 import unittest
 
 from database import get_connection
@@ -14,8 +15,13 @@ from player_identity import save_team_alias
 from play_by_play_import import (
     _insert_imported_play,
     apply_reconciliation_decision,
+    backfill_legacy_source_documents,
     create_import_batch,
     resolve_existing_player_candidate,
+    decode_source_document,
+    load_source_document,
+    purge_expired_source_documents,
+    set_source_document_intelligence_status,
 )
 
 
@@ -352,6 +358,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             "down": 1,
             "distance": 10,
             "possession_team_name": "Role Test Team",
+            "source_document_text": "A large provider document repeated on every extracted event.",
         }]
         batch_ids = []
         for _ in range(2):
@@ -361,8 +368,73 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 game_id,
                 "clipboard",
                 source_records,
+                source_document_content=(
+                    "Original clipboard source for the PBP archive regression. " * 100
+                ),
             )
             batch_ids.append(batch_id)
+            with get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_document_id
+                        FROM play_import_batches
+                        WHERE organization_id = %s AND id = %s
+                        """,
+                        (organization_id, batch_id),
+                    )
+                    source_document_id = cursor.fetchone()[0]
+                    self.assertIsNotNone(source_document_id)
+                    cursor.execute(
+                        """
+                        SELECT raw_payload, normalized_payload, source_document_id
+                        FROM play_import_source_records
+                        WHERE organization_id = %s AND import_batch_id = %s
+                        ORDER BY source_sequence
+                        LIMIT 1
+                        """,
+                        (organization_id, batch_id),
+                    )
+                    raw_payload, normalized_payload, record_document_id = cursor.fetchone()
+                    self.assertEqual(record_document_id, source_document_id)
+                    self.assertNotIn("raw_payload", normalized_payload)
+                    self.assertNotIn("source_document_text", raw_payload)
+                    cursor.execute(
+                        """
+                        SELECT content_sha256, content_encoding, content_bytes,
+                               original_size_bytes, compressed_size_bytes
+                        FROM source_documents
+                        WHERE organization_id = %s AND id = %s
+                        """,
+                        (organization_id, source_document_id),
+                    )
+                    digest, encoding, stored_bytes, original_size, compressed_size = cursor.fetchone()
+                    restored = decode_source_document(stored_bytes, encoding, digest)
+                    self.assertEqual(
+                        restored,
+                        b"Original clipboard source for the PBP archive regression. " * 100,
+                    )
+                    self.assertEqual(original_size, len(restored))
+                    self.assertLess(compressed_size, original_size)
+                    if len(batch_ids) == 1:
+                        cursor.execute(
+                            """
+                            UPDATE source_documents
+                            SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day'
+                            WHERE organization_id = %s AND id = %s
+                            """,
+                            (organization_id, source_document_id),
+                        )
+            if len(batch_ids) == 1:
+                shared_document_id = source_document_id
+                self.assertTrue(set_source_document_intelligence_status(
+                    get_connection, organization_id, shared_document_id, "preserved"
+                ))
+                self.assertEqual(
+                    purge_expired_source_documents(get_connection, limit=10),
+                    0,
+                    "A pending reconciliation must protect its source document.",
+                )
             with get_connection() as connection:
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -383,6 +455,135 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 "accepted",
                 apply_participants=True,
             )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT source_document_id)
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = ANY(%s)
+                    """,
+                    (organization_id, batch_ids),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute(
+                    """
+                    UPDATE play_import_batches
+                    SET source_document_id = NULL
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_import_source_records
+                    SET source_document_id = NULL,
+                        raw_payload = raw_payload
+                            || '{"source_document_text":"legacy provider page snapshot"}'::jsonb,
+                        normalized_payload = normalized_payload
+                            || jsonb_build_object(
+                                'raw_payload',
+                                raw_payload
+                                    || '{"source_document_text":"legacy provider page snapshot"}'::jsonb
+                            )
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_import_reconciliations r
+                    SET proposed_payload = r.proposed_payload
+                        || jsonb_build_object(
+                            'raw_payload',
+                            sr.raw_payload
+                        )
+                    FROM play_import_source_records sr
+                    WHERE r.source_record_id = sr.id
+                      AND sr.organization_id = %s
+                      AND sr.import_batch_id = %s
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+        backfill_result = backfill_legacy_source_documents(
+            get_connection,
+            batch_limit=1,
+            record_page_size=10,
+            organization_id=organization_id,
+        )
+        self.assertEqual(backfill_result["batches_processed"], 1)
+        self.assertEqual(backfill_result["records_compacted"], 1)
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, sr.raw_payload,
+                           sr.normalized_payload, r.proposed_payload
+                    FROM play_import_batches b
+                    JOIN play_import_source_records sr
+                      ON sr.import_batch_id = b.id
+                    JOIN play_import_reconciliations r
+                      ON r.source_record_id = sr.id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    LIMIT 1
+                    """,
+                    (organization_id, batch_ids[1]),
+                )
+                legacy_document_id, legacy_raw, legacy_normalized, legacy_proposed = cursor.fetchone()
+                self.assertIsNotNone(legacy_document_id)
+                self.assertNotIn("source_document_text", legacy_raw)
+                self.assertNotIn("raw_payload", legacy_normalized)
+                self.assertNotIn("raw_payload", legacy_proposed)
+                cursor.execute(
+                    """
+                    UPDATE source_documents
+                    SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day'
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, shared_document_id),
+                )
+        self.assertEqual(
+            purge_expired_source_documents(get_connection, limit=10),
+            1,
+            "An expired source can be removed after intelligence and review are complete.",
+        )
+        archived_after_expiration = load_source_document(
+            get_connection, organization_id, shared_document_id
+        )
+        self.assertIsNotNone(archived_after_expiration)
+        self.assertIsNone(archived_after_expiration["content"])
+        self.assertIsNotNone(archived_after_expiration["deleted_at"])
+
+        # Reimporting identical content after expiration must restore the
+        # archived bytes instead of linking the new batch to an empty tombstone.
+        reimport_batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            source_records,
+            source_document_content=(
+                "Original clipboard source for the PBP archive regression. " * 100
+            ),
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, sd.deleted_at,
+                           octet_length(sd.content_bytes)
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, reimport_batch_id),
+                )
+                restored_document_id, restored_deleted_at, restored_bytes = cursor.fetchone()
+        self.assertEqual(restored_document_id, shared_document_id)
+        self.assertIsNone(restored_deleted_at)
+        self.assertGreater(restored_bytes, 0)
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
@@ -444,6 +645,233 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 self.assertEqual(cursor.fetchone()[0], 1)
 
+
+    def test_legacy_backfill_finds_document_snapshot_after_first_event(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-late-source-snapshot-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Late source snapshot game"),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [
+                {
+                    "description": "Timeout",
+                    "event_type": "timeout",
+                    "record_kind": "timeline",
+                },
+                {
+                    "description": "End of quarter",
+                    "event_type": "quarter_break",
+                    "record_kind": "timeline",
+                },
+            ],
+        )
+        legacy_snapshot = "Legacy provider document only attached to a later event."
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_import_source_records
+                    SET raw_payload = raw_payload
+                        || jsonb_build_object('source_document_text', %s::text)
+                    WHERE organization_id = %s
+                      AND import_batch_id = %s
+                      AND source_sequence = 2
+                    """,
+                    (legacy_snapshot, organization_id, batch_id),
+                )
+
+        result = backfill_legacy_source_documents(
+            get_connection,
+            batch_limit=1,
+            record_page_size=1,
+            organization_id=organization_id,
+        )
+        self.assertEqual(result["batches_processed"], 1)
+        self.assertEqual(result["documents_archived"], 1)
+        self.assertEqual(result["records_compacted"], 2)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, sd.content_sha256,
+                           sd.content_encoding, sd.content_bytes,
+                           sd.original_size_bytes, sd.compressed_size_bytes
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                     AND sd.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                row = cursor.fetchone()
+                self.assertIsNotNone(row)
+                document_id, digest, encoding, stored, original_size, compressed_size = row
+                self.assertIsNotNone(document_id)
+                restored = decode_source_document(stored, encoding, digest)
+                restored_snapshot = json.loads(restored.decode("utf-8"))
+                self.assertEqual(
+                    restored_snapshot["source_document_text"],
+                    legacy_snapshot,
+                )
+                self.assertEqual(original_size, len(restored))
+                self.assertEqual(compressed_size, len(stored))
+                cursor.execute(
+                    """
+                    SELECT raw_payload
+                    FROM play_import_source_records
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    ORDER BY source_sequence
+                    """,
+                    (organization_id, batch_id),
+                )
+                compacted_payloads = [row[0] for row in cursor.fetchall()]
+        self.assertTrue(all("source_document_text" not in payload for payload in compacted_payloads))
+
+    def test_legacy_backfill_skips_without_deleting_unarchived_evidence(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-missing-source-snapshot-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Missing source snapshot game"),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "Timeout",
+                "event_type": "timeout",
+                "record_kind": "timeline",
+                "source_text": "This event-level evidence must remain.",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT raw_payload
+                    FROM play_import_source_records
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                original_payload = cursor.fetchone()[0]
+
+        result = backfill_legacy_source_documents(
+            get_connection,
+            batch_limit=1,
+            record_page_size=1,
+            organization_id=organization_id,
+        )
+        self.assertEqual(result["batches_processed"], 1)
+        self.assertEqual(result["records_compacted"], 0)
+        self.assertEqual(result["documents_archived"], 0)
+        self.assertEqual(result["batches_skipped_no_source_document"], 1)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, b.source_metadata, sr.raw_payload
+                    FROM play_import_batches b
+                    JOIN play_import_source_records sr
+                      ON sr.import_batch_id = b.id
+                     AND sr.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                source_document_id, metadata, preserved_payload = cursor.fetchone()
+        self.assertIsNone(source_document_id)
+        self.assertEqual(preserved_payload, original_payload)
+        self.assertEqual(
+            metadata.get("legacy_source_archive_status"),
+            "no_document_snapshot_found",
+        )
+
+    def test_source_archive_is_marked_preserved_when_no_review_is_needed(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-source-auto-preserve-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Timeline-only source game"),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "Timeout",
+                "event_type": "timeout",
+                "record_kind": "timeline",
+            }],
+            source_document_content="Original timeline-only source",
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.import_status, sd.intelligence_status
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                     AND sd.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                import_status, intelligence_status = cursor.fetchone()
+        self.assertEqual(import_status, "accepted")
+        self.assertEqual(intelligence_status, "preserved")
 
     def test_swac_multi_action_import_persists_one_play_and_possession_transition(self):
         with get_connection() as connection:
