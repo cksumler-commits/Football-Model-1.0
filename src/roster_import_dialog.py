@@ -1175,8 +1175,39 @@ class RosterImportDialog(QDialog):
             )
 
     def get_import_records(self):
-        """Return mapped records with their source provenance intact."""
-        return deepcopy(self.records)
+        """Return mapped records with one copy of each original source attached."""
+        records = deepcopy(self.records)
+        # A coach may remove the first row from the preview. Reattach each
+        # source-level clipboard payload to the first surviving record from
+        # that source so archival does not depend on a particular player row.
+        for source in self.import_sources:
+            source_id = source.get("source_id")
+            metadata = source.get("metadata") or {}
+            original_clipboard = metadata.get("original_clipboard")
+            if source_id is None or not original_clipboard:
+                continue
+            target = next(
+                (
+                    record for record in records
+                    if record.get("active_import_source_id") == source_id
+                ),
+                None,
+            )
+            if target is None:
+                continue
+            provenance = target.setdefault("source_provenance", [])
+            source_entry = next(
+                (
+                    item for item in provenance
+                    if item.get("source_id") == source_id
+                ),
+                None,
+            )
+            if source_entry is not None:
+                source_entry.setdefault("metadata", {})[
+                    "original_clipboard"
+                ] = original_clipboard
+        return records
 
     # --------------------------------------------------
     # Column Discovery Helpers
