@@ -29,6 +29,7 @@ from play_by_play_import import (
     _event_payload,
     _prepare_source_document,
     _strip_source_document_fields,
+    decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 
@@ -133,6 +134,20 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertNotIn("source_document_text", compact)
         self.assertEqual(compact["source_text"], "QB rush for 4 yards")
         self.assertEqual(compact["source_line_start"], 4)
+
+    def test_source_archive_decompression_verifies_fingerprint(self):
+        import hashlib
+        import zlib
+
+        original = b"source evidence must remain byte-for-byte recoverable"
+        compressed = zlib.compress(original, level=9)
+        digest = hashlib.sha256(original).hexdigest()
+        self.assertEqual(
+            decode_source_document(compressed, "zlib", digest),
+            original,
+        )
+        with self.assertRaises(ValueError):
+            decode_source_document(compressed, "zlib", "0" * 64)
 
     def test_normalized_event_payload_does_not_embed_raw_source_document(self):
         event = normalize_events([{
