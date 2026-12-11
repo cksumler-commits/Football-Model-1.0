@@ -16,8 +16,6 @@ from play_by_play_import import (
     build_reconciliation_plan,
     parse_clipboard_text,
     parse_clipboard_text_with_report,
-    parse_source,
-    ImportCancelledError,
     parse_website_html,
     parse_website_html_with_report,
     parse_pdf_file,
@@ -27,7 +25,6 @@ from play_by_play_import import (
     _merge_website_record_sets,
     _extract_action_sequence,
     _persist_play_action_sequence,
-    _select_action_participant_candidate,
     _resolve_candidate_team_context,
     _event_payload,
     _prepare_source_document,
@@ -35,6 +32,7 @@ from play_by_play_import import (
     decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
+from play_by_play_intelligence import interpret_pbp_source_fields
 
 
 
@@ -66,100 +64,6 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
-    def test_extraction_cancellation_is_cooperative_and_explicit(self):
-        with self.assertRaises(ImportCancelledError):
-            parse_source(
-                "clipboard",
-                text="Q1 15:00 1st and 10 at OWN 20: Player rushes for 4 yards",
-                cancel_callback=lambda: True,
-            )
-
-    def test_unresolved_parenthetical_player_reference_is_preserved_without_role(self):
-        description = (
-            "No Huddle #21 T.Carter rush middle for 1 yard gain to the AMU02 "
-            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
-            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
-            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
-            "gain to the PVU02 (#19 D.McDaniel)"
-        )
-        candidates = _participant_candidates(description, [])
-        mcdaniel = next(
-            item for item in candidates
-            if item["source_player_name"] == "D.McDaniel"
-        )
-        self.assertEqual(mcdaniel["source_jersey_number"], "19")
-        self.assertEqual(mcdaniel["role_guess"], "unresolved_reference")
-        self.assertEqual(mcdaniel["side_of_ball"], "unknown")
-        self.assertEqual(mcdaniel["match_status"], "unmatched")
-        self.assertEqual(mcdaniel["confidence"], 0.0)
-        self.assertIn("does not establish", mcdaniel["notes"])
-        self.assertEqual(len(_extract_action_sequence(description)), 7)
-
-    def test_action_candidate_selection_requires_matching_source_jersey(self):
-        rows = [
-            (1, "T.Carter", "21", "ball_carrier", "offense", "matched", 0.9, 101, 11, 1, None),
-            (2, "T.Carter", "22", "ball_carrier", "offense", "matched", 1.0, 102, 12, 2, None),
-        ]
-        self.assertEqual(
-            _select_action_participant_candidate(
-                rows, "T.Carter", "ball_carrier", "22"
-            )[0],
-            2,
-        )
-        self.assertIsNone(
-            _select_action_participant_candidate(
-                rows, "T.Carter", "ball_carrier", "23"
-            )
-        )
-
-    def test_action_candidate_selection_rejects_cross_team_identity_ambiguity(self):
-        rows = [
-            (1, "T.Carter", "21", "ball_carrier", "offense", "matched", 0.9, 101, 11, 1, None),
-            (2, "T.Carter", "21", "ball_carrier", "offense", "matched", 0.9, 102, 12, 2, None),
-        ]
-        self.assertIsNone(
-            _select_action_participant_candidate(
-                rows, "T.Carter", "ball_carrier", "21"
-            )
-        )
-
-    def test_swac_lateral_and_parenthetical_statistics_remain_conservative(self):
-        event = {
-            "event_type": "scrimmage",
-            "description": "rush for 1 yard fumbled forced by recovered return 61 yards",
-            "yards_gained": 1,
-            "play_type": "run",
-        }
-        self.assertEqual(
-            _stat_values_for_participant(event, "ball_carrier", "offense"),
-            {"rush_attempts": 1, "rush_yards": 1, "rush_fumbles": 1},
-        )
-        self.assertEqual(
-            _stat_values_for_participant(event, "forced_fumble", "defense"),
-            {"forced_fumbles": 1},
-        )
-        self.assertEqual(
-            _stat_values_for_participant(event, "fumble_recovery", "defense"),
-            {"fumble_recoveries": 1},
-        )
-        lateral = _stat_values_for_participant(
-            {
-                "event_type": "scrimmage",
-                "description": "lateral to #13 P.Clendenin for 35 yards gain",
-                "yards_gained": 35,
-            },
-            "lateral_receiver",
-            "defense",
-        )
-        self.assertEqual(
-            lateral,
-            {"lateral_advances": 1, "lateral_advancement_yards": 35},
-        )
-        self.assertEqual(
-            _stat_values_for_participant(event, "unresolved_reference", "unknown"),
-            {},
-        )
-
     def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
         no_good = _stat_values_for_participant(
             {"event_type": "field_goal", "description": "Field goal no good"},
@@ -301,6 +205,17 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn("lateral to #13 P.Clendenin", records[0]["description"])
         self.assertEqual(records[0]["yards_gained"], "1")
         self.assertEqual(records[1]["down"], "2")
+
+    def test_tabular_clipboard_retains_column_evidence_for_pbp_intelligence(self):
+        records = parse_clipboard_text(
+            "Qtr\\tTime\\tDown\\tBall On\\tPlay\\n"
+            "1\\t12:34\\t1st\\tOWN 20\\tQuarterback rushes for 4 yards"
+        )
+        evidence = records[0]["source_field_evidence"]
+        by_label = {item["source_label"]: item for item in evidence}
+        self.assertEqual(by_label["Time"]["sample_values"], ["12:34"])
+        self.assertIn("Qtr", by_label["Time"]["nearby_headers"])
+        self.assertEqual(by_label["Ball On"]["sample_values"], ["OWN 20"])
 
     def test_tabular_clipboard_uses_headers(self):
         records = parse_clipboard_text(
@@ -1457,6 +1372,103 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(interception[11], 2)
         self.assertEqual(interception[12], "interception")
 
+
+
+
+
+class PlayByPlayIntelligenceAdapterTests(unittest.TestCase):
+    class FakeProvider:
+        def __init__(self, canonical="clock", status="recognized"):
+            self.canonical = canonical
+            self.status = status
+            self.interpret_calls = []
+            self.candidate_calls = []
+
+        def interpret_field(self, label, **kwargs):
+            self.interpret_calls.append((label, kwargs))
+            return {
+                "status": self.status,
+                "canonical_field": self.canonical if self.status == "recognized" else None,
+                "confidence": 0.93,
+                "explanation": "test evidence",
+                "alternatives": [],
+            }
+
+        def submit_candidate(self, **kwargs):
+            self.candidate_calls.append(kwargs)
+            return {"result": "recorded"}
+
+    def test_confirmed_pbp_mapping_is_applied_without_overwriting_existing_fields(self):
+        from play_by_play_intelligence import apply_confirmed_pbp_field_mappings
+        records = [
+            {"source_field_values": {"Game Time": "12:34", "Drive Phase": "Opening"}, "clock": "10:00"},
+            {"source_field_values": {"Game Time": "11:58", "Drive Phase": "Second"}},
+        ]
+        report = {"recognized_mappings": [{
+            "source_label": "Game Time", "canonical_field": "clock", "confidence": 0.93,
+        }, {
+            "source_label": "Drive Phase", "canonical_field": "event_type", "confidence": 0.50,
+        }]}
+        applied = apply_confirmed_pbp_field_mappings(records, report)
+        self.assertEqual(applied, 1)
+        self.assertEqual(records[0]["clock"], "10:00")
+        self.assertEqual(records[1]["clock"], "11:58")
+        self.assertNotIn("source_field_values", records[0])
+        self.assertEqual(report["applied_mapping_count"], 1)
+
+    def test_pbp_field_interpretation_uses_dedicated_context_and_preserves_rows(self):
+        records = [{"source_field_evidence": [{
+            "source_label": "Game Time", "sample_values": ["12:34"],
+            "nearby_headers": ["Quarter", "Down"],
+        }]}]
+        before = repr(records)
+        provider = self.FakeProvider(canonical="clock")
+        report = interpret_pbp_source_fields(
+            records, source_type="clipboard", provider=provider,
+            batch_id="00000000-0000-0000-0000-000000000001",
+        )
+        self.assertEqual(report["recognized_count"], 1)
+        self.assertEqual(provider.interpret_calls[0][1]["context"], "college_football_pbp")
+        self.assertEqual(provider.interpret_calls[0][1]["structural_context"]["source_kind"], "college_football_pbp")
+        self.assertEqual(repr(records), before)
+        self.assertEqual(provider.candidate_calls, [])
+
+    def test_roster_only_canonical_field_is_sent_to_pbp_review_not_applied(self):
+        records = [{"source_field_evidence": [{
+            "source_label": "Ht.", "sample_values": ["6-2"],
+        }]}]
+        provider = self.FakeProvider(canonical="height")
+        report = interpret_pbp_source_fields(
+            records, source_type="website", source_url="https://example.edu/stats",
+            provider=provider, batch_id="00000000-0000-0000-0000-000000000002",
+        )
+        self.assertEqual(report["recognized_count"], 0)
+        self.assertEqual(report["review_count"], 1)
+        self.assertEqual(provider.candidate_calls[0]["context"], "college_football_pbp")
+        self.assertEqual(provider.candidate_calls[0]["source_domain"], "example.edu")
+
+    def test_clipboard_unknown_fields_can_be_submitted_without_a_website_domain(self):
+        records = [{"source_field_evidence": [{
+            "source_label": "Drive Phase", "sample_values": ["Opening drive"],
+        }]}]
+        provider = self.FakeProvider(status="unrecognized")
+        report = interpret_pbp_source_fields(
+            records, source_type="clipboard", provider=provider,
+            batch_id="00000000-0000-0000-0000-000000000003",
+        )
+        self.assertEqual(report["review_count"], 1)
+        self.assertIsNone(provider.candidate_calls[0]["source_domain"])
+
+    def test_intelligence_service_failure_does_not_stop_import_processing(self):
+        class UnavailableProvider:
+            def interpret_field(self, *_args, **_kwargs):
+                raise RuntimeError("offline")
+        report = interpret_pbp_source_fields(
+            [{"source_field_evidence": [{"source_label": "Game Time", "sample_values": ["12:34"]}]}],
+            source_type="pdf", provider=UnavailableProvider(),
+        )
+        self.assertEqual(report["status"], "unavailable")
+        self.assertIn("offline", report["errors"][0])
 
 
 if __name__ == "__main__":

@@ -332,6 +332,48 @@ def _sample_supports_field(knowledge_key, sample_values):
     return None, "Sample values are mixed; contextual review is required."
 
 
+PBP_INTELLIGENCE_CONTEXT = "college_football_pbp"
+PBP_INTELLIGENCE_FIELDS = {
+    "quarter", "clock", "down", "distance", "yardline", "description",
+    "result", "yards_gained", "possession_team_name", "play_type",
+    "event_type", "source_sequence", "source_event_id",
+}
+
+
+def _pbp_sample_supports_field(knowledge_key, sample_values):
+    import re
+    values = [str(value or "").strip() for value in sample_values if str(value or "").strip()]
+    if not values:
+        return None, "No sample values were supplied."
+    patterns = {
+        "quarter": r"^(?:[1-4]|q[1-4]|[1-4](?:st|nd|rd|th)?(?:\s+quarter)?)$",
+        "clock": r"^(?:[0-9]{1,2}:?[0-5][0-9])$",
+        "down": r"^(?:[1-4]|[1-4](?:st|nd|rd|th))$",
+        "distance": r"^(?:[0-9]{1,2}|goal|goal\s+to\s+go)$",
+        "yardline": r"^(?:[A-Za-z]{2,8}\s*)?(?:[0-9]{1,2}|50)(?:\s*(?:yard line|yd line))?$|^(?:own|opp|opponent)\s+[0-9]{1,2}$",
+        "yards_gained": r"^-?[0-9]{1,3}$|^(?:no gain|loss of [0-9]{1,3})$",
+        "source_sequence": r"^[A-Za-z0-9._-]{1,40}$",
+        "source_event_id": r"^[A-Za-z0-9._:-]{1,80}$",
+        "play_type": r"^(?:run|rush|pass|sack|punt|kickoff|field goal|pat|try|kneel|spike|unknown)$",
+        "event_type": r"^(?:play|scrimmage|run|pass|punt|kickoff|field goal|pat|penalty|timeout|replay|quarter break|no play|administrative|unknown)$",
+    }
+    if knowledge_key in patterns:
+        valid = [bool(re.fullmatch(patterns[knowledge_key], value, re.I)) for value in values]
+        if all(valid):
+            return True, "Sample values match the expected play-by-play field shape."
+        if not any(valid):
+            return False, "Sample values conflict with the expected play-by-play field shape."
+        return None, "Sample values are mixed; review is required."
+    if knowledge_key in {"description", "result", "possession_team_name"}:
+        valid = [any(ch.isalpha() for ch in value) and len(value) <= 300 for value in values]
+        if all(valid):
+            return True, "Sample values contain plausible football event text."
+        if not any(valid):
+            return False, "Sample values do not resemble football event text."
+        return None, "Sample values are mixed; review is required."
+    return None, "This PBP field has no safe value-shape validator."
+
+
 def _contextual_match_evidence(
     knowledge_key,
     source_label,
@@ -340,6 +382,18 @@ def _contextual_match_evidence(
     sample_values,
     structural_context,
 ):
+    if context == PBP_INTELLIGENCE_CONTEXT:
+        if knowledge_key not in PBP_INTELLIGENCE_FIELDS:
+            return False, 0.0, "This concept is not part of the canonical play-by-play field set."
+        if structural_context.get("record_type") != "play_by_play_record" or structural_context.get("source_kind") != PBP_INTELLIGENCE_CONTEXT:
+            return None, 0.0, "The source does not provide the required play-by-play record structure."
+        supported, reason = _pbp_sample_supports_field(knowledge_key, sample_values)
+        if supported is True:
+            return True, 0.93, reason
+        if supported is False:
+            return False, 0.0, reason
+        return None, 0.0, reason
+
     headers = {
         normalize_label(value)
         for value in nearby_headers
@@ -503,6 +557,7 @@ def interpret_field(request: FieldInterpretationRequest):
                     WHERE ka.normalized_alias = %s
                       AND ka.status = 'active'
                       AND kc.status = 'active'
+                      AND (%s IS DISTINCT FROM 'college_football_pbp' OR ka.context = %s)
                       AND (
                           ka.context = %s
                           OR (
@@ -541,7 +596,7 @@ def interpret_field(request: FieldInterpretationRequest):
                       )
                     ORDER BY kc.display_name
                     """,
-                    (normalized, context, context, context, context, context),
+                    (normalized, context, context, context, context, context, context, context),
                 )
                 matches = cursor.fetchall()
                 evaluated = []
@@ -1602,6 +1657,11 @@ def approve_candidate(
                 )
 
             concept_id, concept_key, concept_name = concept
+            if candidate_context == PBP_INTELLIGENCE_CONTEXT and concept_key not in PBP_INTELLIGENCE_FIELDS:
+                raise HTTPException(
+                    status_code=422,
+                    detail="College Football PBP aliases can only map to canonical PBP fields.",
+                )
 
             # Serialize approvals for the same normalized alias
             # and context. This protects against duplicate inserts
@@ -2201,6 +2261,11 @@ def create_website_field_mapping(request: WebsiteFieldMappingRequest):
     context = normalize_label(request.context).replace(" ", "_")
     custom_name = str(request.custom_field_name or "").strip() or None
     concept_id = None
+    if context == PBP_INTELLIGENCE_CONTEXT and custom_name:
+        raise HTTPException(
+            status_code=422,
+            detail="PBP source mappings must target a canonical play-by-play field.",
+        )
     if custom_name:
         if not request.organization_id:
             raise HTTPException(
@@ -2211,12 +2276,18 @@ def create_website_field_mapping(request: WebsiteFieldMappingRequest):
         with get_intelligence_connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    "SELECT id FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
+                    "SELECT id, knowledge_key FROM knowledge_concepts WHERE knowledge_key = %s AND status = 'active'",
                     (request.knowledge_key,),
                 )
                 concept = cursor.fetchone()
                 if not concept:
                     raise HTTPException(status_code=404, detail="The selected knowledge concept does not exist.")
+                if context == PBP_INTELLIGENCE_CONTEXT:
+                    if concept[1] not in PBP_INTELLIGENCE_FIELDS:
+                        raise HTTPException(
+                            status_code=422,
+                            detail="PBP website mappings must target a canonical play-by-play field.",
+                        )
                 concept_id = concept[0]
     else:
         raise HTTPException(

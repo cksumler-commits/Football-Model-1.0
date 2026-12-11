@@ -882,11 +882,29 @@ jobs:
               "004_observation_context.sql",
               "005_website_roster_evidence.sql",
               "006_organization_custom_roster_mappings.sql",
+              "007_college_football_pbp_context.sql",
           ]
           if versions != expected:
               raise SystemExit(
                   f"Unexpected migration history: {versions!r}"
               )
 
-          print("Intelligence schema and migration history passed")
+          with get_intelligence_connection() as conn:
+              with conn.cursor() as cursor:
+                  cursor.execute("""
+                      SELECT COUNT(*) FROM knowledge_concepts
+                      WHERE category = 'play_by_play'
+                  """)
+                  pbp_concepts = cursor.fetchone()[0]
+                  cursor.execute("""
+                      SELECT COUNT(*) FROM knowledge_aliases
+                      WHERE context = 'college_football_pbp' AND status = 'active'
+                  """)
+                  pbp_aliases = cursor.fetchone()[0]
+          if pbp_concepts < 13 or pbp_aliases < 30:
+              raise SystemExit(
+                  f"PBP intelligence vocabulary incomplete: {pbp_concepts} concepts, {pbp_aliases} aliases"
+              )
+
+          print("Intelligence schema, PBP vocabulary, and migration history passed")
           PY

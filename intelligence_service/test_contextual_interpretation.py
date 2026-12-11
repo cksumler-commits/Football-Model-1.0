@@ -127,6 +127,29 @@ class ContextualInterpretationTests(unittest.TestCase):
         self.assertEqual(first.status, "recognized")
         self.assertEqual(second.status, "ambiguous")
 
+    def test_pbp_context_accepts_only_canonical_pbp_fields(self):
+        supported, confidence, _ = _contextual_match_evidence(
+            "clock", "Game Time", "college_football_pbp", [], ["12:34"],
+            {"record_type": "play_by_play_record", "source_kind": "college_football_pbp"},
+        )
+        self.assertTrue(supported)
+        self.assertGreaterEqual(confidence, 0.90)
+
+        supported, confidence, reason = _contextual_match_evidence(
+            "height", "Ht.", "college_football_pbp", [], ["6-2"],
+            {"record_type": "play_by_play_record", "source_kind": "college_football_pbp"},
+        )
+        self.assertIs(supported, False)
+        self.assertEqual(confidence, 0.0)
+        self.assertIn("canonical play-by-play", reason)
+
+    def test_pbp_mapping_requires_pbp_source_structure(self):
+        supported, _, _ = _contextual_match_evidence(
+            "clock", "Time", "college_football_pbp", [], ["12:34"],
+            {"record_type": "roster_record", "source_kind": "college_roster_page"},
+        )
+        self.assertIsNone(supported)
+
     def test_conflicting_sample_rejects_alias_match(self):
         supported, confidence, reason = _contextual_match_evidence(
             "height",

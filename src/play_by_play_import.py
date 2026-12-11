@@ -113,16 +113,45 @@ def _header_key(value: Any) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", _clean(value).casefold()).strip()
 
 
+def _build_source_field_evidence(headers: list[str], rows: list[list[str]], *, element_tag=None, element_classes=None) -> list[dict[str, Any]]:
+    """Retain bounded column evidence for context-specific field intelligence."""
+    evidence = []
+    clean_headers = [_clean(value) for value in headers]
+    for index, label in enumerate(clean_headers):
+        if not label:
+            continue
+        samples = []
+        for row in rows:
+            value = _clean(row[index]) if index < len(row) else ""
+            if value and value not in samples:
+                samples.append(value[:300])
+            if len(samples) >= 12:
+                break
+        nearby = [value for offset, value in enumerate(clean_headers)
+                  if offset != index and abs(offset - index) <= 2 and value]
+        evidence.append({
+            "source_label": label[:150], "sample_values": samples,
+            "nearby_headers": nearby[:8], "element_tag": element_tag,
+            "element_classes": list(element_classes or [])[:12],
+        })
+    return evidence
+
+
 def _mapped_row(headers: list[str], values: list[str]) -> dict[str, Any]:
     record: dict[str, Any] = {}
     for header, value in zip(headers, values):
         key = _HEADER_ALIASES.get(_header_key(header))
         if key and _clean(value):
             record[key] = _clean(value)
+    record["source_field_values"] = {
+        _clean(header)[:150]: _clean(value)[:300]
+        for header, value in zip(headers, values) if _clean(header) and _clean(value)
+    }
     if "description" not in record:
         record["description"] = " | ".join(
             f"{h}: {v}" for h, v in zip(headers, values) if _clean(v)
         )
+        record["_source_description_synthesized"] = True
     return record
 
 
@@ -238,8 +267,10 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
     if delimiter and _looks_like_header(first_line):
         parsed = list(csv.reader([line for _, line in nonempty], delimiter=delimiter))
         headers = [_clean(value) for value in parsed[0]]
+        data_rows = [[_clean(value) for value in row] for row in parsed[1:]]
+        source_field_evidence = _build_source_field_evidence(headers, data_rows)
         records = []
-        for row_index, row in enumerate(parsed[1:], start=1):
+        for row_index, row in enumerate(data_rows, start=1):
             _check_import_cancelled(cancel_callback)
             values = [_clean(value) for value in row]
             if not any(values):
@@ -252,6 +283,8 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             record["record_kind"] = "event"
             record["extraction_status"] = "extracted"
             record["source_document_text"] = source
+            if not records:
+                record["source_field_evidence"] = source_field_evidence
             records.append(record)
         if not records:
             raise ValueError("A table header was found, but it contained no data rows.")
@@ -419,6 +452,15 @@ def parse_website_html_with_report(html: str, cancel_callback=None) -> dict[str,
         ):
             continue
         header_index = rows.index(header_row)
+        table_rows = [
+            [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
+            for row in rows[header_index + 1:]
+        ]
+        source_field_evidence = _build_source_field_evidence(
+            headers, table_rows, element_tag="table",
+            element_classes=list(table.get("class") or [])[:12],
+        )
+        table_record_start = len(records)
         for row_index, row in enumerate(rows[header_index + 1:], start=1):
             _check_import_cancelled(cancel_callback)
             values = [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
@@ -431,6 +473,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None) -> dict[str,
             record["source_line_end"] = row_index
             record["record_kind"] = "event"
             record["extraction_status"] = "extracted"
+            if len(records) == table_record_start:
+                record["source_field_evidence"] = source_field_evidence
             records.append(record)
 
     if records:
@@ -2743,6 +2787,7 @@ def create_import_batch(
     source_file_name: str | None = None,
     created_by_user_id: int | None = None,
     source_document_content: bytes | str | None = None,
+    source_intelligence_metadata: Mapping[str, Any] | None = None,
 ) -> int:
     """Persist raw source records and a reviewable reconciliation plan."""
     if not records:
@@ -2805,6 +2850,7 @@ def create_import_batch(
                     json.dumps({
                         "record_count": len(records),
                         "source_document_sha256": archive_hash,
+                        "source_intelligence": dict(source_intelligence_metadata or {}),
                     }),
                     created_by_user_id, source_document_id,
                 ),
