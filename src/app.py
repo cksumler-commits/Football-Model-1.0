@@ -47,6 +47,7 @@ from user_store import authenticate_user, create_user
 from database import get_connection
 from database_migrations import apply_database_migrations
 from backup_manager import create_backup
+from play_by_play_import import purge_expired_source_documents
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from team_statistics_page import TeamStatisticsDialog
@@ -79,6 +80,23 @@ class _StartupBackupWorker(QObject):
     def run(self):
         try:
             success, message = create_backup()
+            if success:
+                try:
+                    expired_count = purge_expired_source_documents(
+                        get_connection, limit=50
+                    )
+                    if expired_count:
+                        message = (
+                            f"{message}\nExpired source documents cleaned: "
+                            f"{expired_count}."
+                        )
+                except Exception as retention_error:
+                    # Backup success must not be misreported because optional
+                    # retention maintenance could not run.
+                    print(
+                        "Source retention maintenance warning:",
+                        retention_error,
+                    )
             self.completed.emit(bool(success), str(message or ""))
         except Exception as error:
             self.completed.emit(False, str(error))
