@@ -6915,7 +6915,9 @@ class FootballApp(QMainWindow):
             return
 
         final_thread = getattr(self, "_final_backup_thread", None)
-        if final_thread is not None and final_thread.isRunning():
+        if final_thread is not None:
+            # The thread reference remains set until its finished callback
+            # records the result and performs the final close.
             event.ignore()
             return
 
