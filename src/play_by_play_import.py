@@ -544,12 +544,20 @@ def parse_pdf_file(
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     try:
-        total_pages = len(document)
+        try:
+            total_pages = len(document)
+        except (TypeError, AttributeError):
+            total_pages = None
         for page_number, page in enumerate(document, start=1):
             _check_cancelled(cancel_check)
+            progress_message = (
+                f"Reading PDF page {page_number} of {total_pages}"
+                if total_pages is not None
+                else f"Reading PDF page {page_number}"
+            )
             _emit_progress(
                 progress_callback,
-                f"Reading PDF page {page_number} of {total_pages}",
+                progress_message,
                 page_number,
                 total_pages,
             )
