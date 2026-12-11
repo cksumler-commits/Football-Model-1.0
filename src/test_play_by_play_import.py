@@ -128,6 +128,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(len(fingerprint), 64)
         self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
         self.assertEqual(content.count(html.encode("utf-8")), 1)
+        repeated_content, repeated_fingerprint, repeated_metadata = (
+            _prepare_source_document(records, "website")
+        )
+        self.assertEqual(repeated_content, content)
+        self.assertEqual(repeated_fingerprint, fingerprint)
+        self.assertEqual(repeated_metadata, metadata)
 
         compact = _strip_source_document_fields(records[0])
         self.assertNotIn("source_html", compact)
