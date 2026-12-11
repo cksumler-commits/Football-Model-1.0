@@ -172,6 +172,7 @@ class PlayByPlayImportDialog(QDialog):
         self.get_connection = get_connection
         self.user_id = user_id
         self.batch_id = None
+        self.batch_summary = ""
         self.pdf_path = None
         self.import_worker = None
         self.review_worker = None
@@ -415,9 +416,13 @@ class PlayByPlayImportDialog(QDialog):
                     f" Website extraction modes: "
                     f"{', '.join(extraction_report.get('extraction_modes') or []) or 'unknown'}."
                 )
+            self.batch_summary = (
+                f"{team_summary}{unresolved_team_summary}"
+                f"{coverage_summary}{warning_summary}"
+            )
             self.batch_label.setText(
                 f"Import #{self.batch_id} — {record_count} source records staged. "
-                f"{team_summary}{unresolved_team_summary}{coverage_summary}{warning_summary}"
+                f"{self.batch_summary}"
             )
             self.refresh_review()
         except Exception as error:
@@ -460,6 +465,7 @@ class PlayByPlayImportDialog(QDialog):
                 "source_file_name": Path(self.pdf_path).name,
             }
 
+        self.batch_summary = ""
         self._set_import_busy(True)
         self.status_label.setText("Starting play-by-play extraction...")
         self.batch_label.setText("Import in progress...")
@@ -552,7 +558,8 @@ class PlayByPlayImportDialog(QDialog):
                     self.table.setItem(row_index, column, item)
 
             self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(rows)} review items; {pending} pending"
+                f"Import #{self.batch_id} — {len(rows)} review items; "
+                f"{pending} pending. {self.batch_summary}"
             )
             self.status_label.setText("Review loaded.")
         except Exception as error:
