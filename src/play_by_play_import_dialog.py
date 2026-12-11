@@ -331,7 +331,9 @@ class PlayByPlayImportDialog(QDialog):
         else:
             self.cancel_import_button.setText("Cancel Import")
         self.progress_bar.setVisible(busy)
-        if not busy:
+        if busy:
+            self.progress_bar.setRange(0, 0)
+        else:
             self.progress_bar.setRange(0, 1)
             self.progress_bar.setValue(1)
 
@@ -348,10 +350,18 @@ class PlayByPlayImportDialog(QDialog):
     def _on_import_progress(self, message):
         self.status_label.setText(message)
 
+    def _on_worker_thread_finished(self):
+        worker = self.sender()
+        if worker is self.import_worker:
+            self.import_worker = None
+        if worker is self.review_worker:
+            self.review_worker = None
+        self._set_import_busy(False)
+        if worker is not None:
+            worker.deleteLater()
+
     def _on_import_succeeded(self, batch_id, record_count):
         self.batch_id = batch_id
-        self._set_import_busy(False)
-        self.import_worker = None
         try:
             with self.get_connection() as connection:
                 with connection.cursor() as cursor:
@@ -396,8 +406,6 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _on_import_failed(self, message):
-        self._set_import_busy(False)
-        self.import_worker = None
         self.status_label.setText(message)
         if "cancelled" not in message.casefold():
             QMessageBox.critical(
@@ -441,7 +449,7 @@ class PlayByPlayImportDialog(QDialog):
         self.import_worker.progress.connect(self._on_import_progress)
         self.import_worker.succeeded.connect(self._on_import_succeeded)
         self.import_worker.failed.connect(self._on_import_failed)
-        self.import_worker.finished.connect(self.import_worker.deleteLater)
+        self.import_worker.finished.connect(self._on_worker_thread_finished)
         self.import_worker.start()
 
     def reject(self):
@@ -684,8 +692,6 @@ class PlayByPlayImportDialog(QDialog):
         return selected
 
     def _on_review_completed(self, applied, error_count, errors):
-        self.review_worker = None
-        self._set_import_busy(False)
         self.status_label.setText(
             f"{applied} item(s) {self._last_review_decision}; "
             f"{error_count} need additional review."
@@ -699,8 +705,6 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _on_review_failed(self, message):
-        self.review_worker = None
-        self._set_import_busy(False)
         self.status_label.setText(message)
         QMessageBox.critical(self, "Review Error", message)
 
@@ -729,7 +733,7 @@ class PlayByPlayImportDialog(QDialog):
         self.review_worker.progress.connect(self._on_import_progress)
         self.review_worker.completed.connect(self._on_review_completed)
         self.review_worker.failed.connect(self._on_review_failed)
-        self.review_worker.finished.connect(self.review_worker.deleteLater)
+        self.review_worker.finished.connect(self._on_worker_thread_finished)
         self.review_worker.start()
 
     def _resolve_selected_player(self):
