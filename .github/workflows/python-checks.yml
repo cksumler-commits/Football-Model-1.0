@@ -75,11 +75,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgl1
           sudo apt-get install -y libegl1 || sudo apt-get install -y libegl1t64
+          sudo apt-get install -y tesseract-ocr
 
       - name: Install project check dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic requests beautifulsoup4 PySide6
+          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic requests beautifulsoup4 PySide6 pytesseract Pillow
 
       - name: Compile Python source and roster import session
         run: python -m compileall -q src intelligence_service
