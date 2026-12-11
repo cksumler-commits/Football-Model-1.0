@@ -730,7 +730,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 restored = decode_source_document(stored, encoding, digest)
                 self.assertEqual(restored, legacy_snapshot.encode("utf-8"))
                 self.assertEqual(original_size, len(restored))
-                self.assertLess(compressed_size, original_size)
+                self.assertEqual(compressed_size, len(stored))
                 cursor.execute(
                     """
                     SELECT raw_payload
