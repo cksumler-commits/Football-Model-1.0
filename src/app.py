@@ -6904,7 +6904,11 @@ class FootballApp(QMainWindow):
         self._final_backup_worker = None
         self._final_backup_complete = True
         self.statusBar().clearMessage()
-        if result is not None and not result[0]:
+        cancel_event = getattr(self, "_final_backup_cancel_event", None)
+        backup_was_cancelled = (
+            cancel_event is not None and cancel_event.is_set()
+        )
+        if result is not None and not result[0] and not backup_was_cancelled:
             QMessageBox.warning(
                 self,
                 "Backup Warning",
