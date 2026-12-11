@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from play_by_play_core import normalize_event
+from statistics_repository import seed_global_stat_catalog
+
 from play_by_play_import import (
     apply_reconciliation_decision,
     create_import_batch,
@@ -98,6 +100,61 @@ class PlayByPlayImportWorker(QThread):
             self.failed.emit(f"{type(error).__name__}: {error}")
 
 
+class PlayByPlayReviewWorker(QThread):
+    """Apply a selected review set off the UI thread, reporting partial failures."""
+
+    progress = Signal(str)
+    completed = Signal(int, int, object)
+    failed = Signal(str)
+
+    def __init__(
+        self, connection_factory, organization_id, reconciliation_ids,
+        decision, reviewer_user_id=None, apply_participants=True, parent=None,
+    ):
+        super().__init__(parent)
+        self.connection_factory = connection_factory
+        self.organization_id = organization_id
+        self.reconciliation_ids = list(reconciliation_ids)
+        self.decision = decision
+        self.reviewer_user_id = reviewer_user_id
+        self.apply_participants = apply_participants
+
+    def run(self):
+        applied = 0
+        errors = []
+        try:
+            if self.apply_participants and self.decision == "accepted":
+                self.progress.emit("Preparing the shared statistic catalog")
+                with self.connection_factory() as connection:
+                    seed_global_stat_catalog(connection)
+            total = len(self.reconciliation_ids)
+            for index, reconciliation_id in enumerate(self.reconciliation_ids, start=1):
+                if self.isInterruptionRequested():
+                    errors.append(
+                        f"Cancelled after {applied} of {total} selected items; completed decisions remain saved."
+                    )
+                    break
+                self.progress.emit(
+                    f"Applying {self.decision} decision {index} of {total}"
+                )
+                try:
+                    apply_reconciliation_decision(
+                        self.connection_factory,
+                        self.organization_id,
+                        reconciliation_id,
+                        self.decision,
+                        reviewer_user_id=self.reviewer_user_id,
+                        apply_participants=self.apply_participants,
+                        seed_stat_catalog=False,
+                    )
+                    applied += 1
+                except Exception as error:
+                    errors.append(f"Review item {reconciliation_id}: {error}")
+            self.completed.emit(applied, len(errors), errors)
+        except Exception as error:
+            self.failed.emit(f"{type(error).__name__}: {error}")
+
+
 class PlayByPlayImportDialog(QDialog):
     """Stage source records, review alignment issues, and apply selected changes."""
 
@@ -117,6 +174,7 @@ class PlayByPlayImportDialog(QDialog):
         self.batch_id = None
         self.pdf_path = None
         self.import_worker = None
+        self.review_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
@@ -266,19 +324,25 @@ class PlayByPlayImportDialog(QDialog):
             button.setEnabled(not busy)
         self.cancel_import_button.setVisible(busy)
         self.cancel_import_button.setEnabled(busy)
+        if busy and self.review_worker is not None:
+            self.cancel_import_button.setText("Cancel Operation")
+        elif busy:
+            self.cancel_import_button.setText("Cancel Import")
+        else:
+            self.cancel_import_button.setText("Cancel Import")
         self.progress_bar.setVisible(busy)
         if not busy:
             self.progress_bar.setRange(0, 1)
             self.progress_bar.setValue(1)
 
     def _cancel_import(self):
-        worker = self.import_worker
+        worker = self.import_worker or self.review_worker
         if worker is None or not worker.isRunning():
             return
         worker.requestInterruption()
         self.cancel_import_button.setEnabled(False)
         self.status_label.setText(
-            "Cancellation requested. Waiting for the current extraction or database step to finish safely..."
+            "Cancellation requested. Waiting for the current operation to reach a safe stopping point..."
         )
 
     def _on_import_progress(self, message):
@@ -381,13 +445,19 @@ class PlayByPlayImportDialog(QDialog):
         self.import_worker.start()
 
     def reject(self):
-        if self.import_worker is not None and self.import_worker.isRunning():
+        if (
+            (self.import_worker is not None and self.import_worker.isRunning())
+            or (self.review_worker is not None and self.review_worker.isRunning())
+        ):
             self._cancel_import()
             return
         super().reject()
 
     def closeEvent(self, event):
-        if self.import_worker is not None and self.import_worker.isRunning():
+        if (
+            (self.import_worker is not None and self.import_worker.isRunning())
+            or (self.review_worker is not None and self.review_worker.isRunning())
+        ):
             self._cancel_import()
             event.ignore()
             return
@@ -613,37 +683,54 @@ class PlayByPlayImportDialog(QDialog):
                     selected.append(int(value))
         return selected
 
+    def _on_review_completed(self, applied, error_count, errors):
+        self.review_worker = None
+        self._set_import_busy(False)
+        self.status_label.setText(
+            f"{applied} item(s) {self._last_review_decision}; "
+            f"{error_count} need additional review."
+        )
+        self.refresh_review()
+        if errors:
+            QMessageBox.warning(
+                self,
+                "Some Items Need More Review",
+                "\\n\\n".join(str(error) for error in errors[:5]),
+            )
+
+    def _on_review_failed(self, message):
+        self.review_worker = None
+        self._set_import_busy(False)
+        self.status_label.setText(message)
+        QMessageBox.critical(self, "Review Error", message)
+
     def _apply_selected(self, decision):
+        if self.review_worker is not None and self.review_worker.isRunning():
+            return
         selected = self._selected_reconciliation_ids()
         if not selected:
             QMessageBox.information(
                 self, "Nothing Selected", "Select one or more review rows first."
             )
             return
-        applied = 0
-        errors = []
-        for reconciliation_id in selected:
-            try:
-                apply_reconciliation_decision(
-                    self.get_connection,
-                    self.organization_id,
-                    reconciliation_id,
-                    decision,
-                    reviewer_user_id=self.user_id,
-                    apply_participants=self.apply_participants_check.isChecked(),
-                )
-                applied += 1
-            except Exception as error:
-                errors.append(str(error))
-        self.refresh_review()
-        self.status_label.setText(
-            f"{applied} item(s) {decision}; {len(errors)} need additional review."
+        self._last_review_decision = decision
+        self._set_import_busy(True)
+        self.status_label.setText(f"Starting {decision} operation...")
+        self.cancel_import_button.setText("Cancel Operation")
+        self.review_worker = PlayByPlayReviewWorker(
+            self.get_connection,
+            self.organization_id,
+            selected,
+            decision,
+            reviewer_user_id=self.user_id,
+            apply_participants=self.apply_participants_check.isChecked(),
+            parent=self,
         )
-        if errors:
-            QMessageBox.warning(
-                self, "Some Items Need More Review",
-                "\\n\\n".join(errors[:5]),
-            )
+        self.review_worker.progress.connect(self._on_import_progress)
+        self.review_worker.completed.connect(self._on_review_completed)
+        self.review_worker.failed.connect(self._on_review_failed)
+        self.review_worker.finished.connect(self.review_worker.deleteLater)
+        self.review_worker.start()
 
     def _resolve_selected_player(self):
         selected = self._selected_reconciliation_ids()
