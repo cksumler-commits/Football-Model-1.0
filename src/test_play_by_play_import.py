@@ -19,6 +19,7 @@ from play_by_play_import import (
     parse_website_html,
     parse_website_html_with_report,
     parse_pdf_file,
+    parse_source,
     fetch_website_records,
     _detect_source_team_prefix,
     _source_names_compatible,
@@ -107,6 +108,20 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "ball_carrier",
         )
         self.assertEqual(values, {})
+
+    def test_parse_source_preserves_clipboard_coverage_report(self):
+        records = parse_source(
+            "clipboard",
+            text=(
+                "Play by Play\\n"
+                "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards\\n"
+                "2nd and 6 at PVU39 Q1 11:20 QB pass incomplete"
+            ),
+        )
+        report = records[0]["source_extraction_report"]
+        self.assertEqual(report["source_line_count"], 3)
+        self.assertEqual(report["covered_line_count"], 3)
+        self.assertTrue(report["coverage_complete"])
 
     def test_shared_source_documents_are_stored_once_per_import(self):
         records = [
