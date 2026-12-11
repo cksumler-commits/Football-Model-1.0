@@ -2939,10 +2939,16 @@ def create_missing_player_from_candidate(
                     )
                     participation_id = cur.fetchone()[0]
 
+                resolution_note = (
+                    "New player identity created and flagged for verification."
+                    if is_new_player
+                    else "Existing player identity added to the selected seasonal roster."
+                )
                 cur.execute(
                     """
                     UPDATE play_import_participant_candidates
                     SET match_status = 'confirmed',
+                        confidence = 1.0,
                         game_player_participation_id = %s,
                         player_id = %s,
                         team_id = %s,
@@ -2953,13 +2959,29 @@ def create_missing_player_from_candidate(
                     """,
                     (
                         participation_id, player_id, team_id, reviewer_user_id,
-                        (
-                            "New player identity created and flagged for verification."
-                            if is_new_player
-                            else "Existing player identity added to the selected seasonal roster."
-                        ),
-                        participant_candidate_id, organization_id,
+                        resolution_note, participant_candidate_id, organization_id,
                     ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        match_status = 'confirmed',
+                        confidence = 1.0,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        participation_id, player_id, team_id, resolution_note,
+                        organization_id, participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
                 )
                 return {
                     "player_id": player_id,
@@ -3047,6 +3069,28 @@ def resolve_existing_player_candidate(
                         participant_candidate_id,
                         organization_id,
                     ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        match_status = 'confirmed',
+                        confidence = 1.0,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        result["participation_id"], result["player_id"],
+                        result["team_id"], note, organization_id,
+                        participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
                 )
                 cur.execute(
                     """
@@ -3470,6 +3514,97 @@ def _persist_play_action_sequence(
             )
         persisted += 1
     return persisted
+
+
+
+def _refresh_action_possession_transitions_for_candidate(
+    cur,
+    organization_id: int,
+    participant_candidate_id: int,
+):
+    """Re-evaluate ordered possession changes after a player identity is resolved."""
+    cur.execute(
+        """
+        SELECT DISTINCT play_id
+        FROM play_action_participants
+        WHERE organization_id = %s
+          AND participant_candidate_id = %s
+          AND play_id IS NOT NULL
+        """,
+        (organization_id, participant_candidate_id),
+    )
+    play_ids = [row[0] for row in cur.fetchall()]
+    for play_id in play_ids:
+        cur.execute(
+            """
+            SELECT
+                a.id,
+                a.action_sequence,
+                a.possession_team_before_id,
+                transition.participant_role,
+                transition.team_id,
+                transition.match_status,
+                transition.confidence
+            FROM play_actions a
+            LEFT JOIN LATERAL (
+                SELECT
+                    ap.participant_role,
+                    ap.team_id,
+                    ap.match_status,
+                    ap.confidence
+                FROM play_action_participants ap
+                WHERE ap.organization_id = a.organization_id
+                  AND ap.action_id = a.id
+                  AND ap.participant_role IN ('fumble_recovery', 'interceptor')
+                ORDER BY
+                    CASE WHEN ap.match_status IN ('matched', 'confirmed')
+                         THEN 0 ELSE 1 END,
+                    ap.id
+                LIMIT 1
+            ) transition ON TRUE
+            WHERE a.organization_id = %s AND a.play_id = %s
+            ORDER BY a.action_sequence
+            """,
+            (organization_id, play_id),
+        )
+        actions = cur.fetchall()
+        if not actions:
+            continue
+        current_possession = actions[0][2]
+        for action_id, _sequence, _old_before, role, team_id, match_status, confidence in actions:
+            possession_before = current_possession
+            possession_after = current_possession
+            transition_reason = None
+            transition_confidence = None
+            if (
+                role in {"fumble_recovery", "interceptor"}
+                and team_id is not None
+                and current_possession is not None
+                and int(team_id) != int(current_possession)
+                and match_status in {"matched", "confirmed"}
+            ):
+                possession_after = team_id
+                transition_reason = (
+                    "interception" if role == "interceptor" else "fumble_recovery"
+                )
+                transition_confidence = float(confidence or 0)
+                current_possession = team_id
+            cur.execute(
+                """
+                UPDATE play_actions
+                SET possession_team_before_id = %s,
+                    possession_team_after_id = %s,
+                    possession_transition_reason = %s,
+                    possession_transition_confidence = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    possession_before, possession_after, transition_reason,
+                    transition_confidence, action_id, organization_id,
+                ),
+            )
+
 
 
 def _recalculate_team_game_stats(
