@@ -608,6 +608,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         report = parse_clipboard_text_with_report(source)
         records = report["records"]
+        wrapped_records = parse_clipboard_text(source)
 
         self.assertTrue(report["coverage_complete"])
         self.assertTrue(all(record["source_document_text"] == source for record in records))
@@ -621,6 +622,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[2]["record_kind"], "event")
         self.assertIn("Officials conference", records[3]["description"])
         self.assertIn("Officials conference", records[3]["source_text"])
+        self.assertTrue(wrapped_records[0]["source_coverage"]["coverage_complete"])
+        self.assertEqual(wrapped_records[0]["source_coverage"]["covered_line_count"], 8)
 
     def test_unknown_source_line_is_preserved_as_its_own_record(self):
         records = parse_clipboard_text(
@@ -653,6 +656,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "Game Play by Play" in record["source_document_text"]
             for record in report["records"]
         ))
+        wrapped = parse_website_html(html)
+        self.assertTrue(wrapped[0]["source_coverage"]["source_retained"])
+        self.assertFalse(wrapped[0]["source_coverage"]["record_coverage_complete"])
 
     def test_pdf_parser_reads_every_text_page_and_keeps_page_provenance(self):
         try:
@@ -687,6 +693,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "pdf_text")
         self.assertEqual(records[0]["source_document_page_count"], 3)
         self.assertEqual(records[0]["source_pages_without_records"], [2])
+        self.assertTrue(records[0]["source_coverage"]["coverage_complete"])
+        self.assertEqual(records[0]["source_coverage"]["page_count"], 3)
         self.assertIn("Box Score", records[0]["source_document_text"])
 
     def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
