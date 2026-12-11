@@ -713,11 +713,11 @@ class PlayByPlayImportDialog(QDialog):
         return selected
 
     def _on_review_completed(self, applied, error_count, errors):
+        self.refresh_review()
         self.status_label.setText(
             f"{applied} item(s) {self._last_review_decision}; "
             f"{error_count} need additional review."
         )
-        self.refresh_review()
         if errors:
             QMessageBox.warning(
                 self,
