@@ -3228,9 +3228,10 @@ def _persist_play_action_sequence(
         """
         DELETE FROM play_actions
         WHERE organization_id = %s AND game_id = %s
-          AND play_id = %s AND source_record_id = %s
+          AND play_id = %s
+          AND data_origin = 'play_by_play_import'
         """,
-        (organization_id, game_id, play_id, source_record_id),
+        (organization_id, game_id, play_id),
     )
     cur.execute(
         """
