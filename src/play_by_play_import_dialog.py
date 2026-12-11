@@ -110,6 +110,51 @@ class _PlayByPlayImportWorker(QObject):
             self.failed.emit(str(error))
 
 
+
+class _PlayByPlayReconciliationWorker(QObject):
+    progress = Signal(str)
+    completed = Signal(int, object)
+
+    def __init__(
+        self, connection_factory, organization_id, reconciliation_ids,
+        decision, reviewer_user_id, apply_participants,
+    ):
+        super().__init__()
+        self.connection_factory = connection_factory
+        self.organization_id = organization_id
+        self.reconciliation_ids = list(reconciliation_ids)
+        self.decision = decision
+        self.reviewer_user_id = reviewer_user_id
+        self.apply_participants = apply_participants
+
+    def run(self):
+        applied = 0
+        errors = []
+        total = len(self.reconciliation_ids)
+        for index, reconciliation_id in enumerate(self.reconciliation_ids, start=1):
+            if QThread.currentThread().isInterruptionRequested():
+                errors.append(
+                    f"Stopped after {applied} item(s); remaining decisions were not applied."
+                )
+                break
+            self.progress.emit(
+                f"Applying {index} of {total} review decisions..."
+            )
+            try:
+                apply_reconciliation_decision(
+                    self.connection_factory,
+                    self.organization_id,
+                    reconciliation_id,
+                    self.decision,
+                    reviewer_user_id=self.reviewer_user_id,
+                    apply_participants=self.apply_participants,
+                )
+                applied += 1
+            except Exception as error:
+                errors.append(f"Item {reconciliation_id}: {error}")
+        self.completed.emit(applied, errors)
+
+
 class PlayByPlayImportDialog(QDialog):
     """Stage source records, review alignment issues, and apply selected changes."""
 
@@ -130,6 +175,8 @@ class PlayByPlayImportDialog(QDialog):
         self.pdf_path = None
         self._import_thread = None
         self._import_worker = None
+        self._review_thread = None
+        self._review_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
@@ -376,8 +423,20 @@ class PlayByPlayImportDialog(QDialog):
             thread.deleteLater()
 
     def closeEvent(self, event):
-        if self._import_thread is not None and self._import_thread.isRunning():
-            self._cancel_import()
+        import_running = (
+            self._import_thread is not None and self._import_thread.isRunning()
+        )
+        review_running = (
+            self._review_thread is not None and self._review_thread.isRunning()
+        )
+        if import_running or review_running:
+            if import_running:
+                self._cancel_import()
+            if review_running:
+                self._review_thread.requestInterruption()
+                self.status_label.setText(
+                    "Stopping after the current review decision finishes..."
+                )
             event.ignore()
             return
         event.accept()
@@ -610,30 +669,61 @@ class PlayByPlayImportDialog(QDialog):
                 self, "Nothing Selected", "Select one or more review rows first."
             )
             return
-        applied = 0
-        errors = []
-        for reconciliation_id in selected:
-            try:
-                apply_reconciliation_decision(
-                    self.get_connection,
-                    self.organization_id,
-                    reconciliation_id,
-                    decision,
-                    reviewer_user_id=self.user_id,
-                    apply_participants=self.apply_participants_check.isChecked(),
-                )
-                applied += 1
-            except Exception as error:
-                errors.append(str(error))
+        if (
+            (self._import_thread is not None and self._import_thread.isRunning())
+            or (self._review_thread is not None and self._review_thread.isRunning())
+        ):
+            return
+
+        self.accept_button.setEnabled(False)
+        self.reject_button.setEnabled(False)
+        self.correct_button.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.resolve_player_button.setEnabled(False)
+        self.close_button.setEnabled(False)
+
+        self._review_thread = QThread(self)
+        self._review_worker = _PlayByPlayReconciliationWorker(
+            self.get_connection,
+            self.organization_id,
+            selected,
+            decision,
+            self.user_id,
+            self.apply_participants_check.isChecked(),
+        )
+        self._review_worker.moveToThread(self._review_thread)
+        self._review_thread.started.connect(self._review_worker.run)
+        self._review_worker.progress.connect(self.status_label.setText)
+        self._review_worker.completed.connect(self._on_reconciliation_completed)
+        self._review_worker.completed.connect(self._review_thread.quit)
+        self._review_worker.completed.connect(self._review_worker.deleteLater)
+        self._review_thread.finished.connect(self._on_review_thread_finished)
+        self._review_thread.start()
+
+    def _on_reconciliation_completed(self, applied, errors):
         self.refresh_review()
         self.status_label.setText(
-            f"{applied} item(s) {decision}; {len(errors)} need additional review."
+            f"{applied} item(s) applied; {len(errors)} need additional review."
         )
         if errors:
             QMessageBox.warning(
                 self, "Some Items Need More Review",
                 "\\n\\n".join(errors[:5]),
             )
+
+    def _on_review_thread_finished(self):
+        self.accept_button.setEnabled(True)
+        self.reject_button.setEnabled(True)
+        self.correct_button.setEnabled(True)
+        self.refresh_button.setEnabled(True)
+        self.resolve_player_button.setEnabled(True)
+        self.close_button.setEnabled(True)
+        self._review_worker = None
+        thread = self._review_thread
+        self._review_thread = None
+        if thread is not None:
+            thread.deleteLater()
+
 
     def _resolve_selected_player(self):
         selected = self._selected_reconciliation_ids()
