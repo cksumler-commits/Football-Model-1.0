@@ -2808,6 +2808,8 @@ def create_missing_player_from_candidate(
     """Create or roster-add an unresolved PBP player, flagging new identities."""
     with connection_factory() as connection:
         with connection.transaction():
+            if apply_participants and seed_stat_catalog and decision != "rejected":
+                seed_global_stat_catalog(connection)
             with connection.cursor() as cur:
                 cur.execute(
                     """
@@ -3326,47 +3328,57 @@ def _persist_participant_stat_credits(
     created_by_user_id: int | None,
     side_of_ball: str | None = None,
 ):
+    """Persist supported credits with bounded queries per participant."""
     values = _stat_values_for_participant(event, role, side_of_ball)
     if not values:
         return 0
+
+    stat_codes = list(values)
+    cur.execute(
+        """
+        SELECT DISTINCT ON (stat_code) stat_code, id
+        FROM stat_definitions
+        WHERE stat_code = ANY(%s)
+          AND (organization_id = %s OR organization_id IS NULL)
+          AND scope = 'player'
+          AND is_active = TRUE
+        ORDER BY stat_code,
+                 CASE WHEN organization_id = %s THEN 0 ELSE 1 END,
+                 id
+        """,
+        (stat_codes, organization_id, organization_id),
+    )
+    definition_ids = {
+        stat_code: definition_id
+        for stat_code, definition_id in cur.fetchall()
+    }
+    if not definition_ids:
+        return 0
+
+    applicable_ids = list(definition_ids.values())
+    cur.execute(
+        """
+        SELECT stat_definition_id
+        FROM player_stat_credits
+        WHERE organization_id = %s
+          AND game_id = %s
+          AND game_player_participation_id = %s
+          AND play_id = %s
+          AND stat_definition_id = ANY(%s)
+          AND data_origin = 'play_by_play_import'
+          AND source_record_id = %s
+        """,
+        (
+            organization_id, game_id, participation_id, play_id,
+            applicable_ids, source_record_id,
+        ),
+    )
+    existing_ids = {row[0] for row in cur.fetchall()}
+
     inserted = 0
     for stat_code, stat_value in values.items():
-        cur.execute(
-            """
-            SELECT id
-            FROM stat_definitions
-            WHERE stat_code = %s
-              AND (organization_id = %s OR organization_id IS NULL)
-              AND scope = 'player'
-              AND is_active = TRUE
-            ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
-            LIMIT 1
-            """,
-            (stat_code, organization_id, organization_id),
-        )
-        definition = cur.fetchone()
-        if definition is None:
-            continue
-        stat_definition_id = definition[0]
-        cur.execute(
-            """
-            SELECT id
-            FROM player_stat_credits
-            WHERE organization_id = %s
-              AND game_id = %s
-              AND game_player_participation_id = %s
-              AND play_id = %s
-              AND stat_definition_id = %s
-              AND data_origin = 'play_by_play_import'
-              AND source_record_id = %s
-            LIMIT 1
-            """,
-            (
-                organization_id, game_id, participation_id, play_id,
-                stat_definition_id, source_record_id,
-            ),
-        )
-        if cur.fetchone() is not None:
+        stat_definition_id = definition_ids.get(stat_code)
+        if stat_definition_id is None or stat_definition_id in existing_ids:
             continue
         cur.execute(
             """
@@ -3956,6 +3968,7 @@ def apply_reconciliation_decision(
     corrected_event: Mapping[str, Any] | list[Mapping[str, Any]] | None = None,
     overwrite_existing: bool = False,
     apply_participants: bool = False,
+    seed_stat_catalog: bool = True,
 ) -> int | None:
     """Apply one reviewed proposal without silently replacing populated fields."""
     decision = _clean(decision).casefold()
@@ -4349,7 +4362,6 @@ def apply_reconciliation_decision(
                                 """,
                                 (organization_id, source_record_id),
                             )
-                            seed_global_stat_catalog(connection)
                             for participation_id, role_guess, side, participant_yards in cur.fetchall():
                                 save_play_participant(
                                     cur,
