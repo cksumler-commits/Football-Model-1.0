@@ -1305,7 +1305,7 @@ def correct_mapping(request: MappingCorrectionRequest):
         with conn.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT id, source_label, normalized_label, context, candidate_id
+                SELECT id, source_label, normalized_label, context, candidate_id, source_domain
                 FROM knowledge_observations
                 WHERE id = %s
                 FOR UPDATE
@@ -1328,12 +1328,30 @@ def correct_mapping(request: MappingCorrectionRequest):
             if concept is None:
                 raise HTTPException(status_code=404, detail="Active concept not found.")
 
-            observation_id, source_label, normalized_label, context, candidate_id = observation
+            observation_id, source_label, normalized_label, context, candidate_id, source_domain = observation
             if context == PBP_INTELLIGENCE_CONTEXT and concept[1] not in PBP_INTELLIGENCE_FIELDS:
                 raise HTTPException(
                     status_code=422,
                     detail="College Football PBP corrections must target a canonical PBP field.",
                 )
+            if context == PBP_INTELLIGENCE_CONTEXT and source_domain:
+                cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT source_domain)
+                    FROM knowledge_observations
+                    WHERE normalized_label = %s AND context = %s
+                      AND source_domain IS NOT NULL
+                    """,
+                    (normalized_label, context),
+                )
+                if cursor.fetchone()[0] < 2:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "This PBP label has evidence from only one provider. "
+                            "Save it as a website-scoped mapping instead of a global alias."
+                        ),
+                    )
 
             cursor.execute(
                 """
@@ -1667,6 +1685,23 @@ def approve_candidate(
                     status_code=422,
                     detail="College Football PBP aliases can only map to canonical PBP fields.",
                 )
+            if candidate_context == PBP_INTELLIGENCE_CONTEXT:
+                cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT source_domain)
+                    FROM knowledge_candidate_evidence
+                    WHERE candidate_id = %s AND source_domain IS NOT NULL
+                    """,
+                    (candidate_id,),
+                )
+                if cursor.fetchone()[0] == 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "This PBP label has evidence from only one provider. "
+                            "Save it as a website-scoped mapping instead of a global alias."
+                        ),
+                    )
 
             # Serialize approvals for the same normalized alias
             # and context. This protects against duplicate inserts
