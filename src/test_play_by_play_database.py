@@ -366,7 +366,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 "clipboard",
                 source_records,
                 source_document_content=(
-                    "Original clipboard source for the PBP archive regression."
+                    "Original clipboard source for the PBP archive regression. " * 100
                 ),
             )
             batch_ids.append(batch_id)
@@ -409,7 +409,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     restored = decode_source_document(stored_bytes, encoding, digest)
                     self.assertEqual(
                         restored,
-                        b"Original clipboard source for the PBP archive regression.",
+                        b"Original clipboard source for the PBP archive regression. " * 100,
                     )
                     self.assertEqual(original_size, len(restored))
                     self.assertLess(compressed_size, original_size)
