@@ -2446,6 +2446,21 @@ class FootballApp(QMainWindow):
         self.reports_button = QPushButton("Reports")
         self.settings_button = QPushButton("Settings")
         self.players_button = QPushButton("Players")
+        
+
+        # Account controls
+        self.account_label = QLabel(
+            f"Signed in: {current_user.get('username', 'User')}"
+            )
+
+        self.account_label.setStyleSheet("""
+            font-size: 12px;
+    color: gray;
+    padding: 5px;
+""")
+
+        self.logout_button = QPushButton("Log Out")
+        self.logout_button.setToolTip("Log out of the current account")
 
         self.nav_buttons = [
             self.dashboard_button,
@@ -2459,6 +2474,10 @@ class FootballApp(QMainWindow):
         for button in self.nav_buttons:
             button.setCheckable(True)
             navigation.addWidget(button)
+
+# Signed-in account and logout
+        navigation.addWidget(self.account_label)
+        navigation.addWidget(self.logout_button)
 
         main_layout.addLayout(navigation)
 
@@ -2505,6 +2524,7 @@ class FootballApp(QMainWindow):
         self.settings_button.clicked.connect(
             lambda: self.show_page(5)
         )
+        self.logout_button.clicked.connect(self.logout)
 
     # Start on Dashboard
         self.show_page(0)
@@ -4858,23 +4878,30 @@ class FootballApp(QMainWindow):
     def logout(self):
         answer = QMessageBox.question(
             self,
-            "Log Out",
-            "Log out of the current account?",
-        )
+        "Log Out",
+        "Are you sure you want to log out?",
+        QMessageBox.StandardButton.Yes
+        | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
 
         if answer != QMessageBox.StandardButton.Yes:
             return
 
+    # Remove the saved login session
         clear_session()
+
+    # Close the current application window
         self.close()
 
+    # Return to the login screen
         self.login_window = LoginDialog()
 
         if self.login_window.exec() == QDialog.DialogCode.Accepted:
             save_session(self.login_window.user)
 
             self.new_window = FootballApp(self.login_window.user)
-            self.new_window.show()
+            self.new_window.showMaximized()
 
 
 
