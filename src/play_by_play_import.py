@@ -1855,8 +1855,11 @@ def _participant_candidates(
             else len(text)
         )
         role, side = _infer_participant_role(text, start, end, next_start)
-        if role is None:
-            continue
+        # Preserve mentions without a reliable action role as reviewable identity
+        # evidence. This does not create an action or statistical credit.
+        unresolved_role = role is None
+        if unresolved_role:
+            role, side = "unresolved_reference", "unknown"
         segment = text[end:next_start]
         roles = [(role, side)]
         prefix_text = text[max(0, start - 100):start]
@@ -1925,9 +1928,16 @@ def _participant_candidates(
         possible_matches: list[Mapping[str, Any]] = []
         status = "unmatched"
         confidence = 0.0
-        notes = None
+        notes = (
+            "Source player reference retained, but the provider notation does not "
+            "establish a reliable action role or statistical attribution."
+            if unresolved_role else None
+        )
 
-        if not source_name and jersey_matches:
+        if unresolved_role:
+            status = "unmatched"
+            confidence = 0.0
+        elif not source_name and jersey_matches:
             status = "ambiguous"
             confidence = 0.35
             possible_matches = jersey_matches
@@ -3957,6 +3967,45 @@ def _persist_participant_stat_credits(
 
 
 
+def _select_action_participant_candidate(
+    candidate_rows,
+    source_name: str,
+    role: str | None,
+    jersey: str | None,
+):
+    """Select a candidate only when source name, role, and jersey agree."""
+    name_key = _clean(source_name).casefold()
+    role_key = _clean(role).casefold()
+    possible = [
+        row for row in candidate_rows
+        if _clean(row[1]).casefold() == name_key
+        and _clean(row[3]).casefold() == role_key
+    ]
+    if not possible:
+        return None
+
+    jersey_key = str(jersey or "").lstrip("0")
+    if jersey_key:
+        possible = [
+            row for row in possible
+            if str(row[2] or "").lstrip("0") == jersey_key
+        ]
+        if not possible:
+            return None
+
+    identities = {(row[7], row[8], row[9]) for row in possible}
+    if len(identities) != 1:
+        return None
+    return max(
+        possible,
+        key=lambda row: (
+            row[5] in {"confirmed", "matched"},
+            float(row[6] or 0),
+            row[0],
+        ),
+    )
+
+
 def _persist_play_action_sequence(
     cur,
     organization_id: int,
@@ -3999,14 +4048,6 @@ def _persist_play_action_sequence(
         (organization_id, game_id, source_record_id, play_id),
     )
     candidate_rows = cur.fetchall()
-    candidates_by_identity = {}
-    for row in candidate_rows:
-        key = (
-            _clean(row[1]).casefold(),
-            _clean(row[3]).casefold(),
-        )
-        candidates_by_identity.setdefault(key, []).append(row)
-
     current_possession = event.get("possession_team_id")
     previous_spot = _clean(event.get("yardline")) or None
     persisted = 0
@@ -4018,24 +4059,31 @@ def _persist_play_action_sequence(
         role = _clean(action.get("participant_role")) or None
         source_name = _clean(action.get("source_player_name"))
         jersey = _clean(action.get("jersey_number")) or None
-        match_key = (source_name.casefold(), (role or "").casefold())
-        possible = candidates_by_identity.get(match_key, [])
-        # One source candidate may perform the same role more than once in a
-        # single play (for example, carry then fumble); retain that identity.
-        candidate = possible[0] if possible else None
+        candidate = _select_action_participant_candidate(
+            candidate_rows, source_name, role, jersey
+        )
 
         candidate_id = candidate[0] if candidate else None
         participation_id = candidate[7] if candidate else None
         player_id = candidate[8] if candidate else None
         team_id = candidate[9] if candidate else None
         match_status = candidate[5] if candidate else (
-            "unmatched" if source_name or role else "unmatched"
+            "ambiguous"
+            if any(
+                _clean(row[1]).casefold() == source_name.casefold()
+                and _clean(row[3]).casefold() == (role or "").casefold()
+                for row in candidate_rows
+            )
+            else "unmatched"
         )
         confidence = float(candidate[6] or 0) if candidate else 0.0
         side = candidate[4] if candidate else (
             _clean(action.get("side_of_ball")) or "unknown"
         )
-        notes = candidate[10] if candidate else None
+        notes = candidate[10] if candidate else (
+            "No unique candidate matched the source name, role, and jersey evidence."
+            if match_status == "ambiguous" else None
+        )
 
         possession_before = current_possession
         possession_after = current_possession
