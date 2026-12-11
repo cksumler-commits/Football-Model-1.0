@@ -400,7 +400,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None) -> dict[str,
     """Extract all recognized play tables, with complete text fallback."""
     _check_import_cancelled(cancel_callback)
     soup = BeautifulSoup(html or "", "html.parser")
-    records: list[dict[str, Any]] =
+    records: list[dict[str, Any]] = []
     source_text = soup.get_text("\n", strip=True)
 
     for table in soup.find_all("table"):
