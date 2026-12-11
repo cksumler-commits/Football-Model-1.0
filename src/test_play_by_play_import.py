@@ -24,6 +24,7 @@ from play_by_play_import import (
     _source_names_compatible,
     _merge_website_record_sets,
     _extract_action_sequence,
+    _persist_play_action_sequence,
     _resolve_candidate_team_context,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
@@ -1140,6 +1141,84 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_action_persistence_keeps_swac_sequence_on_one_play(self):
+        description = (
+            "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
+            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
+            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
+            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
+            "gain to the PVU02 (#19 D.McDaniel)"
+        )
+        actions = _extract_action_sequence(description)
+        candidates = [
+            (1, "T.Carter", "21", "ball_carrier", "offense", "matched", 1.0, 11, 101, 1, None),
+            (2, "D.Williams", "54", "forced_fumble", "defense", "matched", 1.0, 12, 102, 2, None),
+            (3, "J.Robinson", "53", "fumble_recovery", "defense", "matched", 1.0, 13, 103, 2, None),
+            (4, "J.Robinson", "53", "defensive_returner", "defense", "matched", 1.0, 13, 103, 2, None),
+            (5, "J.Robinson", "53", "lateral_passer", "defense", "matched", 1.0, 13, 103, 2, None),
+            (6, "P.Clendenin", "13", "lateral_receiver", "defense", "matched", 1.0, 14, 104, 2, None),
+        ]
+
+        class Cursor:
+            def __init__(self):
+                self.calls = []
+                self.next_action_id = 1000
+                self.rows = candidates
+                self.last_query = ""
+
+            def execute(self, query, params=None):
+                self.last_query = query
+                self.calls.append((query, params))
+
+            def fetchall(self):
+                return self.rows if "FROM play_by_play_participant_candidates" in self.last_query else self.rows
+
+            def fetchone(self):
+                self.next_action_id += 1
+                return (self.next_action_id,)
+
+        cursor = Cursor()
+        persisted = _persist_play_action_sequence(
+            cursor,
+            organization_id=7,
+            game_id=8,
+            play_id=9,
+            source_record_id=10,
+            event={
+                "possession_team_id": 1,
+                "action_sequence": actions,
+            },
+        )
+        action_inserts = [
+            params for query, params in cursor.calls
+            if "INSERT INTO play_actions" in query
+        ]
+        participant_inserts = [
+            params for query, params in cursor.calls
+            if "INSERT INTO play_action_participants" in query
+        ]
+        self.assertEqual(persisted, len(actions))
+        self.assertEqual(len(action_inserts), len(actions))
+        self.assertEqual(len(participant_inserts), len(actions))
+        self.assertEqual({params[2] for params in action_inserts}, {9})
+        self.assertEqual(
+            [params[4] for params in action_inserts],
+            list(range(1, len(actions) + 1)),
+        )
+        recovery = next(
+            params for params in action_inserts
+            if params[5] == "fumble_recovery"
+        )
+        self.assertEqual(recovery[10], 1)
+        self.assertEqual(recovery[11], 2)
+        self.assertEqual(recovery[12], "fumble_recovery")
+        lateral_receiver = next(
+            params for params in participant_inserts
+            if params[9] == "P.Clendenin"
+        )
+        self.assertEqual(lateral_receiver[11], "lateral_receiver")
+
 
 
 if __name__ == "__main__":
