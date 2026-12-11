@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 from game_participation import sync_game_roster_participants
 from player_identity import (
     record_player_alias, resolve_player, detect_team_mentions, resolve_team,
+    normalize_team_name,
 )
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
@@ -1337,6 +1338,31 @@ def _load_game_team_context(cur, organization_id: int, game_id: int):
     return teams
 
 
+def _build_game_team_lookup(teams: list[Mapping[str, Any]]) -> dict[str, set[int]]:
+    """Build a conflict-aware alias index for the two teams in the selected game."""
+    lookup: dict[str, set[int]] = {}
+    for team in teams:
+        for label in (
+            team.get("name"),
+            team.get("abbreviation"),
+            *(team.get("aliases") or []),
+        ):
+            key = normalize_team_name(label)
+            if key:
+                lookup.setdefault(key, set()).add(team["id"])
+    return lookup
+
+
+def _resolve_game_team_label(value: Any, team_lookup: Mapping[str, set[int]]):
+    key = normalize_team_name(value)
+    matches = sorted(team_lookup.get(key, set())) if key else []
+    if len(matches) == 1:
+        return {"status": "matched", "team_id": matches[0], "candidates": matches}
+    if len(matches) > 1:
+        return {"status": "ambiguous", "team_id": None, "candidates": matches}
+    return {"status": "unmatched", "team_id": None, "candidates": []}
+
+
 def _opponent_team_id(team_id: int | None, teams: list[Mapping[str, Any]]):
     if team_id is None:
         return None
@@ -1371,6 +1397,7 @@ def _infer_event_possession_team(
     event: NormalizedPbpEvent,
     candidates: list[dict[str, Any]],
     teams: list[Mapping[str, Any]],
+    team_lookup: Mapping[str, set[int]] | None = None,
 ):
     team_ids = [item["id"] for item in teams]
     explicit_name = event.possession_team_name
@@ -1378,8 +1405,12 @@ def _infer_event_possession_team(
         prefixed_team = _detect_source_team_prefix(event.description, teams)
         explicit_name = prefixed_team["name"] if prefixed_team else None
     if explicit_name:
-        resolution = resolve_team(
-            cur, organization_id, explicit_name, allowed_team_ids=team_ids
+        resolution = (
+            _resolve_game_team_label(explicit_name, team_lookup)
+            if team_lookup is not None
+            else resolve_team(
+                cur, organization_id, explicit_name, allowed_team_ids=team_ids
+            )
         )
         if resolution["status"] == "matched":
             return resolution["team_id"], "source_explicit"
@@ -2255,6 +2286,7 @@ def create_import_batch(
             participants = _load_game_participants(cur, organization_id, game_id)
             game_teams = _load_game_team_context(cur, organization_id, game_id)
             team_ids = [team["id"] for team in game_teams]
+            team_lookup = _build_game_team_lookup(game_teams)
             game_team_labels = [
                 label
                 for team in game_teams
@@ -2343,11 +2375,8 @@ def create_import_batch(
                     team_reference = candidate.get("team_reference")
                     if not team_reference:
                         continue
-                    team_resolution = resolve_team(
-                        cur,
-                        organization_id,
-                        team_reference,
-                        allowed_team_ids=team_ids,
+                    team_resolution = _resolve_game_team_label(
+                        team_reference, team_lookup
                     )
                     if team_resolution["status"] == "matched":
                         referenced_team_id = team_resolution["team_id"]
@@ -2387,7 +2416,8 @@ def create_import_batch(
                         )
 
                 possession_team_id, possession_confidence = _infer_event_possession_team(
-                    cur, organization_id, game_id, event, candidates, game_teams
+                    cur, organization_id, game_id, event, candidates, game_teams,
+                    team_lookup=team_lookup,
                 )
                 _resolve_candidate_team_context(
                     candidates, possession_team_id, game_teams
