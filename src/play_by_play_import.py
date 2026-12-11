@@ -662,17 +662,40 @@ def parse_source(
     source = _clean(source_type).casefold()
     _check_cancelled(cancel_check)
     if source == "clipboard":
-        records = parse_clipboard_text(
+        report = parse_clipboard_text_with_report(
             text or "",
             progress_callback=progress_callback,
             cancel_check=cancel_check,
         )
+        records = report["records"]
+        if records:
+            records[0]["source_extraction_report"] = {
+                "source_line_count": report["source_line_count"],
+                "covered_line_count": report["covered_line_count"],
+                "coverage_complete": report["coverage_complete"],
+                "unclassified_record_count": report["unclassified_record_count"],
+                "recognized_heading_count": len(report["ignored_lines"]),
+            }
     elif source == "website":
         records = fetch_website_records(
             url or "",
             progress_callback=progress_callback,
             cancel_check=cancel_check,
         )
+        if records:
+            records[0]["source_extraction_report"] = {
+                "record_count": len(records),
+                "extraction_modes": sorted({
+                    _clean(record.get("source_extraction_mode"))
+                    for record in records
+                    if _clean(record.get("source_extraction_mode"))
+                }),
+                "warning_count": len({
+                    _clean(record.get("extraction_warning"))
+                    for record in records
+                    if _clean(record.get("extraction_warning"))
+                }),
+            }
     elif source == "pdf":
         if pdf_path is None:
             raise ValueError("Select a PDF file before importing.")
@@ -681,6 +704,15 @@ def parse_source(
             progress_callback=progress_callback,
             cancel_check=cancel_check,
         )
+        if records:
+            first = records[0]
+            pages_with_records = first.get("source_pages_with_records") or []
+            pages_without_records = first.get("source_pages_without_records") or []
+            records[0]["source_extraction_report"] = {
+                "page_count": first.get("source_document_page_count"),
+                "pages_with_recognized_rows": pages_with_records,
+                "pages_without_recognized_rows": pages_without_records,
+            }
     else:
         raise ValueError(f"Unsupported play-by-play source type: {source_type}")
     _check_cancelled(cancel_check)
@@ -2334,6 +2366,20 @@ def create_import_batch(
                 (
                     json.dumps({
                         "record_count": len(records),
+                        "extraction_report": next(
+                            (
+                                record.get("source_extraction_report")
+                                for record in records
+                                if record.get("source_extraction_report")
+                            ),
+                            {
+                                "record_count": len(records),
+                                "unclassified_event_count": sum(
+                                    1 for event in events
+                                    if event.event_type == EVENT_UNKNOWN
+                                ),
+                            },
+                        ),
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
