@@ -2292,6 +2292,32 @@ def set_source_document_intelligence_status(
             return cur.rowcount == 1
 
 
+def _mark_source_document_preserved_if_batch_reviewed(cur, organization_id, batch_id):
+    """Mark archived evidence reusable once every reconciliation is reviewed."""
+    cur.execute(
+        """
+        UPDATE source_documents sd
+        SET intelligence_status = 'preserved'
+        FROM play_import_batches b
+        WHERE b.id = %s
+          AND b.organization_id = %s
+          AND sd.id = b.source_document_id
+          AND sd.organization_id = b.organization_id
+          AND sd.deleted_at IS NULL
+          AND sd.intelligence_status = 'pending'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM play_import_reconciliations r
+              WHERE r.import_batch_id = b.id
+                AND r.organization_id = b.organization_id
+                AND r.decision_status = 'pending'
+          )
+        """,
+        (batch_id, organization_id),
+    )
+    return cur.rowcount == 1
+
+
 def backfill_legacy_source_documents(
     connection_factory,
     batch_limit: int = 5,
@@ -3209,6 +3235,10 @@ def create_import_batch(
                     pending_count, batch_id, organization_id,
                 ),
             )
+            if pending_count == 0:
+                _mark_source_document_preserved_if_batch_reviewed(
+                    cur, organization_id, batch_id
+                )
         return batch_id
 
 
@@ -4686,6 +4716,9 @@ def _apply_split_correction(
             connection, cur, organization_id, game_id,
             reviewer_user_id, batch_id,
         )
+    _mark_source_document_preserved_if_batch_reviewed(
+        cur, organization_id, batch_id
+    )
     return first_play_id
 
 
@@ -4771,6 +4804,34 @@ def apply_reconciliation_decision(
                             """,
                             (source_record_id, organization_id),
                         )
+                    cur.execute(
+                        """
+                        UPDATE play_import_batches b
+                        SET import_status = CASE
+                            WHEN EXISTS (
+                                SELECT 1 FROM play_import_reconciliations r
+                                WHERE r.import_batch_id = b.id
+                                  AND r.organization_id = b.organization_id
+                                  AND r.decision_status = 'pending'
+                            ) THEN 'reconciliation_required'
+                            ELSE 'accepted'
+                        END,
+                        completed_at = CASE
+                            WHEN NOT EXISTS (
+                                SELECT 1 FROM play_import_reconciliations r
+                                WHERE r.import_batch_id = b.id
+                                  AND r.organization_id = b.organization_id
+                                  AND r.decision_status = 'pending'
+                            ) THEN CURRENT_TIMESTAMP
+                            ELSE NULL
+                        END
+                        WHERE b.id = %s AND b.organization_id = %s
+                        """,
+                        (batch_id, organization_id),
+                    )
+                    _mark_source_document_preserved_if_batch_reviewed(
+                        cur, organization_id, batch_id
+                    )
                     return None
 
                 if proposed_action == "split" and decision == "corrected":
@@ -5182,4 +5243,7 @@ def apply_reconciliation_decision(
                         reviewer_user_id,
                         batch_id,
                     )
+                _mark_source_document_preserved_if_batch_reviewed(
+                    cur, organization_id, batch_id
+                )
                 return play_id
