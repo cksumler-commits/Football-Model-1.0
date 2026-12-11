@@ -554,6 +554,36 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertIsNone(archived_after_expiration["content"])
         self.assertIsNotNone(archived_after_expiration["deleted_at"])
 
+        # Reimporting identical content after expiration must restore the
+        # archived bytes instead of linking the new batch to an empty tombstone.
+        reimport_batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            source_records,
+            source_document_content=(
+                "Original clipboard source for the PBP archive regression. " * 100
+            ),
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, sd.deleted_at,
+                           octet_length(sd.content_bytes)
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, reimport_batch_id),
+                )
+                restored_document_id, restored_deleted_at, restored_bytes = cursor.fetchone()
+        self.assertEqual(restored_document_id, shared_document_id)
+        self.assertIsNone(restored_deleted_at)
+        self.assertGreater(restored_bytes, 0)
+
         with get_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
