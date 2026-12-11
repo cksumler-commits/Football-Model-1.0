@@ -3331,7 +3331,7 @@ def _persist_play_action_sequence(
         candidates_by_identity.setdefault(key, []).append(row)
 
     current_possession = event.get("possession_team_id")
-    previous_spot = None
+    previous_spot = _clean(event.get("yardline")) or None
     persisted = 0
     for index, action in enumerate(actions, start=1):
         if not isinstance(action, Mapping):
