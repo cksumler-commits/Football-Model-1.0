@@ -6858,24 +6858,90 @@ class FootballApp(QMainWindow):
 
 
 
+    def _record_final_backup_result(self, success, message):
+        self._final_backup_result = (bool(success), str(message or ""))
+
+    def _retry_close_after_startup_backup(self):
+        self._close_waiting_for_startup_backup = False
+        self.close()
+
+    def _finish_final_backup_close(self):
+        result = self._final_backup_result
+        self._final_backup_thread = None
+        self._final_backup_worker = None
+        self._final_backup_complete = True
+        self.statusBar().clearMessage()
+        if result is not None and not result[0]:
+            QMessageBox.warning(
+                self,
+                "Backup Warning",
+                result[1] or "The final database backup could not be completed.",
+            )
+        self.close()
+
     def closeEvent(self, event):
-    # Flush pending autosaves before taking the final backup.
+        # Flush pending autosaves before taking the final recovery backup.
         if hasattr(self, "_autosave_timer"):
             self._autosave_timer.stop()
 
         if hasattr(self, "autosave_pending_rows"):
-            self.autosave_pending_rows()
+            if not self.autosave_pending_rows():
+                QMessageBox.warning(
+                    self,
+                    "Unsaved Play Log Changes",
+                    "Some pending Play Log edits could not be saved. "
+                    "The application will remain open so you can resolve them.",
+                )
+                event.ignore()
+                return
 
-        success, message = create_backup()
+        if getattr(self, "_final_backup_complete", False):
+            event.accept()
+            return
 
-        if not success:
-            QMessageBox.warning(
-                self,
-                "Backup Warning",
-                message,
-            )
+        # Do not run two large pg_dump operations at the same time. If the
+        # startup recovery backup is still running, wait for it to finish,
+        # then take a fresh final backup reflecting the latest edits.
+        startup_thread = getattr(self, "_startup_backup_thread", None)
+        if startup_thread is not None and startup_thread.isRunning():
+            if not getattr(self, "_close_waiting_for_startup_backup", False):
+                self._close_waiting_for_startup_backup = True
+                startup_thread.finished.connect(
+                    self._retry_close_after_startup_backup
+                )
+            event.ignore()
+            return
 
-        event.accept()
+        final_thread = getattr(self, "_final_backup_thread", None)
+        if final_thread is not None and final_thread.isRunning():
+            event.ignore()
+            return
+
+        event.ignore()
+        self.statusBar().showMessage(
+            "Creating and verifying a final database backup before closing..."
+        )
+        self._final_backup_result = None
+        self._final_backup_thread = QThread(self)
+        self._final_backup_worker = _StartupBackupWorker()
+        self._final_backup_worker.moveToThread(self._final_backup_thread)
+        self._final_backup_thread.started.connect(self._final_backup_worker.run)
+        self._final_backup_worker.completed.connect(
+            self._record_final_backup_result
+        )
+        self._final_backup_worker.completed.connect(
+            self._final_backup_thread.quit
+        )
+        self._final_backup_worker.completed.connect(
+            self._final_backup_worker.deleteLater
+        )
+        self._final_backup_thread.finished.connect(
+            self._finish_final_backup_close
+        )
+        self._final_backup_thread.finished.connect(
+            self._final_backup_thread.deleteLater
+        )
+        self._final_backup_thread.start()
 
 
 
