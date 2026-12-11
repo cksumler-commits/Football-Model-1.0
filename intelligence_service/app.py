@@ -1329,6 +1329,11 @@ def correct_mapping(request: MappingCorrectionRequest):
                 raise HTTPException(status_code=404, detail="Active concept not found.")
 
             observation_id, source_label, normalized_label, context, candidate_id = observation
+            if context == PBP_INTELLIGENCE_CONTEXT and concept[1] not in PBP_INTELLIGENCE_FIELDS:
+                raise HTTPException(
+                    status_code=422,
+                    detail="College Football PBP corrections must target a canonical PBP field.",
+                )
 
             cursor.execute(
                 """
