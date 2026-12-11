@@ -2200,6 +2200,52 @@ def _load_existing_plays(cur, organization_id: int, game_id: int):
     return [dict(zip(columns, row)) for row in cur.fetchall()]
 
 
+def purge_expired_source_documents(
+    connection_factory,
+    limit: int = 100,
+) -> int:
+    """Expire source bytes only after intelligence is preserved and reviews close.
+
+    The archive row and its fingerprint remain as provenance after the bytes are
+    removed. Pending intelligence or reconciliation always blocks expiration.
+    """
+    safe_limit = max(1, min(int(limit), 1000))
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    WITH eligible AS (
+                        SELECT sd.id
+                        FROM source_documents sd
+                        WHERE sd.deleted_at IS NULL
+                          AND sd.expires_at <= CURRENT_TIMESTAMP
+                          AND sd.intelligence_status IN ('preserved', 'not_required')
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM play_import_batches b
+                              JOIN play_import_reconciliations r
+                                ON r.import_batch_id = b.id
+                              WHERE b.source_document_id = sd.id
+                                AND r.decision_status = 'pending'
+                          )
+                        ORDER BY sd.expires_at, sd.id
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT %s
+                    )
+                    UPDATE source_documents sd
+                    SET content_bytes = ''::bytea,
+                        compressed_size_bytes = 0,
+                        deleted_at = CURRENT_TIMESTAMP
+                    FROM eligible
+                    WHERE sd.id = eligible.id
+                    RETURNING sd.id
+                    """,
+                    (safe_limit,),
+                )
+                return len(cur.fetchall())
+
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
@@ -2365,10 +2411,6 @@ def create_import_batch(
             event_payloads = {}
             unresolved_team_references = set()
             for index, event in enumerate(events):
-                event_payload = _event_payload(
-                    event, team_labels=game_team_labels
-                )
-                event_payload["source_locator"] = _source_locator(records[index])
                 candidates = (
                     []
                     if event.event_type == EVENT_UNKNOWN
@@ -2536,6 +2578,7 @@ def create_import_batch(
                 event_payload = _event_payload(
                     event, team_labels=game_team_labels
                 )
+                event_payload["source_locator"] = _source_locator(records[index])
                 if not event.possession_team_name:
                     prefixed_team = _detect_source_team_prefix(
                         event.description, game_teams
