@@ -38,8 +38,8 @@ INLINE_MIGRATIONS = (
             source_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
             created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            CONSTRAINT play_actions_sequence_source_uq
-                UNIQUE (organization_id, source_record_id, action_sequence)
+            CONSTRAINT play_actions_play_sequence_uq
+                UNIQUE (organization_id, play_id, action_sequence)
         );
 
         CREATE INDEX IF NOT EXISTS idx_play_actions_play_sequence
