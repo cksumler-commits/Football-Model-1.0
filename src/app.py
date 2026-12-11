@@ -8092,6 +8092,13 @@ if __name__ == "__main__":
     window.showMaximized()
 
     def start_startup_backup():
+        # The user may close the window before this zero-delay callback runs.
+        # In that case, the final-close backup already owns recovery.
+        final_thread = getattr(window, "_final_backup_thread", None)
+        if getattr(window, "_final_backup_complete", False):
+            return
+        if final_thread is not None and final_thread.isRunning():
+            return
         # A multi-gigabyte database backup must never block the main window.
         window.statusBar().showMessage(
             "Creating a database recovery backup in the background..."
