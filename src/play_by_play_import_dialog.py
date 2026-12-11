@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from backup_manager import create_backup
 from play_by_play_core import normalize_event
 from play_by_play_import import (
     apply_reconciliation_decision,
@@ -183,9 +184,23 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "documents_archived": 0,
             "original_bytes": 0,
             "compressed_bytes": 0,
+            "batches_skipped_no_source_document": 0,
             "cancelled": False,
         }
         try:
+            self.progress.emit(
+                "Creating and verifying a fresh database backup before compaction..."
+            )
+            backup_success, backup_message = create_backup()
+            if not backup_success:
+                raise RuntimeError(
+                    "Source compaction was not started because the required "
+                    "database backup could not be verified.\n\n"
+                    + str(backup_message or "Backup verification failed.")
+                )
+            self.progress.emit(
+                "Database backup verified. Starting bounded source compaction..."
+            )
             while True:
                 result = backfill_legacy_source_documents(
                     self.connection_factory,
@@ -198,6 +213,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
                 for key in (
                     "batches_processed", "records_compacted",
                     "documents_archived", "original_bytes", "compressed_bytes",
+                    "batches_skipped_no_source_document",
                 ):
                     totals[key] += int(result.get(key) or 0)
                 if result.get("cancelled"):
@@ -258,10 +274,11 @@ class PlayByPlayImportDialog(QDialog):
         answer = QMessageBox.question(
             self,
             "Confirm Source Compaction",
-            "This operation archives original source evidence and then compacts "
-            "legacy import records in small, recoverable batches.\n\n"
-            "Before continuing, make sure a recent database backup has completed "
-            "successfully and has been verified. Continue?",
+            "This operation first creates a fresh database backup and verifies "
+            "that the backup can be read. Compaction will not start if backup "
+            "creation or verification fails. Existing backups are never deleted.\n\n"
+            "Legacy imports are then processed in small, recoverable batches. "
+            "Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -304,7 +321,9 @@ class PlayByPlayImportDialog(QDialog):
         self.archive_status_label.setText(
             f"Compacted {totals['records_compacted']:,} event records across "
             f"{totals['batches_processed']:,} imports. "
-            f"Archived {totals['documents_archived']:,} source documents."
+            f"Archived {totals['documents_archived']:,} source documents. "
+            f"Skipped {totals.get('batches_skipped_no_source_document', 0):,} "
+            "imports without a recoverable document snapshot; their evidence was left untouched."
         )
         if totals.get("cancelled"):
             QMessageBox.information(
