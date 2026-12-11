@@ -2547,6 +2547,11 @@ class RosterMembershipManagementDialog(QDialog):
                     ADD COLUMN IF NOT EXISTS import_batch_id UUID
                 """)
                 cur.execute("""
+                    ALTER TABLE roster_membership_import_sources
+                    ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+                    REFERENCES source_documents(id) ON DELETE SET NULL
+                """)
+                cur.execute("""
                     CREATE INDEX IF NOT EXISTS idx_roster_membership_import_sources_membership
                     ON roster_membership_import_sources (organization_id, roster_id, membership_id)
                 """)
