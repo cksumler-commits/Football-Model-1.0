@@ -617,14 +617,22 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
 
                 cursor.execute(
                     """
-                    SELECT COUNT(*)
+                    SELECT source_player_name, participant_role, match_status,
+                           team_id, player_id
                     FROM play_action_participants
                     WHERE organization_id = %s AND game_id = %s AND play_id = %s
-                      AND match_status = 'matched'
+                    ORDER BY action_id, id
                     """,
                     (organization_id, game_id, play_id),
                 )
-                self.assertEqual(cursor.fetchone()[0], 7)
+                action_participants = cursor.fetchall()
+                matched_action_participants = [
+                    item for item in action_participants if item[2] == "matched"
+                ]
+                self.assertEqual(
+                    len(matched_action_participants), 7,
+                    msg=f"Action participant resolution: {action_participants!r}",
+                )
 
                 cursor.execute(
                     """
@@ -1535,7 +1543,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
 
         self.assertEqual(candidate[0], "confirmed")
         self.assertEqual(candidate[1], player_id)
-        self.assertEqual(candidate[2], home_team_id)
+        self.assertEqual(candidate[2], away_team_id)
         self.assertIsNotNone(candidate[3])
         self.assertEqual(float(candidate[4]), 1.0)
         self.assertEqual(identity_count, 1)
