@@ -2325,7 +2325,7 @@ def backfill_legacy_source_documents(
                 FROM play_import_batches
                 WHERE source_document_id IS NULL
                   AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
-                  AND (%s IS NULL OR organization_id = %s)
+                  AND (%s::integer IS NULL OR organization_id = %s)
                 ORDER BY id
                 LIMIT %s
                 """,
