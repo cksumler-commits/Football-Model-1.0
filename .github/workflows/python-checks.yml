@@ -3,6 +3,8 @@ name: Python checks
 on:
   push:
     branches:
+      - main
+      - feature/complete-play-by-play-ingestion
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
@@ -13,6 +15,8 @@ on:
       - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
+      - main
+      - feature/complete-play-by-play-ingestion
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
@@ -236,7 +240,7 @@ jobs:
           if (
               not first
               or second
-              or first[-1] != "008_game_deletion_cascade.sql"
+              or first[-1] != "009_play_action_model.inline"
           ):
               raise SystemExit(
                   f"Desktop migration idempotence or game-cascade migration failed: "
@@ -260,6 +264,8 @@ jobs:
                       )
 
           required = {
+              "play_actions",
+              "play_action_participants",
               "organization_membership_events",
               "game_player_participation",
               "player_identity_aliases",
