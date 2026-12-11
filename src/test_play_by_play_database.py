@@ -691,7 +691,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """
                     UPDATE play_import_source_records
                     SET raw_payload = raw_payload
-                        || jsonb_build_object('source_document_text', %s)
+                        || jsonb_build_object('source_document_text', %s::text)
                     WHERE organization_id = %s
                       AND import_batch_id = %s
                       AND source_sequence = 2
