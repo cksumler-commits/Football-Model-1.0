@@ -2205,6 +2205,93 @@ def _load_existing_plays(cur, organization_id: int, game_id: int):
     return [dict(zip(columns, row)) for row in cur.fetchall()]
 
 
+def decode_source_document(
+    content_bytes: bytes,
+    content_encoding: str,
+    expected_sha256: str | None = None,
+) -> bytes:
+    """Decode an archived source and verify its content fingerprint."""
+    encoding = _clean(content_encoding).casefold()
+    if encoding == "zlib":
+        content = zlib.decompress(bytes(content_bytes or b""))
+    elif encoding in {"identity", "none", ""}:
+        content = bytes(content_bytes or b"")
+    else:
+        raise ValueError(f"Unsupported source archive encoding: {content_encoding}")
+    if expected_sha256:
+        actual = hashlib.sha256(content).hexdigest()
+        if actual != expected_sha256:
+            raise ValueError("Archived source fingerprint verification failed.")
+    return content
+
+
+def load_source_document(
+    connection_factory,
+    organization_id: int,
+    source_document_id: int,
+) -> dict[str, Any] | None:
+    """Load one organization-scoped archived source with integrity checking."""
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT content_sha256, content_encoding, content_bytes,
+                       source_metadata, original_size_bytes, compressed_size_bytes,
+                       imported_at, expires_at, deleted_at
+                FROM source_documents
+                WHERE id = %s AND organization_id = %s
+                """,
+                (source_document_id, organization_id),
+            )
+            row = cur.fetchone()
+    if row is None:
+        return None
+    (
+        digest, encoding, stored_bytes, metadata, original_size,
+        compressed_size, imported_at, expires_at, deleted_at,
+    ) = row
+    if deleted_at is not None:
+        content = None
+    else:
+        content = decode_source_document(stored_bytes, encoding, digest)
+    return {
+        "id": source_document_id,
+        "content": content,
+        "content_sha256": digest,
+        "content_encoding": encoding,
+        "source_metadata": metadata or {},
+        "original_size_bytes": original_size,
+        "compressed_size_bytes": compressed_size,
+        "imported_at": imported_at,
+        "expires_at": expires_at,
+        "deleted_at": deleted_at,
+    }
+
+
+def set_source_document_intelligence_status(
+    connection_factory,
+    organization_id: int,
+    source_document_id: int,
+    status: str,
+) -> bool:
+    """Record that reusable intelligence has safely preserved source evidence."""
+    normalized_status = _clean(status).casefold()
+    if normalized_status not in {"pending", "preserved", "not_required"}:
+        raise ValueError("Source intelligence status must be pending, preserved, or not_required.")
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE source_documents
+                SET intelligence_status = %s
+                WHERE id = %s AND organization_id = %s
+                  AND deleted_at IS NULL
+                """,
+                (normalized_status, source_document_id, organization_id),
+            )
+            return cur.rowcount == 1
+
+
 def backfill_legacy_source_documents(
     connection_factory,
     batch_limit: int = 5,
@@ -2234,6 +2321,7 @@ def backfill_legacy_source_documents(
                 SELECT id, organization_id, source_type
                 FROM play_import_batches
                 WHERE source_document_id IS NULL
+                  AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
                 ORDER BY id
                 LIMIT %s
                 """,
