@@ -468,7 +468,10 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
     document = fitz.open(pdf_path)
-    document_page_count = len(document)
+    try:
+        document_page_count = len(document)
+    except TypeError:
+        document_page_count = sum(1 for _page in document)
     records: list[dict[str, Any]] = []
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
