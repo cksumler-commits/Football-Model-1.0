@@ -645,6 +645,55 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchone()[0], 1)
 
 
+    def test_source_archive_is_marked_preserved_when_no_review_is_needed(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-source-auto-preserve-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Timeline-only source game"),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "Timeout",
+                "event_type": "timeout",
+                "record_kind": "timeline",
+            }],
+            source_document_content="Original timeline-only source",
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.import_status, sd.intelligence_status
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                     AND sd.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                import_status, intelligence_status = cursor.fetchone()
+        self.assertEqual(import_status, "accepted")
+        self.assertEqual(intelligence_status, "preserved")
+
     def test_swac_multi_action_import_persists_one_play_and_possession_transition(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
