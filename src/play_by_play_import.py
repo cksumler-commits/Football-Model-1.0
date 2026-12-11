@@ -583,8 +583,15 @@ def parse_pdf_file(
                     pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
                     image = Image.open(io.BytesIO(pixmap.tobytes("png")))
                     ocr_text = pytesseract.image_to_string(image) or ""
+                    ocr_has_play_signals = bool(re.search(
+                        r"\b(?:rush|rushed|run|ran|pass|punt|kickoff|field goal|"
+                        r"touchdown|fumble|intercept|sack|penalty)\b",
+                        ocr_text,
+                        re.I,
+                    ))
                     if _clean(ocr_text) and (
                         not _clean(page_text)
+                        or (ocr_has_play_signals and not page_has_play_signals)
                         or len(_clean(ocr_text)) > len(_clean(page_text)) * 1.25
                     ):
                         page_text = ocr_text
