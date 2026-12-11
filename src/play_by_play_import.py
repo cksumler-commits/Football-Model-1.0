@@ -286,7 +286,16 @@ def parse_clipboard_text_with_report(
         parsed = list(csv.reader([line for _, line in nonempty], delimiter=delimiter))
         headers = [_clean(value) for value in parsed[0]]
         records = []
-        for row_index, row in enumerate(parsed[1:], start=1):
+        data_rows = parsed[1:]
+        for row_index, row in enumerate(data_rows, start=1):
+            _check_cancelled(cancel_check)
+            if row_index == 1 or row_index % 25 == 0 or row_index == len(data_rows):
+                _emit_progress(
+                    progress_callback,
+                    "Reading clipboard table rows",
+                    row_index,
+                    len(data_rows),
+                )
             values = [_clean(value) for value in row]
             if not any(values):
                 continue
@@ -552,8 +561,18 @@ def parse_pdf_file(
             # small amount of selectable text as proof the page was fully read.
             get_page_images = getattr(page, "get_images", None)
             page_has_images = bool(get_page_images(full=True)) if get_page_images else False
+            page_has_play_signals = bool(re.search(
+                r"\\b(?:rush|rushed|run|ran|pass|punt|kickoff|field goal|"
+                r"touchdown|fumble|intercept|sack|penalty)\\b",
+                page_text,
+                re.I,
+            ))
             needs_ocr = not _clean(page_text) or (
-                page_has_images and len(_clean(page_text)) < 240
+                page_has_images
+                and (
+                    len(_clean(page_text)) < 240
+                    or not page_has_play_signals
+                )
             )
             if needs_ocr:
                 try:
