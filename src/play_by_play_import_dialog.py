@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QProgressBar,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -30,6 +31,71 @@ from play_by_play_import import (
     parse_source,
     parse_clipboard_text,
 )
+
+
+class PlayByPlayImportWorker(QThread):
+    """Run extraction and database staging away from the Qt UI thread."""
+
+    progress = Signal(str)
+    succeeded = Signal(int, int)
+    failed = Signal(str)
+
+    def __init__(
+        self, connection_factory, organization_id, game_id, source_type, *,
+        text=None, url=None, pdf_path=None, source_reference=None,
+        source_url=None, source_file_name=None, created_by_user_id=None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.connection_factory = connection_factory
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.source_type = source_type
+        self.text = text
+        self.url = url
+        self.pdf_path = pdf_path
+        self.source_reference = source_reference
+        self.source_url = source_url
+        self.source_file_name = source_file_name
+        self.created_by_user_id = created_by_user_id
+
+    def _report_progress(self, message, _current=None, _total=None):
+        self.progress.emit(str(message))
+
+    def run(self):
+        try:
+            self._report_progress("Starting source extraction")
+            records = parse_source(
+                self.source_type,
+                text=self.text,
+                url=self.url,
+                pdf_path=self.pdf_path,
+                progress_callback=self._report_progress,
+                cancel_check=self.isInterruptionRequested,
+            )
+            if self.isInterruptionRequested():
+                raise InterruptedError("Play-by-play import was cancelled.")
+            self._report_progress(
+                f"Extracted {len(records)} records; interpreting players and teams"
+            )
+            batch_id = create_import_batch(
+                self.connection_factory,
+                self.organization_id,
+                self.game_id,
+                self.source_type,
+                records,
+                source_reference=self.source_reference,
+                source_url=self.source_url,
+                source_file_name=self.source_file_name,
+                created_by_user_id=self.created_by_user_id,
+                progress_callback=self._report_progress,
+                cancel_check=self.isInterruptionRequested,
+            )
+            self.succeeded.emit(batch_id, len(records))
+        except InterruptedError as error:
+            self.failed.emit(str(error))
+        except Exception as error:
+            self.failed.emit(f"{type(error).__name__}: {error}")
 
 
 class PlayByPlayImportDialog(QDialog):
@@ -50,6 +116,7 @@ class PlayByPlayImportDialog(QDialog):
         self.user_id = user_id
         self.batch_id = None
         self.pdf_path = None
+        self.import_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
@@ -98,7 +165,17 @@ class PlayByPlayImportDialog(QDialog):
         action_row.addWidget(self.parse_button)
         self.batch_label = QLabel("No import staged")
         action_row.addWidget(self.batch_label, 1)
+        self.cancel_import_button = QPushButton("Cancel Import")
+        self.cancel_import_button.setVisible(False)
+        self.cancel_import_button.clicked.connect(self._cancel_import)
+        action_row.addWidget(self.cancel_import_button)
         layout.addLayout(action_row)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setVisible(False)
+        layout.addWidget(self.progress_bar)
 
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels([
@@ -176,40 +253,42 @@ class PlayByPlayImportDialog(QDialog):
             self.pdf_path = path
             self.pdf_label.setText(Path(path).name)
 
-    def _parse_and_stage(self):
-        source_type = self.source_selector.currentData()
-        try:
-            if source_type == "website":
-                url = self.url_input.text().strip()
-                records = parse_source("website", url=url)
-                source_reference = url
-                source_url = url
-                source_file_name = None
-            elif source_type == "clipboard":
-                pasted = self.clipboard_input.toPlainText()
-                records = parse_source("clipboard", text=pasted)
-                source_reference = "clipboard paste"
-                source_url = None
-                source_file_name = None
-            else:
-                if not self.pdf_path:
-                    raise ValueError("Choose a PDF file first.")
-                records = parse_source("pdf", pdf_path=self.pdf_path)
-                source_reference = self.pdf_path
-                source_url = None
-                source_file_name = Path(self.pdf_path).name
+    def _set_import_busy(self, busy):
+        for widget in (
+            self.source_selector, self.url_input, self.clipboard_input,
+            self.pdf_button, self.parse_button,
+        ):
+            widget.setEnabled(not busy)
+        for button in (
+            self.accept_button, self.reject_button, self.correct_button,
+            self.refresh_button, self.resolve_player_button, self.close_button,
+        ):
+            button.setEnabled(not busy)
+        self.cancel_import_button.setVisible(busy)
+        self.cancel_import_button.setEnabled(busy)
+        self.progress_bar.setVisible(busy)
+        if not busy:
+            self.progress_bar.setRange(0, 1)
+            self.progress_bar.setValue(1)
 
-            self.batch_id = create_import_batch(
-                self.get_connection,
-                self.organization_id,
-                self.game_id,
-                source_type,
-                records,
-                source_reference=source_reference,
-                source_url=source_url,
-                source_file_name=source_file_name,
-                created_by_user_id=self.user_id,
-            )
+    def _cancel_import(self):
+        worker = self.import_worker
+        if worker is None or not worker.isRunning():
+            return
+        worker.requestInterruption()
+        self.cancel_import_button.setEnabled(False)
+        self.status_label.setText(
+            "Cancellation requested. Waiting for the current extraction or database step to finish safely..."
+        )
+
+    def _on_import_progress(self, message):
+        self.status_label.setText(message)
+
+    def _on_import_succeeded(self, batch_id, record_count):
+        self.batch_id = batch_id
+        self._set_import_busy(False)
+        self.import_worker = None
+        try:
             with self.get_connection() as connection:
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -230,12 +309,9 @@ class PlayByPlayImportDialog(QDialog):
                 if detected_names
                 else "No explicit game-team aliases detected in source text."
             )
-            unresolved_team_names = (
-                metadata.get("unresolved_team_references") or []
-            )
+            unresolved_team_names = metadata.get("unresolved_team_references") or []
             unresolved_team_summary = (
-                " Unresolved team labels: "
-                + " / ".join(unresolved_team_names)
+                " Unresolved team labels: " + " / ".join(unresolved_team_names)
                 + ". Add or correct team aliases in Team Management."
                 if unresolved_team_names else ""
             )
@@ -245,15 +321,77 @@ class PlayByPlayImportDialog(QDialog):
                 if warnings else ""
             )
             self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(records)} source records staged. "
+                f"Import #{self.batch_id} — {record_count} source records staged. "
                 f"{team_summary}{unresolved_team_summary}{warning_summary}"
             )
             self.refresh_review()
         except Exception as error:
             QMessageBox.critical(
-                self, "Play-by-Play Import Error",
-                f"Could not stage this source.\\n\\n{error}",
+                self, "Import Review Error",
+                f"The batch was staged, but its review summary could not be loaded.\\n\\n{error}",
             )
+
+    def _on_import_failed(self, message):
+        self._set_import_busy(False)
+        self.import_worker = None
+        self.status_label.setText(message)
+        if "cancelled" not in message.casefold():
+            QMessageBox.critical(
+                self, "Play-by-Play Import Error",
+                f"Could not stage this source.\\n\\n{message}",
+            )
+
+    def _parse_and_stage(self):
+        if self.import_worker is not None and self.import_worker.isRunning():
+            return
+        source_type = self.source_selector.currentData()
+        if source_type == "website":
+            url = self.url_input.text().strip()
+            if not url:
+                QMessageBox.information(self, "Website Required", "Paste the play-by-play URL first.")
+                return
+            worker_values = {"url": url, "source_reference": url, "source_url": url}
+        elif source_type == "clipboard":
+            pasted = self.clipboard_input.toPlainText()
+            if not pasted.strip():
+                QMessageBox.information(self, "Clipboard Text Required", "Paste play-by-play text first.")
+                return
+            worker_values = {"text": pasted, "source_reference": "clipboard paste"}
+        else:
+            if not self.pdf_path:
+                QMessageBox.information(self, "PDF Required", "Choose a PDF file first.")
+                return
+            worker_values = {
+                "pdf_path": self.pdf_path,
+                "source_reference": self.pdf_path,
+                "source_file_name": Path(self.pdf_path).name,
+            }
+
+        self._set_import_busy(True)
+        self.status_label.setText("Starting play-by-play extraction...")
+        self.batch_label.setText("Import in progress...")
+        self.import_worker = PlayByPlayImportWorker(
+            self.get_connection, self.organization_id, self.game_id, source_type,
+            created_by_user_id=self.user_id, parent=self, **worker_values,
+        )
+        self.import_worker.progress.connect(self._on_import_progress)
+        self.import_worker.succeeded.connect(self._on_import_succeeded)
+        self.import_worker.failed.connect(self._on_import_failed)
+        self.import_worker.finished.connect(self.import_worker.deleteLater)
+        self.import_worker.start()
+
+    def reject(self):
+        if self.import_worker is not None and self.import_worker.isRunning():
+            self._cancel_import()
+            return
+        super().reject()
+
+    def closeEvent(self, event):
+        if self.import_worker is not None and self.import_worker.isRunning():
+            self._cancel_import()
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def refresh_review(self):
         if self.batch_id is None:
