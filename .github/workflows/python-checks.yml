@@ -241,7 +241,7 @@ jobs:
           if (
               not first
               or second
-              or first[-1] != "009_play_action_model.inline"
+              or first[-1] != "010_source_document_archive.inline"
           ):
               raise SystemExit(
                   f"Desktop migration idempotence or game-cascade migration failed: "
@@ -279,6 +279,7 @@ jobs:
               "play_import_participant_candidates",
               "play_import_record_play_links",
               "play_import_reconciliations",
+              "source_documents",
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:
@@ -320,6 +321,13 @@ jobs:
               "plays": {"event_type", "possession_team_id"},
               "play_participants": {"data_origin"},
               "players": {"needs_identity_review", "identity_review_notes"},
+              "play_import_batches": {"source_document_id"},
+              "play_import_source_records": {"source_document_id", "source_locator"},
+              "source_documents": {
+                  "content_sha256", "content_encoding", "content_bytes",
+                  "original_size_bytes", "compressed_size_bytes",
+                  "intelligence_status", "expires_at",
+              },
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:
