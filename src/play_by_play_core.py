@@ -189,7 +189,15 @@ def normalize_event(record: Mapping[str, Any], source_order: int | None = None) 
     # "run" or "pass" is only a fallback; it must never turn a no-play,
     # penalty, timeout, or other administrative event into a scrimmage play.
     explicit_type = _first_present(record, "event_type")
-    event_type = classify_event(description, explicit_type)
+    explicit_key = _normalized_text(explicit_type).replace(" ", "_")
+    if explicit_key in {"run", "pass"}:
+        # Generic run/pass labels are not more authoritative than the text's
+        # no-play, penalty, timeout, or special-teams event classification.
+        event_type = classify_event(description)
+        if event_type == EVENT_UNKNOWN:
+            event_type = EVENT_SCRIMMAGE
+    else:
+        event_type = classify_event(description, explicit_type)
     if event_type == EVENT_UNKNOWN:
         play_type_hint = _normalized_text(_first_present(record, "play_type"))
         if play_type_hint in {"run", "pass", "scrimmage"}:
