@@ -8028,9 +8028,11 @@ if __name__ == "__main__":
         backup_worker.completed.connect(backup_thread.quit)
         backup_worker.completed.connect(backup_worker.deleteLater)
         backup_thread.finished.connect(backup_thread.deleteLater)
-        backup_thread.finished.connect(
-            lambda: setattr(window, "_startup_backup_thread", None)
-        )
+        def release_backup_references():
+            window._startup_backup_thread = None
+            window._startup_backup_worker = None
+
+        backup_thread.finished.connect(release_backup_references)
         window._startup_backup_thread = backup_thread
         window._startup_backup_worker = backup_worker
         backup_thread.start()
