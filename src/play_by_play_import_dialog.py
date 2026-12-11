@@ -266,6 +266,8 @@ class PlayByPlayImportDialog(QDialog):
         self._archive_worker.completed.connect(self._archive_thread.quit)
         self._archive_worker.failed.connect(self._archive_thread.quit)
         self._archive_thread.finished.connect(self._source_archive_thread_finished)
+        self._archive_thread.finished.connect(self._archive_worker.deleteLater)
+        self._archive_thread.finished.connect(self._archive_thread.deleteLater)
         self._archive_thread.start()
 
     def _cancel_source_archive_maintenance(self):
@@ -595,7 +597,10 @@ class PlayByPlayImportDialog(QDialog):
         review_running = (
             self._review_thread is not None and self._review_thread.isRunning()
         )
-        if import_running or review_running:
+        archive_running = (
+            self._archive_thread is not None and self._archive_thread.isRunning()
+        )
+        if import_running or review_running or archive_running:
             if import_running:
                 self._cancel_import()
             if review_running:
@@ -603,6 +608,8 @@ class PlayByPlayImportDialog(QDialog):
                 self.status_label.setText(
                     "Stopping after the current review decision finishes..."
                 )
+            if archive_running:
+                self._cancel_source_archive_maintenance()
             event.ignore()
             return
         event.accept()
