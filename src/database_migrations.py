@@ -23,6 +23,8 @@ INLINE_MIGRATIONS = (
             source_record_id BIGINT REFERENCES play_import_source_records(id) ON DELETE SET NULL,
             action_sequence INTEGER NOT NULL CHECK (action_sequence > 0),
             action_type VARCHAR(64) NOT NULL,
+            data_origin VARCHAR(32) NOT NULL DEFAULT 'play_by_play_import'
+                CHECK (data_origin IN ('play_by_play_import', 'manual', 'coach_adjusted')),
             action_detail TEXT,
             yards NUMERIC(10, 2),
             field_position_before TEXT,
