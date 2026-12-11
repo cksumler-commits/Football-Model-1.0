@@ -9,6 +9,87 @@ from database import get_connection
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 MIGRATION_TABLE = "football_model_schema_migrations"
 
+# Kept inline because this project explicitly avoids adding project files.
+# The migration is versioned and checksummed exactly like the SQL-file history.
+INLINE_MIGRATIONS = (
+    (
+        "009_play_action_model.inline",
+        r"""
+        CREATE TABLE IF NOT EXISTS play_actions (
+            id BIGSERIAL PRIMARY KEY,
+            organization_id INTEGER NOT NULL REFERENCES organizations(id),
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            play_id INTEGER NOT NULL REFERENCES plays(id) ON DELETE CASCADE,
+            source_record_id BIGINT REFERENCES play_import_source_records(id) ON DELETE SET NULL,
+            action_sequence INTEGER NOT NULL CHECK (action_sequence > 0),
+            action_type VARCHAR(64) NOT NULL,
+            data_origin VARCHAR(32) NOT NULL DEFAULT 'play_by_play_import'
+                CHECK (data_origin IN ('play_by_play_import', 'manual', 'coach_adjusted')),
+            action_detail TEXT,
+            yards NUMERIC(10, 2),
+            field_position_before TEXT,
+            field_position_after TEXT,
+            possession_team_before_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+            possession_team_after_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+            possession_transition_reason VARCHAR(64),
+            possession_transition_confidence NUMERIC(5, 4)
+                CHECK (possession_transition_confidence IS NULL OR
+                       possession_transition_confidence BETWEEN 0 AND 1),
+            source_context_before TEXT,
+            source_context_after TEXT,
+            source_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT play_actions_play_sequence_uq
+                UNIQUE (organization_id, play_id, action_sequence)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_play_actions_play_sequence
+            ON play_actions (organization_id, game_id, play_id, action_sequence);
+
+        CREATE TABLE IF NOT EXISTS play_action_participants (
+            id BIGSERIAL PRIMARY KEY,
+            organization_id INTEGER NOT NULL REFERENCES organizations(id),
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            play_id INTEGER NOT NULL REFERENCES plays(id) ON DELETE CASCADE,
+            action_id BIGINT NOT NULL REFERENCES play_actions(id) ON DELETE CASCADE,
+            source_record_id BIGINT REFERENCES play_import_source_records(id) ON DELETE SET NULL,
+            participant_candidate_id BIGINT
+                REFERENCES play_import_participant_candidates(id) ON DELETE SET NULL,
+            game_player_participation_id BIGINT
+                REFERENCES game_player_participation(id) ON DELETE SET NULL,
+            player_id INTEGER REFERENCES players(id) ON DELETE SET NULL,
+            team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+            source_player_name TEXT NOT NULL DEFAULT '',
+            source_jersey_number VARCHAR(12),
+            participant_role VARCHAR(64),
+            side_of_ball VARCHAR(24) NOT NULL DEFAULT 'unknown',
+            match_status VARCHAR(24) NOT NULL DEFAULT 'unmatched',
+            confidence NUMERIC(5, 4) NOT NULL DEFAULT 0
+                CHECK (confidence BETWEEN 0 AND 1),
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT play_action_participants_side_check
+                CHECK (side_of_ball IN ('offense', 'defense', 'special_teams', 'unknown')),
+            CONSTRAINT play_action_participants_match_check
+                CHECK (match_status IN ('matched', 'ambiguous', 'unmatched', 'confirmed', 'rejected')),
+            CONSTRAINT play_action_participants_action_identity_uq
+                UNIQUE (action_id, source_player_name, participant_role)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_play_action_participants_play
+            ON play_action_participants (organization_id, game_id, play_id, action_id);
+        CREATE INDEX IF NOT EXISTS idx_play_action_participants_player
+            ON play_action_participants (organization_id, player_id)
+            WHERE player_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_play_actions_source_record
+            ON play_actions (organization_id, source_record_id)
+            WHERE source_record_id IS NOT NULL;
+        """
+    ),
+)
+
 
 def apply_database_migrations(connection_factory=get_connection):
     """Apply each new SQL migration exactly once, refusing changed history."""
@@ -58,6 +139,33 @@ def apply_database_migrations(connection_factory=get_connection):
                         INSERT INTO {MIGRATION_TABLE} (version, checksum)
                         VALUES (%s, %s)
                         """,
+                        (version, checksum),
+                    )
+            applied.append(version)
+
+
+        for version, sql in INLINE_MIGRATIONS:
+            checksum = sha256(sql.encode("utf-8")).hexdigest()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT checksum FROM {MIGRATION_TABLE} WHERE version = %s",
+                    (version,),
+                )
+                row = cursor.fetchone()
+
+            if row is not None:
+                if row[0] != checksum:
+                    raise RuntimeError(
+                        f"Applied migration {version} was modified. "
+                        "Add a new migration version instead of editing applied SQL."
+                    )
+                continue
+
+            with connection.transaction():
+                with connection.cursor() as cursor:
+                    cursor.execute(sql)
+                    cursor.execute(
+                        f"INSERT INTO {MIGRATION_TABLE} (version, checksum) VALUES (%s, %s)",
                         (version, checksum),
                     )
             applied.append(version)

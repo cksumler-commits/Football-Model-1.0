@@ -420,6 +420,232 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, game_id, play_ids[0]),
                 )
                 self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute(
+                    """
+                    SELECT COUNT(*), MIN(action_type)
+                    FROM play_actions
+                    WHERE organization_id = %s AND game_id = %s
+                      AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                action_count, action_type = cursor.fetchone()
+                self.assertEqual(action_count, 1)
+                self.assertEqual(action_type, "rush_or_ball_advance")
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND game_id = %s
+                      AND play_id = %s
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+
+
+    def test_swac_multi_action_import_persists_one_play_and_possession_transition(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("swac-action-sequence-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                pvu_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Alabama A&M", "AMU"),
+                )
+                amu_team_id = cursor.fetchone()[0]
+
+                roster_ids = {}
+                for team_id, season in ((pvu_team_id, 2026), (amu_team_id, 2026)):
+                    cursor.execute(
+                        """
+                        INSERT INTO team_rosters (
+                            organization_id, team_id, season, status
+                        ) VALUES (%s, %s, %s, 'active') RETURNING id
+                        """,
+                        (organization_id, team_id, season),
+                    )
+                    roster_ids[team_id] = cursor.fetchone()[0]
+
+                players = [
+                    (pvu_team_id, "Trey Carter", "Trey", "Carter", "21"),
+                    (amu_team_id, "Deon Williams", "Deon", "Williams", "54"),
+                    (amu_team_id, "Jordan Robinson", "Jordan", "Robinson", "53"),
+                    (amu_team_id, "Paul Clendenin", "Paul", "Clendenin", "13"),
+                ]
+                for team_id, full_name, first_name, last_name, jersey in players:
+                    cursor.execute(
+                        """
+                        INSERT INTO players (
+                            organization_id, full_name, first_name, last_name
+                        ) VALUES (%s, %s, %s, %s) RETURNING id
+                        """,
+                        (organization_id, full_name, first_name, last_name),
+                    )
+                    player_id = cursor.fetchone()[0]
+                    cursor.execute(
+                        """
+                        INSERT INTO roster_memberships (
+                            organization_id, roster_id, player_id, jersey_number
+                        ) VALUES (%s, %s, %s, %s)
+                        """,
+                        (organization_id, roster_ids[team_id], player_id, jersey),
+                    )
+
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "SWAC action sequence game",
+                        pvu_team_id, amu_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        description = (
+            "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
+            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
+            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
+            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
+            "gain to the PVU02 (#19 D.McDaniel)"
+        )
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": description,
+                "quarter": 4,
+                "game_time": "00:42",
+                "down": 1,
+                "distance": 10,
+                "possession_team_name": "Prairie View A&M",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                reconciliation_id = cursor.fetchone()[0]
+
+        apply_reconciliation_decision(
+            get_connection,
+            organization_id,
+            reconciliation_id,
+            "accepted",
+            apply_participants=True,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, possession_team_id
+                    FROM plays
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                plays = cursor.fetchall()
+                self.assertEqual(len(plays), 1)
+                play_id, initial_possession_team_id = plays[0]
+                self.assertEqual(initial_possession_team_id, pvu_team_id)
+
+                cursor.execute(
+                    """
+                    SELECT action_sequence, action_type,
+                           possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason, field_position_after
+                    FROM play_actions
+                    WHERE organization_id = %s AND game_id = %s AND play_id = %s
+                    ORDER BY action_sequence
+                    """,
+                    (organization_id, game_id, play_id),
+                )
+                actions = cursor.fetchall()
+
+                self.assertEqual(
+                    [row[1] for row in actions],
+                    [
+                        "rush_or_ball_advance",
+                        "fumble",
+                        "forced_fumble",
+                        "fumble_recovery",
+                        "fumble_or_interception_return",
+                        "lateral",
+                        "lateral_reception",
+                    ],
+                )
+                self.assertEqual(
+                    [row[0] for row in actions],
+                    list(range(1, 8)),
+                )
+                recovery = actions[3]
+                self.assertEqual(recovery[2], pvu_team_id)
+                self.assertEqual(recovery[3], amu_team_id)
+                self.assertEqual(recovery[4], "fumble_recovery")
+                self.assertEqual(actions[4][5], "PVU37")
+                self.assertEqual(actions[6][5], "PVU02")
+
+                cursor.execute(
+                    """
+                    SELECT source_player_name, participant_role, match_status,
+                           team_id, player_id
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND game_id = %s AND play_id = %s
+                    ORDER BY action_id, id
+                    """,
+                    (organization_id, game_id, play_id),
+                )
+                action_participants = cursor.fetchall()
+                matched_action_participants = [
+                    item for item in action_participants
+                    if item[2] in {"matched", "confirmed"}
+                ]
+                self.assertEqual(
+                    len(matched_action_participants), 7,
+                    msg=f"Action participant resolution: {action_participants!r}",
+                )
+
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM player_stat_credits
+                    WHERE organization_id = %s AND game_id = %s AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_id),
+                )
+                self.assertGreaterEqual(cursor.fetchone()[0], 6)
+
 
     def test_pbp_role_import_does_not_overwrite_coach_owned_role(self):
         with get_connection() as connection:
@@ -1210,21 +1436,68 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                         side_of_ball, match_status, confidence, notes
                     )
                     VALUES (
-                        %s, %s, %s, '21', 'Thomas Carter', 'ball_carrier',
-                        'offense', 'ambiguous', 0.5, 'Duplicate roster identity.'
+                        %s, %s, %s, '21', 'Thomas Carter', 'fumble_recovery',
+                        'defense', 'ambiguous', 0.5, 'Duplicate roster identity.'
                     )
                     RETURNING id
                     """,
                     (organization_id, game_id, source_record_id),
                 )
                 candidate_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO plays (
+                        organization_id, game_id, game_name, play_number,
+                        event_type, possession_team_id, result_reason
+                    )
+                    VALUES (%s, %s, %s, 1, 'scrimmage', %s, 'Fumble recovery')
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, game_id,
+                        "Manual player resolution game", home_team_id,
+                    ),
+                )
+                play_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_actions (
+                        organization_id, game_id, play_id, source_record_id,
+                        action_sequence, action_type,
+                        possession_team_before_id, possession_team_after_id
+                    )
+                    VALUES (%s, %s, %s, %s, 1, 'fumble_recovery', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, game_id, play_id, source_record_id,
+                        home_team_id, home_team_id,
+                    ),
+                )
+                action_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO play_action_participants (
+                        organization_id, game_id, play_id, action_id,
+                        source_record_id, participant_candidate_id,
+                        source_player_name, source_jersey_number,
+                        participant_role, side_of_ball, match_status, confidence
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, 'Thomas Carter', '21',
+                            'fumble_recovery', 'defense', 'ambiguous', 0.5)
+                    """,
+                    (
+                        organization_id, game_id, play_id, action_id,
+                        source_record_id, candidate_id,
+                    ),
+                )
 
         result = resolve_existing_player_candidate(
             get_connection,
             organization_id,
             candidate_id,
             player_id,
-            home_team_id,
+            away_team_id,
         )
 
         with get_connection() as connection:
@@ -1249,13 +1522,39 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id,),
                 )
                 identity_count = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    SELECT player_id, team_id, match_status, confidence
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND participant_candidate_id = %s
+                    """,
+                    (organization_id, candidate_id),
+                )
+                action_participant = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason
+                    FROM play_actions
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+                possession_transition = cursor.fetchone()
 
         self.assertEqual(candidate[0], "confirmed")
         self.assertEqual(candidate[1], player_id)
-        self.assertEqual(candidate[2], home_team_id)
+        self.assertEqual(candidate[2], away_team_id)
         self.assertIsNotNone(candidate[3])
         self.assertEqual(float(candidate[4]), 1.0)
         self.assertEqual(identity_count, 1)
+        self.assertEqual(action_participant[0], player_id)
+        self.assertEqual(action_participant[1], away_team_id)
+        self.assertEqual(action_participant[2], "confirmed")
+        self.assertEqual(float(action_participant[3]), 1.0)
+        self.assertEqual(possession_transition[0], home_team_id)
+        self.assertEqual(possession_transition[1], away_team_id)
+        self.assertEqual(possession_transition[2], "fumble_recovery")
         self.assertTrue(result["manually_resolved"])
 
 

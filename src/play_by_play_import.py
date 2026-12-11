@@ -354,9 +354,32 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
     }
 
 
+
+def _attach_source_coverage(records, report, extraction_mode=None):
+    """Copy compact document-level extraction coverage onto staged records."""
+    summary = {
+        "source_line_count": int(report.get("source_line_count") or 0),
+        "covered_line_count": int(report.get("covered_line_count") or 0),
+        "ignored_line_count": len(report.get("ignored_lines") or []),
+        "unclassified_record_count": int(
+            report.get("unclassified_record_count") or 0
+        ),
+        "coverage_complete": bool(report.get("coverage_complete", False)),
+        "record_coverage_complete": bool(report.get("record_coverage_complete", report.get("coverage_complete", False))),
+        "source_retained": bool(report.get("source_retained", True)),
+        "extraction_mode": extraction_mode or report.get("extraction_mode"),
+    }
+    for record in records:
+        record["source_coverage"] = dict(summary)
+    return records
+
+
 def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable parser."""
-    return parse_clipboard_text_with_report(text)["records"]
+    report = parse_clipboard_text_with_report(text)
+    return _attach_source_coverage(
+        report["records"], report, extraction_mode="clipboard_text"
+    )
 
 
 def parse_website_html_with_report(html: str) -> dict[str, Any]:
@@ -406,6 +429,7 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
             "covered_line_count": len([line for line in source_text.splitlines() if line.strip()]),
             "ignored_lines": [],
             "coverage_complete": True,
+            "record_coverage_complete": False,
             "source_retained": True,
             "extraction_mode": "html_tables",
         }
@@ -424,7 +448,10 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
 
 def parse_website_html(html: str) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable HTML parser."""
-    return parse_website_html_with_report(html)["records"]
+    report = parse_website_html_with_report(html)
+    return _attach_source_coverage(
+        report["records"], report, extraction_mode=report.get("extraction_mode", "website_html")
+    )
 
 
 def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
@@ -441,6 +468,10 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
     document = fitz.open(pdf_path)
+    try:
+        document_page_count = len(document)
+    except TypeError:
+        document_page_count = sum(1 for _page in document)
     records: list[dict[str, Any]] = []
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
@@ -521,11 +552,27 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         page_number for page_number, _page_text in page_texts
         if page_number not in pages_with_play_rows
     )
+    ocr_pages = sorted({
+        record.get("source_page")
+        for record in records
+        if record.get("source_extraction_mode") == "pdf_ocr"
+    })
+    coverage = {
+        "page_count": document_page_count,
+        "readable_page_count": len(page_texts),
+        "pages_with_play_rows": pages_with_records,
+        "pages_without_play_rows": pages_without_records,
+        "ocr_pages": ocr_pages,
+        "unreadable_pages": unreadable_pages,
+        "coverage_complete": len(page_texts) == document_page_count,
+        "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+    }
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
+        record["source_coverage"] = dict(coverage)
     return records
 
 
@@ -558,7 +605,7 @@ def _parse_website_text_fallback(html: str) -> list[dict[str, Any]]:
         record["source_visible_text"] = visible_text
         record["source_extraction_mode"] = "html_text_fallback"
         record["source_sequence"] = record.get("source_line_start") or index
-    return records
+    return _attach_source_coverage(records, report, extraction_mode="html_text_fallback")
 
 
 def _merge_website_record_sets(
@@ -854,6 +901,24 @@ def _extract_action_sequence(
             re.I,
         )
         reference = text[start:end]
+        interception_prefix = bool(
+            re.search(r"\b(?:intercepted by|interception by)\b", action_prefix)
+        )
+        if role == "defensive_returner" and interception_prefix:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "interception",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_role": "interceptor",
+                "side_of_ball": "defense",
+                "yards": None,
+                "field_position": None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[:180]),
+                "_source_offset": start - 1,
+            })
         actions.append({
             "action_sequence": len(actions) + 1,
             "action_type": (
@@ -2147,6 +2212,18 @@ def create_import_batch(
                             for record in records
                             if _clean(record.get("source_extraction_mode"))
                         }),
+                        "extraction_coverage": next(
+                            (
+                                dict(record.get("source_coverage"))
+                                for record in records
+                                if isinstance(record.get("source_coverage"), Mapping)
+                            ),
+                            {
+                                "record_count": len(records),
+                                "coverage_complete": False,
+                                "reason": "Source adapter did not provide a coverage report.",
+                            },
+                        ),
                     }),
                     batch_id, organization_id,
                 ),
@@ -2189,7 +2266,13 @@ def create_import_batch(
                             )
                         else:
                             candidate["team_id"] = referenced_team_id
-                            candidate["team_name"] = team_resolution["team_name"]
+                            candidate["team_name"] = next(
+                                (
+                                    team["name"] for team in game_teams
+                                    if team["id"] == referenced_team_id
+                                ),
+                                None,
+                            )
                     elif team_resolution["status"] == "ambiguous":
                         unresolved_team_references.add(team_reference)
                         candidate["match_status"] = "ambiguous"
@@ -2856,10 +2939,16 @@ def create_missing_player_from_candidate(
                     )
                     participation_id = cur.fetchone()[0]
 
+                resolution_note = (
+                    "New player identity created and flagged for verification."
+                    if is_new_player
+                    else "Existing player identity added to the selected seasonal roster."
+                )
                 cur.execute(
                     """
                     UPDATE play_import_participant_candidates
                     SET match_status = 'confirmed',
+                        confidence = 1.0,
                         game_player_participation_id = %s,
                         player_id = %s,
                         team_id = %s,
@@ -2870,13 +2959,29 @@ def create_missing_player_from_candidate(
                     """,
                     (
                         participation_id, player_id, team_id, reviewer_user_id,
-                        (
-                            "New player identity created and flagged for verification."
-                            if is_new_player
-                            else "Existing player identity added to the selected seasonal roster."
-                        ),
-                        participant_candidate_id, organization_id,
+                        resolution_note, participant_candidate_id, organization_id,
                     ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        match_status = 'confirmed',
+                        confidence = 1.0,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        participation_id, player_id, team_id, resolution_note,
+                        organization_id, participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
                 )
                 return {
                     "player_id": player_id,
@@ -2964,6 +3069,28 @@ def resolve_existing_player_candidate(
                         participant_candidate_id,
                         organization_id,
                     ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        match_status = 'confirmed',
+                        confidence = 1.0,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        result["participation_id"], result["player_id"],
+                        result["team_id"], note, organization_id,
+                        participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
                 )
                 cur.execute(
                     """
@@ -3203,6 +3330,281 @@ def _persist_participant_stat_credits(
         )
         inserted += 1
     return inserted
+
+
+
+def _persist_play_action_sequence(
+    cur,
+    organization_id: int,
+    game_id: int,
+    play_id: int,
+    source_record_id: int,
+    event: Mapping[str, Any],
+):
+    """Persist the ordered actions and their independent participant links.
+
+    This layer is intentionally separate from play_participants and stat
+    credits: one player may perform several actions in one play, and an
+    action may remain linked to an unresolved source identity for review.
+    """
+    actions = event.get("action_sequence") or []
+    if not isinstance(actions, list):
+        return 0
+
+    cur.execute(
+        """
+        DELETE FROM play_actions
+        WHERE organization_id = %s AND game_id = %s
+          AND play_id = %s
+          AND data_origin = 'play_by_play_import'
+        """,
+        (organization_id, game_id, play_id),
+    )
+    cur.execute(
+        """
+        SELECT
+            id, source_player_name, source_jersey_number, role_guess,
+            side_of_ball, match_status, confidence,
+            game_player_participation_id, player_id, team_id, notes
+        FROM play_import_participant_candidates
+        WHERE organization_id = %s AND game_id = %s
+          AND source_record_id = %s
+          AND (play_id = %s OR play_id IS NULL)
+        ORDER BY id
+        """,
+        (organization_id, game_id, source_record_id, play_id),
+    )
+    candidate_rows = cur.fetchall()
+    candidates_by_identity = {}
+    for row in candidate_rows:
+        key = (
+            _clean(row[1]).casefold(),
+            _clean(row[3]).casefold(),
+        )
+        candidates_by_identity.setdefault(key, []).append(row)
+
+    current_possession = event.get("possession_team_id")
+    previous_spot = _clean(event.get("yardline")) or None
+    persisted = 0
+    for index, action in enumerate(actions, start=1):
+        if not isinstance(action, Mapping):
+            continue
+        sequence = int(action.get("action_sequence") or index)
+        action_type = _clean(action.get("action_type")) or "unclassified"
+        role = _clean(action.get("participant_role")) or None
+        source_name = _clean(action.get("source_player_name"))
+        jersey = _clean(action.get("jersey_number")) or None
+        match_key = (source_name.casefold(), (role or "").casefold())
+        possible = candidates_by_identity.get(match_key, [])
+        # One source candidate may perform the same role more than once in a
+        # single play (for example, carry then fumble); retain that identity.
+        candidate = possible[0] if possible else None
+
+        candidate_id = candidate[0] if candidate else None
+        participation_id = candidate[7] if candidate else None
+        player_id = candidate[8] if candidate else None
+        team_id = candidate[9] if candidate else None
+        match_status = candidate[5] if candidate else (
+            "unmatched" if source_name or role else "unmatched"
+        )
+        confidence = float(candidate[6] or 0) if candidate else 0.0
+        side = candidate[4] if candidate else (
+            _clean(action.get("side_of_ball")) or "unknown"
+        )
+        notes = candidate[10] if candidate else None
+
+        possession_before = current_possession
+        possession_after = current_possession
+        transition_reason = None
+        transition_confidence = None
+        if (
+            role in {"fumble_recovery", "interceptor"}
+            and team_id is not None
+            and current_possession is not None
+            and int(team_id) != int(current_possession)
+            and match_status in {"matched", "confirmed"}
+        ):
+            possession_after = team_id
+            transition_reason = (
+                "interception" if role == "interceptor" else "fumble_recovery"
+            )
+            transition_confidence = confidence
+            current_possession = team_id
+
+        field_spot = _clean(action.get("field_position")) or None
+        cur.execute(
+            """
+            INSERT INTO play_actions (
+                organization_id, game_id, play_id, source_record_id,
+                action_sequence, action_type, action_detail, yards,
+                field_position_before, field_position_after,
+                possession_team_before_id, possession_team_after_id,
+                possession_transition_reason, possession_transition_confidence,
+                source_context_before, source_context_after, source_payload
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s::jsonb
+            )
+            ON CONFLICT (organization_id, play_id, action_sequence)
+            DO UPDATE SET
+                source_record_id = EXCLUDED.source_record_id,
+                action_type = EXCLUDED.action_type,
+                action_detail = EXCLUDED.action_detail,
+                yards = EXCLUDED.yards,
+                field_position_before = EXCLUDED.field_position_before,
+                field_position_after = EXCLUDED.field_position_after,
+                possession_team_before_id = EXCLUDED.possession_team_before_id,
+                possession_team_after_id = EXCLUDED.possession_team_after_id,
+                possession_transition_reason = EXCLUDED.possession_transition_reason,
+                possession_transition_confidence = EXCLUDED.possession_transition_confidence,
+                source_context_before = EXCLUDED.source_context_before,
+                source_context_after = EXCLUDED.source_context_after,
+                source_payload = EXCLUDED.source_payload,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING id
+            """,
+            (
+                organization_id, game_id, play_id, source_record_id,
+                sequence, action_type, action.get("participant_reference"),
+                action.get("yards"), previous_spot, field_spot,
+                possession_before, possession_after, transition_reason,
+                transition_confidence, action.get("source_context_before"),
+                action.get("source_context_after"),
+                json.dumps(dict(action), ensure_ascii=False, default=str),
+            ),
+        )
+        action_id = cur.fetchone()[0]
+        previous_spot = field_spot or previous_spot
+
+        if source_name or candidate is not None:
+            cur.execute(
+                """
+                INSERT INTO play_action_participants (
+                    organization_id, game_id, play_id, action_id,
+                    source_record_id, participant_candidate_id,
+                    game_player_participation_id, player_id, team_id,
+                    source_player_name, source_jersey_number,
+                    participant_role, side_of_ball, match_status,
+                    confidence, notes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (
+                    action_id, source_player_name, participant_role
+                )
+                DO UPDATE SET
+                    participant_candidate_id = EXCLUDED.participant_candidate_id,
+                    game_player_participation_id = EXCLUDED.game_player_participation_id,
+                    player_id = EXCLUDED.player_id,
+                    team_id = EXCLUDED.team_id,
+                    source_jersey_number = EXCLUDED.source_jersey_number,
+                    side_of_ball = EXCLUDED.side_of_ball,
+                    match_status = EXCLUDED.match_status,
+                    confidence = EXCLUDED.confidence,
+                    notes = EXCLUDED.notes,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    organization_id, game_id, play_id, action_id,
+                    source_record_id, candidate_id, participation_id,
+                    player_id, team_id, source_name, jersey, role, side,
+                    match_status, confidence, notes,
+                ),
+            )
+        persisted += 1
+    return persisted
+
+
+
+def _refresh_action_possession_transitions_for_candidate(
+    cur,
+    organization_id: int,
+    participant_candidate_id: int,
+):
+    """Re-evaluate ordered possession changes after a player identity is resolved."""
+    cur.execute(
+        """
+        SELECT DISTINCT play_id
+        FROM play_action_participants
+        WHERE organization_id = %s
+          AND participant_candidate_id = %s
+          AND play_id IS NOT NULL
+        """,
+        (organization_id, participant_candidate_id),
+    )
+    play_ids = [row[0] for row in cur.fetchall()]
+    for play_id in play_ids:
+        cur.execute(
+            """
+            SELECT
+                a.id,
+                a.action_sequence,
+                a.possession_team_before_id,
+                transition.participant_role,
+                transition.team_id,
+                transition.match_status,
+                transition.confidence
+            FROM play_actions a
+            LEFT JOIN LATERAL (
+                SELECT
+                    ap.participant_role,
+                    ap.team_id,
+                    ap.match_status,
+                    ap.confidence
+                FROM play_action_participants ap
+                WHERE ap.organization_id = a.organization_id
+                  AND ap.action_id = a.id
+                  AND ap.participant_role IN ('fumble_recovery', 'interceptor')
+                ORDER BY
+                    CASE WHEN ap.match_status IN ('matched', 'confirmed')
+                         THEN 0 ELSE 1 END,
+                    ap.id
+                LIMIT 1
+            ) transition ON TRUE
+            WHERE a.organization_id = %s AND a.play_id = %s
+            ORDER BY a.action_sequence
+            """,
+            (organization_id, play_id),
+        )
+        actions = cur.fetchall()
+        if not actions:
+            continue
+        current_possession = actions[0][2]
+        for action_id, _sequence, _old_before, role, team_id, match_status, confidence in actions:
+            possession_before = current_possession
+            possession_after = current_possession
+            transition_reason = None
+            transition_confidence = None
+            if (
+                role in {"fumble_recovery", "interceptor"}
+                and team_id is not None
+                and current_possession is not None
+                and int(team_id) != int(current_possession)
+                and match_status in {"matched", "confirmed"}
+            ):
+                possession_after = team_id
+                transition_reason = (
+                    "interception" if role == "interceptor" else "fumble_recovery"
+                )
+                transition_confidence = float(confidence or 0)
+                current_possession = team_id
+            cur.execute(
+                """
+                UPDATE play_actions
+                SET possession_team_before_id = %s,
+                    possession_team_after_id = %s,
+                    possession_transition_reason = %s,
+                    possession_transition_confidence = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    possession_before, possession_after, transition_reason,
+                    transition_confidence, action_id, organization_id,
+                ),
+            )
+
 
 
 def _recalculate_team_game_stats(
@@ -3695,6 +4097,15 @@ def _apply_split_correction(
                     candidate["role_guess"], reviewer_user_id,
                     side_of_ball=candidate["side_of_ball"],
                 )
+
+        action_event = _event_payload(normalized_event)
+        action_event["possession_team_id"] = _resolve_possession_team_id(
+            cur, organization_id, action_event.get("possession_team_name"), game_id
+        )
+        _persist_play_action_sequence(
+            cur, organization_id, game_id, play_id,
+            source_record_id, action_event,
+        )
 
     first_play_id = play_ids[0]
     cur.execute(
@@ -4202,6 +4613,15 @@ def apply_reconciliation_decision(
                                     reviewer_user_id,
                                     side_of_ball=side,
                                 )
+                if play_id is not None and source_record_id is not None:
+                    _persist_play_action_sequence(
+                        cur,
+                        organization_id,
+                        game_id,
+                        play_id,
+                        source_record_id,
+                        event,
+                    )
                 cur.execute(
                     """
                     UPDATE play_import_batches b

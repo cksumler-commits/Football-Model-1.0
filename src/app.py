@@ -2764,6 +2764,7 @@ class FootballApp(QMainWindow):
         "Film Verified",
         "Database ID",
         "Possession Team",
+        "Action Sequence",
     ]
 
         self.table = QTableWidget(0, len(self.columns))
@@ -2970,6 +2971,36 @@ class FootballApp(QMainWindow):
             ],
             detail_layout
         )
+
+        # Ordered source actions remain attached to one Play Log row.
+        action_title = QLabel("ORDERED PLAY ACTIONS")
+        action_title.setStyleSheet(
+            "font-size: 16px; font-weight: bold; margin-top: 12px;"
+        )
+        detail_layout.addWidget(action_title)
+        action_description = QLabel(
+            "Source-ordered actions, player roles, advancement, and any "
+            "explicitly supported possession transition for this play."
+        )
+        action_description.setWordWrap(True)
+        action_description.setStyleSheet("color: gray;")
+        detail_layout.addWidget(action_description)
+
+        self.play_action_table = QTableWidget(0, 7)
+        self.play_action_table.setHorizontalHeaderLabels([
+            "Order", "Action", "Player", "Role", "Yards",
+            "Field Position", "Possession Change"
+        ])
+        self.play_action_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.play_action_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.play_action_table.setAlternatingRowColors(True)
+        self.play_action_table.horizontalHeader().setStretchLastSection(True)
+        self.play_action_table.setMinimumHeight(190)
+        detail_layout.addWidget(self.play_action_table)
 
         # Scouting observations
         observations_frame = QFrame()
@@ -5697,6 +5728,26 @@ class FootballApp(QMainWindow):
                     )
 
                     records = cur.fetchall()
+                    cur.execute(
+                        """
+                        SELECT
+                            play_id,
+                            COUNT(*) AS action_count,
+                            STRING_AGG(
+                                action_sequence::TEXT || '. ' ||
+                                REPLACE(action_type, '_', ' '),
+                                ' → ' ORDER BY action_sequence
+                            ) AS action_summary
+                        FROM play_actions
+                        WHERE organization_id = %s AND game_id = %s
+                        GROUP BY play_id
+                        """,
+                        (self.organization_id, game_id),
+                    )
+                    action_summaries = {
+                        play_id: (action_count, action_summary or "")
+                        for play_id, action_count, action_summary in cur.fetchall()
+                    }
 
             self.table.setRowCount(0)
 
@@ -5710,6 +5761,20 @@ class FootballApp(QMainWindow):
                 self.set_cell_value(row, 11, "No")
                 self.set_cell_value(row, 12, str(record[11]))
                 self.set_possession_team_cell(row, record[12])
+                action_count, action_summary = action_summaries.get(
+                    record[11], (0, "")
+                )
+                action_label = (
+                    f"{action_count} action(s)" if action_count else "—"
+                )
+                self.set_cell_value(row, 14, action_label)
+                action_item = self.table.item(row, 14)
+                if action_item is not None:
+                    action_item.setFlags(
+                        action_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                    )
+                    if action_summary:
+                        action_item.setToolTip(action_summary)
 
             self.update_status()
 
@@ -6356,6 +6421,8 @@ class FootballApp(QMainWindow):
         if not selected_rows:
             for value_label in self.play_detail_values.values():
                 value_label.setText("—")
+            if hasattr(self, "play_action_table"):
+                self.play_action_table.setRowCount(0)
             return
 
         row = selected_rows[0].row()
@@ -6364,36 +6431,117 @@ class FootballApp(QMainWindow):
             "series": 0,
             "play_number": 1,
             "quarter": 2,
-        "game_time": 3,
-        "down": 4,
-        "distance": 5,
-        "hash": 6,
-        "yardline": 7,
-        "rpn": 8,
-        "yards_gained": 9,
-        "result": 10,
-        "film_verified": 11,
+            "game_time": 3,
+            "down": 4,
+            "distance": 5,
+            "hash": 6,
+            "yardline": 7,
+            "rpn": 8,
+            "yards_gained": 9,
+            "result": 10,
+            "film_verified": 11,
         }
 
         for field_key, column in column_mapping.items():
             cell_widget = self.table.cellWidget(row, column)
-
             if isinstance(cell_widget, QComboBox):
                 value = cell_widget.currentText().strip()
-
             else:
                 item = self.table.item(row, column)
+                value = item.text().strip() if item is not None else ""
+            self.play_detail_values[field_key].setText(
+                value or "Not recorded"
+            )
 
-                if item is not None:
-                    value = item.text().strip()
-                else:
-                    value = ""
+        play_id_item = self.table.item(row, 12)
+        play_id = (
+            int(play_id_item.text())
+            if play_id_item is not None and play_id_item.text().isdigit()
+            else None
+        )
+        self.play_action_table.setRowCount(0)
+        if play_id is None:
+            return
 
-            if not value:
-                value = "Not recorded"
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT
+                            a.action_sequence,
+                            a.action_type,
+                            COALESCE(NULLIF(p.full_name, ''),
+                                     NULLIF(ap.source_player_name, ''),
+                                     'Unassigned') AS participant_name,
+                            COALESCE(ap.participant_role, '') AS participant_role,
+                            a.yards,
+                            COALESCE(a.field_position_after,
+                                     a.field_position_before, ''),
+                            CASE
+                                WHEN a.possession_transition_reason IS NULL
+                                    THEN ''
+                                ELSE COALESCE(before_team.name, 'Unknown')
+                                     || ' → '
+                                     || COALESCE(after_team.name, 'Unknown')
+                                     || ' (' || a.possession_transition_reason || ')'
+                            END AS possession_change,
+                            a.action_detail
+                        FROM play_actions a
+                        LEFT JOIN play_action_participants ap
+                          ON ap.action_id = a.id
+                         AND ap.organization_id = a.organization_id
+                        LEFT JOIN players p
+                          ON p.id = ap.player_id
+                         AND p.organization_id = ap.organization_id
+                        LEFT JOIN teams before_team
+                          ON before_team.id = a.possession_team_before_id
+                         AND before_team.organization_id = a.organization_id
+                        LEFT JOIN teams after_team
+                          ON after_team.id = a.possession_team_after_id
+                         AND after_team.organization_id = a.organization_id
+                        WHERE a.organization_id = %s
+                          AND a.game_id = %s
+                          AND a.play_id = %s
+                        ORDER BY a.action_sequence, ap.id
+                        """,
+                        (self.organization_id, self.get_selected_game_id(), play_id),
+                    )
+                    action_rows = cur.fetchall()
 
-            self.play_detail_values[field_key].setText(value)
-
+            for action in action_rows:
+                display_values = [
+                    action[0],
+                    action[1].replace("_", " ").title(),
+                    action[2],
+                    action[3].replace("_", " ").title(),
+                    "" if action[4] is None else str(action[4]),
+                    action[5] or "",
+                    action[6] or "",
+                ]
+                table_row = self.play_action_table.rowCount()
+                self.play_action_table.insertRow(table_row)
+                for column, value in enumerate(display_values):
+                    self.play_action_table.setItem(
+                        table_row, column, QTableWidgetItem(str(value))
+                    )
+                if action[7]:
+                    self.play_action_table.item(table_row, 1).setToolTip(
+                        str(action[7])
+                    )
+            self.play_action_table.resizeColumnsToContents()
+            if not action_rows:
+                self.play_action_table.setRowCount(1)
+                self.play_action_table.setItem(
+                    0, 0, QTableWidgetItem("No structured action data")
+                )
+                self.play_action_table.setSpan(0, 0, 1, 7)
+        except Exception as error:
+            self.play_action_table.setRowCount(1)
+            self.play_action_table.setItem(
+                0, 0, QTableWidgetItem(f"Action details unavailable: {error}")
+            )
+            self.play_action_table.setSpan(0, 0, 1, 7)
 
 
 

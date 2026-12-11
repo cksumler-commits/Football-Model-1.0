@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -32,6 +32,129 @@ from play_by_play_import import (
 )
 
 
+
+class _PlayByPlayImportWorker(QObject):
+    progress = Signal(str)
+    completed = Signal(int, int, object)
+    failed = Signal(str)
+    cancelled = Signal()
+
+    def __init__(
+        self, source_type, source_value, connection_factory,
+        organization_id, game_id, user_id,
+    ):
+        super().__init__()
+        self.source_type = source_type
+        self.source_value = source_value
+        self.connection_factory = connection_factory
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.user_id = user_id
+
+    def run(self):
+        try:
+            self.progress.emit("Extracting source records; the window remains responsive...")
+            if self.source_type == "website":
+                records = parse_source("website", url=self.source_value)
+                source_reference = self.source_value
+                source_url = self.source_value
+                source_file_name = None
+            elif self.source_type == "clipboard":
+                records = parse_source("clipboard", text=self.source_value)
+                source_reference = "clipboard paste"
+                source_url = None
+                source_file_name = None
+            else:
+                records = parse_source("pdf", pdf_path=self.source_value)
+                source_reference = self.source_value
+                source_url = None
+                source_file_name = Path(self.source_value).name
+
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
+            if not records:
+                raise ValueError("The selected source did not produce any records.")
+
+            self.progress.emit(
+                f"Extracted {len(records)} source records. Building player/team "
+                "matches and the game reconciliation plan..."
+            )
+            batch_id = create_import_batch(
+                self.connection_factory,
+                self.organization_id,
+                self.game_id,
+                self.source_type,
+                records,
+                source_reference=source_reference,
+                source_url=source_url,
+                source_file_name=source_file_name,
+                created_by_user_id=self.user_id,
+            )
+            with self.connection_factory() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_metadata
+                        FROM play_import_batches
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (batch_id, self.organization_id),
+                    )
+                    metadata_row = cursor.fetchone()
+            metadata = metadata_row[0] if metadata_row else {}
+            if isinstance(metadata, str):
+                metadata = json.loads(metadata)
+            self.completed.emit(batch_id, len(records), metadata)
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
+
+class _PlayByPlayReconciliationWorker(QObject):
+    progress = Signal(str)
+    completed = Signal(int, object)
+
+    def __init__(
+        self, connection_factory, organization_id, reconciliation_ids,
+        decision, reviewer_user_id, apply_participants,
+    ):
+        super().__init__()
+        self.connection_factory = connection_factory
+        self.organization_id = organization_id
+        self.reconciliation_ids = list(reconciliation_ids)
+        self.decision = decision
+        self.reviewer_user_id = reviewer_user_id
+        self.apply_participants = apply_participants
+
+    def run(self):
+        applied = 0
+        errors = []
+        total = len(self.reconciliation_ids)
+        for index, reconciliation_id in enumerate(self.reconciliation_ids, start=1):
+            if QThread.currentThread().isInterruptionRequested():
+                errors.append(
+                    f"Stopped after {applied} item(s); remaining decisions were not applied."
+                )
+                break
+            self.progress.emit(
+                f"Applying {index} of {total} review decisions..."
+            )
+            try:
+                apply_reconciliation_decision(
+                    self.connection_factory,
+                    self.organization_id,
+                    reconciliation_id,
+                    self.decision,
+                    reviewer_user_id=self.reviewer_user_id,
+                    apply_participants=self.apply_participants,
+                )
+                applied += 1
+            except Exception as error:
+                errors.append(f"Item {reconciliation_id}: {error}")
+        self.completed.emit(applied, errors)
+
+
 class PlayByPlayImportDialog(QDialog):
     """Stage source records, review alignment issues, and apply selected changes."""
 
@@ -50,6 +173,10 @@ class PlayByPlayImportDialog(QDialog):
         self.user_id = user_id
         self.batch_id = None
         self.pdf_path = None
+        self._import_thread = None
+        self._import_worker = None
+        self._review_thread = None
+        self._review_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
@@ -96,6 +223,10 @@ class PlayByPlayImportDialog(QDialog):
         self.parse_button = QPushButton("Parse and Stage Import")
         self.parse_button.clicked.connect(self._parse_and_stage)
         action_row.addWidget(self.parse_button)
+        self.cancel_import_button = QPushButton("Cancel Extraction")
+        self.cancel_import_button.setEnabled(False)
+        self.cancel_import_button.clicked.connect(self._cancel_import)
+        action_row.addWidget(self.cancel_import_button)
         self.batch_label = QLabel("No import staged")
         action_row.addWidget(self.batch_label, 1)
         layout.addLayout(action_row)
@@ -177,83 +308,158 @@ class PlayByPlayImportDialog(QDialog):
             self.pdf_label.setText(Path(path).name)
 
     def _parse_and_stage(self):
+        if (
+            (self._import_thread is not None and self._import_thread.isRunning())
+            or (self._review_thread is not None and self._review_thread.isRunning())
+        ):
+            return
         source_type = self.source_selector.currentData()
-        try:
-            if source_type == "website":
-                url = self.url_input.text().strip()
-                records = parse_source("website", url=url)
-                source_reference = url
-                source_url = url
-                source_file_name = None
-            elif source_type == "clipboard":
-                pasted = self.clipboard_input.toPlainText()
-                records = parse_source("clipboard", text=pasted)
-                source_reference = "clipboard paste"
-                source_url = None
-                source_file_name = None
-            else:
-                if not self.pdf_path:
-                    raise ValueError("Choose a PDF file first.")
-                records = parse_source("pdf", pdf_path=self.pdf_path)
-                source_reference = self.pdf_path
-                source_url = None
-                source_file_name = Path(self.pdf_path).name
+        if source_type == "website":
+            source_value = self.url_input.text().strip()
+            if not source_value:
+                QMessageBox.warning(self, "Website Required", "Enter a play-by-play URL.")
+                return
+        elif source_type == "clipboard":
+            source_value = self.clipboard_input.toPlainText()
+            if not source_value.strip():
+                QMessageBox.warning(self, "Clipboard Required", "Paste play-by-play text first.")
+                return
+        else:
+            source_value = self.pdf_path
+            if not source_value:
+                QMessageBox.warning(self, "PDF Required", "Choose a PDF file first.")
+                return
 
-            self.batch_id = create_import_batch(
-                self.get_connection,
-                self.organization_id,
-                self.game_id,
-                source_type,
-                records,
-                source_reference=source_reference,
-                source_url=source_url,
-                source_file_name=source_file_name,
-                created_by_user_id=self.user_id,
+        self.parse_button.setEnabled(False)
+        self.cancel_import_button.setEnabled(True)
+        self.source_selector.setEnabled(False)
+        self.url_input.setEnabled(False)
+        self.clipboard_input.setEnabled(False)
+        self.pdf_button.setEnabled(False)
+        self.close_button.setEnabled(False)
+        self.status_label.setText("Preparing import worker...")
+
+        self._import_thread = QThread(self)
+        self._import_worker = _PlayByPlayImportWorker(
+            source_type,
+            source_value,
+            self.get_connection,
+            self.organization_id,
+            self.game_id,
+            self.user_id,
+        )
+        self._import_worker.moveToThread(self._import_thread)
+        self._import_thread.started.connect(self._import_worker.run)
+        self._import_worker.progress.connect(self.status_label.setText)
+        self._import_worker.completed.connect(self._on_import_completed)
+        self._import_worker.failed.connect(self._on_import_failed)
+        self._import_worker.cancelled.connect(self._on_import_cancelled)
+        self._import_worker.completed.connect(self._import_thread.quit)
+        self._import_worker.failed.connect(self._import_thread.quit)
+        self._import_worker.cancelled.connect(self._import_thread.quit)
+        self._import_worker.completed.connect(self._import_worker.deleteLater)
+        self._import_worker.failed.connect(self._import_worker.deleteLater)
+        self._import_worker.cancelled.connect(self._import_worker.deleteLater)
+        self._import_thread.finished.connect(self._on_import_thread_finished)
+        self._import_thread.start()
+
+    def _cancel_import(self):
+        if self._import_thread is None or not self._import_thread.isRunning():
+            return
+        self.cancel_import_button.setEnabled(False)
+        self.status_label.setText(
+            "Cancellation requested. The current extraction step will finish "
+            "before database staging is started."
+        )
+        self._import_thread.requestInterruption()
+
+    def _on_import_completed(self, batch_id, record_count, metadata):
+        self.batch_id = batch_id
+        detected_names = metadata.get("detected_team_names") or []
+        team_summary = (
+            "Teams detected: " + " / ".join(detected_names)
+            if detected_names
+            else "No explicit game-team aliases detected in source text."
+        )
+        unresolved_team_names = metadata.get("unresolved_team_references") or []
+        unresolved_summary = (
+            " Unresolved team labels: " + " / ".join(unresolved_team_names)
+            + ". Add or correct team aliases in Team Management."
+            if unresolved_team_names else ""
+        )
+        warnings = metadata.get("extraction_warnings") or []
+        warning_summary = (
+            " Extraction warning: " + " ".join(warnings)
+            if warnings else ""
+        )
+        coverage = metadata.get("extraction_coverage") or {}
+        if coverage.get("page_count") is not None:
+            coverage_summary = (
+                f" PDF pages readable: {coverage.get('readable_page_count', 0)}"
+                f"/{coverage.get('page_count')}; pages with play rows: "
+                f"{len(coverage.get('pages_with_play_rows') or [])}; OCR pages: "
+                f"{len(coverage.get('ocr_pages') or [])}."
             )
-            with self.get_connection() as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        SELECT source_metadata
-                        FROM play_import_batches
-                        WHERE id = %s AND organization_id = %s
-                        """,
-                        (self.batch_id, self.organization_id),
-                    )
-                    metadata_row = cursor.fetchone()
-            metadata = metadata_row[0] if metadata_row else {}
-            if isinstance(metadata, str):
-                metadata = json.loads(metadata)
-            detected_names = metadata.get("detected_team_names") or []
-            team_summary = (
-                "Teams detected: " + " / ".join(detected_names)
-                if detected_names
-                else "No explicit game-team aliases detected in source text."
+        elif coverage.get("source_line_count") is not None:
+            coverage_summary = (
+                f" Source lines covered: {coverage.get('covered_line_count', 0)}"
+                f"/{coverage.get('source_line_count')}; record classification: "
+                f"{'complete' if coverage.get('record_coverage_complete') else 'partial'}."
             )
-            unresolved_team_names = (
-                metadata.get("unresolved_team_references") or []
-            )
-            unresolved_team_summary = (
-                " Unresolved team labels: "
-                + " / ".join(unresolved_team_names)
-                + ". Add or correct team aliases in Team Management."
-                if unresolved_team_names else ""
-            )
-            warnings = metadata.get("extraction_warnings") or []
-            warning_summary = (
-                " Extraction warning: " + " ".join(warnings)
-                if warnings else ""
-            )
-            self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(records)} source records staged. "
-                f"{team_summary}{unresolved_team_summary}{warning_summary}"
-            )
-            self.refresh_review()
-        except Exception as error:
-            QMessageBox.critical(
-                self, "Play-by-Play Import Error",
-                f"Could not stage this source.\\n\\n{error}",
-            )
+        else:
+            coverage_summary = ""
+        self.batch_label.setText(
+            f"Import #{batch_id} — {record_count} source records staged. "
+            f"{team_summary}{unresolved_summary}{coverage_summary}{warning_summary}"
+        )
+        self.refresh_review()
+        self.status_label.setText("Extraction and staging completed.")
+
+    def _on_import_failed(self, message):
+        self.status_label.setText("Import failed; no review batch was completed.")
+        QMessageBox.critical(
+            self, "Play-by-Play Import Error",
+            f"Could not stage this source.\\n\\n{message}",
+        )
+
+    def _on_import_cancelled(self):
+        self.status_label.setText(
+            "Import cancelled before database staging. No import batch was created."
+        )
+
+    def _on_import_thread_finished(self):
+        self.parse_button.setEnabled(True)
+        self.cancel_import_button.setEnabled(False)
+        self.source_selector.setEnabled(True)
+        self.url_input.setEnabled(True)
+        self.clipboard_input.setEnabled(True)
+        self.pdf_button.setEnabled(True)
+        self.close_button.setEnabled(True)
+        self._import_worker = None
+        thread = self._import_thread
+        self._import_thread = None
+        if thread is not None:
+            thread.deleteLater()
+
+    def closeEvent(self, event):
+        import_running = (
+            self._import_thread is not None and self._import_thread.isRunning()
+        )
+        review_running = (
+            self._review_thread is not None and self._review_thread.isRunning()
+        )
+        if import_running or review_running:
+            if import_running:
+                self._cancel_import()
+            if review_running:
+                self._review_thread.requestInterruption()
+                self.status_label.setText(
+                    "Stopping after the current review decision finishes..."
+                )
+            event.ignore()
+            return
+        event.accept()
+
 
     def refresh_review(self):
         if self.batch_id is None:
@@ -482,30 +688,71 @@ class PlayByPlayImportDialog(QDialog):
                 self, "Nothing Selected", "Select one or more review rows first."
             )
             return
-        applied = 0
-        errors = []
-        for reconciliation_id in selected:
-            try:
-                apply_reconciliation_decision(
-                    self.get_connection,
-                    self.organization_id,
-                    reconciliation_id,
-                    decision,
-                    reviewer_user_id=self.user_id,
-                    apply_participants=self.apply_participants_check.isChecked(),
-                )
-                applied += 1
-            except Exception as error:
-                errors.append(str(error))
+        if (
+            (self._import_thread is not None and self._import_thread.isRunning())
+            or (self._review_thread is not None and self._review_thread.isRunning())
+        ):
+            return
+
+        self.parse_button.setEnabled(False)
+        self.source_selector.setEnabled(False)
+        self.url_input.setEnabled(False)
+        self.clipboard_input.setEnabled(False)
+        self.pdf_button.setEnabled(False)
+        self.accept_button.setEnabled(False)
+        self.reject_button.setEnabled(False)
+        self.correct_button.setEnabled(False)
+        self.refresh_button.setEnabled(False)
+        self.resolve_player_button.setEnabled(False)
+        self.close_button.setEnabled(False)
+
+        self._review_thread = QThread(self)
+        self._review_worker = _PlayByPlayReconciliationWorker(
+            self.get_connection,
+            self.organization_id,
+            selected,
+            decision,
+            self.user_id,
+            self.apply_participants_check.isChecked(),
+        )
+        self._review_worker.moveToThread(self._review_thread)
+        self._review_thread.started.connect(self._review_worker.run)
+        self._review_worker.progress.connect(self.status_label.setText)
+        self._review_worker.completed.connect(self._on_reconciliation_completed)
+        self._review_worker.completed.connect(self._review_thread.quit)
+        self._review_worker.completed.connect(self._review_worker.deleteLater)
+        self._review_thread.finished.connect(self._on_review_thread_finished)
+        self._review_thread.start()
+
+    def _on_reconciliation_completed(self, applied, errors):
         self.refresh_review()
         self.status_label.setText(
-            f"{applied} item(s) {decision}; {len(errors)} need additional review."
+            f"{applied} item(s) applied; {len(errors)} need additional review."
         )
         if errors:
             QMessageBox.warning(
                 self, "Some Items Need More Review",
                 "\\n\\n".join(errors[:5]),
             )
+
+    def _on_review_thread_finished(self):
+        self.parse_button.setEnabled(True)
+        self.source_selector.setEnabled(True)
+        self.url_input.setEnabled(True)
+        self.clipboard_input.setEnabled(True)
+        self.pdf_button.setEnabled(True)
+        self.accept_button.setEnabled(True)
+        self.reject_button.setEnabled(True)
+        self.correct_button.setEnabled(True)
+        self.refresh_button.setEnabled(True)
+        self.resolve_player_button.setEnabled(True)
+        self.close_button.setEnabled(True)
+        self._review_worker = None
+        thread = self._review_thread
+        self._review_thread = None
+        if thread is not None:
+            thread.deleteLater()
+
 
     def _resolve_selected_player(self):
         selected = self._selected_reconciliation_ids()
