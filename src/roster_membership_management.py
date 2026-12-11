@@ -94,7 +94,8 @@ def _archive_roster_source_document(cur, organization_id, provenance, fallback_s
                 source_documents.expires_at,
                 CURRENT_TIMESTAMP + INTERVAL '1 year'
             ),
-            deleted_at = NULL
+            deleted_at = NULL,
+            intelligence_status = 'pending'
         RETURNING id
         """,
         (
