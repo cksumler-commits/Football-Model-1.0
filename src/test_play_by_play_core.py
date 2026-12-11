@@ -40,6 +40,21 @@ class PlayByPlayCoreTests(unittest.TestCase):
             with self.subTest(description=description):
                 self.assertEqual(classify_event(description), expected)
 
+    def test_generic_play_type_does_not_override_no_play_classification(self):
+        event = normalize_event({
+            "description": "No Play: #12 J.Smith rushes for 4 yards, holding penalty",
+            "play_type": "run",
+        })
+        self.assertEqual(event.event_type, "no_play")
+
+    def test_explicit_event_type_remains_authoritative(self):
+        event = normalize_event({
+            "description": "Team timeout",
+            "event_type": "scrimmage",
+            "play_type": "pass",
+        })
+        self.assertEqual(event.event_type, "scrimmage")
+
     def test_explicit_provider_type_takes_precedence(self):
         self.assertEqual(
             classify_event("Timeout after pass", "timeout"),
