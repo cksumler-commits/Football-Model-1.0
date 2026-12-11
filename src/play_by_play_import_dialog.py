@@ -242,11 +242,30 @@ class PlayByPlayImportDialog(QDialog):
     def _start_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
             return
-        if self._import_thread is not None and self._import_thread.isRunning():
+        import_running = (
+            self._import_thread is not None and self._import_thread.isRunning()
+        )
+        review_running = (
+            self._review_thread is not None and self._review_thread.isRunning()
+        )
+        if import_running or review_running:
             QMessageBox.information(
-                self, "Import in Progress",
-                "Wait for the current PBP import to finish before compacting older sources.",
+                self, "PBP Work in Progress",
+                "Wait for the current import or reconciliation review to finish "
+                "before compacting older sources.",
             )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Confirm Source Compaction",
+            "This operation archives original source evidence and then compacts "
+            "legacy import records in small, recoverable batches.\n\n"
+            "Before continuing, make sure a recent database backup has completed "
+            "successfully and has been verified. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
             return
         self.archive_maintenance_button.setEnabled(False)
         self.cancel_archive_button.setEnabled(True)
