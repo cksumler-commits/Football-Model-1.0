@@ -165,9 +165,10 @@ class _SourceArchiveMaintenanceWorker(QObject):
     completed = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, connection_factory):
+    def __init__(self, connection_factory, organization_id):
         super().__init__()
         self.connection_factory = connection_factory
+        self.organization_id = organization_id
 
     def _report_progress(self, totals, batch_id):
         self.progress.emit(
@@ -192,6 +193,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
                     record_page_size=50,
                     progress_callback=self._report_progress,
                     cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                    organization_id=self.organization_id,
                 )
                 for key in (
                     "batches_processed", "records_compacted",
@@ -253,7 +255,9 @@ class PlayByPlayImportDialog(QDialog):
             "Starting safe source compaction in the background..."
         )
         self._archive_thread = QThread(self)
-        self._archive_worker = _SourceArchiveMaintenanceWorker(self.get_connection)
+        self._archive_worker = _SourceArchiveMaintenanceWorker(
+            self.get_connection, self.organization_id
+        )
         self._archive_worker.moveToThread(self._archive_thread)
         self._archive_thread.started.connect(self._archive_worker.run)
         self._archive_worker.progress.connect(self.archive_status_label.setText)
