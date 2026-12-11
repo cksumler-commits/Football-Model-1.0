@@ -429,6 +429,7 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
             "covered_line_count": len([line for line in source_text.splitlines() if line.strip()]),
             "ignored_lines": [],
             "coverage_complete": True,
+            "record_coverage_complete": False,
             "source_retained": True,
             "extraction_mode": "html_tables",
         }
@@ -600,7 +601,7 @@ def _parse_website_text_fallback(html: str) -> list[dict[str, Any]]:
         record["source_visible_text"] = visible_text
         record["source_extraction_mode"] = "html_text_fallback"
         record["source_sequence"] = record.get("source_line_start") or index
-    return records
+    return _attach_source_coverage(records, report, extraction_mode="html_text_fallback")
 
 
 def _merge_website_record_sets(
