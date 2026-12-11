@@ -16,6 +16,8 @@ from play_by_play_import import (
     build_reconciliation_plan,
     parse_clipboard_text,
     parse_clipboard_text_with_report,
+    parse_source,
+    ImportCancelledError,
     parse_website_html,
     parse_website_html_with_report,
     parse_pdf_file,
@@ -64,6 +66,14 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_extraction_cancellation_is_cooperative_and_explicit(self):
+        with self.assertRaises(ImportCancelledError):
+            parse_source(
+                "clipboard",
+                text="Q1 15:00 1st and 10 at OWN 20: Player rushes for 4 yards",
+                cancel_callback=lambda: True,
+            )
+
     def test_unresolved_parenthetical_player_reference_is_preserved_without_role(self):
         description = (
             "No Huddle #21 T.Carter rush middle for 1 yard gain to the AMU02 "

@@ -30,6 +30,7 @@ from play_by_play_import import (
     resolve_existing_player_candidate,
     parse_source,
     parse_clipboard_text,
+    ImportCancelledError,
     backfill_legacy_source_documents,
 )
 
@@ -58,18 +59,27 @@ class _PlayByPlayImportWorker(QObject):
             self.progress.emit("Extracting source records; the window remains responsive...")
             source_document_content = None
             if self.source_type == "website":
-                records = parse_source("website", url=self.source_value)
+                records = parse_source(
+                    "website", url=self.source_value,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
                 source_reference = self.source_value
                 source_url = self.source_value
                 source_file_name = None
             elif self.source_type == "clipboard":
-                records = parse_source("clipboard", text=self.source_value)
+                records = parse_source(
+                    "clipboard", text=self.source_value,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
                 source_reference = "clipboard paste"
                 source_url = None
                 source_file_name = None
                 source_document_content = self.source_value
             else:
-                records = parse_source("pdf", pdf_path=self.source_value)
+                records = parse_source(
+                    "pdf", pdf_path=self.source_value,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
                 source_reference = self.source_value
                 source_url = None
                 source_file_name = Path(self.source_value).name
@@ -112,6 +122,8 @@ class _PlayByPlayImportWorker(QObject):
             if isinstance(metadata, str):
                 metadata = json.loads(metadata)
             self.completed.emit(batch_id, len(records), metadata)
+        except ImportCancelledError:
+            self.cancelled.emit()
         except Exception as error:
             self.failed.emit(str(error))
 
