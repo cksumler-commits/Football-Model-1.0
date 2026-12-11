@@ -25,6 +25,8 @@ from play_by_play_import import (
     _merge_website_record_sets,
     _extract_action_sequence,
     _resolve_candidate_team_context,
+    _deduplicate_source_document_payload,
+    _payload_for_storage,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 
@@ -58,6 +60,62 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_no_play_actions_do_not_generate_player_stat_credits(self):
+        values = _stat_values_for_participant(
+            {
+                "event_type": "no_play",
+                "play_type": "run",
+                "description": "No Play: #21 T.Runner rushes for 8 yards, holding",
+                "yards_gained": 8,
+            },
+            "ball_carrier",
+        )
+        self.assertEqual(values, {})
+
+    def test_shared_source_documents_are_stored_once_per_import(self):
+        records = [
+            {
+                "description": "Play one",
+                "source_text": "Play one",
+                "source_document_text": "FULL DOCUMENT",
+                "source_html": "<html>FULL DOCUMENT</html>",
+                "source_page": 1,
+                "source_page_text": "PAGE ONE",
+            },
+            {
+                "description": "Play two",
+                "source_text": "Play two",
+                "source_document_text": "FULL DOCUMENT",
+                "source_html": "<html>FULL DOCUMENT</html>",
+                "source_page": 1,
+                "source_page_text": "PAGE ONE",
+            },
+            {
+                "description": "Play three",
+                "source_text": "Play three",
+                "source_document_text": "FULL DOCUMENT",
+                "source_page": 2,
+                "source_page_text": "PAGE TWO",
+            },
+        ]
+        compacted = _deduplicate_source_document_payload(records)
+        self.assertEqual(compacted[0]["source_document_text"], "FULL DOCUMENT")
+        self.assertEqual(compacted[0]["source_html"], "<html>FULL DOCUMENT</html>")
+        self.assertEqual(compacted[1]["source_text"], "Play two")
+        self.assertNotIn("source_document_text", compacted[1])
+        self.assertNotIn("source_page_text", compacted[1])
+        self.assertEqual(compacted[2]["source_page_text"], "PAGE TWO")
+        self.assertNotIn("source_document_text", compacted[2])
+
+    def test_normalized_database_payload_does_not_duplicate_raw_source(self):
+        payload = _payload_for_storage({
+            "description": "A runner gains five yards",
+            "raw_payload": {"source_document_text": "large source"},
+        })
+        self.assertEqual(payload["description"], "A runner gains five yards")
+        self.assertNotIn("raw_payload", payload)
+        self.assertTrue(payload["raw_payload_stored_separately"])
+
     def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
         no_good = _stat_values_for_participant(
             {"event_type": "field_goal", "description": "Field goal no good"},
