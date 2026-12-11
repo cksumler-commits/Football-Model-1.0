@@ -354,9 +354,31 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
     }
 
 
+
+def _attach_source_coverage(records, report, extraction_mode=None):
+    """Copy compact document-level extraction coverage onto staged records."""
+    summary = {
+        "source_line_count": int(report.get("source_line_count") or 0),
+        "covered_line_count": int(report.get("covered_line_count") or 0),
+        "ignored_line_count": len(report.get("ignored_lines") or []),
+        "unclassified_record_count": int(
+            report.get("unclassified_record_count") or 0
+        ),
+        "coverage_complete": bool(report.get("coverage_complete", False)),
+        "source_retained": bool(report.get("source_retained", True)),
+        "extraction_mode": extraction_mode or report.get("extraction_mode"),
+    }
+    for record in records:
+        record["source_coverage"] = dict(summary)
+    return records
+
+
 def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable parser."""
-    return parse_clipboard_text_with_report(text)["records"]
+    report = parse_clipboard_text_with_report(text)
+    return _attach_source_coverage(
+        report["records"], report, extraction_mode="clipboard_text"
+    )
 
 
 def parse_website_html_with_report(html: str) -> dict[str, Any]:
@@ -424,7 +446,10 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
 
 def parse_website_html(html: str) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable HTML parser."""
-    return parse_website_html_with_report(html)["records"]
+    report = parse_website_html_with_report(html)
+    return _attach_source_coverage(
+        report["records"], report, extraction_mode=report.get("extraction_mode", "website_html")
+    )
 
 
 def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
@@ -521,11 +546,27 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         page_number for page_number, _page_text in page_texts
         if page_number not in pages_with_play_rows
     )
+    ocr_pages = sorted({
+        record.get("source_page")
+        for record in records
+        if record.get("source_extraction_mode") == "pdf_ocr"
+    })
+    coverage = {
+        "page_count": len(document),
+        "readable_page_count": len(page_texts),
+        "pages_with_play_rows": pages_with_records,
+        "pages_without_play_rows": pages_without_records,
+        "ocr_pages": ocr_pages,
+        "unreadable_pages": unreadable_pages,
+        "coverage_complete": len(page_texts) == len(document),
+        "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+    }
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
+        record["source_coverage"] = dict(coverage)
     return records
 
 
@@ -2147,6 +2188,18 @@ def create_import_batch(
                             for record in records
                             if _clean(record.get("source_extraction_mode"))
                         }),
+                        "extraction_coverage": next(
+                            (
+                                dict(record.get("source_coverage"))
+                                for record in records
+                                if isinstance(record.get("source_coverage"), Mapping)
+                            ),
+                            {
+                                "record_count": len(records),
+                                "coverage_complete": False,
+                                "reason": "Source adapter did not provide a coverage report.",
+                            },
+                        ),
                     }),
                     batch_id, organization_id,
                 ),
