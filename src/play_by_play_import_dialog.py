@@ -29,6 +29,7 @@ from play_by_play_import import (
     resolve_existing_player_candidate,
     parse_source,
     parse_clipboard_text,
+    backfill_legacy_source_documents,
 )
 
 
@@ -159,6 +160,54 @@ class _PlayByPlayReconciliationWorker(QObject):
         self.completed.emit(applied, errors)
 
 
+class _SourceArchiveMaintenanceWorker(QObject):
+    progress = Signal(str)
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, connection_factory):
+        super().__init__()
+        self.connection_factory = connection_factory
+
+    def _report_progress(self, totals, batch_id):
+        self.progress.emit(
+            f"Compacted {totals['records_compacted']:,} records across "
+            f"{totals['batches_processed']:,} imports; current batch {batch_id}."
+        )
+
+    def run(self):
+        totals = {
+            "batches_processed": 0,
+            "records_compacted": 0,
+            "documents_archived": 0,
+            "original_bytes": 0,
+            "compressed_bytes": 0,
+            "cancelled": False,
+        }
+        try:
+            while True:
+                result = backfill_legacy_source_documents(
+                    self.connection_factory,
+                    batch_limit=5,
+                    record_page_size=50,
+                    progress_callback=self._report_progress,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
+                for key in (
+                    "batches_processed", "records_compacted",
+                    "documents_archived", "original_bytes", "compressed_bytes",
+                ):
+                    totals[key] += int(result.get(key) or 0)
+                if result.get("cancelled"):
+                    totals["cancelled"] = True
+                    break
+                if result.get("batches_processed", 0) < 5:
+                    break
+            self.completed.emit(totals)
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
 class PlayByPlayImportDialog(QDialog):
     """Stage source records, review alignment issues, and apply selected changes."""
 
@@ -181,17 +230,111 @@ class PlayByPlayImportDialog(QDialog):
         self._import_worker = None
         self._review_thread = None
         self._review_worker = None
+        self._archive_thread = None
+        self._archive_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
         self._build_ui()
 
+    def _start_source_archive_maintenance(self):
+        if self._archive_thread is not None and self._archive_thread.isRunning():
+            return
+        if self._import_thread is not None and self._import_thread.isRunning():
+            QMessageBox.information(
+                self, "Import in Progress",
+                "Wait for the current PBP import to finish before compacting older sources.",
+            )
+            return
+        self.archive_maintenance_button.setEnabled(False)
+        self.cancel_archive_button.setEnabled(True)
+        self.parse_button.setEnabled(False)
+        self.archive_status_label.setText(
+            "Starting safe source compaction in the background..."
+        )
+        self._archive_thread = QThread(self)
+        self._archive_worker = _SourceArchiveMaintenanceWorker(self.get_connection)
+        self._archive_worker.moveToThread(self._archive_thread)
+        self._archive_thread.started.connect(self._archive_worker.run)
+        self._archive_worker.progress.connect(self.archive_status_label.setText)
+        self._archive_worker.completed.connect(
+            self._source_archive_maintenance_completed
+        )
+        self._archive_worker.failed.connect(
+            self._source_archive_maintenance_failed
+        )
+        self._archive_worker.completed.connect(self._archive_thread.quit)
+        self._archive_worker.failed.connect(self._archive_thread.quit)
+        self._archive_thread.finished.connect(self._source_archive_thread_finished)
+        self._archive_thread.start()
+
+    def _cancel_source_archive_maintenance(self):
+        if self._archive_thread is not None and self._archive_thread.isRunning():
+            self._archive_thread.requestInterruption()
+            self.archive_status_label.setText(
+                "Cancellation requested; the current import batch will finish safely first."
+            )
+
+    def _source_archive_maintenance_completed(self, totals):
+        self.archive_status_label.setText(
+            f"Compacted {totals['records_compacted']:,} event records across "
+            f"{totals['batches_processed']:,} imports. "
+            f"Archived {totals['documents_archived']:,} source documents."
+        )
+        if totals.get("cancelled"):
+            QMessageBox.information(
+                self, "Source Compaction Paused",
+                "Completed batches were safely committed. Run compaction again to continue.",
+            )
+        else:
+            QMessageBox.information(
+                self, "Source Compaction Complete",
+                "Legacy source payloads have been compacted. Original source snapshots "
+                "remain available in the compressed archive.",
+            )
+
+    def _source_archive_maintenance_failed(self, message):
+        self.archive_status_label.setText("Source compaction stopped because an error occurred.")
+        QMessageBox.critical(
+            self, "Source Compaction Error",
+            f"Completed batches remain committed and safe.\n\n{message}",
+        )
+
+    def _source_archive_thread_finished(self):
+        self._archive_thread = None
+        self._archive_worker = None
+        self.archive_maintenance_button.setEnabled(True)
+        self.cancel_archive_button.setEnabled(False)
+        if self._import_thread is None or not self._import_thread.isRunning():
+            self.parse_button.setEnabled(True)
+
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
             "Import website, clipboard, or PDF play-by-play. Original source "
-            "records are retained; proposed changes are not applied until reviewed."
+            "documents are archived once; proposed changes are not applied until reviewed."
         ))
+
+        archive_row = QHBoxLayout()
+        self.archive_maintenance_button = QPushButton("Compact Existing Source Imports")
+        self.archive_maintenance_button.setToolTip(
+            "Safely archive and compact older PBP imports in small background batches."
+        )
+        self.archive_maintenance_button.clicked.connect(
+            self._start_source_archive_maintenance
+        )
+        archive_row.addWidget(self.archive_maintenance_button)
+        self.cancel_archive_button = QPushButton("Cancel Compaction")
+        self.cancel_archive_button.setEnabled(False)
+        self.cancel_archive_button.clicked.connect(
+            self._cancel_source_archive_maintenance
+        )
+        archive_row.addWidget(self.cancel_archive_button)
+        self.archive_status_label = QLabel(
+            "Existing imports have not been compacted yet."
+        )
+        archive_row.addWidget(self.archive_status_label, 1)
+        layout.addLayout(archive_row)
 
         source_row = QHBoxLayout()
         source_row.addWidget(QLabel("Source:"))
