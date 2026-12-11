@@ -2333,7 +2333,6 @@ class RosterMembershipManagementDialog(QDialog):
                     "pipeline_type": "PDF reconstruction",
                     "source_path": str(pdf_path),
                     "pdf_diagnostics": import_result.get("pdf_diagnostics", {}),
-                    "pdf_analysis": analysis,
                 },
             )
             if target_dialog is not None:
@@ -2724,7 +2723,7 @@ class RosterMembershipManagementDialog(QDialog):
                                     str(record.get("source_record_id") or "") or None,
                                     json.dumps({
                                         key: value for key, value in metadata.items()
-                                        if key != "original_clipboard"
+                                        if key not in {"original_clipboard", "pdf_analysis"}
                                     }, ensure_ascii=False, default=str),
                                     source_document_id,
                                     import_batch_id,
@@ -3064,7 +3063,7 @@ class RosterMembershipManagementDialog(QDialog):
                                 source_page,
                                 json.dumps({
                                     key: value for key, value in source_metadata.items()
-                                    if key != "original_clipboard"
+                                    if key not in {"original_clipboard", "pdf_analysis"}
                                 }, ensure_ascii=False, default=str),
                                 source_document_id,
                                 import_batch_id,
