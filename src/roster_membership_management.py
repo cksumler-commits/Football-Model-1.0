@@ -54,6 +54,10 @@ def _archive_roster_source_document(cur, organization_id, provenance, fallback_s
     if not isinstance(metadata, dict):
         metadata = {}
     source_type = str(provenance.get("source_type") or fallback_source_type or "other")
+    source_id = provenance.get("source_id")
+    source_cache_key = ("source_id", source_id)
+    if source_id is not None and source_cache_key in cache:
+        return cache[source_cache_key]
     raw = None
     capture_method = None
     clipboard = metadata.get("original_clipboard")
@@ -74,7 +78,10 @@ def _archive_roster_source_document(cur, organization_id, provenance, fallback_s
         return None
     digest = hashlib.sha256(raw).hexdigest()
     if digest in cache:
-        return cache[digest]
+        document_id = cache[digest]
+        if source_id is not None:
+            cache[source_cache_key] = document_id
+        return document_id
     compressed = zlib.compress(raw, level=9)
     cur.execute(
         """
@@ -113,6 +120,8 @@ def _archive_roster_source_document(cur, organization_id, provenance, fallback_s
     )
     document_id = cur.fetchone()[0]
     cache[digest] = document_id
+    if source_id is not None:
+        cache[source_cache_key] = document_id
     return document_id
 
 
