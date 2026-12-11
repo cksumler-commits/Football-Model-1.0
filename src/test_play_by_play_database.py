@@ -16,6 +16,10 @@ from play_by_play_import import (
     apply_reconciliation_decision,
     create_import_batch,
     resolve_existing_player_candidate,
+    decode_source_document,
+    load_source_document,
+    purge_expired_source_documents,
+    set_source_document_intelligence_status,
 )
 
 
@@ -361,8 +365,73 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 game_id,
                 "clipboard",
                 source_records,
+                source_document_content=(
+                    "Original clipboard source for the PBP archive regression."
+                ),
             )
             batch_ids.append(batch_id)
+            with get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_document_id
+                        FROM play_import_batches
+                        WHERE organization_id = %s AND id = %s
+                        """,
+                        (organization_id, batch_id),
+                    )
+                    source_document_id = cursor.fetchone()[0]
+                    self.assertIsNotNone(source_document_id)
+                    cursor.execute(
+                        """
+                        SELECT raw_payload, normalized_payload, source_document_id
+                        FROM play_import_source_records
+                        WHERE organization_id = %s AND import_batch_id = %s
+                        ORDER BY source_sequence
+                        LIMIT 1
+                        """,
+                        (organization_id, batch_id),
+                    )
+                    raw_payload, normalized_payload, record_document_id = cursor.fetchone()
+                    self.assertEqual(record_document_id, source_document_id)
+                    self.assertNotIn("raw_payload", normalized_payload)
+                    self.assertNotIn("source_document_text", raw_payload)
+                    cursor.execute(
+                        """
+                        SELECT content_sha256, content_encoding, content_bytes,
+                               original_size_bytes, compressed_size_bytes
+                        FROM source_documents
+                        WHERE organization_id = %s AND id = %s
+                        """,
+                        (organization_id, source_document_id),
+                    )
+                    digest, encoding, stored_bytes, original_size, compressed_size = cursor.fetchone()
+                    restored = decode_source_document(stored_bytes, encoding, digest)
+                    self.assertEqual(
+                        restored,
+                        b"Original clipboard source for the PBP archive regression.",
+                    )
+                    self.assertEqual(original_size, len(restored))
+                    self.assertLess(compressed_size, original_size)
+                    if len(batch_ids) == 1:
+                        cursor.execute(
+                            """
+                            UPDATE source_documents
+                            SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day'
+                            WHERE organization_id = %s AND id = %s
+                            """,
+                            (organization_id, source_document_id),
+                        )
+            if len(batch_ids) == 1:
+                shared_document_id = source_document_id
+                self.assertTrue(set_source_document_intelligence_status(
+                    get_connection, organization_id, shared_document_id, "preserved"
+                ))
+                self.assertEqual(
+                    purge_expired_source_documents(get_connection, limit=10),
+                    0,
+                    "A pending reconciliation must protect its source document.",
+                )
             with get_connection() as connection:
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -383,6 +452,37 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 "accepted",
                 apply_participants=True,
             )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT source_document_id)
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = ANY(%s)
+                    """,
+                    (organization_id, batch_ids),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute(
+                    """
+                    UPDATE source_documents
+                    SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 day'
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, shared_document_id),
+                )
+        self.assertEqual(
+            purge_expired_source_documents(get_connection, limit=10),
+            1,
+            "An expired source can be removed after intelligence and review are complete.",
+        )
+        archived_after_expiration = load_source_document(
+            get_connection, organization_id, shared_document_id
+        )
+        self.assertIsNotNone(archived_after_expiration)
+        self.assertIsNone(archived_after_expiration["content"])
+        self.assertIsNotNone(archived_after_expiration["deleted_at"])
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
