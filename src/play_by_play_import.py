@@ -2351,6 +2351,7 @@ def backfill_legacy_source_documents(
                 FROM play_import_batches
                 WHERE source_document_id IS NULL
                   AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                  AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
                   AND (%s::integer IS NULL OR organization_id = %s)
                 ORDER BY id
                 LIMIT %s
@@ -2449,7 +2450,6 @@ def backfill_legacy_source_documents(
                             """,
                             (
                                 json.dumps({
-                                    "legacy_source_backfilled": True,
                                     "legacy_source_archive_status": "no_document_snapshot_found",
                                     "legacy_source_compaction_skipped": True,
                                 }),
