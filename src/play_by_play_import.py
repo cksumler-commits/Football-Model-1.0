@@ -3241,9 +3241,10 @@ def _persist_play_action_sequence(
         FROM play_import_participant_candidates
         WHERE organization_id = %s AND game_id = %s
           AND source_record_id = %s
+          AND (play_id = %s OR play_id IS NULL)
         ORDER BY id
         """,
-        (organization_id, game_id, source_record_id),
+        (organization_id, game_id, source_record_id, play_id),
     )
     candidate_rows = cur.fetchall()
     candidates_by_identity = {}
@@ -3873,6 +3874,15 @@ def _apply_split_correction(
                     candidate["role_guess"], reviewer_user_id,
                     side_of_ball=candidate["side_of_ball"],
                 )
+
+        action_event = _event_payload(normalized_event)
+        action_event["possession_team_id"] = _resolve_possession_team_id(
+            cur, organization_id, action_event.get("possession_team_name"), game_id
+        )
+        _persist_play_action_sequence(
+            cur, organization_id, game_id, play_id,
+            source_record_id, action_event,
+        )
 
     first_play_id = play_ids[0]
     cur.execute(
