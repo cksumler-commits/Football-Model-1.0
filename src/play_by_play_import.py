@@ -2213,11 +2213,17 @@ def create_import_batch(
     source_url: str | None = None,
     source_file_name: str | None = None,
     created_by_user_id: int | None = None,
+    progress_callback=None,
+    cancel_check=None,
 ) -> int:
     """Persist raw source records and a reviewable reconciliation plan."""
     if not records:
         raise ValueError("No play-by-play records were parsed.")
+    records = _deduplicate_source_document_payload([dict(record) for record in records])
+    _check_cancelled(cancel_check)
+    _emit_progress(progress_callback, "Normalizing extracted football events")
     events = normalize_events(records)
+    _emit_progress(progress_callback, f"Normalized {len(events)} events", len(events), len(events))
 
     with connection_factory() as connection:
         with connection.cursor() as cur:
@@ -2239,6 +2245,8 @@ def create_import_batch(
                 ),
             )
             batch_id = cur.fetchone()[0]
+            _emit_progress(progress_callback, "Loading game roster, teams, and existing plays")
+            _check_cancelled(cancel_check)
             sync_game_roster_participants(cur, organization_id, game_id)
             existing = _load_existing_plays(cur, organization_id, game_id)
             participants = _load_game_participants(cur, organization_id, game_id)
@@ -2316,6 +2324,9 @@ def create_import_batch(
             event_payloads = {}
             unresolved_team_references = set()
             for index, event in enumerate(events):
+                _check_cancelled(cancel_check)
+                if index == 0 or (index + 1) % 10 == 0 or index + 1 == len(events):
+                    _emit_progress(progress_callback, f"Interpreting event {index + 1} of {len(events)}", index + 1, len(events))
                 candidates = (
                     []
                     if event.event_type == EVENT_UNKNOWN
@@ -2501,7 +2512,11 @@ def create_import_batch(
 
             source_ids: dict[int, int] = {}
             auto_player_cache = {}
+            _emit_progress(progress_callback, "Saving source records and resolving player identities")
             for index, (record, event) in enumerate(zip(records, events)):
+                _check_cancelled(cancel_check)
+                if index == 0 or (index + 1) % 10 == 0 or index + 1 == len(records):
+                    _emit_progress(progress_callback, f"Saving source record {index + 1} of {len(records)}", index + 1, len(records))
                 raw_payload = dict(record)
                 normalized = event_payloads[index]
                 cur.execute(
@@ -2521,7 +2536,7 @@ def create_import_batch(
                         event.description or json.dumps(raw_payload, ensure_ascii=False),
                         json.dumps(raw_payload, ensure_ascii=False),
                         event.event_type,
-                        json.dumps(normalized, ensure_ascii=False),
+                        json.dumps(_payload_for_storage(normalized), ensure_ascii=False),
                         event.fingerprint,
                         "ignored" if event.event_type in _TIMELINE_ONLY else "pending",
                     ),
@@ -2690,7 +2705,11 @@ def create_import_batch(
                 )
 
             pending_count = 0
-            for proposal in plan["proposals"]:
+            _emit_progress(progress_callback, "Building reconciliation review items")
+            for proposal_index, proposal in enumerate(plan["proposals"], start=1):
+                _check_cancelled(cancel_check)
+                if proposal_index == 1 or proposal_index % 10 == 0 or proposal_index == len(plan["proposals"]):
+                    _emit_progress(progress_callback, f"Preparing review item {proposal_index} of {len(plan['proposals'])}", proposal_index, len(plan["proposals"]))
                 source_id = source_ids[proposal["source_index"]]
                 if proposal["decision_status"] == "pending":
                     pending_count += 1
@@ -2709,7 +2728,7 @@ def create_import_batch(
                         proposal["proposed_action"], proposal["conflict_type"],
                         proposal["decision_status"],
                         json.dumps(proposal["before_payload"], default=str),
-                        json.dumps(proposal["proposed_payload"], default=str),
+                        json.dumps(_payload_for_storage(proposal["proposed_payload"]), default=str),
                         (
                             f"Sequence alignment score: {proposal['match_score']}"
                             if proposal["match_score"] is not None else None
@@ -2718,6 +2737,7 @@ def create_import_batch(
                 )
 
             for missing in plan["missing_existing"]:
+                _check_cancelled(cancel_check)
                 pending_count += 1
                 cur.execute(
                     """
@@ -2756,6 +2776,8 @@ def create_import_batch(
                     ),
                 )
 
+            _check_cancelled(cancel_check)
+            _emit_progress(progress_callback, "Finalizing import batch")
             cur.execute(
                 """
                 UPDATE play_import_batches
@@ -2771,6 +2793,7 @@ def create_import_batch(
                     pending_count, batch_id, organization_id,
                 ),
             )
+        _emit_progress(progress_callback, f"Import batch #{batch_id} staged", len(records), len(records))
         return batch_id
 
 
