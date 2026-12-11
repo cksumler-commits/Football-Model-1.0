@@ -627,7 +627,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 action_participants = cursor.fetchall()
                 matched_action_participants = [
-                    item for item in action_participants if item[2] == "matched"
+                    item for item in action_participants
+                    if item[2] in {"matched", "confirmed"}
                 ]
                 self.assertEqual(
                     len(matched_action_participants), 7,
