@@ -1229,5 +1229,58 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
 
 
+    def test_interception_and_return_are_separate_actions_with_possession_change(self):
+        description = (
+            "#12 Q.Brown pass intercepted by #22 D.Green "
+            "return 14 yards to PVU40"
+        )
+        actions = _extract_action_sequence(description)
+        self.assertEqual(
+            [item["action_type"] for item in actions],
+            ["pass", "interception", "fumble_or_interception_return"],
+        )
+        self.assertEqual(actions[1]["participant_role"], "interceptor")
+        self.assertEqual(actions[2]["participant_role"], "defensive_returner")
+
+        candidate = (
+            1, "D.Green", "22", "interceptor", "defense",
+            "matched", 1.0, 21, 202, 2, None,
+        )
+
+        class Cursor:
+            def __init__(self):
+                self.calls = []
+                self.last_query = ""
+                self.next_id = 2000
+
+            def execute(self, query, params=None):
+                self.last_query = query
+                self.calls.append((query, params))
+
+            def fetchall(self):
+                return [candidate]
+
+            def fetchone(self):
+                self.next_id += 1
+                return (self.next_id,)
+
+        cursor = Cursor()
+        _persist_play_action_sequence(
+            cursor, 7, 8, 9, 10,
+            {"possession_team_id": 1, "action_sequence": actions},
+        )
+        inserted = [
+            params for query, params in cursor.calls
+            if "INSERT INTO play_actions" in query
+        ]
+        interception = next(
+            params for params in inserted if params[5] == "interception"
+        )
+        self.assertEqual(interception[10], 1)
+        self.assertEqual(interception[11], 2)
+        self.assertEqual(interception[12], "interception")
+
+
+
 if __name__ == "__main__":
     unittest.main()
