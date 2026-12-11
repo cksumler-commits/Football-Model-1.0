@@ -98,6 +98,60 @@ def _clean(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "").replace("\xa0", " ")).strip()
 
 
+def _emit_progress(callback, message: str, current: int | None = None, total: int | None = None):
+    if callback is not None:
+        callback(message, current, total)
+
+
+def _check_cancelled(cancel_check):
+    if cancel_check is not None and cancel_check():
+        raise InterruptedError("Play-by-play import was cancelled.")
+
+
+def _deduplicate_source_document_payload(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep document-wide and per-page provenance once instead of once per play.
+
+    The original row text remains attached to every record. Large shared HTML,
+    document text, and page text are retained on the first relevant record only.
+    This avoids multiplying a full game document by the number of extracted plays.
+    """
+    document_fields = (
+        "source_document_text",
+        "document_text",
+        "source_html",
+        "source_static_html",
+        "source_rendered_html",
+        "source_visible_text",
+    )
+    seen_document_fields = set()
+    seen_page_payloads = set()
+    for record in records:
+        for field in document_fields:
+            value = record.get(field)
+            if value in (None, ""):
+                continue
+            if field in seen_document_fields:
+                record.pop(field, None)
+            else:
+                seen_document_fields.add(field)
+        page_text = record.get("source_page_text")
+        if page_text not in (None, ""):
+            page_key = (record.get("source_page"), page_text)
+            if page_key in seen_page_payloads:
+                record.pop("source_page_text", None)
+            else:
+                seen_page_payloads.add(page_key)
+    return records
+
+
+def _payload_for_storage(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Raw source is stored in its own column; do not duplicate it in JSONB."""
+    compact = dict(payload)
+    compact.pop("raw_payload", None)
+    compact["raw_payload_stored_separately"] = True
+    return compact
+
+
 def _header_key(value: Any) -> str:
     return re.sub(r"[^a-z0-9 ]+", "", _clean(value).casefold()).strip()
 
@@ -204,7 +258,11 @@ def _is_source_heading(line: str) -> bool:
     ))
 
 
-def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
+def parse_clipboard_text_with_report(
+    text: str,
+    progress_callback=None,
+    cancel_check=None,
+) -> dict[str, Any]:
     """
     Parse the complete supplied text and return an auditable coverage report.
 
@@ -256,7 +314,15 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
 
     records: list[dict[str, Any]] = []
     ignored_lines: list[dict[str, Any]] = []
-    for line_number, line in nonempty:
+    for line_index, (line_number, line) in enumerate(nonempty, start=1):
+        _check_cancelled(cancel_check)
+        if line_index == 1 or line_index % 25 == 0 or line_index == len(nonempty):
+            _emit_progress(
+                progress_callback,
+                "Reading clipboard play-by-play text",
+                line_index,
+                len(nonempty),
+            )
         if _is_source_heading(line):
             ignored_lines.append({"line": line_number, "text": line, "reason": "recognized_source_heading"})
             continue
@@ -335,10 +401,20 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
     for record in records:
         record["source_document_text"] = source
 
-    covered = sum(
-        int(record.get("source_line_end", 0)) - int(record.get("source_line_start", 0)) + 1
-        for record in records
-    ) + len(ignored_lines)
+    covered_line_numbers = set()
+    nonempty_line_numbers = {line_number for line_number, _line in nonempty}
+    for record in records:
+        start_line = int(record.get("source_line_start", 0) or 0)
+        end_line = int(record.get("source_line_end", start_line) or start_line)
+        covered_line_numbers.update(
+            line_number
+            for line_number in nonempty_line_numbers
+            if start_line <= line_number <= end_line
+        )
+    covered_line_numbers.update(
+        int(item["line"]) for item in ignored_lines if item.get("line") is not None
+    )
+    covered = len(covered_line_numbers)
     source_line_count = len(nonempty)
     unclassified = sum(
         1 for record in records
@@ -354,9 +430,17 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
     }
 
 
-def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
+def parse_clipboard_text(
+    text: str,
+    progress_callback=None,
+    cancel_check=None,
+) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable parser."""
-    return parse_clipboard_text_with_report(text)["records"]
+    return parse_clipboard_text_with_report(
+        text,
+        progress_callback=progress_callback,
+        cancel_check=cancel_check,
+    )["records"]
 
 
 def parse_website_html_with_report(html: str) -> dict[str, Any]:
@@ -427,7 +511,11 @@ def parse_website_html(html: str) -> list[dict[str, Any]]:
     return parse_website_html_with_report(html)["records"]
 
 
-def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
+def parse_pdf_file(
+    path: str | Path,
+    progress_callback=None,
+    cancel_check=None,
+) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
         import fitz
@@ -446,10 +534,26 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     try:
+        total_pages = len(document)
         for page_number, page in enumerate(document, start=1):
+            _check_cancelled(cancel_check)
+            _emit_progress(
+                progress_callback,
+                f"Reading PDF page {page_number} of {total_pages}",
+                page_number,
+                total_pages,
+            )
             page_text = page.get_text("text") or ""
             page_extraction_mode = "pdf_text"
-            if not _clean(page_text):
+            page_warning = None
+            # Some sports PDFs mix selectable headers with scanned/image-based
+            # play tables. OCR those sparse image pages instead of treating any
+            # small amount of selectable text as proof the page was fully read.
+            page_has_images = bool(page.get_images(full=True))
+            needs_ocr = not _clean(page_text) or (
+                page_has_images and len(_clean(page_text)) < 240
+            )
+            if needs_ocr:
                 try:
                     import pytesseract
                     from PIL import Image
@@ -457,11 +561,24 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
 
                     pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
                     image = Image.open(io.BytesIO(pixmap.tobytes("png")))
-                    page_text = pytesseract.image_to_string(image) or ""
-                    if _clean(page_text):
-                        page_extraction_mode = "pdf_ocr"
-                except Exception:
-                    page_text = ""
+                    ocr_text = pytesseract.image_to_string(image) or ""
+                    if _clean(ocr_text) and (
+                        not _clean(page_text)
+                        or len(_clean(ocr_text)) > len(_clean(page_text)) * 1.25
+                    ):
+                        page_text = ocr_text
+                        page_extraction_mode = (
+                            "pdf_ocr" if not _clean(page.get_text("text"))
+                            else "pdf_text_ocr_recovery"
+                        )
+                except Exception as error:
+                    if not _clean(page_text):
+                        page_text = ""
+                    elif page_has_images:
+                        page_warning = (
+                            f"Page {page_number} contains images but OCR recovery "
+                            f"was unavailable: {error}"
+                        )
 
             if not _clean(page_text):
                 unreadable_pages.append(page_number)
@@ -494,6 +611,8 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
                 record["source_extraction_mode"] = page_extraction_mode
                 record["source_page_text"] = page_text
                 record["source_document_text"] = page_text
+                if page_warning:
+                    record["extraction_warning"] = page_warning
                 record["source_text"] = record.get("source_text") or record.get("description", "")
                 record["source_line_start"] = record.get("source_line_start")
                 record["source_line_end"] = record.get("source_line_end")
@@ -529,18 +648,44 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
     return records
 
 
-def parse_source(source_type: str, *, text: str | None = None,
-                 url: str | None = None, pdf_path: str | Path | None = None):
+def parse_source(
+    source_type: str,
+    *,
+    text: str | None = None,
+    url: str | None = None,
+    pdf_path: str | Path | None = None,
+    progress_callback=None,
+    cancel_check=None,
+):
     source = _clean(source_type).casefold()
+    _check_cancelled(cancel_check)
     if source == "clipboard":
-        return parse_clipboard_text(text or "")
-    if source == "website":
-        return fetch_website_records(url or "")
-    if source == "pdf":
+        records = parse_clipboard_text(
+            text or "",
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+    elif source == "website":
+        records = fetch_website_records(
+            url or "",
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+    elif source == "pdf":
         if pdf_path is None:
             raise ValueError("Select a PDF file before importing.")
-        return parse_pdf_file(pdf_path)
-    raise ValueError(f"Unsupported play-by-play source type: {source_type}")
+        records = parse_pdf_file(
+            pdf_path,
+            progress_callback=progress_callback,
+            cancel_check=cancel_check,
+        )
+    else:
+        raise ValueError(f"Unsupported play-by-play source type: {source_type}")
+    _check_cancelled(cancel_check)
+    _emit_progress(progress_callback, f"Extracted {len(records)} source records", len(records), len(records))
+    return _deduplicate_source_document_payload(
+        [dict(record) for record in records]
+    )
 
 def _parse_website_text_fallback(html: str) -> list[dict[str, Any]]:
     """Parse visible page text when a provider does not expose PBP tables."""
@@ -604,12 +749,19 @@ def _mark_static_website_fallback(
     return records
 
 
-def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
+def fetch_website_records(
+    url: str,
+    timeout: int = 30,
+    progress_callback=None,
+    cancel_check=None,
+) -> list[dict[str, Any]]:
     """Fetch a public PBP page, with optional Playwright fallback for JS sites."""
     normalized_url = _clean(url)
     if not re.match(r"^https?://", normalized_url, re.I):
         raise ValueError("Enter a complete http:// or https:// play-by-play URL.")
 
+    _check_cancelled(cancel_check)
+    _emit_progress(progress_callback, "Downloading website source")
     request_error = None
     static_records: list[dict[str, Any]] = []
     static_parse_error = None
@@ -623,6 +775,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         )
         response.raise_for_status()
         html = response.text
+        _check_cancelled(cancel_check)
+        _emit_progress(progress_callback, "Parsing static website content")
     except requests.RequestException as error:
         request_error = error
 
@@ -657,10 +811,10 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         if static_records and recognizable_static_event:
-            return _mark_static_website_fallback(
+            return _deduplicate_source_document_payload(_mark_static_website_fallback(
                 static_records,
                 "Playwright is not installed. Static HTML was imported, but a JavaScript-rendered source may contain additional rows. Install Playwright and its Chromium browser for a rendered-page completeness check.",
-            )
+            ))
         detail = (
             f" The static request also failed: {request_error}"
             if request_error is not None else
@@ -675,6 +829,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         ) from error
 
     try:
+        _check_cancelled(cancel_check)
+        _emit_progress(progress_callback, "Rendering JavaScript website content")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
@@ -693,6 +849,8 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
                 # bounded wait instead of abandoning the source.
                 pass
             page.wait_for_timeout(1200)
+            _check_cancelled(cancel_check)
+            _emit_progress(progress_callback, "Extracting rendered website play rows")
             rendered_html = page.content()
             rendered_records = parse_website_html(rendered_html)
             if not rendered_records:
@@ -702,7 +860,9 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
                 if html is not None:
                     record["source_static_html"] = html
             if rendered_records:
-                return _merge_website_record_sets(static_records, rendered_records)
+                return _deduplicate_source_document_payload(
+                    _merge_website_record_sets(static_records, rendered_records)
+                )
             if static_records and recognizable_static_event:
                 return static_records
             raise ValueError(
@@ -714,10 +874,10 @@ def fetch_website_records(url: str, timeout: int = 30) -> list[dict[str, Any]]:
         ):
             raise
         if static_records and recognizable_static_event:
-            return _mark_static_website_fallback(
+            return _deduplicate_source_document_payload(_mark_static_website_fallback(
                 static_records,
                 f"Rendered-page extraction failed; only static HTML was imported: {error}",
-            )
+            ))
         raise ValueError(
             "Could not read the website with either the static HTML or browser "
             f"importer: {error}"
