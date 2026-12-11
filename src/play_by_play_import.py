@@ -869,6 +869,8 @@ def fetch_website_records(
             raise ValueError(
                 "The rendered page did not contain recognizable play-by-play rows."
             )
+    except InterruptedError:
+        raise
     except Exception as error:
         if isinstance(error, ValueError) and not (
             static_records and recognizable_static_event
