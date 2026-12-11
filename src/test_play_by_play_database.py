@@ -678,7 +678,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 },
                 {
                     "description": "End of quarter",
-                    "event_type": "quarter_end",
+                    "event_type": "quarter_break",
                     "record_kind": "timeline",
                 },
             ],
