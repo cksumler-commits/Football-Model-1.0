@@ -2408,7 +2408,6 @@ def backfill_legacy_source_documents(
                                     if isinstance(nested, Mapping):
                                         payloads.append(nested)
 
-                            candidate = {}
                             for payload in payloads:
                                 if not isinstance(payload, Mapping):
                                     continue
@@ -2426,9 +2425,11 @@ def backfill_legacy_source_documents(
                                     if identity in seen_source_content:
                                         continue
                                     seen_source_content.add(identity)
-                                    candidate[field] = value
-                            if candidate:
-                                candidate_records.append(candidate)
+                                    # One candidate per distinct document-level
+                                    # representation. This preserves multiple
+                                    # PDF pages or HTML snapshots stored under
+                                    # the same source field across event rows.
+                                    candidate_records.append({field: value})
                             last_source_record_id = candidate_id
 
                     archive_content, archive_hash, archive_metadata = (
