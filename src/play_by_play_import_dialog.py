@@ -308,7 +308,10 @@ class PlayByPlayImportDialog(QDialog):
             self.pdf_label.setText(Path(path).name)
 
     def _parse_and_stage(self):
-        if self._import_thread is not None and self._import_thread.isRunning():
+        if (
+            (self._import_thread is not None and self._import_thread.isRunning())
+            or (self._review_thread is not None and self._review_thread.isRunning())
+        ):
             return
         source_type = self.source_selector.currentData()
         if source_type == "website":
@@ -691,6 +694,11 @@ class PlayByPlayImportDialog(QDialog):
         ):
             return
 
+        self.parse_button.setEnabled(False)
+        self.source_selector.setEnabled(False)
+        self.url_input.setEnabled(False)
+        self.clipboard_input.setEnabled(False)
+        self.pdf_button.setEnabled(False)
         self.accept_button.setEnabled(False)
         self.reject_button.setEnabled(False)
         self.correct_button.setEnabled(False)
@@ -728,6 +736,11 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _on_review_thread_finished(self):
+        self.parse_button.setEnabled(True)
+        self.source_selector.setEnabled(True)
+        self.url_input.setEnabled(True)
+        self.clipboard_input.setEnabled(True)
+        self.pdf_button.setEnabled(True)
         self.accept_button.setEnabled(True)
         self.reject_button.setEnabled(True)
         self.correct_button.setEnabled(True)
