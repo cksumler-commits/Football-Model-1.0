@@ -469,7 +469,7 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
 
     document = fitz.open(pdf_path)
     document_page_count = len(document)
-    records: list[dict[str, Any]] =
+    records: list[dict[str, Any]] = []
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
