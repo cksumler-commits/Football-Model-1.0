@@ -394,9 +394,30 @@ class PlayByPlayImportDialog(QDialog):
                 " Extraction warning: " + " ".join(warnings)
                 if warnings else ""
             )
+            extraction_report = metadata.get("extraction_report") or {}
+            coverage_summary = ""
+            if "source_line_count" in extraction_report:
+                coverage_summary = (
+                    f" Source coverage: {extraction_report.get('covered_line_count', 0)}"
+                    f"/{extraction_report.get('source_line_count', 0)} non-empty lines."
+                )
+                if not extraction_report.get("coverage_complete", False):
+                    coverage_summary += " Some source lines need attention."
+            elif extraction_report.get("page_count") is not None:
+                coverage_summary = (
+                    f" PDF: {len(extraction_report.get('pages_with_recognized_rows') or [])}"
+                    f" pages with play rows; "
+                    f"{len(extraction_report.get('pages_without_recognized_rows') or [])}"
+                    " pages without recognized play rows."
+                )
+            elif extraction_report.get("record_count") is not None:
+                coverage_summary = (
+                    f" Website extraction modes: "
+                    f"{', '.join(extraction_report.get('extraction_modes') or []) or 'unknown'}."
+                )
             self.batch_label.setText(
                 f"Import #{self.batch_id} — {record_count} source records staged. "
-                f"{team_summary}{unresolved_team_summary}{warning_summary}"
+                f"{team_summary}{unresolved_team_summary}{coverage_summary}{warning_summary}"
             )
             self.refresh_review()
         except Exception as error:
