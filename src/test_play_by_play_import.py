@@ -27,6 +27,8 @@ from play_by_play_import import (
     _resolve_candidate_team_context,
     _deduplicate_source_document_payload,
     _payload_for_storage,
+    _build_game_team_lookup,
+    _resolve_game_team_label,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 
@@ -60,6 +62,40 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_game_scoped_team_alias_lookup_handles_aliases_and_conflicts(self):
+        teams = [
+            {
+                "id": 2,
+                "name": "University of Arkansas at Pine Bluff",
+                "abbreviation": "UAPB",
+                "aliases": ["Golden Lions"],
+            },
+            {
+                "id": 4,
+                "name": "Prairie View A&M",
+                "abbreviation": "PVU",
+                "aliases": ["Panthers"],
+            },
+        ]
+        lookup = _build_game_team_lookup(teams)
+        self.assertEqual(
+            _resolve_game_team_label("U.A.P.B.", lookup)["team_id"],
+            2,
+        )
+        self.assertEqual(
+            _resolve_game_team_label("Golden Lions", lookup)["team_id"],
+            2,
+        )
+        self.assertEqual(
+            _resolve_game_team_label("PVU", lookup)["team_id"],
+            4,
+        )
+        lookup["sharednickname"] = {2, 4}
+        self.assertEqual(
+            _resolve_game_team_label("Shared Nickname", lookup)["status"],
+            "ambiguous",
+        )
+
     def test_no_play_actions_do_not_generate_player_stat_credits(self):
         values = _stat_values_for_participant(
             {
