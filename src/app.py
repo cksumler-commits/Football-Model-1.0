@@ -3,7 +3,7 @@ import csv
 import traceback
 import psycopg
 
-from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject
+from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject, QThread, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 
 from PySide6.QtWidgets import (
@@ -71,6 +71,17 @@ from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
 from player_identity import normalize_team_name, resolve_team, save_team_alias
 
+
+
+class _StartupBackupWorker(QObject):
+    completed = Signal(bool, str)
+
+    def run(self):
+        try:
+            success, message = create_backup()
+            self.completed.emit(bool(success), str(message or ""))
+        except Exception as error:
+            self.completed.emit(False, str(error))
 
 
 class ScreenBoundsFilter(QObject):
@@ -7992,17 +8003,38 @@ if __name__ == "__main__":
         save_session(current_user)
 
     window = FootballApp(current_user)
-
-    # Create a recovery point before the user starts working.
-    success, message = create_backup()
-
-    if not success:
-        QMessageBox.warning(
-            window,
-            "Backup Warning",
-            message,
-        )
-
     window.showMaximized()
+
+    def start_startup_backup():
+        # A multi-gigabyte database backup must never block the main window.
+        window.statusBar().showMessage(
+            "Creating a database recovery backup in the background..."
+        )
+        backup_thread = QThread(app)
+        backup_worker = _StartupBackupWorker()
+        backup_worker.moveToThread(backup_thread)
+        backup_thread.started.connect(backup_worker.run)
+
+        def finish_startup_backup(success, message):
+            window.statusBar().clearMessage()
+            if not success:
+                QMessageBox.warning(
+                    window,
+                    "Backup Warning",
+                    message or "The startup recovery backup could not be completed.",
+                )
+
+        backup_worker.completed.connect(finish_startup_backup)
+        backup_worker.completed.connect(backup_thread.quit)
+        backup_worker.completed.connect(backup_worker.deleteLater)
+        backup_thread.finished.connect(backup_thread.deleteLater)
+        backup_thread.finished.connect(
+            lambda: setattr(window, "_startup_backup_thread", None)
+        )
+        window._startup_backup_thread = backup_thread
+        window._startup_backup_worker = backup_worker
+        backup_thread.start()
+
+    QTimer.singleShot(0, start_startup_backup)
 
     sys.exit(app.exec())
