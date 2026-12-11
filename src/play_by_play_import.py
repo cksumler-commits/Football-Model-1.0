@@ -898,6 +898,24 @@ def _extract_action_sequence(
             re.I,
         )
         reference = text[start:end]
+        interception_prefix = bool(
+            re.search(r"\\b(?:intercepted by|interception by)\\b", action_prefix)
+        )
+        if role == "defensive_returner" and interception_prefix:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "interception",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_role": "interceptor",
+                "side_of_ball": "defense",
+                "yards": None,
+                "field_position": None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[:180]),
+                "_source_offset": start - 1,
+            })
         actions.append({
             "action_sequence": len(actions) + 1,
             "action_type": (
