@@ -725,7 +725,20 @@ class RosterImportDialog(QDialog):
         for record_index, source_record in enumerate(records or []):
             record = deepcopy(source_record)
             provenance = list(record.get("source_provenance") or [])
-            provenance.append(deepcopy(source_entry))
+            record_source_entry = {
+                key: deepcopy(value)
+                for key, value in source_entry.items()
+                if key != "metadata"
+            }
+            if record_index == 0:
+                record_source_entry["metadata"] = deepcopy(metadata)
+            else:
+                record_source_entry["metadata"] = {
+                    key: deepcopy(value)
+                    for key, value in metadata.items()
+                    if key != "original_clipboard"
+                }
+            provenance.append(record_source_entry)
             record["source_provenance"] = provenance
             record["active_import_source_id"] = source_id
             record["active_import_source_record_index"] = record_index
