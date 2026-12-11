@@ -365,6 +365,7 @@ def _attach_source_coverage(records, report, extraction_mode=None):
             report.get("unclassified_record_count") or 0
         ),
         "coverage_complete": bool(report.get("coverage_complete", False)),
+        "record_coverage_complete": bool(report.get("record_coverage_complete", report.get("coverage_complete", False))),
         "source_retained": bool(report.get("source_retained", True)),
         "extraction_mode": extraction_mode or report.get("extraction_mode"),
     }
