@@ -6967,6 +6967,8 @@ class FootballApp(QMainWindow):
                 startup_thread.finished.connect(
                     self._close_after_startup_backup_cancelled
                 )
+            elif hasattr(self, "_autosave_timer"):
+                self._autosave_timer.start()
             event.ignore()
             return
 
@@ -6984,6 +6986,8 @@ class FootballApp(QMainWindow):
                 cancel_event = getattr(self, "_final_backup_cancel_event", None)
                 if cancel_event is not None:
                     cancel_event.set()
+            elif hasattr(self, "_autosave_timer"):
+                self._autosave_timer.start()
             event.ignore()
             return
 
