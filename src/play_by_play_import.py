@@ -3347,14 +3347,16 @@ def _persist_play_action_sequence(
         transition_reason = None
         transition_confidence = None
         if (
-            role == "fumble_recovery"
+            role in {"fumble_recovery", "interceptor"}
             and team_id is not None
             and current_possession is not None
             and int(team_id) != int(current_possession)
             and match_status in {"matched", "confirmed"}
         ):
             possession_after = team_id
-            transition_reason = "fumble_recovery"
+            transition_reason = (
+                "interception" if role == "interceptor" else "fumble_recovery"
+            )
             transition_confidence = confidence
             current_possession = team_id
 
