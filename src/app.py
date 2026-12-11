@@ -6887,10 +6887,6 @@ class FootballApp(QMainWindow):
     def _record_final_backup_result(self, success, message):
         self._final_backup_result = (bool(success), str(message or ""))
 
-    def _retry_close_after_startup_backup(self):
-        self._close_waiting_for_startup_backup = False
-        self.close()
-
     def _close_after_startup_backup_cancelled(self):
         self._startup_backup_thread = None
         self._startup_backup_worker = None
@@ -6958,12 +6954,6 @@ class FootballApp(QMainWindow):
                 self.statusBar().showMessage(
                     "Cancelling the recovery backup before closing..."
                 )
-                try:
-                    startup_thread.finished.disconnect(
-                        self._retry_close_after_startup_backup
-                    )
-                except (RuntimeError, TypeError):
-                    pass
                 startup_thread.finished.connect(
                     self._close_after_startup_backup_cancelled
                 )
