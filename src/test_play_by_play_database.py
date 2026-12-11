@@ -420,6 +420,29 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, game_id, play_ids[0]),
                 )
                 self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute(
+                    """
+                    SELECT COUNT(*), MIN(action_type)
+                    FROM play_actions
+                    WHERE organization_id = %s AND game_id = %s
+                      AND play_id = %s
+                      AND data_origin = 'play_by_play_import'
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                action_count, action_type = cursor.fetchone()
+                self.assertEqual(action_count, 1)
+                self.assertEqual(action_type, "rush_or_ball_advance")
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND game_id = %s
+                      AND play_id = %s
+                    """,
+                    (organization_id, game_id, play_ids[0]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
 
     def test_pbp_role_import_does_not_overwrite_coach_owned_role(self):
         with get_connection() as connection:
