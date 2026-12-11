@@ -2410,7 +2410,8 @@ def backfill_legacy_source_documents(
                                     source_documents.expires_at,
                                     CURRENT_TIMESTAMP + INTERVAL '1 year'
                                 ),
-                                deleted_at = NULL
+                                deleted_at = NULL,
+                                intelligence_status = 'pending'
                             RETURNING id
                             """,
                             (
@@ -2644,7 +2645,8 @@ def create_import_batch(
                             source_documents.expires_at,
                             CURRENT_TIMESTAMP + INTERVAL '1 year'
                         ),
-                        deleted_at = NULL
+                        deleted_at = NULL,
+                        intelligence_status = 'pending'
                     RETURNING id
                     """,
                     (
