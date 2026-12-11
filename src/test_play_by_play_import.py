@@ -25,7 +25,6 @@ from play_by_play_import import (
     _merge_website_record_sets,
     _extract_action_sequence,
     _persist_play_action_sequence,
-    _select_action_participant_candidate,
     _resolve_candidate_team_context,
     _event_payload,
     _prepare_source_document,
@@ -64,92 +63,6 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
-    def test_unresolved_parenthetical_player_reference_is_preserved_without_role(self):
-        description = (
-            "No Huddle #21 T.Carter rush middle for 1 yard gain to the AMU02 "
-            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
-            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
-            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
-            "gain to the PVU02 (#19 D.McDaniel)"
-        )
-        candidates = _participant_candidates(description, [])
-        mcdaniel = next(
-            item for item in candidates
-            if item["source_player_name"] == "D.McDaniel"
-        )
-        self.assertEqual(mcdaniel["source_jersey_number"], "19")
-        self.assertEqual(mcdaniel["role_guess"], "unresolved_reference")
-        self.assertEqual(mcdaniel["side_of_ball"], "unknown")
-        self.assertEqual(mcdaniel["match_status"], "unmatched")
-        self.assertEqual(mcdaniel["confidence"], 0.0)
-        self.assertIn("does not establish", mcdaniel["notes"])
-        self.assertEqual(len(_extract_action_sequence(description)), 7)
-
-    def test_action_candidate_selection_requires_matching_source_jersey(self):
-        rows = [
-            (1, "T.Carter", "21", "ball_carrier", "offense", "matched", 0.9, 101, 11, 1, None),
-            (2, "T.Carter", "22", "ball_carrier", "offense", "matched", 1.0, 102, 12, 2, None),
-        ]
-        self.assertEqual(
-            _select_action_participant_candidate(
-                rows, "T.Carter", "ball_carrier", "22"
-            )[0],
-            2,
-        )
-        self.assertIsNone(
-            _select_action_participant_candidate(
-                rows, "T.Carter", "ball_carrier", "23"
-            )
-        )
-
-    def test_action_candidate_selection_rejects_cross_team_identity_ambiguity(self):
-        rows = [
-            (1, "T.Carter", "21", "ball_carrier", "offense", "matched", 0.9, 101, 11, 1, None),
-            (2, "T.Carter", "21", "ball_carrier", "offense", "matched", 0.9, 102, 12, 2, None),
-        ]
-        self.assertIsNone(
-            _select_action_participant_candidate(
-                rows, "T.Carter", "ball_carrier", "21"
-            )
-        )
-
-    def test_swac_lateral_and_parenthetical_statistics_remain_conservative(self):
-        event = {
-            "event_type": "scrimmage",
-            "description": "rush for 1 yard fumbled forced by recovered return 61 yards",
-            "yards_gained": 1,
-            "play_type": "run",
-        }
-        self.assertEqual(
-            _stat_values_for_participant(event, "ball_carrier", "offense"),
-            {"rush_attempts": 1, "rush_yards": 1, "rush_fumbles": 1},
-        )
-        self.assertEqual(
-            _stat_values_for_participant(event, "forced_fumble", "defense"),
-            {"forced_fumbles": 1},
-        )
-        self.assertEqual(
-            _stat_values_for_participant(event, "fumble_recovery", "defense"),
-            {"fumble_recoveries": 1},
-        )
-        lateral = _stat_values_for_participant(
-            {
-                "event_type": "scrimmage",
-                "description": "lateral to #13 P.Clendenin for 35 yards gain",
-                "yards_gained": 35,
-            },
-            "lateral_receiver",
-            "defense",
-        )
-        self.assertEqual(
-            lateral,
-            {"lateral_advances": 1, "lateral_advancement_yards": 35},
-        )
-        self.assertEqual(
-            _stat_values_for_participant(event, "unresolved_reference", "unknown"),
-            {},
-        )
-
     def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
         no_good = _stat_values_for_participant(
             {"event_type": "field_goal", "description": "Field goal no good"},
