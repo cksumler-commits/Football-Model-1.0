@@ -25,7 +25,9 @@ def _collect_field_observations(records):
                 "source_label": label, "sample_values": [], "nearby_headers": [],
                 "element_tag": item.get("element_tag"),
                 "element_classes": list(item.get("element_classes") or [])[:12],
+                "occurrence_count": 0,
             })
+            current["occurrence_count"] += 1
             for value in item.get("sample_values") or []:
                 value = str(value or "").strip()
                 if value and value not in current["sample_values"] and len(current["sample_values"]) < 12:
@@ -122,7 +124,7 @@ def interpret_pbp_source_fields(
                 status = "ambiguous"
             intelligence.submit_candidate(
                     label=label, batch_id=batch_id, source_domain=source_domain,
-                    occurrence_count=1, context=PBP_INTELLIGENCE_CONTEXT,
+                    occurrence_count=observation.get("occurrence_count", 1), context=PBP_INTELLIGENCE_CONTEXT,
                 )
             report["review_count"] += 1
             report["review_labels"].append({
