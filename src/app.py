@@ -2764,6 +2764,7 @@ class FootballApp(QMainWindow):
         "Film Verified",
         "Database ID",
         "Possession Team",
+        "Action Sequence",
     ]
 
         self.table = QTableWidget(0, len(self.columns))
@@ -5727,6 +5728,26 @@ class FootballApp(QMainWindow):
                     )
 
                     records = cur.fetchall()
+                    cur.execute(
+                        """
+                        SELECT
+                            play_id,
+                            COUNT(*) AS action_count,
+                            STRING_AGG(
+                                action_sequence::TEXT || '. ' ||
+                                REPLACE(action_type, '_', ' '),
+                                ' → ' ORDER BY action_sequence
+                            ) AS action_summary
+                        FROM play_actions
+                        WHERE organization_id = %s AND game_id = %s
+                        GROUP BY play_id
+                        """,
+                        (self.organization_id, game_id),
+                    )
+                    action_summaries = {
+                        play_id: (action_count, action_summary or "")
+                        for play_id, action_count, action_summary in cur.fetchall()
+                    }
 
             self.table.setRowCount(0)
 
@@ -5740,6 +5761,16 @@ class FootballApp(QMainWindow):
                 self.set_cell_value(row, 11, "No")
                 self.set_cell_value(row, 12, str(record[11]))
                 self.set_possession_team_cell(row, record[12])
+                action_count, action_summary = action_summaries.get(
+                    record[11], (0, "")
+                )
+                action_label = (
+                    f"{action_count} action(s)" if action_count else "—"
+                )
+                self.set_cell_value(row, 14, action_label)
+                action_item = self.table.item(row, 14)
+                if action_item is not None and action_summary:
+                    action_item.setToolTip(action_summary)
 
             self.update_status()
 
