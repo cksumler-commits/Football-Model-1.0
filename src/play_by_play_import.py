@@ -899,7 +899,7 @@ def _extract_action_sequence(
         )
         reference = text[start:end]
         interception_prefix = bool(
-            re.search(r"\\b(?:intercepted by|interception by)\\b", action_prefix)
+            re.search(r"\b(?:intercepted by|interception by)\b", action_prefix)
         )
         if role == "defensive_returner" and interception_prefix:
             actions.append({
