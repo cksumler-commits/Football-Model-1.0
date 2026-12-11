@@ -2297,7 +2297,8 @@ def backfill_legacy_source_documents(
     batch_limit: int = 5,
     record_page_size: int = 50,
     progress_callback=None,
-) -> dict[str, int]:
+    cancel_callback=None,
+) -> dict[str, int | bool]:
     """Compact legacy PBP payloads in bounded transactions, one import batch at a time.
 
     Only one legacy source row is read to reconstruct the document snapshot.
@@ -2313,6 +2314,7 @@ def backfill_legacy_source_documents(
         "documents_archived": 0,
         "original_bytes": 0,
         "compressed_bytes": 0,
+        "cancelled": False,
     }
     with connection_factory() as connection:
         with connection.cursor() as cur:
@@ -2330,6 +2332,9 @@ def backfill_legacy_source_documents(
             batches = cur.fetchall()
 
     for batch_id, organization_id, source_type in batches:
+        if callable(cancel_callback) and cancel_callback():
+            totals["cancelled"] = True
+            break
         with connection_factory() as connection:
             with connection.transaction():
                 with connection.cursor() as cur:
@@ -2505,6 +2510,9 @@ def backfill_legacy_source_documents(
         totals["batches_processed"] += 1
         if callable(progress_callback):
             progress_callback(dict(totals), batch_id)
+        if callable(cancel_callback) and cancel_callback():
+            totals["cancelled"] = True
+            break
     return totals
 
 
