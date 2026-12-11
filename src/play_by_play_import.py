@@ -2545,6 +2545,9 @@ def backfill_legacy_source_documents(
                             batch_id, organization_id,
                         ),
                     )
+                    _mark_source_document_preserved_if_batch_reviewed(
+                        cur, organization_id, batch_id
+                    )
         totals["batches_processed"] += 1
         if callable(progress_callback):
             progress_callback(dict(totals), batch_id)
