@@ -6884,6 +6884,19 @@ class FootballApp(QMainWindow):
 
 
 
+    def _finish_startup_backup(self, success, message):
+        """Handle startup-backup completion on the GUI thread."""
+        self.statusBar().clearMessage()
+        cancel_event = getattr(self, "_startup_backup_cancel_event", None)
+        if not success and not (
+            cancel_event is not None and cancel_event.is_set()
+        ):
+            QMessageBox.warning(
+                self,
+                "Backup Warning",
+                message or "The startup recovery backup could not be completed.",
+            )
+
     def _record_final_backup_result(self, success, message):
         self._final_backup_result = (bool(success), str(message or ""))
 
@@ -8176,16 +8189,10 @@ if __name__ == "__main__":
         backup_worker.moveToThread(backup_thread)
         backup_thread.started.connect(backup_worker.run)
 
-        def finish_startup_backup(success, message):
-            window.statusBar().clearMessage()
-            if not success and not window._startup_backup_cancel_event.is_set():
-                QMessageBox.warning(
-                    window,
-                    "Backup Warning",
-                    message or "The startup recovery backup could not be completed.",
-                )
-
-        backup_worker.completed.connect(finish_startup_backup)
+        # Connect to a bound QObject method so Qt queues UI work onto the
+        # application's GUI thread. A nested Python callback here can run in
+        # the worker thread and must never manipulate widgets or show dialogs.
+        backup_worker.completed.connect(window._finish_startup_backup)
         backup_worker.completed.connect(backup_thread.quit)
         backup_worker.completed.connect(backup_worker.deleteLater)
         backup_thread.finished.connect(backup_thread.deleteLater)
