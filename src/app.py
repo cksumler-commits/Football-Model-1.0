@@ -5769,8 +5769,12 @@ class FootballApp(QMainWindow):
                 )
                 self.set_cell_value(row, 14, action_label)
                 action_item = self.table.item(row, 14)
-                if action_item is not None and action_summary:
-                    action_item.setToolTip(action_summary)
+                if action_item is not None:
+                    action_item.setFlags(
+                        action_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                    )
+                    if action_summary:
+                        action_item.setToolTip(action_summary)
 
             self.update_status()
 
