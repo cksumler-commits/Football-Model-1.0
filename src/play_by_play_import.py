@@ -2366,29 +2366,101 @@ def backfill_legacy_source_documents(
         with connection_factory() as connection:
             with connection.transaction():
                 with connection.cursor() as cur:
-                    cur.execute(
-                        """
-                        SELECT raw_payload
-                        FROM play_import_source_records
-                        WHERE import_batch_id = %s
-                        ORDER BY source_sequence, id
-                        LIMIT 1
-                        """,
-                        (batch_id,),
-                    )
-                    first_row = cur.fetchone()
-                    archive_content = None
-                    archive_hash = None
-                    archive_metadata = {"source_type": source_type}
-                    if first_row:
-                        first_payload = first_row[0] or {}
-                        if isinstance(first_payload, str):
-                            first_payload = json.loads(first_payload)
-                        archive_content, archive_hash, archive_metadata = (
-                            _prepare_source_document(
-                                [first_payload], source_type
-                            )
+                    # Reconstruct the document from every legacy record, not
+                    # merely the first event. Older extractors did not always
+                    # attach page/document evidence to the first parsed play.
+                    # Read in bounded pages and retain only unique document-level
+                    # values in memory; event-level snippets are not archive data.
+                    candidate_records = []
+                    seen_source_content = set()
+                    last_source_record_id = 0
+                    while True:
+                        cur.execute(
+                            """
+                            SELECT id, raw_payload, normalized_payload
+                            FROM play_import_source_records
+                            WHERE import_batch_id = %s AND id > %s
+                            ORDER BY id
+                            LIMIT %s
+                            """,
+                            (batch_id, last_source_record_id, safe_page_size),
                         )
+                        candidate_rows = cur.fetchall()
+                        if not candidate_rows:
+                            break
+                        for candidate_id, raw_payload, normalized_payload in candidate_rows:
+                            raw_payload = raw_payload or {}
+                            normalized_payload = normalized_payload or {}
+                            if isinstance(raw_payload, str):
+                                raw_payload = json.loads(raw_payload)
+                            if isinstance(normalized_payload, str):
+                                normalized_payload = json.loads(normalized_payload)
+
+                            payloads = [raw_payload, normalized_payload]
+                            for container in (raw_payload, normalized_payload):
+                                if isinstance(container, Mapping):
+                                    nested = container.get("raw_payload")
+                                    if isinstance(nested, str):
+                                        try:
+                                            nested = json.loads(nested)
+                                        except (TypeError, ValueError):
+                                            nested = None
+                                    if isinstance(nested, Mapping):
+                                        payloads.append(nested)
+
+                            candidate = {}
+                            for payload in payloads:
+                                if not isinstance(payload, Mapping):
+                                    continue
+                                for field in _SOURCE_DOCUMENT_FIELDS:
+                                    value = payload.get(field)
+                                    if value is None or value == "":
+                                        continue
+                                    text_value = (
+                                        value.decode("utf-8", errors="replace")
+                                        if isinstance(value, bytes) else str(value)
+                                    )
+                                    identity = hashlib.sha256(
+                                        text_value.encode("utf-8", errors="replace")
+                                    ).hexdigest()
+                                    if identity in seen_source_content:
+                                        continue
+                                    seen_source_content.add(identity)
+                                    candidate[field] = value
+                            if candidate:
+                                candidate_records.append(candidate)
+                            last_source_record_id = candidate_id
+
+                    archive_content, archive_hash, archive_metadata = (
+                        _prepare_source_document(candidate_records, source_type)
+                    )
+                    if archive_content is None or archive_hash is None:
+                        # No recoverable document-level snapshot was found.
+                        # Do not strip a single byte of legacy evidence. Mark
+                        # this batch as inspected so compaction can continue
+                        # with other imports without repeatedly selecting it.
+                        cur.execute(
+                            """
+                            UPDATE play_import_batches
+                            SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                                || %s::jsonb
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                json.dumps({
+                                    "legacy_source_backfilled": True,
+                                    "legacy_source_archive_status": "no_document_snapshot_found",
+                                    "legacy_source_compaction_skipped": True,
+                                }),
+                                batch_id, organization_id,
+                            ),
+                        )
+                        totals["batches_processed"] += 1
+                        totals["batches_skipped_no_source_document"] = (
+                            int(totals.get("batches_skipped_no_source_document", 0)) + 1
+                        )
+                        continue
+
                     source_document_id = None
                     if archive_content is not None and archive_hash is not None:
                         compressed = zlib.compress(archive_content, level=9)
