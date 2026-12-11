@@ -645,6 +645,180 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchone()[0], 1)
 
 
+    def test_legacy_backfill_finds_document_snapshot_after_first_event(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-late-source-snapshot-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Late source snapshot game"),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [
+                {
+                    "description": "Timeout",
+                    "event_type": "timeout",
+                    "record_kind": "timeline",
+                },
+                {
+                    "description": "End of quarter",
+                    "event_type": "quarter_end",
+                    "record_kind": "timeline",
+                },
+            ],
+        )
+        legacy_snapshot = "Legacy provider document only attached to a later event."
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_import_source_records
+                    SET raw_payload = raw_payload
+                        || jsonb_build_object('source_document_text', %s)
+                    WHERE organization_id = %s
+                      AND import_batch_id = %s
+                      AND source_sequence = 2
+                    """,
+                    (legacy_snapshot, organization_id, batch_id),
+                )
+
+        result = backfill_legacy_source_documents(
+            get_connection,
+            batch_limit=1,
+            record_page_size=1,
+            organization_id=organization_id,
+        )
+        self.assertEqual(result["batches_processed"], 1)
+        self.assertEqual(result["documents_archived"], 1)
+        self.assertEqual(result["records_compacted"], 2)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, sd.content_sha256,
+                           sd.content_encoding, sd.content_bytes,
+                           sd.original_size_bytes, sd.compressed_size_bytes
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                     AND sd.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                row = cursor.fetchone()
+                self.assertIsNotNone(row)
+                document_id, digest, encoding, stored, original_size, compressed_size = row
+                self.assertIsNotNone(document_id)
+                restored = decode_source_document(stored, encoding, digest)
+                self.assertEqual(restored, legacy_snapshot.encode("utf-8"))
+                self.assertEqual(original_size, len(restored))
+                self.assertLess(compressed_size, original_size)
+                cursor.execute(
+                    """
+                    SELECT raw_payload
+                    FROM play_import_source_records
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    ORDER BY source_sequence
+                    """,
+                    (organization_id, batch_id),
+                )
+                compacted_payloads = [row[0] for row in cursor.fetchall()]
+        self.assertTrue(all("source_document_text" not in payload for payload in compacted_payloads))
+
+    def test_legacy_backfill_skips_without_deleting_unarchived_evidence(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-missing-source-snapshot-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location, scouting_focus
+                    )
+                    VALUES (%s, %s, 2026, 'Home', 'All')
+                    RETURNING id
+                    """,
+                    (organization_id, "Missing source snapshot game"),
+                )
+                game_id = cursor.fetchone()[0]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            [{
+                "description": "Timeout",
+                "event_type": "timeout",
+                "record_kind": "timeline",
+                "source_text": "This event-level evidence must remain.",
+            }],
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT raw_payload
+                    FROM play_import_source_records
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                original_payload = cursor.fetchone()[0]
+
+        result = backfill_legacy_source_documents(
+            get_connection,
+            batch_limit=1,
+            record_page_size=1,
+            organization_id=organization_id,
+        )
+        self.assertEqual(result["batches_processed"], 1)
+        self.assertEqual(result["records_compacted"], 0)
+        self.assertEqual(result["documents_archived"], 0)
+        self.assertEqual(result["batches_skipped_no_source_document"], 1)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.source_document_id, b.source_metadata, sr.raw_payload
+                    FROM play_import_batches b
+                    JOIN play_import_source_records sr
+                      ON sr.import_batch_id = b.id
+                     AND sr.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                source_document_id, metadata, preserved_payload = cursor.fetchone()
+        self.assertIsNone(source_document_id)
+        self.assertEqual(preserved_payload, original_payload)
+        self.assertEqual(
+            metadata.get("legacy_source_archive_status"),
+            "no_document_snapshot_found",
+        )
+
     def test_source_archive_is_marked_preserved_when_no_review_is_needed(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
