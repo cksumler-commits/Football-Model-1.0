@@ -562,8 +562,8 @@ def parse_pdf_file(
             get_page_images = getattr(page, "get_images", None)
             page_has_images = bool(get_page_images(full=True)) if get_page_images else False
             page_has_play_signals = bool(re.search(
-                r"\\b(?:rush|rushed|run|ran|pass|punt|kickoff|field goal|"
-                r"touchdown|fumble|intercept|sack|penalty)\\b",
+                r"\b(?:rush|rushed|run|ran|pass|punt|kickoff|field goal|"
+                r"touchdown|fumble|intercept|sack|penalty)\b",
                 page_text,
                 re.I,
             ))
