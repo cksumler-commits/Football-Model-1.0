@@ -6892,6 +6892,8 @@ class FootballApp(QMainWindow):
                     "Some pending Play Log edits could not be saved. "
                     "The application will remain open so you can resolve them.",
                 )
+                if hasattr(self, "_autosave_timer"):
+                    self._autosave_timer.start()
                 event.ignore()
                 return
 
