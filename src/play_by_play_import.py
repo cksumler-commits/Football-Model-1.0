@@ -468,7 +468,8 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
     document = fitz.open(pdf_path)
-    records: list[dict[str, Any]] = []
+    document_page_count = len(document)
+    records: list[dict[str, Any]] =
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
@@ -554,13 +555,13 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         if record.get("source_extraction_mode") == "pdf_ocr"
     })
     coverage = {
-        "page_count": len(document),
+        "page_count": document_page_count,
         "readable_page_count": len(page_texts),
         "pages_with_play_rows": pages_with_records,
         "pages_without_play_rows": pages_without_records,
         "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
-        "coverage_complete": len(page_texts) == len(document),
+        "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
     }
     for record in records:
