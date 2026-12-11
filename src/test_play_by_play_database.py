@@ -1,5 +1,6 @@
 """Database-backed play-by-play staging regressions; run against the CI test DB."""
 
+import json
 import unittest
 
 from database import get_connection
@@ -728,7 +729,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 document_id, digest, encoding, stored, original_size, compressed_size = row
                 self.assertIsNotNone(document_id)
                 restored = decode_source_document(stored, encoding, digest)
-                self.assertEqual(restored, legacy_snapshot.encode("utf-8"))
+                restored_snapshot = json.loads(restored.decode("utf-8"))
+                self.assertEqual(
+                    restored_snapshot["source_document_text"],
+                    legacy_snapshot,
+                )
                 self.assertEqual(original_size, len(restored))
                 self.assertEqual(compressed_size, len(stored))
                 cursor.execute(
