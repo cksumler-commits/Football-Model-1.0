@@ -3268,7 +3268,9 @@ def _persist_play_action_sequence(
         jersey = _clean(action.get("jersey_number")) or None
         match_key = (source_name.casefold(), (role or "").casefold())
         possible = candidates_by_identity.get(match_key, [])
-        candidate = possible.pop(0) if possible else None
+        # One source candidate may perform the same role more than once in a
+        # single play (for example, carry then fumble); retain that identity.
+        candidate = possible[0] if possible else None
 
         candidate_id = candidate[0] if candidate else None
         participation_id = candidate[7] if candidate else None
