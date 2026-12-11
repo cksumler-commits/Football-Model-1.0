@@ -12,6 +12,7 @@ on:
       - feature/comprehensive-play-by-play-intelligence
       - feature/play-log-workflow-completion
       - feature/game-lifecycle-statistics-analysis
+      - feature/source-archive-retention
       - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
