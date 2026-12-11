@@ -54,6 +54,7 @@ class _PlayByPlayImportWorker(QObject):
     def run(self):
         try:
             self.progress.emit("Extracting source records; the window remains responsive...")
+            source_document_content = None
             if self.source_type == "website":
                 records = parse_source("website", url=self.source_value)
                 source_reference = self.source_value
@@ -64,11 +65,13 @@ class _PlayByPlayImportWorker(QObject):
                 source_reference = "clipboard paste"
                 source_url = None
                 source_file_name = None
+                source_document_content = self.source_value
             else:
                 records = parse_source("pdf", pdf_path=self.source_value)
                 source_reference = self.source_value
                 source_url = None
                 source_file_name = Path(self.source_value).name
+                source_document_content = Path(self.source_value).read_bytes()
 
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
@@ -90,6 +93,7 @@ class _PlayByPlayImportWorker(QObject):
                 source_url=source_url,
                 source_file_name=source_file_name,
                 created_by_user_id=self.user_id,
+                source_document_content=source_document_content,
             )
             with self.connection_factory() as connection:
                 with connection.cursor() as cursor:
