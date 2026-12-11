@@ -2361,7 +2361,16 @@ def create_import_batch(
                             )
                         else:
                             candidate["team_id"] = referenced_team_id
-                            candidate["team_name"] = team_resolution["team_name"]
+                            referenced_team = next(
+                                (
+                                    team for team in game_teams
+                                    if team["id"] == referenced_team_id
+                                ),
+                                None,
+                            )
+                            candidate["team_name"] = (
+                                referenced_team["name"] if referenced_team else None
+                            )
                     elif team_resolution["status"] == "ambiguous":
                         unresolved_team_references.add(team_reference)
                         candidate["match_status"] = "ambiguous"
