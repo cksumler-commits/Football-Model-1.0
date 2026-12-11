@@ -506,7 +506,10 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, batch_ids[1]),
                 )
         backfill_result = backfill_legacy_source_documents(
-            get_connection, batch_limit=1, record_page_size=10
+            get_connection,
+            batch_limit=1,
+            record_page_size=10,
+            organization_id=organization_id,
         )
         self.assertEqual(backfill_result["batches_processed"], 1)
         self.assertEqual(backfill_result["records_compacted"], 1)
