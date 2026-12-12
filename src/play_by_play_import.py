@@ -1474,7 +1474,11 @@ def _classify_embedded_json_section(key, sample_rows=None):
             "down", "distance", "yardline", "yardline100", "fieldposition",
             "playnumber", "sequencenumber", "sequence", "playtype",
         }
-        for row in (sample_rows or [])[:100]:
+        # Some providers expose a generic "events" key as a count,
+        # status object, or scalar rather than a collection of event rows.
+        # Only inspect list-shaped samples; non-row payloads are not PBP.
+        rows = sample_rows if isinstance(sample_rows, (list, tuple)) else []
+        for row in rows[:100]:
             if not isinstance(row, Mapping):
                 continue
             keys = {
