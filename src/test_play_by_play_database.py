@@ -2292,13 +2292,37 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 for index, values in enumerate(rows, start=1)
             ],
         }]
+        sections.extend([
+            {
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "source_table_index": 1,
+                "source_table_heading": "WAR - Passing",
+                "headers": ["Player", "Cmp", "Att", "Yds", "TD", "Int", "Long", "Sack"],
+                "rows": [{
+                    "source_row_index": 1,
+                    "values": ["Josh Papesh", "21", "33", "244", "1", "1", "35", "2"],
+                }],
+            },
+            {
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "source_table_index": 2,
+                "source_table_heading": "LIN - Passing",
+                "headers": ["Player", "Cmp", "Att", "Yds", "TD", "Int", "Long", "Sack"],
+                "rows": [{
+                    "source_row_index": 1,
+                    "values": ["Luke McNabb", "31", "40", "289", "2", "0", "25", "4"],
+                }],
+            },
+        ])
         batch_id = create_import_batch(
             get_connection,
             organization_id,
             game_id,
             "website",
             [{
-                "description": "Linfield DIII SIDEARM team statistics.",
+                "description": "Linfield DIII SIDEARM team and player statistics.",
                 "event_type": "unknown",
                 "record_kind": "source_page_context",
                 "source_sections": sections,
@@ -2323,9 +2347,32 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 observations = cursor.fetchall()
 
-        self.assertEqual(len(observations), 30, observations)
+        self.assertEqual(len(observations), 44, observations)
         self.assertTrue(all(row[5] == "mapped" for row in observations), observations)
         self.assertTrue(all(row[6] == "pending" for row in observations), observations)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT team_id, source_player_name, stat_code, numeric_value,
+                           identity_status, player_id, game_player_participation_id
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND stat_scope = 'player'
+                    ORDER BY team_id, stat_code
+                    """,
+                    (organization_id, batch_id),
+                )
+                player_observations = cursor.fetchall()
+        self.assertEqual(len(player_observations), 14, player_observations)
+        self.assertTrue(
+            all(
+                row[4] == "matched" and row[5] is not None and row[6] is not None
+                for row in player_observations
+            ),
+            player_observations,
+        )
 
         actual = {
             (team_id, stat_code): (float(value), raw_value)
@@ -2406,6 +2453,61 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
 
         self.assertEqual(len(persisted), 30, persisted)
         self.assertTrue(all(row[3:] == ("official_box_score", "accepted") for row in persisted))
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT p.full_name, gp.team_id, d.stat_code, c.stat_value,
+                           c.data_origin, c.record_status
+                    FROM player_stat_credits c
+                    JOIN stat_definitions d ON d.id = c.stat_definition_id
+                    JOIN game_player_participation gp
+                      ON gp.id = c.game_player_participation_id
+                     AND gp.organization_id = c.organization_id
+                    JOIN players p
+                      ON p.id = gp.player_id AND p.organization_id = gp.organization_id
+                    WHERE c.organization_id = %s AND c.game_id = %s
+                      AND c.data_origin = 'official_box_score'
+                    """,
+                    (organization_id, game_id),
+                )
+                player_credits = cursor.fetchall()
+        self.assertEqual(len(player_credits), 14, player_credits)
+        self.assertTrue(
+            all(row[4:] == ("official_box_score", "accepted") for row in player_credits),
+            player_credits,
+        )
+        player_values = {
+            (team_id, player_name, stat_code): float(value)
+            for player_name, team_id, stat_code, value, _origin, _status
+            in player_credits
+        }
+        for stat_code, expected_value in {
+            "pass_completions": 21.0,
+            "pass_attempts": 33.0,
+            "pass_yards": 244.0,
+            "pass_touchdowns": 1.0,
+            "interceptions_thrown": 1.0,
+            "pass_long": 35.0,
+            "sacks_taken": 2.0,
+        }.items():
+            self.assertEqual(
+                player_values[(wartburg_id, "Josh Papesh", stat_code)],
+                expected_value,
+            )
+        for stat_code, expected_value in {
+            "pass_completions": 31.0,
+            "pass_attempts": 40.0,
+            "pass_yards": 289.0,
+            "pass_touchdowns": 2.0,
+            "interceptions_thrown": 0.0,
+            "pass_long": 25.0,
+            "sacks_taken": 4.0,
+        }.items():
+            self.assertEqual(
+                player_values[(linfield_id, "Luke McNabb", stat_code)],
+                expected_value,
+            )
         persisted_values = {
             (team_id, stat_code): float(value)
             for team_id, stat_code, value, _origin, _status in persisted
