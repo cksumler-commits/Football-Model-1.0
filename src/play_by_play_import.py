@@ -4624,6 +4624,28 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("team_pass_attempts", "Attempts"),
         ("team_interceptions_thrown", "Interceptions"),
     ),
+    # SIDEARM game books (including Linfield and Harding) use punctuation-
+    # separated abbreviations that normalize to "comp att int".
+    ("team", None, "comp att int"): (
+        ("team_pass_completions", "Completions"),
+        ("team_pass_attempts", "Attempts"),
+        ("team_interceptions_thrown", "Interceptions"),
+    ),
+    ("team", None, "att comp int"): (
+        ("team_pass_attempts", "Attempts"),
+        ("team_pass_completions", "Completions"),
+        ("team_interceptions_thrown", "Interceptions"),
+    ),
+    ("player", "passing", "comp att int"): (
+        ("pass_completions", "Completions"),
+        ("pass_attempts", "Attempts"),
+        ("interceptions_thrown", "Interceptions"),
+    ),
+    ("player", "passing", "att comp int"): (
+        ("pass_attempts", "Attempts"),
+        ("pass_completions", "Completions"),
+        ("interceptions_thrown", "Interceptions"),
+    ),
     ("team", None, "attcompint"): (
         ("team_pass_attempts", "Attempts"),
         ("team_pass_completions", "Completions"),
@@ -4674,6 +4696,10 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("sack_yards_team", "Team Sack Yards"),
     ),
     ("team", None, "redzone scores chances"): (
+        ("red_zone_scores", "Red Zone Scores"),
+        ("red_zone_attempts", "Red Zone Chances"),
+    ),
+    ("team", None, "red zone scores chances"): (
         ("red_zone_scores", "Red Zone Scores"),
         ("red_zone_attempts", "Red Zone Chances"),
     ),
