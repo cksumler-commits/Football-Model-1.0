@@ -77,8 +77,8 @@ class PbpIntelligenceReviewDialog(QDialog):
         layout.addWidget(QLabel(
             "Review unfamiliar source labels. Approved play-by-play field mappings "
             "can be saved to the source page. Reviewed stat mappings are reusable "
-            "only for the same organization, provider, extraction mode, page, "
-            "player/team scope, and stat group. Mapped observations still require "
+            "only for the same organization, provider, extraction mode, table "
+            "header layout, player/team scope, and stat group. Mapped observations still require "
             "separate source-stat acceptance."
         ))
         self.table = QTableWidget(0, 6)
@@ -233,6 +233,13 @@ class PbpIntelligenceReviewDialog(QDialog):
                 provider_context.get("extraction_mode", "unknown")
                 if kind == "stat" else None
             ),
+            "header_signature": next(
+                (
+                    item.get("header_signature")
+                    for item in matching if item.get("header_signature")
+                ),
+                None,
+            ),
             "combo": combo, "status_item": status_item,
         })
         if not event_ids and not (
@@ -287,13 +294,16 @@ class PbpIntelligenceReviewDialog(QDialog):
         if row["kind"] == "stat":
             parsed = urlparse(str(row.get("source_url") or ""))
             if (
-                parsed.hostname and parsed.path
+                parsed.hostname
                 and row.get("scope") in {"player", "team"}
                 and row.get("group")
                 and row.get("provider_family") not in {None, "", "unknown"}
                 and row.get("extraction_mode") not in {None, "", "unknown"}
+                and row.get("header_signature")
             ):
-                return "page", parsed.path
+                # Header signature + group + scope make this domain-wide mapping
+                # safe to reuse across game-specific URL paths on the same provider.
+                return "website", None
             return "import", None
         parsed = urlparse(str(row.get("source_url") or ""))
         if parsed.hostname:
@@ -364,7 +374,8 @@ class PbpIntelligenceReviewDialog(QDialog):
                 stat_scope=(row["scope"] if row["kind"] == "stat" and scope == "page" else None),
                 stat_group=(row["group"] if row["kind"] == "stat" and scope == "page" else None),
                 provider_family=(row["provider_family"] if row["kind"] == "stat" and scope == "page" else None),
-                extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "page" else None),
+                extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "website" else None),
+                header_signature=(row["header_signature"] if row["kind"] == "stat" and scope == "website" else None),
             )
         except Exception as error:
             if local_mapping:
