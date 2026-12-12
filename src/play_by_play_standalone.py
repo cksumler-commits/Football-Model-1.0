@@ -251,7 +251,7 @@ class PbpWorkbenchWidget(QWidget):
              "Defensive Playmaker", "Returner", "Yards", "Result", "Review"])
         self.events_table = self._table(self.page_widgets[2][1],
             ["Event #", "Event Type", "Qtr", "Clock", "Team", "Outcome", "Source Seq", "Review"])
-        self.event_detail = QLabel("Select a timeline event to inspect its source evidence.")
+        self.event_detail = QLabel("Select an event to inspect structured fields. Original wording is kept in Source Evidence.")
         self.event_detail.setWordWrap(True)
         self.event_detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.page_widgets[2][1].addWidget(self.event_detail)
