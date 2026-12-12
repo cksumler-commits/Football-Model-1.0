@@ -227,7 +227,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["clock"], "12:00")
         self.assertEqual(records[0]["description"], "QB pass complete for 8 yards")
 
-    def test_website_provider_detection_recognizes_three_provider_families(self):
+    def test_website_provider_detection_recognizes_three_website_platforms(self):
         cases = [
             (
                 "https://uapblionsroar.com/sports/football/stats/2026/game/boxscore/1",
@@ -235,22 +235,31 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "sidearm",
             ),
             (
-                "https://www.statbroadcast.com/events/statbroadcast.php?t=1&gid=utah",
-                "<html><body><div>StatBroadcast XML play feed</div></body></html>",
-                "statbroadcast",
+                "https://www.prestosports.com/",
+                "<html><body><div>PrestoSports athletics statistics</div></body></html>",
+                "prestosports",
             ),
             (
-                "https://stats.example.edu/football",
-                '<script src="https://cdn.geniussports.com/live/football.js"></script>',
-                "genius_sports",
+                "https://wmt.digital/platforms/websites",
+                "<html><body><h1>WMT Digital</h1><p>Astra CMS</p></body></html>",
+                "wmt_digital",
             ),
         ]
         for url, html, expected in cases:
             with self.subTest(provider=expected):
                 result = detect_website_provider(html, url)
                 self.assertEqual(result["provider_family"], expected)
+                self.assertEqual(result["provider_kind"], "website_platform")
                 self.assertGreaterEqual(result["confidence"], 0.55)
                 self.assertTrue(result["evidence"])
+
+    def test_statbroadcast_is_classified_as_a_live_stats_feed_not_website_platform(self):
+        result = detect_website_provider(
+            "<html><body><div>StatBroadcast event feed</div></body></html>",
+            "https://www.statbroadcast.com/events/statbroadcast.php?t=1&gid=utah",
+        )
+        self.assertEqual(result["provider_family"], "statbroadcast")
+        self.assertEqual(result["provider_kind"], "live_stats_feed")
 
     def test_website_provider_detection_does_not_guess_unknown_sites(self):
         result = detect_website_provider(
