@@ -1,6 +1,12 @@
 import sys
 import csv
 import traceback
+
+# Install diagnostics before importing database, Qt, or application modules.
+# This ensures startup/import failures are written to the terminal and log.
+from error_reporting import install_exception_reporting, record_exception
+install_exception_reporting("Football Model Desktop Application")
+
 import psycopg
 
 from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject, QThread, Signal
@@ -91,14 +97,15 @@ class _StartupBackupWorker(QObject):
                             f"{expired_count}."
                         )
                 except Exception as retention_error:
-                    # Backup success must not be misreported because optional
-                    # retention maintenance could not run.
-                    print(
-                        "Source retention maintenance warning:",
+                    # Optional retention failure must be visible with its full
+                    # traceback, without changing the successful backup result.
+                    record_exception(
+                        "Startup backup succeeded but source-retention maintenance failed",
                         retention_error,
                     )
             self.completed.emit(bool(success), str(message or ""))
         except Exception as error:
+            record_exception("Unexpected startup backup worker failure", error)
             self.completed.emit(False, str(error))
 
 
@@ -2446,6 +2453,7 @@ class FootballApp(QMainWindow):
         self.organization_id = current_user["organization_id"]
 
         self.setWindowTitle("Football Model 1.0")
+        self.setMinimumSize(1200, 700)
         self.resize(1500, 850)
 
     # Main application layout
@@ -4961,7 +4969,7 @@ class FootballApp(QMainWindow):
             save_session(self.login_window.user)
 
             self.new_window = FootballApp(self.login_window.user)
-            self.new_window.showMaximized()
+            self.new_window.show()
 
 
 
@@ -8102,10 +8110,8 @@ def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
 
 
 if __name__ == "__main__":
-    sys.excepthook = _log_uncaught_exception
+    install_exception_reporting("Football Model Desktop Application")
     app = QApplication(sys.argv)
-    screen_bounds_filter = ScreenBoundsFilter(app)
-    app.installEventFilter(screen_bounds_filter)
 
     try:
         apply_database_migrations()
@@ -8115,7 +8121,7 @@ if __name__ == "__main__":
         with get_connection() as connection:
             seed_global_stat_catalog(connection)
     except Exception as error:
-        traceback.print_exc()
+        record_exception("Football Model database startup or migration failed", error)
         QMessageBox.critical(
             None,
             "Database Setup Error",
@@ -8139,7 +8145,7 @@ if __name__ == "__main__":
         save_session(current_user)
 
     window = FootballApp(current_user)
-    window.showMaximized()
+    window.show()
 
     def start_startup_backup():
         # The user may close the window before this zero-delay callback runs.

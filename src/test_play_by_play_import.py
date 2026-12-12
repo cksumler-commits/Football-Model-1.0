@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -15,6 +16,8 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    normalize_import_event_records,
+    stage_reviewed_pbp_preview,
     _stat_values_for_participant,
     build_reconciliation_plan,
     parse_clipboard_text,
@@ -81,6 +84,85 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_stage_reviewed_preview_passes_reviewed_records_to_existing_importer(self):
+        records = [
+            {"record_kind": "source_page_context", "source_sections": []},
+            {
+                "record_kind": "event",
+                "description": "Corrected rush description",
+                "distance": 7,
+                "preview_review_status": "corrected_in_preview",
+            },
+        ]
+        payload = {
+            "mode": "preview_only",
+            "database_writes": False,
+            "source_type": "clipboard",
+            "source_record_count": 2,
+            "reviewed_source_records": records,
+            "source_reference": "clipboard paste",
+            "source_url": None,
+            "source_file_name": None,
+            "source_document_content": "original clipboard content",
+            "source_intelligence_metadata": {"stat_intelligence": {}},
+        }
+        connection_factory = object()
+        with patch("play_by_play_import.create_import_batch", return_value=81) as create_batch:
+            batch_id = stage_reviewed_pbp_preview(
+                connection_factory, 4, 9, payload, created_by_user_id=12
+            )
+        self.assertEqual(batch_id, 81)
+        args, kwargs = create_batch.call_args
+        self.assertEqual(args[:4], (connection_factory, 4, 9, "clipboard"))
+        self.assertIs(args[4], records)
+        self.assertEqual(kwargs["source_document_content"], "original clipboard content")
+        self.assertEqual(kwargs["source_intelligence_metadata"], {"stat_intelligence": {}})
+        self.assertEqual(kwargs["created_by_user_id"], 12)
+
+    def test_stage_reviewed_preview_rejects_payload_that_claims_database_writes(self):
+        payload = {
+            "mode": "preview_only",
+            "database_writes": True,
+            "source_type": "clipboard",
+            "source_record_count": 1,
+            "reviewed_source_records": [{"description": "A play"}],
+        }
+        with self.assertRaises(ValueError):
+            stage_reviewed_pbp_preview(object(), 4, 9, payload)
+
+    def test_source_page_context_is_not_normalized_as_a_play(self):
+        records = [
+            {
+                "record_kind": "source_page_context",
+                "source_sections": [{
+                    "section_type": "drive_summary",
+                    "headers": ["Team", "Plays-Yds."],
+                    "rows": [{"values": ["Team A", "4-30"]}],
+                }],
+            },
+            {
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+            },
+            {
+                "record_kind": "event",
+                "description": "Jones pass complete for 12 yards",
+                "quarter": 1,
+            },
+        ]
+        events = normalize_import_event_records(records)
+        self.assertEqual(len(events), 2)
+        self.assertEqual([event.source_order for event in events], [2, 3])
+        self.assertTrue(all(event.event_type != "unknown" for event in events))
+
+    def test_context_only_source_has_no_fake_unknown_event(self):
+        events = normalize_import_event_records([{
+            "record_kind": "source_page_context",
+            "source_sections": [{"section_type": "team_statistics", "rows": []}],
+        }])
+        self.assertEqual(events, [])
+
     def test_clipboard_stats_only_tables_preserve_multiple_sections_and_line_locators(self):
         source = (
             "Team Statistics\n"
@@ -1336,6 +1418,84 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(player_sections[0]["rows"][2]["values"][0], "Totals")
         self.assertEqual(len(report["records"]), 1)
         self.assertIn("Burton,Ryder pass complete", report["records"][0]["description"])
+
+    def test_sidearm_div_pbp_is_extracted_alongside_html_statistics_tables(self):
+        # Representative of live SIDEARM pages: box-score stats are HTML
+        # tables, while chronological plays are rendered in separate divs.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>
+        </head><body>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>UAP</th><th>FAM</th></tr>
+            <tr><td>First Downs</td><td>19</td><td>18</td></tr>
+            <tr><td>Rushing Net</td><td>211</td><td>75</td></tr>
+          </table>
+          <h2>Play By Play</h2>
+          <div>Start of 1st quarter, clock 15:00.</div>
+          <div>1st and 10 at UAP25 - Jennings,Jaylen rush right for 6 yards gain to the UAP31 (Bostic,Justin).</div>
+          <div>2nd and 4 at UAP31 - Schierholz,Jack pass complete short middle to Whitlock Jr.,Demetric for 12 yards to the UAP43 (Cole,Tylan), 1ST DOWN.</div>
+          <div>1st 13:05 UAP - #18 C.Barkate 61 yd pass from #10 D.Mensah (#22 J.Weinberg kick), 1-76, 00:14 7-0</div>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        self.assertEqual(report["extraction_mode"], "html_visible_pbp_with_structured_sections")
+        self.assertEqual(report["non_play_sections_extracted"], 1)
+        self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
+        self.assertTrue(any(
+            section["section_type"] == "team_statistics"
+            for section in report["source_sections"]
+        ))
+        descriptions = [record.get("description", "") for record in report["records"]]
+        self.assertTrue(any("Jennings,Jaylen rush" in value for value in descriptions))
+        self.assertTrue(any("Schierholz,Jack pass complete" in value for value in descriptions))
+        self.assertFalse(any(
+            "First Downs" in value or "Rushing Net" in value
+            or "13:05 UAP" in value
+            for value in descriptions
+        ))
+        parsed_records = parse_website_html(
+            html,
+            source_url="https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145",
+        )
+        self.assertEqual(parsed_records[0]["source_sections"], report["source_sections"])
+
+    def test_sidearm_combined_navigation_pbp_is_found_without_standalone_heading(self):
+        # Coastal/UAB-style pages can expose PBP as a tab and render the rows
+        # in page content without a standalone "Play By Play" heading.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>
+        </head><body>
+          <nav>Box Score Play-by-play Drive Chart Team Stats Individual Participation</nav>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>UL</th><th>CCU</th></tr>
+            <tr><td>First Downs</td><td>18</td><td>14</td></tr>
+          </table>
+          <div>1st and 10 at CCU25 14:56 1st Quarter - 00:04</div>
+          <div>Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards to the CCU37.</div>
+          <div>2nd and 8 at CCU37 14:10 1st Quarter - 00:04</div>
+          <div>Edwards,Kente rush middle for 4 yards gain to the CCU41 (Ashe,Priest).</div>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        self.assertEqual(report["extraction_mode"], "html_visible_pbp_sequence_fallback")
+        self.assertFalse(report["page_section_coverage_complete"])
+        self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
+        descriptions = [record.get("description", "") for record in report["records"]]
+        self.assertTrue(any("Bailey,Deuce pass complete" in value for value in descriptions))
+        self.assertTrue(any("Edwards,Kente rush middle" in value for value in descriptions))
+        self.assertEqual(len(report["source_sections"]), 1)
 
     def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
         response = Mock()

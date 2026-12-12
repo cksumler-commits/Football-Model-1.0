@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from database import get_database_settings
+from error_reporting import error_log_path, record_exception
 
 
 # PostgreSQL 18 installation
@@ -66,12 +67,19 @@ def _create_verified_database_backup(database_settings, filename_prefix, timesta
         message = f"Verified {database_settings['dbname']} backup created:\n{final_file}"
         return True, message
     except Exception as error:
+        record_exception(
+            f"PostgreSQL backup failed for {database_settings.get('dbname', 'unknown database')}",
+            error,
+        )
         if temporary_file is not None:
             try:
                 temporary_file.unlink(missing_ok=True)
             except OSError:
                 pass
-        return False, f"{database_settings['dbname']} backup failed:\n{error}"
+        return False, (
+            f"{database_settings['dbname']} backup failed:\n{error}\n\n"
+            f"Full traceback saved to: {error_log_path()}"
+        )
 
 
 def _intelligence_database_settings():
@@ -129,4 +137,5 @@ def create_backup():
             )
         return True, "\n\n".join(messages)
     except Exception as error:
-        return False, f"Backup failed:\n{error}"
+        record_exception("Unexpected backup orchestration failure", error)
+        return False, f"Backup failed:\n{error}\n\nFull traceback saved to: {error_log_path()}"

@@ -1,0 +1,427 @@
+import json
+import os
+import time
+import threading
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+import play_by_play_standalone as standalone
+from play_by_play_core import normalize_event
+from play_by_play_standalone import PbpWorkbenchWidget
+from play_by_play_import_dialog import PlayByPlayImportDialog
+
+
+class PlayByPlayWorkbenchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.widget = PbpWorkbenchWidget()
+
+    def test_main_import_dialog_uses_structured_review_tabs(self):
+        dialog = PlayByPlayImportDialog(
+            organization_id=1,
+            game_id=1,
+            get_connection=lambda: None,
+        )
+        headers = [
+            dialog.table.horizontalHeaderItem(index).text()
+            for index in range(dialog.table.columnCount())
+        ]
+        self.assertNotIn("Description", headers)
+        self.assertIn("Ball Carrier", headers)
+        self.assertIn("Passer", headers)
+        self.assertIn("Receiver", headers)
+        self.assertEqual(
+            [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())],
+            ["Plays & Events", "Statistics", "Source Evidence"],
+        )
+        self.assertIsNotNone(dialog.source_evidence_preview)
+        self.assertIsNotNone(dialog.stat_detail_preview)
+        dialog.close()
+
+    def test_widget_has_layout_and_import_is_disabled_in_preview_mode(self):
+        self.assertIsNotNone(self.widget.layout())
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+    def test_source_context_records_are_not_normalized_as_unknown_plays(self):
+        context = {
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "drive_summary",
+                "headers": ["Team", "Plays-Yds."],
+                "rows": [{"values": ["Team A", "4-30"]}],
+            }],
+        }
+        event = {
+            "record_kind": "event",
+            "description": "Smith rushes left for 5 yards",
+            "quarter": 1,
+            "distance": 10,
+        }
+        self.widget._run_intelligence = lambda: None
+        self.widget._refresh_views = lambda: None
+        self.widget._load_preview("clipboard", "sample source", [context, event])
+        self.assertEqual(len(self.widget.records), 2)
+        self.assertEqual(len(self.widget.events), 1)
+        self.assertEqual(self.widget.events[0]["source_order"], 2)
+        self.assertEqual(self.widget.events[0]["event_type"], "scrimmage")
+
+    def test_drive_page_displays_source_chart_without_claiming_possession(self):
+        self.widget.records = [{
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "drive_summary",
+                "headers": ["Team", "Plays-Yds.", "How Lost"],
+                "rows": [{"values": ["Team A", "4-30", "Punt"]}],
+            }],
+        }]
+        summary = self.widget._drive_summary()
+        self.assertIn("Team: Team A", summary)
+        self.assertIn("How Lost: Punt", summary)
+        self.assertIn("not treated as verified team possession", summary)
+
+    def test_drive_page_shows_explicit_context_without_creating_drive_boundaries(self):
+        self.widget.events = [{
+            "source_order": 3,
+            "quarter": 2,
+            "clock": "08:14",
+            "description": "Smith fumbles",
+            "possession_team_name": "Team B",
+            "source_record": {
+                "drive_context": {"drive_number": 4, "start_yardline": "OWN 25"},
+                "possession_team_name": "Team B",
+            },
+            "football_signals": {
+                "possession_status": ["possible_change_unconfirmed"],
+            },
+        }]
+        summary = self.widget._drive_summary()
+        self.assertIn('"drive_number": 4', summary)
+        self.assertIn("Team B", summary)
+        self.assertIn("does not create drive boundaries", summary)
+        self.assertIn("Possible possession changes awaiting sequence/team evidence: 1", summary)
+
+    def test_preview_correction_preserves_original_source_record(self):
+        source_record = {
+            "record_kind": "event",
+            "description": "Smith rushes left for 5 yards",
+            "quarter": 1,
+            "distance": 10,
+            "yards_gained": 5,
+        }
+        event = normalize_event(source_record, source_order=1).to_dict()
+        event["source_record"] = dict(source_record)
+        self.widget.records = [source_record]
+        self.widget.events = [event]
+        self.widget.selected_play = event
+        for field, editor in self.widget.review_fields.items():
+            value = event.get(field)
+            editor.setText("" if value is None else str(value))
+        self.widget.review_event_type.setCurrentText(event["event_type"])
+        self.widget.review_fields["distance"].setText("7")
+
+        self.widget._apply_play_review()
+
+        self.assertEqual(event["distance"], 7)
+        self.assertEqual(event["source_record"]["distance"], 10)
+        self.assertEqual(event["review_status"], "corrected_in_preview")
+        self.assertEqual(event["review_changes"][-1]["distance"]["before"], 10)
+        self.assertEqual(event["review_changes"][-1]["distance"]["after"], 7)
+        reviewed = self.widget._system_preview_payload()["reviewed_source_records"]
+        self.assertEqual(reviewed[0]["distance"], 7)
+        self.assertEqual(source_record["distance"], 10)
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+    def test_timeline_event_correction_preserves_original_source(self):
+        source_record = {
+            "record_kind": "event",
+            "description": "Timeout",
+            "event_type": "timeout",
+        }
+        event = {
+            "source_order": 1,
+            "description": "Timeout",
+            "event_type": "timeout",
+            "source_record": dict(source_record),
+        }
+        self.widget.records = [source_record]
+        self.widget.events = [event]
+        self.widget.selected_event = event
+        self.widget.event_review_type.setCurrentText("admin")
+
+        self.widget._apply_event_review()
+
+        self.assertEqual(event["description"], "Timeout")
+        self.assertEqual(event["event_type"], "admin")
+        self.assertEqual(event["source_record"]["description"], "Timeout")
+        self.assertEqual(event["review_status"], "corrected_in_preview")
+        reviewed = self.widget._system_preview_payload()["reviewed_source_records"]
+        self.assertEqual(reviewed[0]["description"], "Timeout")
+        self.assertEqual(source_record["description"], "Timeout")
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+    def test_system_preview_keeps_non_play_source_context(self):
+        context = {
+            "record_kind": "source_page_context",
+            "source_sections": [{"section_type": "team_statistics", "rows": []}],
+        }
+        self.widget.records = [context]
+        payload = json.loads(self.widget._system_preview())
+        self.assertFalse(payload["database_writes"])
+        self.assertEqual(payload["source_record_count"], 1)
+        self.assertEqual(payload["event_record_count"], 0)
+        self.assertEqual(payload["source_context_records"], [context])
+        self.assertEqual(payload["reviewed_source_records"], [context])
+        self.assertIn("stat_intelligence", payload["source_intelligence_metadata"])
+
+
+    def test_extract_runs_parser_off_the_ui_thread(self):
+        main_thread = threading.current_thread()
+        observed = {}
+        original = standalone.parse_source
+
+        def fake_parse_source(kind, **kwargs):
+            observed["thread"] = threading.current_thread()
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(1)
+            self.widget.source_input.setText("sample clipboard text")
+            self.widget._extract()
+            self.assertFalse(self.widget.extract_button.isEnabled())
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertIsNotNone(observed.get("thread"))
+            self.assertIsNot(observed["thread"], main_thread)
+            self.assertEqual(len(self.widget.events), 1)
+            self.assertEqual(self.widget._source_document_content, "sample clipboard text")
+            self.assertTrue(self.widget.extract_button.isEnabled())
+        finally:
+            standalone.parse_source = original
+
+
+    def test_host_import_handoff_emits_preview_without_writing(self):
+        payloads = []
+        self.widget.import_requested.connect(payloads.append)
+        self.widget.records = [{"record_kind": "source_page_context"}]
+        self.widget._source_document_content = "raw clipboard"
+        self.widget.set_import_enabled(
+            True,
+            "The host application is responsible for reviewed reconciliation.",
+        )
+        self.widget.import_button.click()
+        self.assertEqual(len(payloads), 1)
+        self.assertFalse(payloads[0]["database_writes"])
+        self.assertEqual(payloads[0]["commit_status"], "not_connected")
+        self.assertEqual(payloads[0]["source_document_content"], "raw clipboard")
+
+
+    def test_host_cannot_enable_import_before_any_source_is_loaded(self):
+        self.widget.set_import_enabled(True)
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+
+
+    def test_structured_pages_separate_drive_participant_stat_and_source_rows(self):
+        self.widget.records = [{
+            "record_kind": "source_page_context",
+            "source_provider_family": "SIDEARM",
+            "source_sections": [
+                {"section_type": "drive_summary", "title": "Drive Chart",
+                 "headers": ["Drive", "Start", "End", "Result"],
+                 "rows": [{"values": ["1", "OWN 25", "OPP 40", "Punt"]}]},
+                {"section_type": "player_statistics", "title": "Rushing",
+                 "headers": ["Player", "ATT", "YDS"],
+                 "rows": [{"values": ["John Smith", "8", "42"]}]},
+            ],
+        }]
+        self.widget.events = [{
+            "source_order": 2, "description": "Pass complete",
+            "source_record": {"passer": "John Smith", "receiver": "Mike Jones"},
+        }]
+        self.widget._populate_structured_tables()
+        self.assertEqual(self.widget.drives_table.rowCount(), 1)
+        self.assertEqual(self.widget.participants_table.rowCount(), 3)
+        self.assertEqual(self.widget.stats_table.rowCount(), 1)
+        stat_headers = [
+            self.widget.stats_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.stats_table.columnCount())
+        ]
+        self.assertIn("ATT", stat_headers)
+        self.assertIn("YDS", stat_headers)
+        self.assertEqual(self.widget.stats_table.item(0, stat_headers.index("ATT")).text(), "8")
+        self.assertEqual(self.widget.stats_table.item(0, stat_headers.index("YDS")).text(), "42")
+        self.assertEqual(self.widget.source_table.rowCount(), 1)
+        self.assertIn("SIDEARM", self.widget.source_table.item(0, 2).text())
+        self.assertIn("Unmatched", self.widget.participants_table.item(0, 4).text())
+
+
+    def test_coach_tables_hide_raw_descriptions_and_show_supported_participant_roles(self):
+        source_context = {
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "headers": ["Player", "Cmp", "Att", "Yds"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["Bailey,Deuce", "12", "20", "145"]},
+                    {"source_row_index": 2, "values": ["Coppock,Clayton", "0", "0", "0"]},
+                ],
+            }],
+        }
+        event = {
+            "source_order": 1, "event_type": "scrimmage", "quarter": 2,
+            "clock": "08:14", "down": 2, "distance": 7, "yardline": "CCU 35",
+            "yards_gained": 12, "result": "first_down",
+            "description": "Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards",
+            "source_record": {
+                "description": "Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards",
+            },
+        }
+        source_record = {
+            **event,
+            "record_kind": "event",
+            "source_sections": source_context["source_sections"],
+        }
+        self.widget.records = [source_record]
+        self.widget.events = [event]
+        self.widget._refresh_views()
+
+        play_headers = [
+            self.widget.plays_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.plays_table.columnCount())
+        ]
+        self.assertNotIn("Description", play_headers)
+        self.assertEqual(self.widget.plays_table.item(0, play_headers.index("Passer")).text(), "Bailey,Deuce")
+        self.assertEqual(self.widget.plays_table.item(0, play_headers.index("Receiver")).text(), "Coppock,Clayton")
+        self.assertNotIn("Bailey,Deuce pass complete", " ".join(
+            self.widget.plays_table.item(0, column).text()
+            for column in range(self.widget.plays_table.columnCount())
+        ))
+        self.assertIn("Bailey,Deuce", self.widget.source_table.item(0, 0).data(
+            standalone.Qt.ItemDataRole.UserRole
+        )["source_sections"][0]["rows"][0]["values"][0])
+
+        passer_row = next(
+            row for row in range(self.widget.participants_table.rowCount())
+            if self.widget.participants_table.item(row, 3).text() == "Passer"
+        )
+        self.widget.participants_table.setCurrentCell(passer_row, 0)
+        self.widget._show_structured_detail(
+            self.widget.participants_table, self.widget.participants_detail
+        )
+        self.assertNotIn(
+            "Bailey,Deuce pass complete",
+            self.widget.participants_detail.toPlainText(),
+        )
+        self.widget.source_table.setCurrentCell(0, 0)
+        self.widget._show_structured_detail(
+            self.widget.source_table, self.widget.source_detail
+        )
+        self.assertIn(
+            "Bailey,Deuce pass complete",
+            self.widget.source_detail.toPlainText(),
+        )
+
+    def test_no_play_penalty_and_timeout_records_are_not_mixed_into_play_table(self):
+        self.widget.records = []
+        self.widget.events = [
+            {"source_order": 1, "event_type": "scrimmage", "description": "Smith rushes for 5 yards"},
+            {"source_order": 2, "event_type": "no_play", "description": "PENALTY holding. NO PLAY."},
+            {"source_order": 3, "event_type": "timeout", "description": "Timeout Team A"},
+        ]
+        self.widget._refresh_views()
+        self.assertEqual(self.widget.plays_table.rowCount(), 1)
+        self.assertEqual(self.widget.events_table.rowCount(), 2)
+        event_headers = [
+            self.widget.events_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.events_table.columnCount())
+        ]
+        self.assertNotIn("Description", event_headers)
+        self.assertEqual(self.widget.events_table.item(0, 1).text(), "no_play")
+        self.assertEqual(self.widget.events_table.item(1, 1).text(), "timeout")
+
+    def test_statistics_are_separated_into_team_scoring_and_player_group_tables(self):
+        self.widget.records = [{
+            "record_kind": "source_page_context",
+            "source_sections": [
+                {"section_type": "team_statistics",
+                 "headers": ["Statistic", "TEAM A", "TEAM B"],
+                 "rows": [{"values": ["First Downs", "18", "12"]}]},
+                {"section_type": "scoring_summary",
+                 "headers": ["Quarter", "Time", "Scoring Play", "TEAM A", "TEAM B"],
+                 "rows": [{"values": ["1st", "10:00", "Smith 5 yd run", "7", "0"]}]},
+                {"section_type": "player_statistics", "stat_group": "rushing",
+                 "headers": ["Player", "ATT", "YDS"],
+                 "rows": [{"values": ["John Smith", "8", "42"]}]},
+                {"section_type": "player_statistics", "stat_group": "passing",
+                 "headers": ["Player", "CMP", "ATT", "YDS"],
+                 "rows": [{"values": ["Mike Jones", "12", "18", "145"]}]},
+            ],
+        }]
+        self.widget.events = []
+        self.widget._populate_structured_tables()
+
+        labels = [
+            self.widget.stats_tabs.tabText(index)
+            for index in range(self.widget.stats_tabs.count())
+        ]
+        self.assertEqual(labels, ["Team", "Scoring", "Rushing", "Passing"])
+        team_table = self.widget.stats_tabs.widget(0)
+        self.assertEqual(team_table.item(0, 1).text(), "First Downs")
+        self.assertEqual(team_table.item(0, 2).text(), "18")
+        self.assertEqual(team_table.item(0, 3).text(), "12")
+        passing_table = self.widget.stats_tabs.widget(3)
+        passing_headers = [
+            passing_table.horizontalHeaderItem(index).text()
+            for index in range(passing_table.columnCount())
+        ]
+        self.assertIn("CMP", passing_headers)
+        self.assertIn("YDS", passing_headers)
+        self.assertEqual(passing_table.item(0, passing_headers.index("YDS")).text(), "145")
+
+    def test_structured_row_detail_keeps_original_source_payload_available(self):
+        source_record = {
+            "record_kind": "source_page_context",
+            "source_text": "Original drive row",
+            "source_sections": [{"section_type": "drive_summary",
+                                 "rows": [{"values": ["Team A", "Punt"]}]}],
+        }
+        self.widget.records = [source_record]
+        self.widget.events = []
+        self.widget._populate_structured_tables()
+        self.widget.source_table.selectRow(0)
+        self.widget._show_structured_detail(self.widget.source_table, self.widget.source_detail)
+        self.assertIn("Original drive row", self.widget.source_detail.toPlainText())
+        self.assertEqual(source_record["source_text"], "Original drive row")
+
+
+    def test_system_preview_has_coach_readable_summary_and_raw_handoff(self):
+        self.widget.records = [{"record_kind": "source_page_context"}]
+        self.widget.events = [{
+            "event_type": "scrimmage",
+            "description": "Runner rushes for 4 yards",
+        }]
+        self.widget._populate_structured_tables()
+        summary = self.widget._system_preview_text()
+        self.assertIn("MODEL PREPARATION SUMMARY", summary)
+        self.assertIn("Normalized play candidates: 1", summary)
+        self.assertIn("IMPORT STATE", summary)
+        self.assertIn("RAW HANDOFF PAYLOAD", summary)
+        self.assertIn('"database_writes": false', summary)
+
+if __name__ == "__main__":
+    unittest.main()

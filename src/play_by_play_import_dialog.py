@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -20,6 +22,8 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QTabWidget,
+    QWidget,
     QHeaderView,
     QVBoxLayout,
 )
@@ -27,7 +31,7 @@ from PySide6.QtWidgets import (
 from backup_manager import create_backup
 from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 from roster_intelligence import ServiceIntelligenceProvider
-from play_by_play_core import normalize_event
+from play_by_play_core import EVENT_TYPES, normalize_event
 from play_by_play_intelligence import (
     PBP_CANONICAL_FIELDS,
     apply_confirmed_pbp_field_mappings,
@@ -732,13 +736,14 @@ class PlayByPlayImportDialog(QDialog):
         get_connection,
         parent=None,
         user_id=None,
+        initial_batch_id=None,
     ):
         super().__init__(parent)
         self.organization_id = organization_id
         self.game_id = game_id
         self.get_connection = get_connection
         self.user_id = user_id
-        self.batch_id = None
+        self.batch_id = initial_batch_id
         self.source_intelligence_metadata = {}
         self.pdf_path = None
         self._import_thread = None
@@ -749,8 +754,46 @@ class PlayByPlayImportDialog(QDialog):
         self._archive_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
-        self.resize(1180, 760)
+        self.setMinimumSize(1100, 700)
+        self.resize(1450, 900)
         self._build_ui()
+        if self.batch_id is not None:
+            self.setWindowTitle("Review Staged Play-by-Play")
+            for widget in (
+                self.source_selector, self.url_input, self.clipboard_input,
+                self.pdf_label, self.pdf_button, self.parse_button,
+                self.cancel_import_button, self.extraction_report_label,
+            ):
+                widget.hide()
+            try:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT source_metadata
+                            FROM play_import_batches
+                            WHERE id = %s AND organization_id = %s
+                              AND game_id = %s
+                            """,
+                            (self.batch_id, self.organization_id, self.game_id),
+                        )
+                        batch_row = cursor.fetchone()
+                if batch_row:
+                    batch_metadata = batch_row[0] or {}
+                    self.source_intelligence_metadata = (
+                        batch_metadata.get("source_intelligence") or {}
+                    )
+            except Exception as error:
+                QMessageBox.warning(
+                    self, "Source Intelligence",
+                    f"Could not load staged source-intelligence metadata.\\n\\n{error}",
+                )
+            self.review_intelligence_button.setEnabled(
+                bool(self.source_intelligence_metadata)
+            )
+            self.batch_label.setText(f"Staged workbench import #{self.batch_id}")
+            self.refresh_review()
+            self.tabs.setCurrentWidget(self.review_tab)
 
     def _start_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
@@ -894,7 +937,7 @@ class PlayByPlayImportDialog(QDialog):
 
         self.clipboard_input = QTextEdit()
         self.clipboard_input.setPlaceholderText(
-            "Paste play-by-play rows or descriptions here..."
+            "Paste play-by-play rows or copied source content here..."
         )
         self.clipboard_input.setMinimumHeight(130)
         layout.addWidget(self.clipboard_input)
@@ -931,64 +974,45 @@ class PlayByPlayImportDialog(QDialog):
         self.extraction_report_label.setMaximumHeight(72)
         layout.addWidget(self.extraction_report_label)
 
-        self.table = QTableWidget(0, 7)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        layout.addWidget(self.tabs, 1)
+
+        self.review_tab = QWidget()
+        review_layout = QVBoxLayout(self.review_tab)
+        self.table = QTableWidget(0, 19)
         self.table.setHorizontalHeaderLabels([
-            "Source #", "Event", "Description", "Proposed Action",
-            "Issue", "Existing Play", "Decision",
+            "Source #", "Event", "Qtr", "Clock", "Down", "To Go", "Ball Spot",
+            "Play Type", "Possession", "Ball Carrier", "Passer", "Receiver",
+            "Tacklers", "Yards", "Outcome", "Proposed Action", "Issue",
+            "Existing Play", "Decision",
         ])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setColumnWidth(2, 430)
         self.table.itemSelectionChanged.connect(self._show_selected_detail)
-        layout.addWidget(self.table, 1)
-
-        layout.addWidget(QLabel(
-            "Source-reported statistics — accepted values remain labeled as official box-score references."
-        ))
-        self.stat_observation_table = QTableWidget(0, 7)
-        self.stat_observation_table.setHorizontalHeaderLabels([
-            "Scope", "Player / Team", "Source Field", "Value",
-            "Mapped Statistic", "Identity", "Review",
-        ])
-        self.stat_observation_table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
-        self.stat_observation_table.setSelectionMode(
-            QTableWidget.SelectionMode.ExtendedSelection
-        )
-        self.stat_observation_table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
-        self.stat_observation_table.setMaximumHeight(190)
-        self.stat_observation_table.horizontalHeader().setStretchLastSection(True)
-        self.stat_observation_table.itemSelectionChanged.connect(
-            self._show_selected_stat_detail
-        )
-        layout.addWidget(self.stat_observation_table)
+        review_layout.addWidget(self.table, 1)
 
         self.detail_preview = QTextEdit()
         self.detail_preview.setReadOnly(True)
-        self.detail_preview.setMaximumHeight(180)
+        self.detail_preview.setMaximumHeight(160)
         self.detail_preview.setPlaceholderText(
-            "Select a reconciliation row to inspect the before/after data "
-            "and player identity candidates."
+            "Select a reconciliation row to inspect structured before/after fields and player identity resolutions."
         )
-        layout.addWidget(self.detail_preview)
-
+        review_layout.addWidget(self.detail_preview)
         self.apply_participants_check = QCheckBox(
             "Apply matched player roles and stat credits when accepting events"
         )
         self.apply_participants_check.setChecked(True)
-        layout.addWidget(self.apply_participants_check)
-
+        review_layout.addWidget(self.apply_participants_check)
         self.overwrite_check = QCheckBox(
             "Allow corrected imports to replace already populated play fields"
         )
         self.overwrite_check.setChecked(False)
-        layout.addWidget(self.overwrite_check)
+        review_layout.addWidget(self.overwrite_check)
 
         review_row = QHBoxLayout()
         self.accept_button = QPushButton("Accept Selected")
@@ -996,44 +1020,79 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button = QPushButton("Correct Selected")
         self.refresh_button = QPushButton("Refresh Review")
         self.resolve_player_button = QPushButton("Resolve / Create Missing Player")
-        self.resolve_source_stat_button = QPushButton("Resolve Source Stat Identity")
-        self.resolve_source_stat_button.clicked.connect(
-            self._resolve_selected_source_stat_identity
-        )
-        self.accept_source_stats_button = QPushButton("Accept Selected Source Stats")
-        self.reject_source_stats_button = QPushButton("Reject Selected Source Stats")
-        self.accept_source_stats_button.clicked.connect(
-            lambda: self._apply_selected_source_stats("accepted")
-        )
-        self.reject_source_stats_button.clicked.connect(
-            lambda: self._apply_selected_source_stats("rejected")
-        )
-        self.close_button = QPushButton("Close")
         self.accept_button.clicked.connect(lambda: self._apply_selected("accepted"))
         self.reject_button.clicked.connect(lambda: self._apply_selected("rejected"))
         self.correct_button.clicked.connect(self._correct_selected)
         self.refresh_button.clicked.connect(self.refresh_review)
         self.resolve_player_button.clicked.connect(self._resolve_selected_player)
-        self.close_button.clicked.connect(self.accept)
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
             self.refresh_button, self.resolve_player_button,
         ):
             review_row.addWidget(button)
-        review_row.addStretch()
-        review_row.addWidget(self.close_button)
-        layout.addLayout(review_row)
+        review_layout.addLayout(review_row)
+        self.tabs.addTab(self.review_tab, "Plays & Events")
+
+        self.statistics_tab = QWidget()
+        statistics_layout = QVBoxLayout(self.statistics_tab)
+        statistics_layout.addWidget(QLabel(
+            "Source-reported team and player statistics are reference observations. "
+            "They remain separate from calculated values and coach-owned statistics."
+        ))
+        self.stat_observation_table = QTableWidget(0, 7)
+        self.stat_observation_table.setHorizontalHeaderLabels([
+            "Scope", "Player / Team", "Source Statistic", "Observed Value",
+            "Mapped Statistic", "Identity", "Review",
+        ])
+        self.stat_observation_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.stat_observation_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.stat_observation_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.stat_observation_table.setAlternatingRowColors(True)
+        self.stat_observation_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.stat_observation_table.horizontalHeader().setStretchLastSection(True)
+        self.stat_observation_table.itemSelectionChanged.connect(self._show_selected_stat_detail)
+        statistics_layout.addWidget(self.stat_observation_table, 1)
+        self.stat_detail_preview = QTextEdit()
+        self.stat_detail_preview.setReadOnly(True)
+        self.stat_detail_preview.setMaximumHeight(150)
+        self.stat_detail_preview.setPlaceholderText("Select a source statistic to inspect its original table row and mapping evidence.")
+        statistics_layout.addWidget(self.stat_detail_preview)
 
         source_stat_review_row = QHBoxLayout()
-        source_stat_review_row.addWidget(QLabel("Source-stat review:"))
+        self.resolve_source_stat_button = QPushButton("Resolve Source Stat Identity")
+        self.resolve_source_stat_button.clicked.connect(self._resolve_selected_source_stat_identity)
+        self.accept_source_stats_button = QPushButton("Accept Selected Statistics")
+        self.accept_source_stats_button.clicked.connect(lambda: self._apply_selected_source_stats("accepted"))
+        self.reject_source_stats_button = QPushButton("Reject Selected Statistics")
+        self.reject_source_stats_button.clicked.connect(lambda: self._apply_selected_source_stats("rejected"))
         source_stat_review_row.addWidget(self.resolve_source_stat_button)
         source_stat_review_row.addWidget(self.accept_source_stats_button)
         source_stat_review_row.addWidget(self.reject_source_stats_button)
         source_stat_review_row.addStretch()
-        layout.addLayout(source_stat_review_row)
+        statistics_layout.addLayout(source_stat_review_row)
+        self.tabs.addTab(self.statistics_tab, "Statistics")
 
+        self.evidence_tab = QWidget()
+        evidence_layout = QVBoxLayout(self.evidence_tab)
+        evidence_note = QLabel(
+            "Original provider wording and page payloads are preserved here for verification. "
+            "They are evidence, not the primary play or statistics interface."
+        )
+        evidence_note.setWordWrap(True)
+        evidence_layout.addWidget(evidence_note)
+        self.source_evidence_preview = QTextEdit()
+        self.source_evidence_preview.setReadOnly(True)
+        self.source_evidence_preview.setPlaceholderText("Select a reconciliation row to load its original source text and page evidence.")
+        evidence_layout.addWidget(self.source_evidence_preview, 1)
+        self.tabs.addTab(self.evidence_tab, "Source Evidence")
+
+        footer = QHBoxLayout()
         self.status_label = QLabel("Ready.")
-        layout.addWidget(self.status_label)
+        footer.addWidget(self.status_label, 1)
+        self.close_button = QPushButton("Close")
+        self.close_button.clicked.connect(self.accept)
+        footer.addWidget(self.close_button)
+        layout.addLayout(footer)
         self._update_source_controls()
 
     def _update_source_controls(self, *_):
@@ -1212,6 +1271,7 @@ class PlayByPlayImportDialog(QDialog):
             f"{team_summary}{unresolved_summary}{coverage_summary}{warning_summary}"
         )
         self.refresh_review()
+        self.tabs.setCurrentWidget(self.review_tab)
         self.status_label.setText("Extraction and staging completed.")
 
     def _review_source_intelligence(self):
@@ -1293,6 +1353,7 @@ class PlayByPlayImportDialog(QDialog):
                         """
                         SELECT
                             r.id,
+                            r.source_record_id,
                             s.source_sequence,
                             s.normalized_event_type,
                             s.source_text,
@@ -1315,20 +1376,63 @@ class PlayByPlayImportDialog(QDialog):
                     )
                     rows = cursor.fetchall()
 
+            source_record_ids = sorted({row[1] for row in rows if row[1] is not None})
+            participant_map = {}
+            if source_record_ids:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT source_record_id, source_player_name, role_guess
+                            FROM play_import_participant_candidates
+                            WHERE organization_id = %s
+                              AND source_record_id = ANY(%s)
+                            ORDER BY id
+                            """,
+                            (self.organization_id, source_record_ids),
+                        )
+                        for source_record_id, player_name, role_guess in cursor.fetchall():
+                            if not player_name or not role_guess:
+                                continue
+                            role_key = str(role_guess).casefold()
+                            role_key = {"rusher": "ball_carrier"}.get(role_key, role_key)
+                            role_bucket = participant_map.setdefault(source_record_id, {}).setdefault(role_key, [])
+                            if player_name not in role_bucket:
+                                role_bucket.append(player_name)
+
             self.table.setRowCount(len(rows))
             pending = 0
             for row_index, row in enumerate(rows):
                 (
-                    reconciliation_id, source_sequence, event_type,
-                    description, action, issue, existing_play_id,
+                    reconciliation_id, source_record_id, source_sequence, event_type,
+                    source_text, action, issue, existing_play_id,
                     decision, proposed_payload,
                 ) = row
                 if decision == "pending":
                     pending += 1
+                if isinstance(proposed_payload, str):
+                    try:
+                        proposed_payload = json.loads(proposed_payload)
+                    except (TypeError, ValueError):
+                        proposed_payload = {}
+                proposed_payload = proposed_payload or {}
+                participant_roles = participant_map.get(source_record_id, {})
                 values = [
                     str(source_sequence or "—"),
                     str(event_type or "missing source"),
-                    str(description or "Existing play not found in source"),
+                    str(proposed_payload.get("quarter") or "—"),
+                    str(proposed_payload.get("clock") or proposed_payload.get("game_time") or "—"),
+                    str(proposed_payload.get("down") or "—"),
+                    str(proposed_payload.get("distance") or "—"),
+                    str(proposed_payload.get("yardline") or "—"),
+                    str(proposed_payload.get("play_type") or proposed_payload.get("rpn") or "—"),
+                    str(proposed_payload.get("possession_team_name") or "—"),
+                    "; ".join(participant_roles.get("ball_carrier", [])),
+                    "; ".join(participant_roles.get("passer", [])),
+                    "; ".join(participant_roles.get("receiver", [])),
+                    "; ".join(participant_roles.get("tackler", []) + participant_roles.get("assisted_tackler", [])),
+                    str(proposed_payload.get("yards_gained") if proposed_payload.get("yards_gained") is not None else "—"),
+                    str(proposed_payload.get("result") or "—"),
                     str(action),
                     str(issue or "—"),
                     str(existing_play_id or "—"),
@@ -1405,6 +1509,7 @@ class PlayByPlayImportDialog(QDialog):
     def _show_selected_stat_detail(self):
         observation_ids = self._selected_source_stat_ids()
         if len(observation_ids) != 1:
+            self.stat_detail_preview.clear()
             return
         try:
             with self.get_connection() as connection:
@@ -1429,6 +1534,7 @@ class PlayByPlayImportDialog(QDialog):
                     )
                     row = cursor.fetchone()
             if row is None:
+                self.stat_detail_preview.clear()
                 return
             detail = {
                 "section_type": row[0], "stat_group": row[1],
@@ -1442,11 +1548,11 @@ class PlayByPlayImportDialog(QDialog):
                 "section_title": row[17], "section_headers": row[18],
                 "section_rows": row[19],
             }
-            self.detail_preview.setPlainText(
+            self.stat_detail_preview.setPlainText(
                 json.dumps(detail, indent=2, ensure_ascii=False, default=str)
             )
         except Exception as error:
-            self.detail_preview.setPlainText(
+            self.stat_detail_preview.setPlainText(
                 f"Could not load source-stat details: {error}"
             )
 
@@ -1558,6 +1664,7 @@ class PlayByPlayImportDialog(QDialog):
         selected = self._selected_reconciliation_ids()
         if len(selected) != 1:
             self.detail_preview.clear()
+            self.source_evidence_preview.clear()
             return
         try:
             with self.get_connection() as connection:
@@ -1565,21 +1672,13 @@ class PlayByPlayImportDialog(QDialog):
                     cursor.execute(
                         """
                         SELECT
-                            r.conflict_type,
-                            r.decision_status,
-                            r.before_payload,
-                            r.proposed_payload,
-                            r.source_record_id,
-                            s.source_sequence,
-                            s.source_text,
-                            s.normalized_event_type,
-                            s.source_fingerprint,
-                            s.raw_payload,
-                            b.source_type,
-                            b.source_reference,
-                            b.source_url,
-                            b.source_file_name,
-                            b.created_at
+                            r.conflict_type, r.decision_status,
+                            r.before_payload, r.proposed_payload,
+                            r.source_record_id, s.source_sequence,
+                            s.source_text, s.normalized_event_type,
+                            s.source_fingerprint, s.raw_payload,
+                            b.source_type, b.source_reference, b.source_url,
+                            b.source_file_name, b.created_at
                         FROM play_import_reconciliations r
                         JOIN play_import_batches b
                           ON b.id = r.import_batch_id
@@ -1594,6 +1693,7 @@ class PlayByPlayImportDialog(QDialog):
                     row = cursor.fetchone()
             if row is None:
                 self.detail_preview.clear()
+                self.source_evidence_preview.clear()
                 return
             (
                 conflict, decision, before, proposed, source_record_id,
@@ -1613,16 +1713,9 @@ class PlayByPlayImportDialog(QDialog):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT
-                            source_jersey_number,
-                            source_player_name,
-                            role_guess,
-                            side_of_ball,
-                            match_status,
-                            confidence,
-                            player_id,
-                            team_id,
-                            notes
+                        SELECT source_jersey_number, source_player_name,
+                               role_guess, side_of_ball, match_status,
+                               confidence, player_id, team_id, notes
                         FROM play_import_participant_candidates
                         WHERE organization_id = %s
                           AND source_record_id = %s
@@ -1631,36 +1724,40 @@ class PlayByPlayImportDialog(QDialog):
                         (self.organization_id, source_record_id),
                     )
                     current_candidates = cursor.fetchall()
-            source_detail = {
-                "current_player_resolutions": [
+            interpreted_event = dict(proposed or {})
+            for key in (
+                "description", "source_text", "source_record", "raw_payload",
+                "source_html", "source_document_text", "source_page_text",
+            ):
+                interpreted_event.pop(key, None)
+            review_detail = {
+                "issue": conflict,
+                "decision": decision,
+                "existing_play": before or {},
+                "interpreted_source_event": interpreted_event,
+                "player_resolutions": [
                     {
-                        "source_jersey_number": item[0],
-                        "source_player_name": item[1],
-                        "role": item[2],
-                        "side_of_ball": item[3],
-                        "match_status": item[4],
-                        "confidence": float(item[5]),
-                        "player_id": item[6],
-                        "team_id": item[7],
-                        "notes": item[8],
+                        "jersey": item[0], "player": item[1], "role": item[2],
+                        "side": item[3], "match_status": item[4],
+                        "confidence": float(item[5]), "player_id": item[6],
+                        "team_id": item[7], "notes": item[8],
                     }
                     for item in current_candidates
                 ],
-                "import_source": {
-                    "type": source_type,
-                    "reference": source_reference,
-                    "url": source_url,
-                    "file_name": source_file_name,
-                    "imported_at": imported_at,
-                },
-                "sequence": source_sequence,
-                "source_text": source_text,
+            }
+            evidence_detail = {
+                "source_type": source_type,
+                "source_reference": source_reference,
+                "source_url": source_url,
+                "source_file_name": source_file_name,
+                "imported_at": imported_at,
+                "source_sequence": source_sequence,
                 "normalized_event_type": normalized_type,
-                "fingerprint": fingerprint,
+                "source_fingerprint": fingerprint,
+                "original_source_text": source_text,
                 "source_document_text_excerpt": str(
                     raw_payload.get("source_document_text")
-                    or raw_payload.get("source_page_text")
-                    or ""
+                    or raw_payload.get("source_page_text") or ""
                 )[:8000],
                 "source_page_text_excerpt": str(
                     raw_payload.get("source_page_text") or ""
@@ -1668,8 +1765,7 @@ class PlayByPlayImportDialog(QDialog):
                 "original_html_excerpt": str(
                     raw_payload.get("source_html")
                     or raw_payload.get("source_static_html")
-                    or raw_payload.get("source_rendered_html")
-                    or ""
+                    or raw_payload.get("source_rendered_html") or ""
                 )[:5000],
                 "source_metadata": {
                     key: value for key, value in raw_payload.items()
@@ -1679,20 +1775,15 @@ class PlayByPlayImportDialog(QDialog):
                     }
                 },
             }
-            detail = {
-                "issue": conflict,
-                "decision": decision,
-                "original_source_record": source_detail,
-                "existing_play": before or {},
-                "interpreted_source_event": proposed or {},
-            }
             self.detail_preview.setPlainText(
-                json.dumps(detail, indent=2, ensure_ascii=False, default=str)
+                json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)
+            )
+            self.source_evidence_preview.setPlainText(
+                json.dumps(evidence_detail, indent=2, ensure_ascii=False, default=str)
             )
         except Exception as error:
-            self.detail_preview.setPlainText(
-                f"Could not load review details: {error}"
-            )
+            self.detail_preview.setPlainText(f"Could not load review details: {error}")
+            self.source_evidence_preview.clear()
 
     def _selected_reconciliation_ids(self):
         rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
@@ -2070,17 +2161,57 @@ class PlayByPlayImportDialog(QDialog):
                 )
                 return
         else:
-            corrected, accepted = QInputDialog.getMultiLineText(
-                self,
-                "Correct Source Event",
-                "Edit the event description. The original source text remains preserved:",
-                original,
+            correction_dialog = QDialog(self)
+            correction_dialog.setWindowTitle("Correct Structured Play Fields")
+            correction_dialog.setMinimumWidth(480)
+            correction_layout = QVBoxLayout(correction_dialog)
+            correction_layout.addWidget(QLabel(
+                "Correct the interpreted football fields below. The original provider wording "
+                "is preserved separately and is not edited here."
+            ))
+            correction_form = QFormLayout()
+            editors = {}
+            for field, label in (
+                ("quarter", "Quarter"), ("clock", "Game Clock"),
+                ("down", "Down"), ("distance", "To Go"),
+                ("yardline", "Ball Spot"), ("play_type", "Play Type"),
+                ("yards_gained", "Yards Gained"), ("result", "Outcome"),
+            ):
+                editor = QLineEdit(str(payload.get(field) or ""))
+                editors[field] = editor
+                correction_form.addRow(label, editor)
+            event_type_editor = QComboBox()
+            event_type_editor.addItems(sorted(EVENT_TYPES))
+            event_type_editor.setCurrentText(payload.get("event_type") or "unknown")
+            correction_form.addRow("Event Classification", event_type_editor)
+            correction_layout.addLayout(correction_form)
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok
+                | QDialogButtonBox.StandardButton.Cancel
             )
-            if not accepted or not corrected.strip():
+            buttons.accepted.connect(correction_dialog.accept)
+            buttons.rejected.connect(correction_dialog.reject)
+            correction_layout.addWidget(buttons)
+            if correction_dialog.exec() != QDialog.DialogCode.Accepted:
                 return
+            corrections = {}
+            try:
+                for field, editor in editors.items():
+                    value = editor.text().strip()
+                    if field in {"quarter", "down", "distance", "yards_gained"}:
+                        corrections[field] = int(value) if value else None
+                    else:
+                        corrections[field] = value or None
+            except ValueError:
+                QMessageBox.warning(
+                    self, "Invalid Structured Correction",
+                    "Quarter, down, distance, and yards gained must be whole numbers or blank.",
+                )
+                return
+            corrections["event_type"] = event_type_editor.currentText()
             corrected_event = normalize_event({
                 **payload,
-                "description": corrected.strip(),
+                **corrections,
             }).to_dict()
         try:
             apply_reconciliation_decision(

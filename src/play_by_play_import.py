@@ -41,6 +41,7 @@ from play_by_play_core import (
     EVENT_TRY,
     EVENT_UNKNOWN,
     NormalizedPbpEvent,
+    normalize_event,
     normalize_events,
 )
 
@@ -759,7 +760,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             current_quarter = heading_quarter
         drive_marker = _drive_context_from_line(line, current_quarter)
         if drive_marker and not re.search(
-            r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
             r"field goal|return|sack|scramble|kneel|spike|intercept|fumble|"
             r"penalty|timeout)\\b",
             line,
@@ -809,6 +810,49 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             marker in previous_lower
             for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
         )
+        action_line = bool(re.search(
+            r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"field goal|return|returned|sack|scramble|kneel|spike|"
+            r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\b",
+            line, re.I,
+        ))
+        previous_has_sequence_context = bool(
+            previous and (
+                (previous.get("down") not in (None, "") and previous.get("distance") not in (None, ""))
+                or re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", previous_description, re.I)
+            )
+        )
+        previous_has_action = bool(re.search(
+            r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"field goal|return|returned|sack|scramble|kneel|spike|"
+            r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\b",
+            previous_description, re.I,
+        ))
+        # Some providers put down/distance/clock context in one DOM node and
+        # the actual player action in the next. Join that pair into one play
+        # before normalizing; otherwise one play becomes two fake records.
+        if (
+            previous is not None
+            and previous_has_sequence_context
+            and not previous_has_action
+            and not (
+                re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
+                or re.match(r"^\s*[1-4]\s*[-–]\s*\d{1,2}\s+[A-Z]{2,5}\d{1,2}\b", line, re.I)
+            )
+            and action_line
+        ):
+            previous["description"] = _clean(previous_description + " " + line)
+            previous["source_text"] = str(previous.get("source_text", "")) + "\n" + line
+            previous["source_line_end"] = line_number
+            sequence = previous.get("source_sequence")
+            start_line = previous.get("source_line_start")
+            combined = _parse_free_text_line(previous["source_text"], len(records))
+            previous.update(combined)
+            previous["source_sequence"] = sequence
+            previous["source_line_start"] = start_line
+            previous["source_line_end"] = line_number
+            continue
+
         # A line that is neither a play start nor a recognizable continuation
         # is retained as its own unknown event. This prevents officials' notes,
         # provider annotations, and unfamiliar event labels from disappearing
@@ -950,7 +994,10 @@ _WEBSITE_PROVIDER_FAMILIES = {
         "kind": "website_platform",
         # SIDEARM's production assets are also served from this known
         # CloudFront distribution on some school sites (including Harding).
-        "domains": ("sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net"),
+        "domains": (
+            "sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net",
+            "goccusports.com", "uabsports.com", "gohuskies.com",
+        ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
             "statcollector.sidearmsports.com", "sidearm sports",
@@ -1523,29 +1570,112 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         raise ValueError("The supplied webpage contains no readable text.")
 
     if source_sections:
-        # A box score may publish scoring/team/player/drive summaries without
-        # publishing chronological PBP. Do not turn every stat row into a
-        # fake play merely because the page contains readable text.
-        records = [{
-            "description": "Website statistical sections were extracted; no chronological play-by-play table was recognized.",
-            "source_text": source_text,
-            "source_sequence": "1",
-            "event_type": EVENT_UNKNOWN,
-            "record_kind": "source_page_context",
-            "extraction_status": "statistical_sections_only",
-        }]
-        report = {
-            "records": records,
-            "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
-            "covered_line_count": 0,
-            "ignored_lines": [],
-            "unclassified_record_count": 1,
-            "coverage_complete": False,
-            "record_coverage_complete": False,
-            "page_section_coverage_complete": False,
-            "source_retained": True,
-            "extraction_mode": "html_statistical_sections_without_pbp",
-        }
+        # Many SIDEARM pages publish statistics in semantic HTML tables but
+        # render chronological PBP in separate div/list content. Parse that
+        # explicitly marked section independently so the presence of stat
+        # tables cannot suppress the actual plays or turn stat rows into plays.
+        source_lines = source_text.splitlines()
+        heading_matches = [
+            match for match in re.finditer(
+                r"(?im)^\s*(?:play[- ]by[- ]play)\s*$", source_text
+            )
+        ]
+        pbp_report = None
+        pbp_text = ""
+        if heading_matches:
+            pbp_text = source_text[heading_matches[-1].end():].strip()
+        else:
+            # Some SIDEARM templates expose the PBP tab in a combined
+            # navigation line rather than a standalone heading. Locate the
+            # chronological sequence without parsing scoring/stat tables.
+            play_line_indexes = [
+                index for index, line in enumerate(source_lines)
+                if re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
+                and re.search(
+                    r"\b(?:rush|pass|punt|kickoff|field goal|sack|penalty|timeout|intercept|fumble)\b",
+                    " ".join(source_lines[index:index + 4]), re.I,
+                )
+            ]
+            if len(play_line_indexes) >= 2:
+                pbp_text = "\n".join(source_lines[max(0, play_line_indexes[0] - 4):]).strip()
+
+        if pbp_text:
+            candidate_report = parse_clipboard_text_with_report(
+                pbp_text, cancel_callback=cancel_callback
+            )
+            candidates = []
+            for record in candidate_report.get("records") or []:
+                if record.get("record_kind") == "source_page_context":
+                    continue
+                normalized = normalize_event(record)
+                description = _clean(record.get("description"))
+                has_down_distance = (
+                    record.get("down") not in (None, "")
+                    and record.get("distance") not in (None, "")
+                )
+                has_action = bool(re.search(
+                    r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+                    r"field goal|return|returned|sack|scramble|kneel|spike|"
+                    r"intercept|interception|fumble|recovered|penalty|timeout|"
+                    r"touchdown|no play|quarter|half|end of game)\b",
+                    description, re.I,
+                ))
+                has_time = bool(re.search(
+                    r"(?:\(\d{1,2}:\d{2}\)|\b\d{1,2}:\d{2}\b)",
+                    description,
+                ))
+                scoring_summary_row = bool(re.match(
+                    r"^\s*(?:1st|2nd|3rd|4th)\s+\d{1,2}:\d{2}\s+[A-Z]{2,5}\s*[-–]",
+                    description, re.I,
+                ))
+                timeline_type = normalized.event_type in {
+                    EVENT_ADMIN, EVENT_TIMEOUT, EVENT_REPLAY, EVENT_QUARTER_BREAK,
+                    EVENT_NO_PLAY, EVENT_PENALTY_ONLY,
+                }
+                if (
+                    has_down_distance
+                    or timeline_type
+                    or (has_action and has_time and not scoring_summary_row)
+                ):
+                    candidates.append(record)
+            if candidates:
+                pbp_report = dict(candidate_report)
+                pbp_report["records"] = candidates
+
+        if pbp_report is not None:
+            report = pbp_report
+            report["extraction_mode"] = (
+                "html_visible_pbp_with_structured_sections"
+                if heading_matches
+                else "html_visible_pbp_sequence_fallback"
+            )
+            report["source_sections"] = source_sections
+            report["table_inventory"] = table_inventory
+            report["non_play_sections_extracted"] = len(source_sections)
+            report["page_section_coverage_complete"] = bool(heading_matches)
+        else:
+            # Statistical-only pages remain useful input; do not manufacture
+            # chronological plays from scoring or box-score table rows.
+            records = [{
+                "description": "Structured website sections extracted; no chronological play-by-play section was recognized.",
+                "source_text": source_text,
+                "source_sequence": "1",
+                "event_type": EVENT_UNKNOWN,
+                "record_kind": "source_page_context",
+                "extraction_status": "statistical_sections_only",
+            }]
+            report = {
+                "records": records,
+                "source_line_count": len([line for line in source_lines if line.strip()]),
+                "covered_line_count": 0,
+                "ignored_lines": [],
+                "unclassified_record_count": 1,
+                "coverage_complete": False,
+                "record_coverage_complete": False,
+                "page_section_coverage_complete": False,
+                "source_retained": True,
+                "extraction_mode": "html_statistical_sections_without_pbp",
+            }
     else:
         report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
     report["source_text"] = source_text
@@ -1572,7 +1702,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     )
     report["record_coverage_complete"] = False
     report["coverage_complete"] = False
-    report["page_section_coverage_complete"] = False
+    report["page_section_coverage_complete"] = bool(
+        report.get("page_section_coverage_complete", False)
+    )
     if not source_sections:
         report["extraction_mode"] = "html_visible_text_unclassified"
     for record in report["records"]:
@@ -3753,7 +3885,12 @@ def _infer_participant_role(
     if (
         "caught by" in prefix
         or "reception by" in prefix
-        or re.search(r"\b(?:complete(?:d)?\s+to|pass\s+to|intended\s+for|targeted\s+to)\s*$", prefix)
+        or re.search(
+            r"\b(?:complete(?:d)?\s+(?:(?:short|deep)\s+)?"
+            r"(?:left|middle|right)\s+to|complete(?:d)?\s+to|"
+            r"pass\s+to|intended\s+for|targeted\s+to)\s*$",
+            prefix,
+        )
     ):
         return "receiver", "offense"
     if "pass" in suffix and not re.search(r"\b(?:incomplete|complete)\b", suffix):
@@ -7042,6 +7179,22 @@ def resolve_source_stat_observation_identity(
                 }
 
 
+def normalize_import_event_records(records: list[Mapping[str, Any]]) -> list[NormalizedPbpEvent]:
+    """Normalize play/timeline records while retaining source-only context separately.
+
+    Source-page context (box-score tables, drive charts, etc.) remains in the
+    original records for provenance and stat review, but must not become an
+    UNKNOWN play in the reconciliation plan. Source order keeps its original
+    position so gaps caused by context records remain traceable.
+    """
+    events = []
+    for source_order, record in enumerate(records, start=1):
+        record_kind = str(record.get("record_kind") or "").strip().casefold()
+        if record_kind == "source_page_context":
+            continue
+        events.append(normalize_event(record, source_order=source_order))
+    return events
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
@@ -7058,7 +7211,7 @@ def create_import_batch(
     """Persist raw source records and a reviewable reconciliation plan."""
     if not records:
         raise ValueError("No play-by-play records were parsed.")
-    events = normalize_events(records)
+    events = normalize_import_event_records(records)
     archive_content, archive_hash, archive_metadata = _prepare_source_document(
         records, source_type, supplied_content=source_document_content
     )
@@ -7177,6 +7330,7 @@ def create_import_batch(
                         "source_document_id": source_document_id,
                         "source_document_sha256": archive_hash,
                         "source_document_retention_days": 365 if source_document_id else None,
+                        "source_intelligence": dict(source_intelligence_metadata or {}),
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
@@ -7755,6 +7909,52 @@ def create_import_batch(
                     cur, organization_id, batch_id
                 )
         return batch_id
+
+
+def stage_reviewed_pbp_preview(
+    connection_factory,
+    organization_id: int,
+    game_id: int,
+    preview_payload: Mapping[str, Any],
+    created_by_user_id: int | None = None,
+) -> int:
+    """Explicitly stage a reviewed workbench preview through normal reconciliation.
+
+    The workbench itself remains database-free. The host application calls this
+    only after the user requests import, passing the reviewed source records
+    rather than re-fetching or re-parsing the source.
+    """
+    if not isinstance(preview_payload, Mapping):
+        raise TypeError("The reviewed PBP preview payload must be a mapping.")
+    if preview_payload.get("mode") != "preview_only":
+        raise ValueError("Only a preview-only workbench payload can be staged.")
+    if preview_payload.get("database_writes") is not False:
+        raise ValueError("The preview payload has an invalid write-safety state.")
+
+    source_type = str(preview_payload.get("source_type") or "").strip().casefold()
+    if source_type not in {"website", "clipboard", "pdf"}:
+        raise ValueError("The preview payload has an unsupported source type.")
+
+    records = preview_payload.get("reviewed_source_records")
+    if not isinstance(records, list) or not records:
+        raise ValueError("The preview contains no source records to stage.")
+    expected_count = preview_payload.get("source_record_count")
+    if expected_count is not None and expected_count != len(records):
+        raise ValueError("The reviewed source record count does not match the preview.")
+
+    return create_import_batch(
+        connection_factory,
+        organization_id,
+        game_id,
+        source_type,
+        records,
+        source_reference=preview_payload.get("source_reference"),
+        source_url=preview_payload.get("source_url"),
+        source_file_name=preview_payload.get("source_file_name"),
+        created_by_user_id=created_by_user_id,
+        source_document_content=preview_payload.get("source_document_content"),
+        source_intelligence_metadata=preview_payload.get("source_intelligence_metadata"),
+    )
 
 
 def create_missing_player_from_candidate(
