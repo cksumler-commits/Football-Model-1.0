@@ -1552,7 +1552,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                         and record.get("distance") not in (None, "")
                     )
                     has_action = bool(re.search(
-                        r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+                        r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
                         r"field goal|return|returned|sack|scramble|kneel|spike|"
                         r"intercept|interception|fumble|recovered|penalty|timeout|"
                         r"touchdown|no play|quarter|half|end of game)\b",
