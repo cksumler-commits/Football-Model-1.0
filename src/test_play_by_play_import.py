@@ -3467,6 +3467,19 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_tackle_lists_assign_all_defenders_without_repeating_the_verb(self):
+        description = (
+            "#7 J.Smith rush right for 8 yards "
+            "(#19 G.Reliford; #47 M.Blocton)"
+        )
+        actions = _extract_action_sequence(description)
+        roles = {
+            (item.get("jersey_number"), item.get("participant_role"))
+            for item in actions if item.get("jersey_number")
+        }
+        self.assertIn(("19", "tackler"), roles)
+        self.assertIn(("47", "assisted_tackler"), roles)
+
     def test_plain_language_fumble_and_recovery_terms_are_retained(self):
         description = (
             "#8 A.Runningback rushes for 12 yards, loses the ball, "
