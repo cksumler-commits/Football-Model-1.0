@@ -1255,7 +1255,10 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
         return "team_statistics"
     if has_team and re.search(r"score|points|quarter|period", combined):
         return "scoring_summary"
-    if re.search(r"game information|game notes|venue|attendance|weather", context, re.I):
+    # Metadata is frequently presented in compact tables without a
+    # surrounding heading, so inspect the actual column labels as well as
+    # table-level context (Date / Time / Venue / Attendance / Weather).
+    if re.search(r"game information|game notes|venue|attendance|weather|game date|kickoff time", combined, re.I):
         return "game_metadata"
     if re.search(r"team statistics|first downs|total offense|turnovers", combined):
         return "team_statistics"
