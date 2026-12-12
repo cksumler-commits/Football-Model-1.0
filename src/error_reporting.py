@@ -13,9 +13,6 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMessageBox
-
 
 _LOGGER = logging.getLogger("football_model.errors")
 _INSTALLED = False
@@ -105,6 +102,9 @@ def record_exception(context: str, error: BaseException, trace: str | None = Non
 
 def show_exception_dialog(parent, title: str, message: str, report: str) -> None:
     """Show a selectable, copyable report and identify its persistent log path."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
     log_path = error_log_path()
     full_report = (
         f"{message}\n\n"
