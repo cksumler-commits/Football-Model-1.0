@@ -1626,6 +1626,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
+    pdf_source_sections: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
@@ -2146,6 +2147,11 @@ def _prepare_source_document(
 ) -> tuple[bytes | None, str | None, dict[str, Any]]:
     """Build one source archive payload per import, never one per event."""
     metadata: dict[str, Any] = {"source_type": source_type}
+    page_section_index = (
+        records[0].get("source_sections")
+        or records[0].get("source_pdf_page_sections")
+        if records else None
+    )
     if supplied_content is not None:
         raw = (
             supplied_content.encode("utf-8")
@@ -2157,8 +2163,8 @@ def _prepare_source_document(
             else "original_clipboard_text" if source_type == "clipboard"
             else "supplied_source_bytes"
         )
-        if records and records[0].get("source_sections"):
-            metadata["section_index"] = records[0]["source_sections"]
+        if page_section_index:
+            metadata["section_index"] = page_section_index
     else:
         pdf_sources = {
             bytes(record["source_pdf_bytes"])
@@ -2172,8 +2178,8 @@ def _prepare_source_document(
             raw = next(iter(pdf_sources))
             metadata["capture_method"] = "original_website_pdf_bytes"
             metadata["representations"] = ["source_pdf_bytes"]
-            if records and records[0].get("source_sections"):
-                metadata["section_index"] = records[0]["source_sections"]
+            if page_section_index:
+                metadata["section_index"] = page_section_index
             return raw, hashlib.sha256(raw).hexdigest(), metadata
 
         representations: dict[str, Any] = {}
