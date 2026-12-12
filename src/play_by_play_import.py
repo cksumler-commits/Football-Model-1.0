@@ -41,6 +41,7 @@ from play_by_play_core import (
     EVENT_TRY,
     EVENT_UNKNOWN,
     NormalizedPbpEvent,
+    normalize_event,
     normalize_events,
 )
 
@@ -6958,6 +6959,22 @@ def resolve_source_stat_observation_identity(
                 }
 
 
+def normalize_import_event_records(records: list[Mapping[str, Any]]) -> list[NormalizedPbpEvent]:
+    """Normalize play/timeline records while retaining source-only context separately.
+
+    Source-page context (box-score tables, drive charts, etc.) remains in the
+    original records for provenance and stat review, but must not become an
+    UNKNOWN play in the reconciliation plan. Source order keeps its original
+    position so gaps caused by context records remain traceable.
+    """
+    events = []
+    for source_order, record in enumerate(records, start=1):
+        record_kind = str(record.get("record_kind") or "").strip().casefold()
+        if record_kind == "source_page_context":
+            continue
+        events.append(normalize_event(record, source_order=source_order))
+    return events
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
@@ -6974,7 +6991,7 @@ def create_import_batch(
     """Persist raw source records and a reviewable reconciliation plan."""
     if not records:
         raise ValueError("No play-by-play records were parsed.")
-    events = normalize_events(records)
+    events = normalize_import_event_records(records)
     archive_content, archive_hash, archive_metadata = _prepare_source_document(
         records, source_type, supplied_content=source_document_content
     )
