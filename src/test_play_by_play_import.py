@@ -112,6 +112,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
             report["table_inventory"][0]["section_type"], "scoring_summary"
         )
 
+        staged_records = parse_website_html(html)
+        self.assertIn("source_sections", staged_records[0])
+        _archive, _digest, archive_metadata = _prepare_source_document(
+            staged_records, "website"
+        )
+        self.assertEqual(
+            {section["section_type"] for section in archive_metadata["extracted_sections"]},
+            {"scoring_summary", "team_statistics", "player_statistics", "drive_summary"},
+        )
+        event_payload = _strip_source_document_fields(staged_records[0])
+        self.assertNotIn("source_sections", event_payload)
+        self.assertNotIn("source_table_inventory", event_payload)
+
     def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
         no_good = _stat_values_for_participant(
             {"event_type": "field_goal", "description": "Field goal no good"},
