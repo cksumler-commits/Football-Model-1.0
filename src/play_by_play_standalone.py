@@ -301,6 +301,10 @@ class PbpWorkbenchWidget(QWidget):
         self.stats_detail = self._text(self.page_widgets[5][1], "Source-reported statistics are separate from calculated and coach-adjusted stats.")
         self.intelligence_table = self._table(self.page_widgets[6][1],
             ["Evidence type", "Observed label / term", "Interpretation", "Confidence", "Evidence / Status"])
+        self.source_coverage_text = self._text(
+            self.page_widgets[7][1],
+            "Extraction coverage will appear here after a source is processed.",
+        )
         self.source_table = self._table(self.page_widgets[7][1],
             ["Record", "Kind", "Source", "Sections", "Evidence"])
         self.source_detail = self._text(self.page_widgets[7][1], "Select a source record to inspect its complete retained payload.")
@@ -999,6 +1003,7 @@ class PbpWorkbenchWidget(QWidget):
         """Render source tables as coach-readable rows, not label/value prose."""
         for table in (self.drives_table, self.participants_table, self.source_table):
             table.setRowCount(0)
+        self.source_coverage_text.setPlainText(self._source_coverage_report())
 
         section_rows = []
         stat_headers = []
@@ -1252,6 +1257,87 @@ class PbpWorkbenchWidget(QWidget):
                     explanation,
                 ], {"event": event, "evidence": evidence, "explanation": explanation})
 
+
+    def _source_coverage_report(self):
+        """Summarize what the source exposed, what was extracted, and what remains unknown."""
+        first = self.records[0] if self.records else {}
+        coverage = first.get("source_coverage") or {}
+        inventory = first.get("source_table_inventory") or []
+        sections_by_type = {}
+        section_row_counts = {}
+        for record in self.records:
+            for section in record.get("source_sections") or []:
+                kind = str(section.get("section_type") or "unknown")
+                sections_by_type[kind] = sections_by_type.get(kind, 0) + 1
+                section_row_counts[kind] = (
+                    section_row_counts.get(kind, 0)
+                    + len(section.get("rows") or [])
+                )
+        provider = (
+            first.get("source_provider_label")
+            or first.get("source_provider_family")
+            or coverage.get("provider_family")
+            or "Not identified"
+        )
+        discovered = coverage.get("tables_discovered", len(inventory))
+        recognized = coverage.get("tables_recognized")
+        unclassified = coverage.get(
+            "unclassified_table_count",
+            sum(1 for item in inventory if item.get("section_type") == "unknown"),
+        )
+        pbp_rows = coverage.get("pbp_rows_extracted", len(self.events))
+        lines = [
+            "SOURCE EXTRACTION COVERAGE",
+            "",
+            f"Provider: {provider}",
+            f"Extraction method: {coverage.get('extraction_mode') or first.get('source_extraction_mode') or self.source_kind}",
+            f"Source records retained: {len(self.records)}",
+            f"Play/event records normalized: {len(self.events)}",
+            "",
+            "DISCOVERY AND EXTRACTION",
+            f"Tables discovered: {discovered if discovered is not None else 'Not reported'}",
+            f"Tables recognized: {recognized if recognized is not None else 'Not reported'}",
+            f"Unclassified tables: {unclassified if unclassified is not None else 'Not reported'}",
+            f"PBP rows extracted: {pbp_rows if pbp_rows is not None else 'Not reported'}",
+            f"Non-play sections extracted: {coverage.get('non_play_sections_extracted', sum(sections_by_type.values()))}",
+            f"Source lines covered: {coverage.get('covered_line_count', 'Not reported')} / {coverage.get('source_line_count', 'Not reported')}",
+            f"Record coverage complete: {coverage.get('record_coverage_complete', coverage.get('coverage_complete', 'Not reported'))}",
+            f"Page/section coverage complete: {coverage.get('page_section_coverage_complete', 'Not reported')}",
+            "",
+            "EXTRACTED SECTION CONTENT",
+        ]
+        if sections_by_type:
+            lines.extend(
+                f"{kind.replace('_', ' ').title()}: {count} section(s), {section_row_counts.get(kind, 0)} row(s)"
+                for kind, count in sorted(sections_by_type.items())
+            )
+        else:
+            lines.append("No structured non-play sections were extracted.")
+        unknown_examples = coverage.get("unclassified_tables") or []
+        if unknown_examples:
+            lines.extend(["", "UNCLASSIFIED TABLES TO REVIEW"])
+            for item in unknown_examples:
+                label = item.get("heading") or item.get("caption") or item.get("table_id") or f"Table {item.get('table_index')}"
+                lines.append(
+                    f"{label}: {item.get('row_count', 0)} rows × {item.get('column_count', 0)} columns"
+                )
+                if item.get("headers"):
+                    lines.append("  Headers: " + " | ".join(map(str, item["headers"][:10])))
+        warnings = coverage.get("extraction_warnings") or []
+        lines.extend(["", "WARNINGS"])
+        lines.extend(f"• {warning}" for warning in warnings)
+        if not warnings:
+            lines.append("No extraction warnings were reported.")
+        if not coverage:
+            lines.extend([
+                "",
+                "This source did not provide structured coverage metadata. Counts above are based only on records retained by the standalone.",
+            ])
+        lines.extend([
+            "",
+            "Interpretation and reconciliation are separate from extraction. A discovered table is not automatically a successfully interpreted statistic or a verified game fact.",
+        ])
+        return "\n".join(lines)
 
     def _source_summary(self):
         details = [
