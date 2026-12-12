@@ -77,10 +77,15 @@ _HEADER_ALIASES = {
     "to go": "distance",
     "yards to go": "distance",
     "spot": "yardline",
+    "ball on": "yardline",
+    "ball spot": "yardline",
+    "field pos": "yardline",
     "field position": "yardline",
+    "yardline": "yardline",
     "yard line": "yardline",
     "location": "yardline",
     "play": "description",
+    "play by play": "description",
     "description": "description",
     "play description": "description",
     "result": "result",
@@ -1053,10 +1058,23 @@ def _table_header_score(row) -> tuple[int, list[str]]:
     return score, headers
 
 
-def _find_website_table_header(rows):
-    """Find the strongest actual header row, not the first section heading."""
+def _find_website_table_header(rows, table=None):
+    """Find the strongest actual header row, including explicit thead rows."""
+    candidate_rows = []
+    if table is not None:
+        thead = table.find("thead")
+        if thead:
+            candidate_rows.extend(thead.find_all("tr"))
+    for row in rows[:15]:
+        if row not in candidate_rows:
+            candidate_rows.append(row)
+
     candidates = []
-    for index, row in enumerate(rows[:10]):
+    for row in candidate_rows:
+        try:
+            index = rows.index(row)
+        except ValueError:
+            continue
         score, headers = _table_header_score(row)
         if score >= 2 and any(
             _HEADER_ALIASES.get(_header_key(value)) == "description"
@@ -1230,7 +1248,7 @@ def _extract_website_source_sections(soup, cancel_callback=None):
         heading = _clean(heading_node.get_text(" ", strip=True)) if heading_node else ""
         classes = list(table.get("class") or [])[:12]
         table_id = _clean(table.get("id"))
-        header_row, headers, header_index = _find_website_table_header(rows)
+        header_row, headers, header_index = _find_website_table_header(rows, table=table)
         if header_row is None:
             # Statistical tables do not necessarily have a "Play" column.
             # Find their own header row without confusing it with PBP headers.
@@ -1359,7 +1377,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "drive_summary", "participation", "roster",
         }:
             continue
-        header_row, headers, header_index = _find_website_table_header(rows)
+        header_row, headers, header_index = _find_website_table_header(rows, table=table)
         if header_row is None:
             continue
         table_rows = [
