@@ -852,6 +852,23 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertEqual(result["provider_family"], expected)
                 self.assertTrue(result["evidence"])
 
+    def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.content = b"%PDF-1.7 test game book"
+        response.headers = {"Content-Type": "application/pdf"}
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch(
+                "play_by_play_import.parse_pdf_bytes",
+                return_value=[{"description": "Clemson game-book page"}],
+            ):
+                records = fetch_website_records(
+                    "https://data.clemsontigers.com/pdf/football/2026-27/BoxScores/CU261003.pdf"
+                )
+        self.assertEqual(records[0]["source_provider_family"], "wmt_digital")
+        self.assertEqual(records[0]["source_delivery_format"], "pdf")
+        self.assertEqual(records[0]["source_extraction_mode"], "website_pdf")
+
     def test_fvsu_division_two_style_box_score_tables_are_retained_as_sections(self):
         # Table labels and values reflect the official Fort Valley State vs.
         # Tuskegee 2026 box score; the source uses a SIDEARM school domain.
