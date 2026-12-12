@@ -1458,11 +1458,34 @@ def _json_value_name(value):
     return ""
 
 
-def _classify_embedded_json_section(key):
+def _classify_embedded_json_section(key, sample_rows=None):
     normalized = re.sub(r"[^a-z0-9]+", "", str(key or "").casefold())
+    if normalized == "events":
+        # Generic provider "events" collections often mix timeouts,
+        # reviews, substitutions, and other timeline entries with plays.
+        # Only call this PBP when the row shape carries both a description
+        # and multiple situational fields used by the play extractor.
+        play_context_keys = {
+            "quarter", "period", "clock", "time", "down", "distance",
+            "yardline", "yardline100", "fieldposition", "playnumber",
+            "sequencenumber", "sequence", "playtype",
+        }
+        for row in (sample_rows or [])[:100]:
+            if not isinstance(row, Mapping):
+                continue
+            keys = {
+                re.sub(r"[^a-z0-9]+", "", str(field).casefold())
+                for field in row
+            }
+            has_description = bool(keys & {
+                "description", "playtext", "playdescription", "shorttext", "text",
+            })
+            if has_description and len(keys & play_context_keys) >= 2:
+                return "play_by_play"
+        return "game_events"
     if normalized in {
         "plays", "playbyplay", "playbyplays", "playevents",
-        "gameplays", "pbp", "events",
+        "gameplays", "pbp",
     }:
         return "play_by_play"
     if "drive" in normalized:
@@ -1666,7 +1689,7 @@ def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
                         play_records.append(record)
 
                 for key, value in node.items():
-                    section_type = _classify_embedded_json_section(key)
+                    section_type = _classify_embedded_json_section(key, value)
                     if (
                         isinstance(value, list)
                         and value
