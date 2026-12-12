@@ -1036,21 +1036,21 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
         lower,
     ):
         return "team_statistics", None
-    if re.search(r"(?m)^\\s*(?:drive chart|all drives|drive summary)\\s*$", lower):
+    if re.search(r"(?m)^\s*(?:drive chart|all drives|drive summary)\s*$", lower):
         return "drive_summary", None
     # Some game books use a multi-row drive-chart header rather than a
     # standalone section title. Require several structural labels so a
     # chronological play description mentioning a drive is not misclassified.
     drive_header_markers = (
-        r"\\bdrive\\s+started\\b",
-        r"\\bdrive\\s+ended\\b",
-        r"\\bconsumed\\b",
-        r"\\bobtained\\b",
-        r"\\bhow\\s+lost\\b",
+        r"\bdrive\s+started\b",
+        r"\bdrive\s+ended\b",
+        r"\bconsumed\b",
+        r"\bobtained\b",
+        r"\bhow\s+lost\b",
     )
     if sum(bool(re.search(pattern, lower)) for pattern in drive_header_markers) >= 3:
         return "drive_summary", None
-    if re.search(r"(?m)^\\s*(?:participation(?:\\s+report)?|players who participated)\\s*$", lower):
+    if re.search(r"(?m)^\s*(?:participation(?:\s+report)?|players who participated)\s*$", lower):
         return "participation", None
     if re.search(r"(?m)^\s*(?:roster|team roster)\s*$", lower):
         return "roster", None
