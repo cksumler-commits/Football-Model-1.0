@@ -106,15 +106,15 @@ class PbpWorkbenchWidget(QWidget):
     import_requested = Signal(object)
 
     PAGES = [
-        ("Overview", "Overview"),
-        ("Plays", "Plays"),
-        ("Game Events", "Events"),
-        ("Drives & Possession", "Drives"),
-        ("Participants", "Participants"),
-        ("Statistics", "Statistics"),
-        ("Intelligence", "Intelligence"),
-        ("Source Evidence", "Source"),
-        ("System Preview", "System Preview"),
+        ("Overview", "Extraction summary, classification totals, and data-quality warnings."),
+        ("Plays", "Normalized football plays with source sequence and editable preview corrections."),
+        ("Game Events", "Non-scrimmage timeline events, administrative records, penalties, and event review."),
+        ("Drives & Possession", "Source-backed drive charts and possession evidence; uncertain transitions remain unresolved."),
+        ("Participants", "Player and team references extracted from the source, with identity evidence for later roster matching."),
+        ("Statistics", "Source-reported player and team statistics, kept separate from calculated and coach-adjusted values."),
+        ("Intelligence", "Observed source labels, field interpretations, statistic mappings, and confidence evidence."),
+        ("Source Evidence", "Original extracted records and retained source payloads for traceability."),
+        ("System Preview", "A read-only preview of the structured handoff; nothing is committed to Football Model here."),
     ]
 
     def __init__(self):
