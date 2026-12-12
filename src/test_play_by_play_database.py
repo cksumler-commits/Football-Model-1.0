@@ -1997,6 +1997,193 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(accepted_credit_count, 1)
 
 
+    def test_uab_grouped_sidearm_team_stats_stage_by_category_context(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-uab-grouped-team-stat-layout-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Louisiana-Monroe", "ULM"),
+                )
+                ulm_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "UAB", "UAB"),
+                )
+                uab_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "UAB vs ULM grouped statistics",
+                        uab_team_id, ulm_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        rows = [
+            ["First Downs", "", ""],
+            ["Total", "19", "23"],
+            ["Rushing", "12", "17"],
+            ["Passing", "4", "6"],
+            ["Penalty", "3", "0"],
+            ["Rushing", "", ""],
+            ["Total (Net)", "201", "266"],
+            ["Attempts", "43", "52"],
+            ["Passing", "", ""],
+            ["Total (Net)", "56", "115"],
+            ["Comp.-Att.-Int.", "10 - 20 - 1", "8 - 16 - 1"],
+            ["Total Offense", "", ""],
+            ["Yards", "257", "381"],
+            ["Plays", "63", "68"],
+            ["Avg. / Play", "4.1", "5.6"],
+            ["Penalties - Yds.", "1-5", "8-67"],
+            ["Punting", "", ""],
+            ["Punts - Yds.", "3-112", "0-0"],
+            ["Kickoffs", "", ""],
+            ["Total - Yds.", "4-258", "7-436"],
+            ["Returns", "", ""],
+            ["Punt: Total - Yds. - TDs", "0-0-0", "3-13-0"],
+            ["Kickoff: Total - Yds. - TDs", "2-40-0", "1-15-0"],
+            ["INT: Total - Yds. - TDs", "1-16-0", "1-3-0"],
+            ["Fumble: Total - Yds. - TDs", "0-0-0", "0-0-0"],
+            ["Miscellaneous", "", ""],
+            ["Poss. Time", "28:07", "31:53"],
+            ["3rd. Down Conv.", "3 of 12", "10 of 15"],
+            ["4th. Down Conversions", "1 of 3", "0 of 1"],
+            ["Red-Zone: Scores - Chances", "4-4", "1-1"],
+            ["Sacks: Total - Yds.", "3-12", "2-5"],
+            ["PAT: Total - Made", "2-2", "2-2"],
+            ["2PT Conversion: Total - Made", "0 - 0", "0 - 0"],
+            ["Field Goals: Total - Made", "2-2", "4-4"],
+        ]
+        sections = [{
+            "section_type": "team_statistics",
+            "stat_group": None,
+            "source_table_index": 0,
+            "source_table_heading": "Team Statistics",
+            "headers": ["-", "ULM", "UAB"],
+            "rows": [
+                {"source_row_index": index, "values": values}
+                for index, values in enumerate(rows, start=1)
+            ],
+        }]
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            [{
+                "description": "UAB grouped SIDEARM team statistics.",
+                "event_type": "unknown",
+                "record_kind": "source_page_context",
+                "source_sections": sections,
+            }],
+            source_url=(
+                "https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394"
+            ),
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT team_id, stat_code, numeric_value, raw_value, mapping_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                observations = cursor.fetchall()
+
+        actual = {
+            (team_id, stat_code): (numeric_value, raw_value, mapping_status)
+            for team_id, stat_code, numeric_value, raw_value, mapping_status
+            in observations
+            if stat_code
+        }
+        expected_uab = {
+            "team_first_downs": 23.0,
+            "team_rush_first_downs": 17.0,
+            "team_pass_first_downs": 6.0,
+            "team_rush_yards": 266.0,
+            "team_rush_attempts": 52.0,
+            "team_pass_yards": 115.0,
+            "team_pass_completions": 8.0,
+            "team_pass_attempts": 16.0,
+            "team_interceptions_thrown": 1.0,
+            "team_total_yards": 381.0,
+            "team_plays": 68.0,
+            "team_yards_per_play": 5.6,
+            "penalties_team": 8.0,
+            "penalty_yards_team": 67.0,
+            "punts_team": 0.0,
+            "gross_punt_yards_team": 0.0,
+            "kickoffs_team": 7.0,
+            "kickoff_yards_team": 436.0,
+            "punt_returns_team": 3.0,
+            "punt_return_yards_team": 13.0,
+            "punt_return_touchdowns_team": 0.0,
+            "kickoff_returns_team": 1.0,
+            "kickoff_return_yards_team": 15.0,
+            "kickoff_return_touchdowns_team": 0.0,
+            "interceptions_team": 1.0,
+            "interception_return_yards_team": 3.0,
+            "interception_return_touchdowns_team": 0.0,
+            "fumble_returns_team": 0.0,
+            "fumble_return_yards_team": 0.0,
+            "fumble_return_touchdowns_team": 0.0,
+            "time_of_possession_seconds": 1913.0,
+            "third_down_conversions": 10.0,
+            "third_down_attempts": 15.0,
+            "fourth_down_conversions": 0.0,
+            "fourth_down_attempts": 1.0,
+            "red_zone_scores": 1.0,
+            "red_zone_attempts": 1.0,
+            "sacks_team": 2.0,
+            "sack_yards_team": 5.0,
+            "extra_point_attempts_team": 2.0,
+            "extra_points_made_team": 2.0,
+            "two_point_attempts_team": 0.0,
+            "two_point_conversions_team": 0.0,
+            "field_goal_attempts_team": 4.0,
+            "field_goals_made_team": 4.0,
+        }
+        for stat_code, expected_value in expected_uab.items():
+            with self.subTest(stat_code=stat_code):
+                numeric_value, _raw_value, mapping_status = actual[
+                    (uab_team_id, stat_code)
+                ]
+                self.assertEqual(numeric_value, expected_value)
+                self.assertEqual(mapping_status, "mapped")
+
+        self.assertEqual(
+            actual[(ulm_team_id, "team_first_downs")][0],
+            19.0,
+        )
+        self.assertEqual(
+            actual[(ulm_team_id, "team_rush_yards")][0],
+            201.0,
+        )
+        self.assertEqual(
+            actual[(ulm_team_id, "team_pass_yards")][0],
+            56.0,
+        )
+
     def test_import_auto_creates_unmatched_player_and_adds_detected_team_roster(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
