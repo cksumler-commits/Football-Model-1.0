@@ -2842,8 +2842,14 @@ def _infer_participant_role(
     # A player can appear multiple times in one play (carrier, recovery,
     # returner, lateral passer), so later actions must take precedence over
     # older recovery markers elsewhere in the description.
-    if "return" in suffix and (
-        "fumble" in description.casefold() or "intercept" in description.casefold()
+    # A return belongs to the player locally associated with the recovery or
+    # interception, not to every earlier player in a description that happens
+    # to contain a later return. Require an actor-specific recovery/pick marker
+    # immediately before this mention. This is sentence reading, not a global
+    # keyword bag.
+    if (
+        "return" in suffix
+        and re.search(r"\\b(?:recovered by|intercepted by|interception by)\\b", prefix)
     ):
         return "defensive_returner", "defense"
     if "lateral to" in prefix:
