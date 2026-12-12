@@ -129,6 +129,9 @@ class PbpWorkbenchWidget(QWidget):
         title = QLabel("PLAY-BY-PLAY WORKBENCH")
         title.setStyleSheet("font-size: 20px; font-weight: 700;")
         header.addWidget(title)
+        self.game_context_label = QLabel("No game context supplied")
+        self.game_context_label.setStyleSheet("color: #64748b;")
+        header.addWidget(self.game_context_label)
         header.addStretch()
         self.status = QLabel("Source review workspace · Not connected to Football Model")
         self.status.setStyleSheet("color: #16845b; font-weight: 600;")
@@ -285,6 +288,10 @@ class PbpWorkbenchWidget(QWidget):
         self.page_widgets[1][1].addWidget(self.apply_review_button)
         self.selected_play = None
         self.selected_event = None
+
+    def set_game_context(self, context):
+        """Display the selected host-game context without coupling the widget to the database."""
+        self.game_context_label.setText(str(context or "No game context supplied"))
 
     def pages_changed(self, index):
         if 0 <= index < self.stack.count():
