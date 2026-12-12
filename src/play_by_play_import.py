@@ -5104,7 +5104,9 @@ def apply_source_stat_observation_decision(
                     SELECT
                         game_id, stat_scope, team_id, game_player_participation_id,
                         stat_definition_id, numeric_value, source_record_id,
-                        review_status, source_stat_label, raw_value
+                        review_status, source_stat_label, raw_value,
+                        source_document_id, source_table_index,
+                        source_row_index, source_column_index
                     FROM play_import_stat_observations
                     WHERE id = %s AND organization_id = %s
                     FOR UPDATE
@@ -5117,6 +5119,8 @@ def apply_source_stat_observation_decision(
                 (
                     game_id, scope, team_id, participation_id, definition_id,
                     value, source_record_id, status, label, raw_value,
+                    source_document_id, source_table_index,
+                    source_row_index, source_column_index,
                 ) = row
                 if status != "pending":
                     raise ValueError("This source-stat observation has already been reviewed.")
@@ -5142,16 +5146,34 @@ def apply_source_stat_observation_decision(
                                 game_player_participation_id, play_id,
                                 stat_definition_id, stat_value, data_origin,
                                 record_status, created_by_user_id,
-                                source_record_id, notes
+                                source_record_id, source_document_id,
+                                source_table_index, source_row_index,
+                                source_column_index, notes
                             )
                             VALUES (%s, %s, %s, NULL, %s, %s, %s,
-                                    'accepted', %s, %s, %s)
+                                    'accepted', %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (
+                                organization_id, game_id, source_document_id,
+                                source_table_index, source_row_index,
+                                source_column_index, game_player_participation_id,
+                                stat_definition_id, data_origin
+                            )
+                            WHERE source_document_id IS NOT NULL
+                              AND record_status = 'accepted'
+                            DO UPDATE SET
+                                stat_value = EXCLUDED.stat_value,
+                                source_record_id = EXCLUDED.source_record_id,
+                                notes = EXCLUDED.notes,
+                                updated_at = CURRENT_TIMESTAMP
                             RETURNING id
                             """,
                             (
                                 organization_id, game_id, participation_id,
                                 definition_id, value, origin, reviewer_user_id,
-                                source_record_id,
+                                source_record_id, source_document_id,
+                                int(source_table_index) if source_table_index is not None else -1,
+                                int(source_row_index) if source_row_index is not None else -1,
+                                int(source_column_index) if source_column_index is not None else -1,
                                 f"Accepted source-reported box-score value: {label}={raw_value}.",
                             ),
                         )
@@ -5162,16 +5184,34 @@ def apply_source_stat_observation_decision(
                                 organization_id, game_id, team_id,
                                 stat_definition_id, stat_value, data_origin,
                                 record_status, created_by_user_id,
-                                source_record_id, notes
+                                source_record_id, source_document_id,
+                                source_table_index, source_row_index,
+                                source_column_index, notes
                             )
                             VALUES (%s, %s, %s, %s, %s, %s,
-                                    'accepted', %s, %s, %s)
+                                    'accepted', %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (
+                                organization_id, game_id, source_document_id,
+                                source_table_index, source_row_index,
+                                source_column_index, team_id,
+                                stat_definition_id, data_origin
+                            )
+                            WHERE source_document_id IS NOT NULL
+                              AND record_status = 'accepted'
+                            DO UPDATE SET
+                                stat_value = EXCLUDED.stat_value,
+                                source_record_id = EXCLUDED.source_record_id,
+                                notes = EXCLUDED.notes,
+                                updated_at = CURRENT_TIMESTAMP
                             RETURNING id
                             """,
                             (
                                 organization_id, game_id, team_id,
                                 definition_id, value, origin, reviewer_user_id,
-                                source_record_id,
+                                source_record_id, source_document_id,
+                                int(source_table_index) if source_table_index is not None else -1,
+                                int(source_row_index) if source_row_index is not None else -1,
+                                int(source_column_index) if source_column_index is not None else -1,
                                 f"Accepted source-reported box-score value: {label}={raw_value}.",
                             ),
                         )
