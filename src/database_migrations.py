@@ -205,6 +205,47 @@ INLINE_MIGRATIONS = (
         """
     ),
 
+
+    (
+        "012_structured_import_source_sections.inline",
+        r"""
+        CREATE TABLE IF NOT EXISTS play_import_source_sections (
+            id BIGSERIAL PRIMARY KEY,
+            organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            import_batch_id BIGINT NOT NULL REFERENCES play_import_batches(id) ON DELETE CASCADE,
+            source_document_id BIGINT REFERENCES source_documents(id) ON DELETE SET NULL,
+            section_index INTEGER NOT NULL,
+            section_type VARCHAR(32) NOT NULL,
+            stat_group VARCHAR(32),
+            source_table_index INTEGER,
+            source_page INTEGER,
+            title TEXT,
+            headers JSONB NOT NULL DEFAULT '[]'::jsonb,
+            rows JSONB NOT NULL DEFAULT '[]'::jsonb,
+            source_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+            source_locator JSONB NOT NULL DEFAULT '{}'::jsonb,
+            extraction_status VARCHAR(32) NOT NULL DEFAULT 'raw_section_extracted',
+            interpretation_status VARCHAR(32) NOT NULL DEFAULT 'unreconciled',
+            review_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+                CHECK (review_status IN ('pending', 'accepted', 'rejected', 'not_required')),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT play_import_source_sections_batch_index_uq
+                UNIQUE (import_batch_id, section_index)
+        );
+
+        ALTER TABLE play_import_stat_observations
+            ADD COLUMN IF NOT EXISTS source_section_id BIGINT
+            REFERENCES play_import_source_sections(id) ON DELETE SET NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_play_import_source_sections_batch
+            ON play_import_source_sections (
+                organization_id, import_batch_id, section_type, source_table_index
+            );
+        """
+    ),
+
 )
 
  
