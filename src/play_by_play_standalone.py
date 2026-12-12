@@ -1067,7 +1067,7 @@ class PbpWorkbenchWidget(QWidget):
             "RAW HANDOFF PAYLOAD",
             self._system_preview(),
         ])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     def _system_preview(self):
         return json.dumps(
