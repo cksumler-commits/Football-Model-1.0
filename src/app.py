@@ -8121,7 +8121,7 @@ if __name__ == "__main__":
         with get_connection() as connection:
             seed_global_stat_catalog(connection)
     except Exception as error:
-        traceback.print_exc()
+        record_exception("Football Model database startup or migration failed", error)
         QMessageBox.critical(
             None,
             "Database Setup Error",
