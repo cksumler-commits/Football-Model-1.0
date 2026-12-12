@@ -363,26 +363,49 @@ def interpret_pbp_source_fields(
                 "context": PBP_INTELLIGENCE_CONTEXT,
                 "captured_at": datetime.now(timezone.utc).isoformat(),
             })
+            evidence_metadata.append({
+                "source_label": item["source_label"],
+                "source_value": sample,
+                "stat_scope": item["stat_scope"],
+                "stat_group": item.get("stat_group"),
+                "source_domain": source_domain,
+                "source_url": source_url,
+                "record_type": "source_stat_observation",
+            })
     submit_evidence = getattr(intelligence, "submit_import_evidence", None)
     if callable(submit_evidence):
         try:
             evidence_result = submit_evidence(
                 batch_id=batch_id, source_url=source_url, events=evidence_events,
             )
+            event_ids = list(evidence_result.get("event_ids") or [])
             report["evidence_submission"] = {
                 "status": "submitted",
                 "count": int(evidence_result.get("count") or 0),
-                "event_ids": list(evidence_result.get("event_ids") or []),
+                "event_ids": event_ids,
             }
+            report["evidence_items"] = [
+                {
+                    "event_id": event_id,
+                    "source_label": event["source_label"],
+                    "source_value": event["source_value"],
+                    "source_domain": source_domain,
+                    "source_url": source_url,
+                    "record_type": "play_by_play_record",
+                }
+                for event, event_id in zip(evidence_events, event_ids)
+            ]
         except Exception as error:
             report["evidence_submission"] = {
                 "status": "failed", "count": len(evidence_events),
             }
+            report["evidence_items"] = []
             report["errors"].append(
                 f"Evidence submission failed: {type(error).__name__}: {error}"
             )
     else:
         report["evidence_submission"] = {"status": "unsupported", "count": 0}
+        report["evidence_items"] = []
 
     if len(observations) > 60:
         report["errors"].append(
@@ -390,6 +413,7 @@ def interpret_pbp_source_fields(
         )
     report["intelligence_batch_id"] = batch_id
     report["source_domain"] = source_domain
+    report["source_url"] = source_url
     return report
 
 
@@ -654,6 +678,7 @@ def interpret_pbp_source_stats(
         report["status"] = "partial"
 
     evidence_events = []
+    evidence_metadata = []
     recognized_by_key = {
         (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"])): item
         for item in report["recognized_mappings"]
@@ -704,20 +729,27 @@ def interpret_pbp_source_stats(
             evidence_result = submit_evidence(
                 batch_id=batch_id, source_url=source_url, events=evidence_events,
             )
+            event_ids = list(evidence_result.get("event_ids") or [])
             report["evidence_submission"] = {
                 "status": "submitted",
                 "count": int(evidence_result.get("count") or 0),
-                "event_ids": list(evidence_result.get("event_ids") or []),
+                "event_ids": event_ids,
             }
+            report["evidence_items"] = [
+                {**item, "event_id": event_id}
+                for item, event_id in zip(evidence_metadata, event_ids)
+            ]
         except Exception as error:
             report["evidence_submission"] = {
                 "status": "failed", "count": len(evidence_events),
             }
+            report["evidence_items"] = []
             report["errors"].append(
                 f"Evidence submission failed: {type(error).__name__}: {error}"
             )
     else:
         report["evidence_submission"] = {"status": "unsupported", "count": 0}
+        report["evidence_items"] = []
 
     if len(observations) > 120:
         report["errors"].append(
