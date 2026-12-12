@@ -508,6 +508,46 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         self.assertEqual(negative_interpretation.status, "rejected")
         self.assertIsNone(negative_interpretation.canonical_field)
 
+        negative_wrong_org = interpret_field(
+            FieldInterpretationRequest(
+                source_label=never_approved_label,
+                context="college_football_pbp",
+                source_url=source_url,
+                organization_id=f"other-org-{uuid4()}",
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": provider_family,
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                    "header_signature": "team|player|cmp|att|yds|td|int",
+                },
+            )
+        )
+        self.assertEqual(negative_wrong_org.status, "unrecognized")
+
+        negative_wrong_provider = interpret_field(
+            FieldInterpretationRequest(
+                source_label=never_approved_label,
+                context="college_football_pbp",
+                source_url=source_url,
+                organization_id=organization_id,
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": "prestosports",
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                    "header_signature": "team|player|cmp|att|yds|td|int",
+                },
+            )
+        )
+        self.assertEqual(negative_wrong_provider.status, "unrecognized")
+
 
 
 if __name__ == "__main__":
