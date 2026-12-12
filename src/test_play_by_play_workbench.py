@@ -288,6 +288,24 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             standalone.Qt.ItemDataRole.UserRole
         )["source_sections"][0]["rows"][0]["values"][0])
 
+    def test_no_play_penalty_and_timeout_records_are_not_mixed_into_play_table(self):
+        self.widget.records = []
+        self.widget.events = [
+            {"source_order": 1, "event_type": "scrimmage", "description": "Smith rushes for 5 yards"},
+            {"source_order": 2, "event_type": "no_play", "description": "PENALTY holding. NO PLAY."},
+            {"source_order": 3, "event_type": "timeout", "description": "Timeout Team A"},
+        ]
+        self.widget._refresh_views()
+        self.assertEqual(self.widget.plays_table.rowCount(), 1)
+        self.assertEqual(self.widget.events_table.rowCount(), 2)
+        event_headers = [
+            self.widget.events_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.events_table.columnCount())
+        ]
+        self.assertNotIn("Description", event_headers)
+        self.assertEqual(self.widget.events_table.item(0, 1).text(), "no_play")
+        self.assertEqual(self.widget.events_table.item(1, 1).text(), "timeout")
+
     def test_statistics_are_separated_into_team_scoring_and_player_group_tables(self):
         self.widget.records = [{
             "record_kind": "source_page_context",
