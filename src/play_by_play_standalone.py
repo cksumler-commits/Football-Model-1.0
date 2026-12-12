@@ -898,12 +898,17 @@ class PbpWorkbenchWidget(QWidget):
                     if not name or name.casefold() in seen:
                         continue
                     seen.add(name.casefold())
-                    parts = name.replace(",", " ").split()
+                    if "," in name:
+                        last, first = [part.strip() for part in name.split(",", 1)]
+                    else:
+                        parts = name.split()
+                        first = parts[0] if parts else ""
+                        last = parts[-1] if len(parts) > 1 else ""
                     candidates.append({
                         "player_id": f"source:{len(candidates) + 1}",
                         "full_name": name,
-                        "first_name": parts[0] if parts else "",
-                        "last_name": parts[-1] if len(parts) > 1 else "",
+                        "first_name": first,
+                        "last_name": last,
                     })
         return candidates
 
