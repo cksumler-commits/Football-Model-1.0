@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from types import ModuleType, SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from play_by_play_core import (
     EVENT_NO_PLAY,
@@ -66,11 +66,11 @@ class _WeakIdentityCursor:
 
 class PlayByPlayParsingTests(unittest.TestCase):
     def test_storage_reclamation_refuses_to_run_before_logical_compaction(self):
-        cursor = Mock()
+        cursor = MagicMock()
         cursor.fetchone.return_value = (1,)
-        connection = Mock()
+        connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        connection_factory = Mock()
+        connection_factory = MagicMock()
         connection_factory.return_value.__enter__.return_value = connection
 
         with self.assertRaisesRegex(
