@@ -177,8 +177,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 "rows": [{
                     "values": ["Jane Player", "12", "7"],
                 }],
-            }],
-            "source_sections": [{
+            }, {
                 "section_type": "game_metadata",
                 "source_table_index": 6,
                 "headers": ["Venue", "Attendance"],
