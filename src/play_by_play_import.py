@@ -1513,6 +1513,10 @@ def fetch_website_records(
                 _clean(record.get("description")), re.I,
             )
             for record in static_records
+        ) or any(
+            record.get("record_kind") == "source_page_context"
+            and record.get("source_sections")
+            for record in static_records
         )
 
     # Many athletics and live-stat pages render their tables client-side.
