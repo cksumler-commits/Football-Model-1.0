@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QTabWidget,
+    QWidget,
     QHeaderView,
     QVBoxLayout,
 )
@@ -968,64 +970,45 @@ class PlayByPlayImportDialog(QDialog):
         self.extraction_report_label.setMaximumHeight(72)
         layout.addWidget(self.extraction_report_label)
 
-        self.table = QTableWidget(0, 7)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        layout.addWidget(self.tabs, 1)
+
+        self.review_tab = QWidget()
+        review_layout = QVBoxLayout(self.review_tab)
+        self.table = QTableWidget(0, 19)
         self.table.setHorizontalHeaderLabels([
-            "Source #", "Event", "Description", "Proposed Action",
-            "Issue", "Existing Play", "Decision",
+            "Source #", "Event", "Qtr", "Clock", "Down", "To Go", "Ball Spot",
+            "Play Type", "Possession", "Ball Carrier", "Passer", "Receiver",
+            "Tacklers", "Yards", "Outcome", "Proposed Action", "Issue",
+            "Existing Play", "Decision",
         ])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setColumnWidth(2, 430)
         self.table.itemSelectionChanged.connect(self._show_selected_detail)
-        layout.addWidget(self.table, 1)
-
-        layout.addWidget(QLabel(
-            "Source-reported statistics — accepted values remain labeled as official box-score references."
-        ))
-        self.stat_observation_table = QTableWidget(0, 7)
-        self.stat_observation_table.setHorizontalHeaderLabels([
-            "Scope", "Player / Team", "Source Field", "Value",
-            "Mapped Statistic", "Identity", "Review",
-        ])
-        self.stat_observation_table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
-        self.stat_observation_table.setSelectionMode(
-            QTableWidget.SelectionMode.ExtendedSelection
-        )
-        self.stat_observation_table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
-        self.stat_observation_table.setMaximumHeight(190)
-        self.stat_observation_table.horizontalHeader().setStretchLastSection(True)
-        self.stat_observation_table.itemSelectionChanged.connect(
-            self._show_selected_stat_detail
-        )
-        layout.addWidget(self.stat_observation_table)
+        review_layout.addWidget(self.table, 1)
 
         self.detail_preview = QTextEdit()
         self.detail_preview.setReadOnly(True)
-        self.detail_preview.setMaximumHeight(180)
+        self.detail_preview.setMaximumHeight(160)
         self.detail_preview.setPlaceholderText(
-            "Select a reconciliation row to inspect the before/after data "
-            "and player identity candidates."
+            "Select a reconciliation row to inspect structured before/after fields and player identity resolutions."
         )
-        layout.addWidget(self.detail_preview)
-
+        review_layout.addWidget(self.detail_preview)
         self.apply_participants_check = QCheckBox(
             "Apply matched player roles and stat credits when accepting events"
         )
         self.apply_participants_check.setChecked(True)
-        layout.addWidget(self.apply_participants_check)
-
+        review_layout.addWidget(self.apply_participants_check)
         self.overwrite_check = QCheckBox(
             "Allow corrected imports to replace already populated play fields"
         )
         self.overwrite_check.setChecked(False)
-        layout.addWidget(self.overwrite_check)
+        review_layout.addWidget(self.overwrite_check)
 
         review_row = QHBoxLayout()
         self.accept_button = QPushButton("Accept Selected")
@@ -1033,41 +1016,71 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button = QPushButton("Correct Selected")
         self.refresh_button = QPushButton("Refresh Review")
         self.resolve_player_button = QPushButton("Resolve / Create Missing Player")
-        self.resolve_source_stat_button = QPushButton("Resolve Source Stat Identity")
-        self.resolve_source_stat_button.clicked.connect(
-            self._resolve_selected_source_stat_identity
-        )
-        self.accept_source_stats_button = QPushButton("Accept Selected Source Stats")
-        self.reject_source_stats_button = QPushButton("Reject Selected Source Stats")
-        self.accept_source_stats_button.clicked.connect(
-            lambda: self._apply_selected_source_stats("accepted")
-        )
-        self.reject_source_stats_button.clicked.connect(
-            lambda: self._apply_selected_source_stats("rejected")
-        )
-        self.close_button = QPushButton("Close")
         self.accept_button.clicked.connect(lambda: self._apply_selected("accepted"))
         self.reject_button.clicked.connect(lambda: self._apply_selected("rejected"))
         self.correct_button.clicked.connect(self._correct_selected)
         self.refresh_button.clicked.connect(self.refresh_review)
         self.resolve_player_button.clicked.connect(self._resolve_selected_player)
-        self.close_button.clicked.connect(self.accept)
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
             self.refresh_button, self.resolve_player_button,
         ):
             review_row.addWidget(button)
-        review_row.addStretch()
-        review_row.addWidget(self.close_button)
-        layout.addLayout(review_row)
+        review_layout.addLayout(review_row)
+        self.tabs.addTab(self.review_tab, "Plays & Events")
+
+        self.statistics_tab = QWidget()
+        statistics_layout = QVBoxLayout(self.statistics_tab)
+        statistics_layout.addWidget(QLabel(
+            "Source-reported team and player statistics are reference observations. "
+            "They remain separate from calculated values and coach-owned statistics."
+        ))
+        self.stat_observation_table = QTableWidget(0, 7)
+        self.stat_observation_table.setHorizontalHeaderLabels([
+            "Scope", "Player / Team", "Source Statistic", "Observed Value",
+            "Mapped Statistic", "Identity", "Review",
+        ])
+        self.stat_observation_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.stat_observation_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.stat_observation_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.stat_observation_table.setAlternatingRowColors(True)
+        self.stat_observation_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.stat_observation_table.horizontalHeader().setStretchLastSection(True)
+        self.stat_observation_table.itemSelectionChanged.connect(self._show_selected_stat_detail)
+        statistics_layout.addWidget(self.stat_observation_table, 1)
+        self.stat_detail_preview = QTextEdit()
+        self.stat_detail_preview.setReadOnly(True)
+        self.stat_detail_preview.setMaximumHeight(150)
+        self.stat_detail_preview.setPlaceholderText("Select a source statistic to inspect its original table row and mapping evidence.")
+        statistics_layout.addWidget(self.stat_detail_preview)
 
         source_stat_review_row = QHBoxLayout()
-        source_stat_review_row.addWidget(QLabel("Source-stat review:"))
+        self.resolve_source_stat_button = QPushButton("Resolve Source Stat Identity")
+        self.resolve_source_stat_button.clicked.connect(self._resolve_selected_source_stat_identity)
+        self.accept_source_stats_button = QPushButton("Accept Selected Statistics")
+        self.accept_source_stats_button.clicked.connect(lambda: self._apply_selected_source_stats("accepted"))
+        self.reject_source_stats_button = QPushButton("Reject Selected Statistics")
+        self.reject_source_stats_button.clicked.connect(lambda: self._apply_selected_source_stats("rejected"))
         source_stat_review_row.addWidget(self.resolve_source_stat_button)
         source_stat_review_row.addWidget(self.accept_source_stats_button)
         source_stat_review_row.addWidget(self.reject_source_stats_button)
         source_stat_review_row.addStretch()
-        layout.addLayout(source_stat_review_row)
+        statistics_layout.addLayout(source_stat_review_row)
+        self.tabs.addTab(self.statistics_tab, "Statistics")
+
+        self.evidence_tab = QWidget()
+        evidence_layout = QVBoxLayout(self.evidence_tab)
+        evidence_note = QLabel(
+            "Original provider wording and page payloads are preserved here for verification. "
+            "They are evidence, not the primary play or statistics interface."
+        )
+        evidence_note.setWordWrap(True)
+        evidence_layout.addWidget(evidence_note)
+        self.source_evidence_preview = QTextEdit()
+        self.source_evidence_preview.setReadOnly(True)
+        self.source_evidence_preview.setPlaceholderText("Select a reconciliation row to load its original source text and page evidence.")
+        evidence_layout.addWidget(self.source_evidence_preview, 1)
+        self.tabs.addTab(self.evidence_tab, "Source Evidence")
 
         self.status_label = QLabel("Ready.")
         layout.addWidget(self.status_label)
