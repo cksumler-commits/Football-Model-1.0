@@ -607,6 +607,9 @@ def interpret_pbp_source_stats(
         organization_id=organization_id, timeout=1.5,
     )
     provider_context = _source_provider_context(records)
+    report["source_url"] = source_url
+    report["source_domain"] = source_domain
+    report["provider_context"] = dict(provider_context)
     service_unavailable = False
 
     for item in observations[:120]:
@@ -752,6 +755,10 @@ def interpret_pbp_source_stats(
                 ),
                 "record_type": "source_stat_observation",
                 "context": PBP_INTELLIGENCE_CONTEXT,
+                "stat_scope": item["stat_scope"],
+                "stat_group": item.get("stat_group"),
+                "provider_family": provider_context["provider_family"],
+                "extraction_mode": provider_context["extraction_mode"],
                 "captured_at": datetime.now(timezone.utc).isoformat(),
             })
             evidence_metadata.append({
@@ -762,6 +769,8 @@ def interpret_pbp_source_stats(
                 "source_domain": source_domain,
                 "source_url": source_url,
                 "record_type": "source_stat_observation",
+                "provider_family": provider_context["provider_family"],
+                "extraction_mode": provider_context["extraction_mode"],
             })
     submit_evidence = getattr(intelligence, "submit_import_evidence", None)
     if callable(submit_evidence):
