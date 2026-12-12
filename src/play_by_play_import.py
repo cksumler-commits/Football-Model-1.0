@@ -884,8 +884,28 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "unclassified_table_indices": list(report.get("unclassified_table_indices") or []),
         "extraction_warnings": list(report.get("extraction_warnings") or []),
     }
+    unclassified_tables = [
+        {
+            "table_index": item.get("source_table_index"),
+            "table_id": item.get("source_table_id"),
+            "heading": item.get("source_table_heading"),
+            "caption": item.get("source_table_caption"),
+            "row_count": item.get("row_count", 0),
+            "column_count": item.get("column_count", 0),
+            "headers": list(item.get("unclassified_headers") or []),
+            "sample_rows": [
+                list(row) for row in item.get("unclassified_sample_rows") or []
+            ],
+        }
+        for item in report.get("table_inventory") or []
+        if item.get("section_type") == "unknown"
+    ][:5] if report.get("tables_discovered") is not None else []
     for record in records:
         record["source_coverage"] = dict(summary)
+    if records and unclassified_tables:
+        # Keep detailed examples once per import; the compact counts remain
+        # available on every row without multiplying page evidence.
+        records[0]["source_coverage"]["unclassified_tables"] = unclassified_tables
     if records:
         # Keep the extracted non-play sections once at document scope, not
         # duplicated across every event row.
@@ -1307,6 +1327,15 @@ def _extract_website_source_sections(soup, cancel_callback=None):
             "column_count": max((len(row) for row in values_rows), default=len(headers)),
             "nonempty_cell_count": nonempty_cells,
             "header_detected": header_row is not None,
+            "unclassified_headers": (
+                list(headers[:16]) if section_type == "unknown" else []
+            ),
+            "unclassified_sample_rows": (
+                [
+                    [str(value)[:120] for value in row[:10]]
+                    for row in values_rows[:3]
+                ] if section_type == "unknown" else []
+            ),
         })
         if section_type in {"unknown", "play_by_play"} or not values_rows:
             continue
