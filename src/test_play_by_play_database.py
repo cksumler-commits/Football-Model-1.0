@@ -2222,6 +2222,208 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             56.0,
         )
 
+
+    def test_linfield_diii_sidearm_statistics_stage_and_persist_for_both_teams(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-linfield-diii-sidearm-statistics-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Wartburg", "WAR"),
+                )
+                wartburg_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Linfield", "LIN"),
+                )
+                linfield_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Wartburg at Linfield DIII box score",
+                        wartburg_id, linfield_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        # Real Linfield/Wartburg SIDEARM box-score shape: Statistic is the
+        # first column, followed by both teams. Group headings change the
+        # meaning of later labels such as Total (Net) and Attempts.
+        rows = [
+            ["First Downs", "", ""],
+            ["Total", "18", "24"],
+            ["Rushing", "", ""],
+            ["Total (Net)", "65", "96"],
+            ["Attempts", "25", "34"],
+            ["Passing", "", ""],
+            ["Total (Net)", "244", "289"],
+            ["Comp.-Att.-Int.", "21-33-1", "31-40-0"],
+            ["Total Offense", "", ""],
+            ["Yards", "309", "385"],
+            ["Plays", "58", "74"],
+            ["Penalties - Yds.", "7-30", "9-91"],
+            ["Red-Zone: Scores - Chances", "3-4", "4-4"],
+            ["Sacks: Total - Yds.", "4-20", "1-8"],
+        ]
+        sections = [{
+            "section_type": "team_statistics",
+            "stat_group": None,
+            "source_table_index": 0,
+            "source_table_heading": "Team Statistics",
+            "headers": ["Statistic", "WAR", "LIN"],
+            "rows": [
+                {"source_row_index": index, "values": values}
+                for index, values in enumerate(rows, start=1)
+            ],
+        }]
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            [{
+                "description": "Linfield DIII SIDEARM team statistics.",
+                "event_type": "unknown",
+                "record_kind": "source_page_context",
+                "source_sections": sections,
+            }],
+            source_url=(
+                "https://golinfieldwildcats.com/sports/football/stats/2026/"
+                "wartburg/boxscore/16126"
+            ),
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, team_id, stat_code, numeric_value,
+                           raw_value, mapping_status, review_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    ORDER BY team_id, stat_code
+                    """,
+                    (organization_id, batch_id),
+                )
+                observations = cursor.fetchall()
+
+        self.assertEqual(len(observations), 26, observations)
+        self.assertTrue(all(row[5] == "mapped" for row in observations), observations)
+        self.assertTrue(all(row[6] == "pending" for row in observations), observations)
+
+        actual = {
+            (team_id, stat_code): (float(value), raw_value)
+            for _observation_id, team_id, stat_code, value, raw_value, _mapping, _review
+            in observations
+        }
+        expected = {
+            "team_first_downs": (18.0, "18"),
+            "team_rush_yards": (65.0, "65"),
+            "team_rush_attempts": (25.0, "25"),
+            "team_pass_yards": (244.0, "244"),
+            "team_pass_completions": (21.0, "21-33-1"),
+            "team_pass_attempts": (33.0, "21-33-1"),
+            "team_interceptions_thrown": (1.0, "21-33-1"),
+            "team_total_yards": (309.0, "309"),
+            "team_plays": (58.0, "58"),
+            "penalties_team": (7.0, "7-30"),
+            "penalty_yards_team": (30.0, "7-30"),
+            "red_zone_scores": (3.0, "3-4"),
+            "red_zone_attempts": (4.0, "3-4"),
+            "sacks_team": (4.0, "4-20"),
+            "sack_yards_team": (20.0, "4-20"),
+        }
+        for stat_code, expected_value in expected.items():
+            with self.subTest(team="Wartburg", stat_code=stat_code):
+                self.assertEqual(actual[(wartburg_id, stat_code)], expected_value)
+        linfield_expected = {
+            "team_first_downs": (24.0, "24"),
+            "team_rush_yards": (96.0, "96"),
+            "team_rush_attempts": (34.0, "34"),
+            "team_pass_yards": (289.0, "289"),
+            "team_pass_completions": (31.0, "31-40-0"),
+            "team_pass_attempts": (40.0, "31-40-0"),
+            "team_interceptions_thrown": (0.0, "31-40-0"),
+            "team_total_yards": (385.0, "385"),
+            "team_plays": (74.0, "74"),
+            "penalties_team": (9.0, "9-91"),
+            "penalty_yards_team": (91.0, "9-91"),
+            "red_zone_scores": (4.0, "4-4"),
+            "red_zone_attempts": (4.0, "4-4"),
+            "sacks_team": (1.0, "1-8"),
+            "sack_yards_team": (8.0, "1-8"),
+        }
+        for stat_code, expected_value in linfield_expected.items():
+            with self.subTest(team="Linfield", stat_code=stat_code):
+                self.assertEqual(actual[(linfield_id, stat_code)], expected_value)
+
+        # Accept every staged source observation and verify that the canonical
+        # team-game stat records are created for both teams.
+        for observation_id, *_rest in observations:
+            apply_source_stat_observation_decision(
+                get_connection, organization_id, observation_id, "accepted"
+            )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT t.team_id, d.stat_code, t.stat_value, t.data_origin,
+                           t.record_status
+                    FROM team_game_stat_records t
+                    JOIN stat_definitions d ON d.id = t.stat_definition_id
+                    WHERE t.organization_id = %s AND t.game_id = %s
+                      AND t.data_origin = 'official_box_score'
+                    """,
+                    (organization_id, game_id),
+                )
+                persisted = cursor.fetchall()
+                cursor.execute(
+                    """
+                    SELECT import_status
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                batch_status = cursor.fetchone()[0]
+
+        self.assertEqual(len(persisted), 26, persisted)
+        self.assertTrue(all(row[3:] == ("official_box_score", "accepted") for row in persisted))
+        persisted_values = {
+            (team_id, stat_code): float(value)
+            for team_id, stat_code, value, _origin, _status in persisted
+        }
+        self.assertEqual(
+            persisted_values[(wartburg_id, "team_first_downs")], 18.0
+        )
+        self.assertEqual(
+            persisted_values[(linfield_id, "team_first_downs")], 24.0
+        )
+        self.assertEqual(
+            persisted_values[(wartburg_id, "team_pass_completions")], 21.0
+        )
+        self.assertEqual(
+            persisted_values[(linfield_id, "team_pass_completions")], 31.0
+        )
+        self.assertEqual(batch_status, "accepted")
+
     def test_import_auto_creates_unmatched_player_and_adds_detected_team_roster(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
