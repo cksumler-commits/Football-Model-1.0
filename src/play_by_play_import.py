@@ -2779,6 +2779,24 @@ def _extract_action_sequence(
                 "source_context_after": _clean(segment[:180]),
                 "_source_offset": start - 1,
             })
+        elif role == "defensive_returner" and prior_recovery_for_same_player:
+            # One player can recover a fumble and then return it. Preserve both
+            # football actions instead of collapsing the recovery into the
+            # return role merely because the same jersey appears twice.
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "fumble_recovery",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_role": "fumble_recovery",
+                "side_of_ball": "unknown",
+                "yards": None,
+                "field_position": None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[:180]),
+                "_source_offset": start - 1,
+            })
         actions.append({
             "action_sequence": len(actions) + 1,
             "action_type": (
