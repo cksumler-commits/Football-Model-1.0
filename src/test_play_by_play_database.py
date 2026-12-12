@@ -15,6 +15,7 @@ from player_identity import save_team_alias
 from play_by_play_import import (
     _insert_imported_play,
     apply_reconciliation_decision,
+    apply_source_stat_observation_decision,
     backfill_legacy_source_documents,
     create_import_batch,
     resolve_existing_player_candidate,
@@ -823,6 +824,187 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             metadata.get("legacy_source_archive_status"),
             "no_document_snapshot_found",
         )
+
+    def test_source_box_score_statistics_are_staged_and_accepted_as_reference_only(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-source-stat-observation-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "UAPB", "UAPB"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    ) VALUES (%s, %s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "John Smith", "John", "Smith"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    ) VALUES (%s, %s, 2026, 'active') RETURNING id
+                    """,
+                    (organization_id, team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    ) VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id
+                    ) VALUES (%s, %s, 2026, 'Home', 'All', %s)
+                    RETURNING id
+                    """,
+                    (organization_id, "Source stat observation game", team_id),
+                )
+                game_id = cursor.fetchone()[0]
+
+        sections = [
+            {
+                "section_type": "team_statistics",
+                "stat_group": None,
+                "source_table_index": 4,
+                "source_table_heading": "Team Statistics",
+                "headers": ["Statistic", "UAPB"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["First Downs", "18"]},
+                ],
+            },
+            {
+                "section_type": "player_statistics",
+                "stat_group": "rushing",
+                "source_table_index": 7,
+                "source_table_heading": "UAPB Rushing",
+                "headers": ["Player", "#", "Att", "Yds", "TD"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["John Smith", "21", "10", "55", "1"]},
+                ],
+            },
+        ]
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            [{
+                "description": "Box-score statistical sections; no chronological PBP.",
+                "event_type": "unknown",
+                "source_sections": sections,
+            }],
+            source_url="https://athletics.example.edu/football/boxscore",
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, stat_scope, stat_code, numeric_value,
+                           team_id, game_player_participation_id,
+                           mapping_status, identity_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    ORDER BY id
+                    """,
+                    (organization_id, batch_id),
+                )
+                observations = cursor.fetchall()
+
+        self.assertEqual(len(observations), 4)
+        team_observation = next(
+            row for row in observations
+            if row[1] == "team" and row[2] == "team_first_downs"
+        )
+        player_observation = next(
+            row for row in observations
+            if row[1] == "player" and row[2] == "rush_yards"
+        )
+        self.assertEqual(team_observation[3], 18)
+        self.assertEqual(team_observation[4], team_id)
+        self.assertEqual(team_observation[6], "mapped")
+        self.assertEqual(player_observation[3], 55)
+        self.assertIsNotNone(player_observation[5])
+        self.assertEqual(player_observation[6], "mapped")
+        self.assertEqual(player_observation[7], "matched")
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND stat_scope = 'team' AND stat_code = 'team_first_downs'
+                    """,
+                    (organization_id, batch_id),
+                )
+                team_observation_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    SELECT id FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND stat_scope = 'player' AND stat_code = 'rush_yards'
+                    """,
+                    (organization_id, batch_id),
+                )
+                player_observation_id = cursor.fetchone()[0]
+
+        apply_source_stat_observation_decision(
+            get_connection, organization_id, team_observation_id, "accepted"
+        )
+        apply_source_stat_observation_decision(
+            get_connection, organization_id, player_observation_id, "accepted"
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT sd.stat_code, c.stat_value, c.data_origin, c.record_status
+                    FROM player_stat_credits c
+                    JOIN stat_definitions sd ON sd.id = c.stat_definition_id
+                    WHERE c.organization_id = %s AND c.game_id = %s
+                      AND c.game_player_participation_id = %s
+                      AND sd.stat_code = 'rush_yards'
+                    """,
+                    (
+                        organization_id, game_id,
+                        player_observation[5],
+                    ),
+                )
+                player_credit = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT sd.stat_code, r.stat_value, r.data_origin, r.record_status
+                    FROM team_game_stat_records r
+                    JOIN stat_definitions sd ON sd.id = r.stat_definition_id
+                    WHERE r.organization_id = %s AND r.game_id = %s
+                      AND r.team_id = %s AND sd.stat_code = 'team_first_downs'
+                    """,
+                    (organization_id, game_id, team_id),
+                )
+                team_record = cursor.fetchone()
+
+        self.assertEqual(player_credit, ("rush_yards", 55, "official_box_score", "accepted"))
+        self.assertEqual(team_record, ("team_first_downs", 18, "official_box_score", "accepted"))
 
     def test_source_archive_is_marked_preserved_when_no_review_is_needed(self):
         with get_connection() as connection:
