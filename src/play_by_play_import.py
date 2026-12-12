@@ -1470,6 +1470,10 @@ def _classify_embedded_json_section(key, sample_rows=None):
             "yardline", "yardline100", "fieldposition", "playnumber",
             "sequencenumber", "sequence", "playtype",
         }
+        play_specific_keys = {
+            "down", "distance", "yardline", "yardline100", "fieldposition",
+            "playnumber", "sequencenumber", "sequence", "playtype",
+        }
         for row in (sample_rows or [])[:100]:
             if not isinstance(row, Mapping):
                 continue
@@ -1480,7 +1484,11 @@ def _classify_embedded_json_section(key, sample_rows=None):
             has_description = bool(keys & {
                 "description", "playtext", "playdescription", "shorttext", "text",
             })
-            if has_description and len(keys & play_context_keys) >= 2:
+            if (
+                has_description
+                and len(keys & play_context_keys) >= 2
+                and bool(keys & play_specific_keys)
+            ):
                 return "play_by_play"
         return "game_events"
     if normalized in {
