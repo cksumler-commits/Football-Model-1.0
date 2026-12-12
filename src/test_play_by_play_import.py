@@ -3605,6 +3605,14 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertTrue(
             any(item["type"] == "end_of_play" for item in structure["play_stoppers"])
         )
+        separator_types = [item["type"] for item in structure["separators"]]
+        self.assertIn("fumble", separator_types)
+        self.assertIn("recovery", separator_types)
+        self.assertIn("dead_ball", separator_types)
+        self.assertLess(
+            next(item["source_offset"] for item in structure["separators"] if item["type"] == "fumble"),
+            next(item["source_offset"] for item in structure["separators"] if item["type"] == "recovery"),
+        )
 
     def test_sack_fumble_recovery_and_return_follow_sentence_roles(self):
         description = (
