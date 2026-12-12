@@ -206,7 +206,12 @@ class PbpIntelligenceReviewDialog(QDialog):
         self.table.setCellWidget(row_index, 4, combo)
         status = str(review.get("status") or "unresolved")
         status_item = QTableWidgetItem(
-            "Ready to review" if event_ids else f"No central evidence ID ({status})"
+            (
+                "Previously rejected for this exact source context — review only"
+                if status == "rejected"
+                else "Ready to review"
+            )
+            if event_ids else f"No central evidence ID ({status})"
         )
         self.table.setItem(row_index, 5, status_item)
         self.review_rows.append({
