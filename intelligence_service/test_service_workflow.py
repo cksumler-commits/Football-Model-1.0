@@ -227,6 +227,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
             "source_domain": source_domain,
             "record_type": "source_stat_observation",
             "context": "college_football_pbp",
+            "organization_id": organization_id,
             "stat_scope": "player",
             "stat_group": "passing",
             "provider_family": provider_family,
@@ -457,6 +458,55 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         reactivated_mapping = interpret_with()
         self.assertEqual(reactivated_mapping.status, "recognized")
         self.assertEqual(reactivated_mapping.canonical_field, "pass_yards")
+
+        # A rejection with no earlier approved mapping is retained in the
+        # append-only evidence/decision history and reused in the same context.
+        never_approved_label = f"Rejected Passing Label {uuid4().hex[:8]}"
+        never_approved_event = dict(evidence_event)
+        never_approved_event["source_label"] = never_approved_label
+        never_approved_evidence = submit_roster_import_evidence(
+            RosterImportEvidenceRequest(
+                batch_id=uuid4(),
+                source_url=source_url,
+                events=[never_approved_event],
+            )
+        )
+        negative_decision = decide_roster_import_evidence(
+            RosterImportDecisionRequest(
+                event_ids=never_approved_evidence["event_ids"],
+                decision_type="reject",
+                scope="website",
+                context="college_football_pbp",
+                reason="Test: this unfamiliar label is not a football statistic.",
+                organization_id=organization_id,
+                stat_scope="player",
+                stat_group="passing",
+                provider_family=provider_family,
+                extraction_mode=extraction_mode,
+                header_signature="team|player|cmp|att|yds|td|int",
+            )
+        )
+        self.assertEqual(negative_decision["decision_count"], 1)
+        negative_interpretation = interpret_field(
+            FieldInterpretationRequest(
+                source_label=never_approved_label,
+                context="college_football_pbp",
+                source_url=source_url,
+                organization_id=organization_id,
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": provider_family,
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                    "header_signature": "team|player|cmp|att|yds|td|int",
+                },
+            )
+        )
+        self.assertEqual(negative_interpretation.status, "rejected")
+        self.assertIsNone(negative_interpretation.canonical_field)
 
 
 
