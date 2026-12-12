@@ -458,7 +458,7 @@ class PbpWorkbenchWidget(QWidget):
             "A source drive chart is displayed as reported evidence, not treated as verified team possession.",
             "No drive boundaries or new possession are invented from play keywords.",
         ])
-        return "\\n".join(lines)
+        return "\n".join(lines)
     def _participant_summary(self):
         role_fields = {
             "passer": "passer", "rusher": "ball_carrier",
@@ -485,10 +485,10 @@ class PbpWorkbenchWidget(QWidget):
                         f"Play #{event.get('source_order')} | {str(name)} | {role} | source field: {source_field}"
                     )
         return (
-            "STRUCTURED PARTICIPANT EVIDENCE\\n\\n"
-            + ("\\n".join(rows) if rows else
+            "STRUCTURED PARTICIPANT EVIDENCE\n\n"
+            + ("\n".join(rows) if rows else
                "No structured participant identity fields were supplied by this source.")
-            + "\\n\\nRole labels above come only from explicit source fields. "
+            + "\n\nRole labels above come only from explicit source fields. "
               "They are not roster identity matches, and names found only in free text are not assigned roles."
         )
     def _stat_summary(self):
