@@ -35,6 +35,7 @@ from play_by_play_import import (
     _event_to_play_values,
     _prepare_source_document,
     _strip_source_document_fields,
+    _verify_source_document_archive,
     _source_stat_header_code,
     _source_stat_components,
     _team_stat_label_column,
@@ -757,6 +758,64 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             decode_source_document(compressed, "zlib", "0" * 64)
+
+    def test_source_archive_verification_checks_encoding_size_and_hash(self):
+        import hashlib
+        import zlib
+
+        original = b"complete source document bytes"
+        compressed = zlib.compress(original, level=9)
+        digest = hashlib.sha256(original).hexdigest()
+        self.assertEqual(
+            _verify_source_document_archive(
+                compressed, "zlib", digest, len(original), len(compressed)
+            ),
+            original,
+        )
+        invalid_cases = [
+            (compressed, "gzip", digest, len(original), len(compressed)),
+            (compressed, "zlib", digest, len(original) + 1, len(compressed)),
+            (compressed, "zlib", "0" * 64, len(original), len(compressed)),
+            (compressed + b"x", "zlib", digest, len(original), len(compressed)),
+            (b"not-zlib", "zlib", digest, len(original), len(b"not-zlib")),
+        ]
+        for arguments in invalid_cases:
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(ValueError):
+                    _verify_source_document_archive(*arguments)
+
+    def test_source_document_cleanup_covers_all_document_level_fields(self):
+        from play_by_play_import import _SOURCE_DOCUMENT_RECORD_FIELDS
+
+        payload = {
+            field: "large document evidence"
+            for field in _SOURCE_DOCUMENT_RECORD_FIELDS
+        }
+        payload.update({
+            "description": "QB rush for 4 yards",
+            "source_text": "QB rush for 4 yards",
+            "source_line_start": 12,
+        })
+        compact = _strip_source_document_fields(payload)
+        self.assertEqual(
+            set(compact),
+            {"description", "source_text", "source_line_start"},
+        )
+
+    def test_source_archive_preserves_structured_indexes_from_later_records(self):
+        records = [
+            {"source_document_text": "source page text"},
+            {
+                "source_sections": [{"page": 1, "section_type": "play_by_play"}],
+                "source_table_inventory": [{"source_table_index": 0, "row_count": 12}],
+                "source_document_page_count": 1,
+            },
+        ]
+        content, _digest, metadata = _prepare_source_document(records, "website")
+        archived = json.loads(content.decode("utf-8"))
+        self.assertIn("extracted_sections", archived)
+        self.assertIn("table_inventory", archived)
+        self.assertIn("source_sections", metadata.get("representations", []))
 
     def test_normalized_event_payload_does_not_embed_raw_source_document(self):
         event = normalize_events([{
