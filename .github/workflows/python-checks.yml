@@ -14,6 +14,7 @@ on:
       - feature/game-lifecycle-statistics-analysis
       - feature/source-archive-retention
       - feature/multi-provider-website-pbp
+      - feature/pbp-workbench-ui
       - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
@@ -27,6 +28,8 @@ on:
       - feature/play-log-workflow-completion
       - feature/presentation-readiness-fixes
       - feature/game-lifecycle-statistics-analysis
+      - feature/multi-provider-website-pbp
+      - feature/pbp-workbench-ui
   workflow_dispatch:
 
 permissions:
