@@ -1343,6 +1343,7 @@ class PlayByPlayImportDialog(QDialog):
                         """
                         SELECT
                             r.id,
+                            r.source_record_id,
                             s.source_sequence,
                             s.normalized_event_type,
                             s.source_text,
@@ -1369,16 +1370,35 @@ class PlayByPlayImportDialog(QDialog):
             pending = 0
             for row_index, row in enumerate(rows):
                 (
-                    reconciliation_id, source_sequence, event_type,
-                    description, action, issue, existing_play_id,
+                    reconciliation_id, source_record_id, source_sequence, event_type,
+                    source_text, action, issue, existing_play_id,
                     decision, proposed_payload,
                 ) = row
                 if decision == "pending":
                     pending += 1
+                if isinstance(proposed_payload, str):
+                    try:
+                        proposed_payload = json.loads(proposed_payload)
+                    except (TypeError, ValueError):
+                        proposed_payload = {}
+                proposed_payload = proposed_payload or {}
+                participant_roles = participant_map.get(source_record_id, {})
                 values = [
                     str(source_sequence or "—"),
                     str(event_type or "missing source"),
-                    str(description or "Existing play not found in source"),
+                    str(proposed_payload.get("quarter") or "—"),
+                    str(proposed_payload.get("clock") or proposed_payload.get("game_time") or "—"),
+                    str(proposed_payload.get("down") or "—"),
+                    str(proposed_payload.get("distance") or "—"),
+                    str(proposed_payload.get("yardline") or "—"),
+                    str(proposed_payload.get("play_type") or proposed_payload.get("rpn") or "—"),
+                    str(proposed_payload.get("possession_team_name") or "—"),
+                    "; ".join(participant_roles.get("ball_carrier", [])),
+                    "; ".join(participant_roles.get("passer", [])),
+                    "; ".join(participant_roles.get("receiver", [])),
+                    "; ".join(participant_roles.get("tackler", []) + participant_roles.get("assisted_tackler", [])),
+                    str(proposed_payload.get("yards_gained") if proposed_payload.get("yards_gained") is not None else "—"),
+                    str(proposed_payload.get("result") or "—"),
                     str(action),
                     str(issue or "—"),
                     str(existing_play_id or "—"),
