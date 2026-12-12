@@ -2780,14 +2780,26 @@ def _extract_action_sequence(
     )
     for action_type, pattern in marker_patterns:
         for match in re.finditer(pattern, text, re.I):
+            marker_action_type = action_type
+            if action_type == "fumble_recovery":
+                preceding_context = text[max(0, match.start() - 180):match.start()].casefold()
+                if (
+                    "fumbled by" not in preceding_context
+                    and "blocked" in preceding_context
+                    and re.search(
+                        r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
+                        preceding_context, re.I,
+                    )
+                ):
+                    marker_action_type = "blocked_kick_recovery"
             if not any(
-                item["action_type"] == action_type
+                item["action_type"] == marker_action_type
                 and abs(item.get("_source_offset", len(text)) - match.start()) <= 100
                 for item in actions
             ):
                 actions.append({
                     "action_sequence": 0,
-                    "action_type": action_type,
+                    "action_type": marker_action_type,
                     "participant_reference": None,
                     "jersey_number": None,
                     "source_player_name": None,
@@ -2822,6 +2834,8 @@ def _infer_participant_role(
     # play. Otherwise a forced-fumble actor can be mislabeled as a returner
     # merely because the recovered ball is returned later in the description.
     if "recovered by" in prefix:
+        if "fumbled by" in prefix:
+            return "fumble_recovery", "unknown"
         if (
             "blocked" in description.casefold()
             and re.search(
