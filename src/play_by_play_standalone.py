@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from play_by_play_core import normalize_event
 from play_by_play_import import parse_source
-from play_by_play_intelligence import interpret_pbp_source_fields
+from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 
 
 class _LocalOnlyIntelligenceProvider:
@@ -189,7 +189,7 @@ class PbpWorkbenchWidget(QWidget):
         self.stats_text = self._text(self.page_widgets[5][1],
             "Source-reported statistics are kept separate from play-derived calculations.")
         self.intelligence_table = self._table(self.page_widgets[6][1],
-            ["Source label", "Interpretation", "Confidence", "Evidence / Status"])
+            ["Evidence type", "Observed label / term", "Interpretation", "Confidence", "Evidence / Status"])
         self.source_text = self._text(self.page_widgets[7][1],
             "Original source text and extraction diagnostics.")
         self.system_text = self._text(self.page_widgets[8][1],
@@ -270,12 +270,18 @@ class PbpWorkbenchWidget(QWidget):
         self.import_button.setEnabled(False)
 
     def _run_intelligence(self):
-        self.intelligence = interpret_pbp_source_fields(
-            self.records,
-            source_type=self.source_kind,
-            source_url=(self.source_input.text().strip() if self.source_kind == "website" else None),
-            provider=_LocalOnlyIntelligenceProvider(),
-        )
+        source_url = self.source_input.text().strip() if self.source_kind == "website" else None
+        provider = _LocalOnlyIntelligenceProvider()
+        self.intelligence = {
+            "fields": interpret_pbp_source_fields(
+                self.records, source_type=self.source_kind,
+                source_url=source_url, provider=provider,
+            ),
+            "stats": interpret_pbp_source_stats(
+                self.records, source_type=self.source_kind,
+                source_url=source_url, provider=provider,
+            ),
+        }
 
     def _refresh_views(self):
         plays = [event for event in self.events if event["event_type"] in {
@@ -396,18 +402,45 @@ class PbpWorkbenchWidget(QWidget):
     def _populate_intelligence(self):
         self.intelligence_table.setRowCount(0)
         report = self.intelligence or {}
-        mappings = report.get("recognized_mappings") or []
-        reviews = report.get("review_labels") or []
-        for item in mappings:
+        field_report = report.get("fields") or {}
+        stat_report = report.get("stats") or {}
+        for item in field_report.get("recognized_mappings") or []:
             self._add_row(self.intelligence_table, [
-                item.get("source_label"), item.get("canonical_field"),
-                item.get("confidence"), item.get("explanation") or item.get("source"),
+                "Source field", item.get("source_label"),
+                item.get("canonical_field"), item.get("confidence"),
+                item.get("explanation") or item.get("source"),
             ], item)
-        for item in reviews:
+        for item in field_report.get("review_labels") or []:
             self._add_row(self.intelligence_table, [
-                item.get("source_label"), "Needs review",
+                "Source field", item.get("source_label"), "Needs review",
                 item.get("confidence"), item.get("status") or "unresolved",
             ], item)
+        for item in stat_report.get("recognized_mappings") or []:
+            self._add_row(self.intelligence_table, [
+                "Source statistic", item.get("source_label"),
+                item.get("canonical_stat_code"), item.get("confidence"),
+                item.get("source") or "Recognized against stat catalog",
+            ], item)
+        for item in stat_report.get("review_labels") or []:
+            self._add_row(self.intelligence_table, [
+                "Source statistic", item.get("source_label"), "Needs review",
+                item.get("confidence"), item.get("status") or "unresolved",
+            ], item)
+        for event in self.events:
+            for signal, terms in (event.get("football_signals") or {}).items():
+                uncertain = terms == ["possible_change_unconfirmed"]
+                explanation = (
+                    "Possession change is not confirmed from this signal alone."
+                    if uncertain else
+                    "Vocabulary evidence found; validate against sequence and drive context."
+                )
+                self._add_row(self.intelligence_table, [
+                    "Football language", f"#{event.get('source_order')}: {', '.join(terms)}",
+                    signal.replace("_", " ").title(),
+                    "Unconfirmed" if uncertain else "Signal only", explanation,
+                ], {"event": event, "signal": signal, "matched_terms": terms,
+                    "explanation": explanation})
+
 
     def _source_summary(self):
         details = [
