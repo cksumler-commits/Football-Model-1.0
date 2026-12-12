@@ -1325,7 +1325,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_coverage"]["page_count"], 4)
         self.assertIn("Box Score", records[0]["source_document_text"])
         self.assertEqual(
-            records[0]["source_sections"],
+            records[0]["source_pdf_page_sections"],
             [
                 {"source_page": 1, "section_type": "play_by_play", "stat_group": None, "record_kind": "event"},
                 {"source_page": 2, "section_type": "unknown", "stat_group": None, "record_kind": "source_page_context"},
