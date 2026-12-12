@@ -11,9 +11,10 @@ from statistics_repository import (
     load_stat_definitions,
     set_custom_stat_active,
 )
-from player_identity import save_team_alias
+from player_identity import resolve_team, save_team_alias
 from play_by_play_import import (
     _insert_imported_play,
+    _load_game_team_context,
     apply_reconciliation_decision,
     apply_source_stat_observation_decision,
     backfill_legacy_source_documents,
@@ -1849,6 +1850,26 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 game_id = cursor.fetchone()[0]
 
+        # Diagnose team identity before exercising the full import pipeline.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                game_teams = _load_game_team_context(
+                    cursor, organization_id, game_id
+                )
+                game_team_ids = [team["id"] for team in game_teams]
+                self.assertEqual(game_team_ids, [home_team_id, away_team_id])
+                for source_label, expected_team_id in (
+                    ("UAPB", home_team_id), ("PVU", away_team_id),
+                ):
+                    resolution = resolve_team(
+                        cursor, organization_id, source_label,
+                        allowed_team_ids=game_team_ids,
+                    )
+                    self.assertEqual(
+                        resolution.get("team_id"), expected_team_id,
+                        f"Could not resolve source team label {source_label!r}: {resolution}",
+                    )
+
         sections = [{
             "section_type": "team_statistics",
             "stat_group": None,
@@ -1900,7 +1921,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             (team_id, stat_code): (numeric_value, raw_value, mapping_status)
             for team_id, stat_code, numeric_value, raw_value, mapping_status in rows
         }
-        self.assertEqual(len(rows), 10)
+        self.assertEqual(len(rows), 10, f"Staged rows: {rows!r}")
         self.assertEqual(
             actual[(home_team_id, "team_first_downs")],
             (18.0, "18", "mapped"),
