@@ -2885,10 +2885,21 @@ def _infer_participant_role(
     close_parenthesis = description.find(")", end)
     if open_parenthesis >= 0 and close_parenthesis >= end:
         play_text_before_group = description[:open_parenthesis].casefold()
+        if re.search(r"\bsacked?\b", play_text_before_group, re.I):
+            if prior_mentions and prior_mentions[-1]["start"] > open_parenthesis:
+                prior_role, _prior_side = _infer_participant_role(
+                    description,
+                    prior_mentions[-1]["start"],
+                    prior_mentions[-1]["end"],
+                    start,
+                )
+                if prior_role in {"sack_player", "assisted_tackler"}:
+                    return "assisted_tackler", "defense"
+            return "sack_player", "defense"
         if (
             re.search(
                 r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass complete|"
-                r"caught|reception)\b",
+                r"caught|reception|return(?:ed)?)\b",
                 play_text_before_group, re.I,
             )
             and not re.search(r"\b(?:incomplete|intercept(?:ed|ion))\b", play_text_before_group, re.I)
@@ -3012,6 +3023,8 @@ def _infer_participant_role(
     ):
         return "receiver", "offense"
     if "pass" in suffix and not re.search(r"\b(?:incomplete|complete)\b", suffix):
+        return "passer", "offense"
+    if re.search(r"\bsacked?\b", suffix):
         return "passer", "offense"
     if re.search(r"\b(?:rush|rushed|run|ran|scramble)\b", suffix):
         return "ball_carrier", "offense"
