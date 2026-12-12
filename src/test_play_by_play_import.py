@@ -262,12 +262,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
     def test_pdf_drive_chart_and_participation_reports_are_not_play_streams(self):
         self.assertEqual(
             _classify_pdf_page_section(
-                "Drive Started Drive Ended Consumed\\nTeam Qtr Spot Time Obtained Spot Time How lost"
+                "Drive Started Drive Ended Consumed\nTeam Qtr Spot Time Obtained Spot Time How lost"
             ),
             ("drive_summary", None),
         )
         self.assertEqual(
-            _classify_pdf_page_section("Participation report\\nMiami (FL)"),
+            _classify_pdf_page_section("Participation report\nMiami (FL)"),
             ("participation", None),
         )
 
@@ -290,13 +290,13 @@ class PlayByPlayParsingTests(unittest.TestCase):
     def test_pdf_drive_chart_header_and_participation_report_are_classified(self):
         self.assertEqual(
             _classify_pdf_page_section(
-                "Drive Started Drive Ended Consumed\\n"
+                "Drive Started Drive Ended Consumed\n"
                 "Team Qtr Spot Time Obtained Spot Time How lost"
             ),
             ("drive_summary", None),
         )
         self.assertEqual(
-            _classify_pdf_page_section("Participation report\\nMiami (FL)"),
+            _classify_pdf_page_section("Participation report\nMiami (FL)"),
             ("participation", None),
         )
 
