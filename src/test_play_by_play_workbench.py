@@ -215,6 +215,24 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(audit["unresolved_count"], 1)
         self.assertEqual(audit["unmapped_play_field_count"], 1)
 
+    def test_unclassified_embedded_json_fields_remain_unresolved(self):
+        audit = standalone._build_source_field_audit([{
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "unclassified_embedded_data",
+                "title": "coachInsights",
+                "headers": ["category", "note"],
+                "rows": [{
+                    "values": ["Personnel", "Boundary adjustment"],
+                }],
+            }],
+        }])
+        by_label = {item["source_label"]: item for item in audit["fields"]}
+        self.assertEqual(by_label["category"]["status"], "unresolved")
+        self.assertIsNone(by_label["category"]["destination"])
+        self.assertEqual(by_label["note"]["status"], "unresolved")
+        self.assertEqual(audit["unresolved_count"], 2)
+
     def test_source_field_audit_is_in_system_preview_and_coverage_report(self):
         self.widget.records = [{
             "record_kind": "event",
