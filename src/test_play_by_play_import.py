@@ -1335,6 +1335,15 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 result = detect_website_provider(html, url)
                 self.assertEqual(result["provider_family"], "unknown")
 
+        spoofed_asset = (
+            '<script src="https://attacker.example/assets.sidearmsports.com/'
+            'responsive/js/bundle.js"></script>'
+        )
+        result = detect_website_provider(
+            spoofed_asset, "https://athletics.example.edu/sports/football"
+        )
+        self.assertEqual(result["provider_family"], "unknown")
+
     def test_provider_domain_matching_accepts_legitimate_subdomains(self):
         result = detect_website_provider(
             "<html><body><h1>Football Statistics</h1></body></html>",
