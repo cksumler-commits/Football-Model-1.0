@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import time
 from datetime import datetime
@@ -96,8 +95,9 @@ def _create_verified_database_backup(
 
         temporary_file.replace(final_file)
 
-        # Never prune existing recovery points automatically. The user explicitly
-        # controls backup retention, and compaction must not delete older backups.
+        # The newly written archive is verified before it is promoted.
+        # Older recovery points are retained until all configured database
+        # backups have completed successfully in create_backup().
         message = f"Verified {database_settings['dbname']} backup created:\n{final_file}"
         return True, message
     except Exception as error:
