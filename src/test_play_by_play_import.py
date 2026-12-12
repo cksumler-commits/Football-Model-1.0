@@ -2783,6 +2783,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(carrier["participant_role"], "ball_carrier")
         self.assertIsNone(carrier["yards"])
+        self.assertEqual(
+            _stat_values_for_participant(
+                {
+                    "event_type": EVENT_SCRIMMAGE,
+                    "description": "#7 J.Smith pass complete to #21 A.Brown and runs after the catch for 8 yards",
+                    "yards_gained": 8,
+                    "participant_action_type": "post_catch_advance",
+                },
+                "ball_carrier",
+            ),
+            {},
+            "Post-catch action must not be credited as a rushing attempt or rushing yards.",
+        )
 
     def test_combined_description_is_flagged_for_human_review(self):
         events = normalize_events([{
