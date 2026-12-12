@@ -61,6 +61,11 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171"
         )
 
+    def test_washington_sidearm_tabbed_boxscore(self):
+        self._check_sidearm(
+            "https://gohuskies.com/sports/football/stats/2026/utah-state/boxscore/25199"
+        )
+
     def test_fvsu_sidearm_boxscore(self):
         self._check_sidearm(
             "https://fvsusports.com/sports/football/stats/2026/tuskegee-university/boxscore/4369"
