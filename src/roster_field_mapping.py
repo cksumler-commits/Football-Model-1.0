@@ -83,7 +83,7 @@ def classify_player_fields(player):
             incoming = str(value).strip()
             if target == "class_year":
                 class_match = re.match(
-                    r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)",
+                    r"^(5th(?:\s+year)?|R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)",
                     incoming,
                     re.IGNORECASE,
                 )
@@ -94,7 +94,7 @@ def classify_player_fields(player):
                         "so": "Sophomore", "r-so": "Redshirt Sophomore",
                         "jr": "Junior", "r-jr": "Redshirt Junior",
                         "sr": "Senior", "r-sr": "Redshirt Senior",
-                        "gr": "Graduate", "graduate": "Graduate",
+                        "gr": "Graduate", "graduate": "Graduate",\n                        "5th": "Fifth Year", "5th year": "Fifth Year",
                     }
                     incoming = class_labels.get(token, incoming)
             if target == "name":
