@@ -195,6 +195,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "source_field_evidence": [{
                 "source_label": "Qtr",
                 "sample_values": ["1"],
+                "sampled_value_count": 1,
+                "observed_value_count": 3,
                 "source_table_index": 2,
             }],
             "source_sections": [{
@@ -230,6 +232,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         by_label = {item["source_label"]: item for item in audit["fields"]}
         self.assertEqual(by_label["Qtr"]["status"], "mapped")
         self.assertEqual(by_label["Qtr"]["destination"], "quarter")
+        self.assertEqual(by_label["Qtr"]["observed_value_count"], 3)
+        self.assertEqual(by_label["Qtr"]["sampled_value_count"], 1)
         self.assertEqual(by_label["Cmp"]["status"], "retained_structured")
         self.assertEqual(
             by_label["Special Source Metric"]["destination"],
@@ -240,6 +244,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         )
         self.assertEqual(by_label["Mystery Field"]["status"], "unresolved")
         self.assertEqual(by_label["Mystery Field"]["sample_values"], ["7"])
+        self.assertEqual(by_label["Mystery Field"]["sampled_value_count"], 1)
+        self.assertEqual(by_label["Mystery Field"]["observed_value_count"], 0)
         self.assertEqual(by_label["Venue"]["status"], "retained_structured")
         self.assertEqual(by_label["Down"]["status"], "retained_structured")
         self.assertEqual(by_label["Down"]["destination"], "source_sections.game_events")
