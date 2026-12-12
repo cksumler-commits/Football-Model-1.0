@@ -884,6 +884,8 @@ jobs:
               "005_website_roster_evidence.sql",
               "006_organization_custom_roster_mappings.sql",
               "007_college_football_pbp_context.sql",
+              "008_contextual_pbp_stat_mappings.sql",
+              "009_pbp_stat_header_signature.sql",
           ]
           if versions != expected:
               raise SystemExit(
