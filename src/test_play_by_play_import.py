@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -16,6 +17,7 @@ from play_by_play_core import (
 from play_by_play_import import (
     _participant_candidates,
     normalize_import_event_records,
+    stage_reviewed_pbp_preview,
     _stat_values_for_participant,
     build_reconciliation_plan,
     parse_clipboard_text,
@@ -81,6 +83,52 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_stage_reviewed_preview_passes_reviewed_records_to_existing_importer(self):
+        records = [
+            {"record_kind": "source_page_context", "source_sections": []},
+            {
+                "record_kind": "event",
+                "description": "Corrected rush description",
+                "distance": 7,
+                "preview_review_status": "corrected_in_preview",
+            },
+        ]
+        payload = {
+            "mode": "preview_only",
+            "database_writes": False,
+            "source_type": "clipboard",
+            "source_record_count": 2,
+            "reviewed_source_records": records,
+            "source_reference": "clipboard paste",
+            "source_url": None,
+            "source_file_name": None,
+            "source_document_content": "original clipboard content",
+            "source_intelligence_metadata": {"stat_intelligence": {}},
+        }
+        connection_factory = object()
+        with patch("play_by_play_import.create_import_batch", return_value=81) as create_batch:
+            batch_id = stage_reviewed_pbp_preview(
+                connection_factory, 4, 9, payload, created_by_user_id=12
+            )
+        self.assertEqual(batch_id, 81)
+        args, kwargs = create_batch.call_args
+        self.assertEqual(args[:4], (connection_factory, 4, 9, "clipboard"))
+        self.assertIs(args[4], records)
+        self.assertEqual(kwargs["source_document_content"], "original clipboard content")
+        self.assertEqual(kwargs["source_intelligence_metadata"], {"stat_intelligence": {}})
+        self.assertEqual(kwargs["created_by_user_id"], 12)
+
+    def test_stage_reviewed_preview_rejects_payload_that_claims_database_writes(self):
+        payload = {
+            "mode": "preview_only",
+            "database_writes": True,
+            "source_type": "clipboard",
+            "source_record_count": 1,
+            "reviewed_source_records": [{"description": "A play"}],
+        }
+        with self.assertRaises(ValueError):
+            stage_reviewed_pbp_preview(object(), 4, 9, payload)
+
     def test_source_page_context_is_not_normalized_as_a_play(self):
         records = [
             {
