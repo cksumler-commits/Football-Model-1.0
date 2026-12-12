@@ -3585,6 +3585,24 @@ class RosterEngine:
                         records[match_index],
                         incoming,
                     )
+                    merged_record = records[match_index]
+                    merged_profile = RosterEngine._profile_key(merged_record)
+                    merged_identity = RosterEngine._no_profile_identity_key(
+                        merged_record
+                    )
+                    if merged_profile:
+                        profile_indexes = profile_index.setdefault(
+                            merged_profile, []
+                        )
+                        if match_index not in profile_indexes:
+                            profile_indexes.append(match_index)
+                    if merged_identity and identity_scope:
+                        merged_key = f"{identity_scope}|{merged_identity}"
+                        identity_indexes = identity_index.setdefault(
+                            merged_key, []
+                        )
+                        if match_index not in identity_indexes:
+                            identity_indexes.append(match_index)
 
         return records
 
