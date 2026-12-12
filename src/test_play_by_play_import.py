@@ -828,6 +828,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "sidearm",
             ),
             (
+                "Lower-budget FBS / Group of Five SIDEARM — UAB",
+                "https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394",
+                '<script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
                 "Power Four WMT Digital — Clemson",
                 "https://clemsontigers.com/sports/football/",
                 '<footer><a href="https://wmt.digital/">Powered by WMT Digital</a></footer>',
@@ -851,6 +857,44 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 result = detect_website_provider(html, url)
                 self.assertEqual(result["provider_family"], expected)
                 self.assertTrue(result["evidence"])
+
+    def test_uab_lower_fbs_sidearm_box_score_extracts_stats_and_play_rows(self):
+        # Official UAB vs ULM 2026 box-score table labels and first-play
+        # structure, representing a lower-budget Group of Five FBS site.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/main.js"></script>
+        </head><body>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>-</th><th>ULM</th><th>UAB</th></tr>
+            <tr><td>First Downs</td><td>19</td><td>23</td></tr>
+            <tr><td>Comp.-Att.-Int.</td><td>10 - 20 - 1</td><td>8 - 16 - 1</td></tr>
+            <tr><td>Penalties - Yds.</td><td>1-5</td><td>8-67</td></tr>
+            <tr><td>3rd. Down Conv.</td><td>3 of 12</td><td>10 of 15</td></tr>
+          </table>
+          <h2>Play-by-Play</h2>
+          <table id="pbp">
+            <tr><th>Quarter</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>15:00</td><td>1</td><td>10</td><td>McReynolds,Braylon rush middle for 1 yard loss to UAB24</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        team_section = next(
+            item for item in report["source_sections"]
+            if item["section_type"] == "team_statistics"
+        )
+        self.assertEqual(
+            team_section["rows"][1]["values"],
+            ["Comp.-Att.-Int.", "10 - 20 - 1", "8 - 16 - 1"],
+        )
+        self.assertEqual(len(report["records"]), 1)
+        self.assertIn("McReynolds,Braylon rush", report["records"][0]["description"])
 
     def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
         response = Mock()
