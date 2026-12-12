@@ -1404,6 +1404,35 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(parsed_records[0]["source_sections"], report["source_sections"])
 
+    def test_sidearm_combined_navigation_pbp_is_found_without_standalone_heading(self):
+        # Coastal/UAB-style pages can expose PBP as a tab and render the rows
+        # in page content without a standalone "Play By Play" heading.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>
+        </head><body>
+          <nav>Box Score Play-by-play Drive Chart Team Stats Individual Participation</nav>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>UL</th><th>CCU</th></tr>
+            <tr><td>First Downs</td><td>18</td><td>14</td></tr>
+          </table>
+          <div>1st and 10 at CCU25 - Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards to the CCU37.</div>
+          <div>2nd and 8 at CCU37 - Edwards,Kente rush middle for 4 yards gain to the CCU41 (Ashe,Priest).</div>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        self.assertEqual(report["extraction_mode"], "html_visible_pbp_with_structured_sections")
+        self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
+        descriptions = [record.get("description", "") for record in report["records"]]
+        self.assertTrue(any("Bailey,Deuce pass complete" in value for value in descriptions))
+        self.assertTrue(any("Edwards,Kente rush middle" in value for value in descriptions))
+        self.assertEqual(len(report["source_sections"]), 1)
+
     def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
         response = Mock()
         response.raise_for_status.return_value = None
