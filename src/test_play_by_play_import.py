@@ -3409,5 +3409,55 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         self.assertEqual(provider.interpret_calls, [])
 
 
+class PbpSentenceReadingRegressionTests(unittest.TestCase):
+    def test_later_return_does_not_reclassify_the_original_ball_carrier(self):
+        description = (
+            "#22 C.McDonald Jr. rush middle for 5 yards loss to ASU23 "
+            "fumbled by #22 C.McDonald Jr. at ASU25 "
+            "forced fumble by #25 R.Thomas "
+            "recovered by ASU #17 A.Washington at ASU23 "
+            "#17 A.Washington return 25 yards to ASU48"
+        )
+        actions = _extract_action_sequence(description)
+        roles_by_player = {}
+        for action in actions:
+            if action.get("jersey_number"):
+                roles_by_player.setdefault(action["jersey_number"], set()).add(
+                    action["participant_role"]
+                )
+        self.assertIn("ball_carrier", roles_by_player["22"])
+        self.assertNotIn("defensive_returner", roles_by_player["22"])
+        self.assertIn("forced_fumble", roles_by_player["25"])
+        self.assertIn("fumble_recovery", roles_by_player["17"])
+        self.assertIn("defensive_returner", roles_by_player["17"])
+
+    def test_plain_language_interception_and_tackle_variants_are_recognized(self):
+        description = (
+            "#7 J.Smith pass picked off by #12 D.Williams "
+            "return 40 yards, brought down by #80 A.Jones"
+        )
+        actions = _extract_action_sequence(description)
+        roles = {
+            (item.get("jersey_number"), item.get("participant_role"))
+            for item in actions if item.get("jersey_number")
+        }
+        self.assertIn(("12", "interceptor"), roles)
+        self.assertIn(("12", "defensive_returner"), roles)
+        self.assertIn(("80", "tackler"), roles)
+
+    def test_plain_language_fumble_and_recovery_terms_are_retained(self):
+        description = (
+            "#8 A.Runningback rushes for 12 yards, loses the ball, "
+            "recovered by #21 B.Defender"
+        )
+        actions = _extract_action_sequence(description)
+        roles = {
+            (item.get("jersey_number"), item.get("participant_role"))
+            for item in actions if item.get("jersey_number")
+        }
+        self.assertIn(("8", "ball_carrier"), roles)
+        self.assertIn(("21", "fumble_recovery"), roles)
+
+
 if __name__ == "__main__":
     unittest.main()
