@@ -3814,6 +3814,7 @@ def _extract_action_sequence(
                     target_span = text[target_mentions[0]["end"]:target_mentions[-1]["start"]]
                     ambiguous_target = bool(re.search(r"\bor\b", target_span, re.I))
                     if ambiguous_target:
+                        role = "target_candidate"
                         target_group_id = f"intended-target-{target_phrase_start}"
         if role is None:
             continue
@@ -3830,6 +3831,7 @@ def _extract_action_sequence(
                 "sack": "sack",
                 "receiver": "reception",
                 "target": "intended_target",
+                "target_candidate": "ambiguous_intended_target",
                 "passer": "pass",
                 "ball_carrier": "rush_or_ball_advance",
                 "returner": "return",
@@ -3838,6 +3840,7 @@ def _extract_action_sequence(
                 "passer": "pass",
                 "receiver": "reception",
                 "target": "intended_target",
+                "target_candidate": "ambiguous_intended_target",
                 "fumble_recovery": "fumble_recovery",
                 "forced_fumble": "forced_fumble",
                 "defensive_returner": "fumble_or_interception_return",
@@ -3914,6 +3917,7 @@ def _extract_action_sequence(
                 "participant_reference": reference,
                 "jersey_number": jersey,
                 "source_player_name": source_name,
+                "source_mention_start": start,
                 "participant_role": "interceptor",
                 "side_of_ball": "defense",
                 "yards": None,
@@ -3936,7 +3940,7 @@ def _extract_action_sequence(
             "side_of_ball": side,
             "role_evidence": (
                 "source_intended_target_phrase"
-                if role == "target"
+                if role in {"target", "target_candidate"}
                 else "trailing_parenthetical_defender_group"
                 if _is_parenthetical_tackle_inference(text, start, end, role)
                 else "source_action_phrase_or_subject_predicate"
@@ -3973,7 +3977,7 @@ def _extract_action_sequence(
                 "participant_reference": reference,
                 "jersey_number": jersey,
                 "source_player_name": source_name,
-                "participant_role": "ball_carrier",
+                "participant_role": "post_catch_carrier",
                 "side_of_ball": "offense",
                 "role_evidence": "receiver_post_catch_action_phrase",
                 "role_confidence": "explicit",
