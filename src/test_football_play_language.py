@@ -40,6 +40,15 @@ class FootballPlayLanguageTests(unittest.TestCase):
         result = interpret_football_language("No touchdown; runner stopped at the 2")
         self.assertNotIn("scoring_evidence", result["active_categories"])
 
+    def test_negation_does_not_leak_across_clauses(self):
+        result = interpret_football_language("No penalty; touchdown scored")
+        self.assertIn("scoring_evidence", result["active_categories"])
+
+    def test_pass_interference_is_not_misclassified_as_an_offensive_pass(self):
+        result = interpret_football_language("Defensive pass interference, 15 yards")
+        self.assertNotIn("offensive_action", result["active_categories"])
+        self.assertIn("penalty", result["active_categories"])
+
 
 if ( __name__ == "__main__"):
     unittest.main()
