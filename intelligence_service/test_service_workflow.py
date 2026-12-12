@@ -6,6 +6,8 @@ Run after applying migrations:
 import unittest
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 from intelligence_service.app import (
     CandidateApprovalRequest,
     CandidateSubmissionRequest,
@@ -230,6 +232,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
             "provider_family": provider_family,
             "extraction_mode": extraction_mode,
             "header_signature": "team|player|cmp|att|yds|td|int",
+            "source_table_index": 4,
             "stage": "source_stat_label_interpretation",
             "status": "unresolved",
             "reason": "Reviewed contextual PBP stat evidence.",
@@ -260,6 +263,36 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
             )
         )
         self.assertTrue(decision["stat_mapping_saved"])
+
+        # A label without a concrete table identity must never create a reusable
+        # mapping, even if its provider, header signature, and stat context match.
+        missing_table_event = dict(evidence_event)
+        missing_table_event.pop("source_table_index")
+        missing_table_evidence = submit_roster_import_evidence(
+            RosterImportEvidenceRequest(
+                batch_id=uuid4(),
+                source_url=source_url,
+                events=[missing_table_event],
+            )
+        )
+        with self.assertRaises(HTTPException) as missing_table_error:
+            decide_roster_import_evidence(
+                RosterImportDecisionRequest(
+                    event_ids=missing_table_evidence["event_ids"],
+                    decision_type="map",
+                    selected_field="pass_yards",
+                    scope="website",
+                    context="college_football_pbp",
+                    reason="Must reject evidence without table identity.",
+                    organization_id=organization_id,
+                    stat_scope="player",
+                    stat_group="passing",
+                    provider_family=provider_family,
+                    extraction_mode=extraction_mode,
+                    header_signature="team|player|cmp|att|yds|td|int",
+                )
+            )
+        self.assertEqual(missing_table_error.exception.status_code, 422)
 
         def interpret_with(**overrides):
             structural_context = {
