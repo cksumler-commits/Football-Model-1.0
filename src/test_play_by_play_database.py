@@ -3574,11 +3574,15 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             map_source_stat_observations(
                 get_connection, organization_id, batch_id,
                 "Net Passing Yardage", "player", "passing", "rush_yards",
+                header_signature="player|total passing yards|net passing yardage",
+                source_table_index=1,
             )
         with self.assertRaisesRegex(ValueError, "not a player-scope"):
             map_source_stat_observations(
                 get_connection, organization_id, batch_id,
                 "Net Passing Yardage", "player", "passing", "team_pass_yards",
+                header_signature="player|total passing yards|net passing yardage",
+                source_table_index=1,
             )
 
         mapping_result = map_source_stat_observations(
@@ -3589,6 +3593,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             "player",
             "passing",
             "pass_yards",
+            header_signature="player|total passing yards|net passing yardage",
+            source_table_index=1,
         )
         self.assertEqual(mapping_result["mapped_count"], 1)
         self.assertEqual(mapping_result["stat_code"], "pass_yards")
