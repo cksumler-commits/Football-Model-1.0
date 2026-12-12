@@ -56,7 +56,12 @@ _EVENT_PATTERNS = (
     # A no-play ruling takes precedence over action words in the penalty text.
     # For example, "No play - holding on the punt" is not a punt event.
     (EVENT_NO_PLAY, re.compile(r"^\s*no play\b", re.I)),
-    (EVENT_PENALTY_ONLY, re.compile(r"^\s*(?:penalty|flag on the play|officials timeout for penalty)\b", re.I)),
+    (EVENT_PENALTY_ONLY, re.compile(
+        r"^\s*(?:penalty|flag on the play|officials timeout for penalty|"
+        r"false start|delay of game|encroachment|illegal formation|"
+        r"illegal motion|illegal shift|illegal substitution|too many men)\b",
+        re.I,
+    )),
     # Fake punts and fake field goals are scrimmage plays, not kick events.
     (EVENT_SCRIMMAGE, re.compile(r"\bfake\s+(?:punt|field goal)\b", re.I)),
     (EVENT_FIELD_GOAL, re.compile(r"\b(?:field goal attempt|field goal is good|field goal no good|field goal blocked|field goal)\b", re.I)),
@@ -66,8 +71,17 @@ _EVENT_PATTERNS = (
 )
 
 _SCRIMMAGE_PATTERNS = (
-    re.compile(r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass(?:es|ed)?|sack(?:ed)?|kneel(?:s|ed)?|spike(?:s|d)?|scramble(?:s|d)?)\b", re.I),
-    re.compile(r"\b(?:incomplete|complete(?:d)? pass|intercept(?:ed|ion)|fumble(?:s|d)?|tackle for loss)\b", re.I),
+    re.compile(
+        r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|"
+        r"pass(?:es|ed)?(?=\s+(?:complete|incomplete|to|for|by|from|attempt|intended))|"
+        r"sack(?:ed)?|kneel(?:s|ed)?|spike(?:s|d)?|scramble(?:s|d)?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:incomplete|complete(?:d)? pass|intercept(?:ed|ion)|"
+        r"fumble(?:s|d)?|tackle for loss|pass broken up|pass defended)\b",
+        re.I,
+    ),
 )
 
 
