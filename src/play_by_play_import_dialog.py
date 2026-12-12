@@ -367,16 +367,24 @@ class PbpIntelligenceReviewDialog(QDialog):
             return
 
         try:
-            self.provider.decide_import_evidence(
+            decision_result = self.provider.decide_import_evidence(
                 row["event_ids"], "map", selected_field=target,
                 scope=scope, source_path=source_path,
                 context="college_football_pbp", reason=reason,
-                stat_scope=(row["scope"] if row["kind"] == "stat" and scope == "page" else None),
-                stat_group=(row["group"] if row["kind"] == "stat" and scope == "page" else None),
-                provider_family=(row["provider_family"] if row["kind"] == "stat" and scope == "page" else None),
+                stat_scope=(row["scope"] if row["kind"] == "stat" and scope == "website" else None),
+                stat_group=(row["group"] if row["kind"] == "stat" and scope == "website" else None),
+                provider_family=(row["provider_family"] if row["kind"] == "stat" and scope == "website" else None),
                 extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "website" else None),
                 header_signature=(row["header_signature"] if row["kind"] == "stat" and scope == "website" else None),
             )
+            if (
+                row["kind"] == "stat" and scope == "website"
+                and not decision_result.get("stat_mapping_saved")
+            ):
+                raise RuntimeError(
+                    "The service recorded the evidence decision but did not confirm "
+                    "saving a reusable provider-scoped PBP stat mapping."
+                )
         except Exception as error:
             if local_mapping:
                 row["status_item"].setText(
@@ -399,7 +407,11 @@ class PbpIntelligenceReviewDialog(QDialog):
         if local_mapping:
             row["status_item"].setText(
                 f"Mapped in this import ({local_mapping['mapped_count']} row(s)) "
-                "and saved to shared evidence."
+                + (
+                    "and saved for future imports on this provider/layout."
+                    if scope == "website"
+                    else "and saved to shared evidence."
+                )
             )
         else:
             row["status_item"].setText(
