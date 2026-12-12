@@ -51,7 +51,7 @@ def _football_signals(description: str) -> dict:
     return grouped
 
 class _PbpPreviewExtractionWorker(QObject):
-    completed = Signal(object)
+    completed = Signal(object, str, str)
     failed = Signal(str)
     cancelled = Signal()
 
@@ -74,7 +74,7 @@ class _PbpPreviewExtractionWorker(QObject):
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
                 return
-            self.completed.emit(records)
+            self.completed.emit(records, self.source_kind, self.source_value)
         except Exception as error:
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
@@ -307,8 +307,7 @@ class PbpWorkbenchWidget(QWidget):
         self.status.setText("Cancellation requested; waiting for extraction to stop…")
         self._extract_thread.requestInterruption()
 
-    def _on_extraction_completed(self, extracted):
-        kind, value = self._pending_source
+    def _on_extraction_completed(self, extracted, kind, value):
         try:
             self._load_preview(kind, value, extracted)
             self.status.setText(
