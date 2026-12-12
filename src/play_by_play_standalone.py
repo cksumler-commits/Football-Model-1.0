@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from play_by_play_core import normalize_event
 from play_by_play_import import parse_source
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
+from football_play_language import interpret_football_language
 
 
 class _LocalOnlyIntelligenceProvider:
@@ -37,30 +38,17 @@ class _LocalOnlyIntelligenceProvider:
 
 
 def _football_signals(description: str) -> dict:
-    """Collect evidence signals; do not turn keywords into unsupported outcomes."""
-    text = str(description or "")
-    rules = {
-        "offensive_action": r"\b(pass(?:es|ed)?|throw(?:s|ing)?|rush(?:es|ed)?|run(?:s|ning)?|ran|scrambl(?:e|ed)|kneel(?:s|ed)?|spike(?:s|d)?)\b",
-        "defensive_action": r"\b(sack(?:ed)?|tackl(?:e|ed)|intercept(?:ed|ion)|pass broken up|pass defended|forced fumble|fumble recover(?:ed|y))\b",
-        "special_teams": r"\b(punt(?:s|ed)?|kickoff|kicks off|field goal|extra point|point after touchdown|fair catch|onside kick)\b",
-        "penalty": r"\b(penalty|holding|false start|offside|offsides|pass interference|personal foul|roughing|delay of game|encroachment|illegal formation)\b",
-        "scoring": r"\b(touchdown|field goal is good|safety|two[- ]point conversion|extra point is good)\b",
-        "turnover_signal": r"\b(intercept(?:ed|ion)|fumble(?:d)?|turnover|onside kick recover(?:ed|y))\b",
-        "recovery_evidence": r"\b(recover(?:ed|y) by|intercepted by|picked off by|possession awarded to)\b",
-    }
-    matches = {}
-    for label, pattern in rules.items():
-        found = re.findall(pattern, text, flags=re.I)
-        if found:
-            matches[label] = list(dict.fromkeys(str(item).casefold() for item in found))
-    # A fumble/interception is evidence of a possible change, not proof of
-    # which team possesses the ball. Drive context/recovery must resolve it.
-    if "turnover_signal" in matches and "recovery_evidence" not in matches:
-        matches["possession_status"] = ["possible_change_unconfirmed"]
-    elif "recovery_evidence" in matches:
-        matches["possession_status"] = ["recovery_or_interception_evidence_present"]
-    return matches
-
+    """Preserve legacy summary keys while using the richer language engine."""
+    report = interpret_football_language(description)
+    grouped = {}
+    for item in report.get("evidence", []):
+        if not item.get("negated"):
+            grouped.setdefault(item["category"], []).append(item["matched_text"].casefold())
+    if report["possession_status"] == "possible_change_unconfirmed":
+        grouped["possession_status"] = ["possible_change_unconfirmed"]
+    elif report["possession_status"] == "change_evidence_with_named_recovery":
+        grouped["possession_status"] = ["recovery_or_interception_evidence_present"]
+    return grouped
 
 class PbpWorkbenchWidget(QWidget):
     PAGES = [
@@ -257,6 +245,7 @@ class PbpWorkbenchWidget(QWidget):
         for index, record in enumerate(self.records, start=1):
             try:
                 normalized = normalize_event(record, source_order=index).to_dict()
+                normalized["football_language"] = interpret_football_language(normalized.get("description", ""))
                 normalized["football_signals"] = _football_signals(normalized.get("description", ""))
                 normalized["source_record"] = record
                 self.events.append(normalized)
