@@ -309,6 +309,39 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
     if current:
         blocks.append(current)
 
+    # Athletic sites commonly place several tables back-to-back without a
+    # blank line. Split at a new recognizable header, retaining its preceding
+    # un-delimited section title as the next table's heading.
+    split_blocks = []
+    for block in blocks:
+        start = 0
+        for index in range(1, len(block)):
+            line = block[index][1]
+            if not ("\\t" in line or "|" in line):
+                continue
+            delimiter_for_split = "\\t" if "\\t" in line else "|"
+            try:
+                cells = [_clean(value) for value in next(csv.reader(
+                    [line], delimiter=delimiter_for_split,
+                    skipinitialspace=True
+                ))]
+            except (csv.Error, StopIteration):
+                continue
+            keys = {_header_key(value) for value in cells if value}
+            header_markers = {
+                "player", "player name", "name", "athlete", "statistic",
+                "quarter", "qtr", "time", "down", "distance", "play",
+                "description", "drive started", "drive ended",
+            }
+            if len(cells) >= 2 and len(keys & header_markers) >= 2:
+                previous = block[index - 1][1]
+                if not ("\\t" in previous or "|" in previous):
+                    split_blocks.append(block[start:index])
+                    start = max(start, index - 1)
+        if start < len(block):
+            split_blocks.append(block[start:])
+    blocks = [block for block in split_blocks if block]
+
     records = []
     source_sections = []
     table_inventory = []
@@ -371,6 +404,24 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
             if header_position > 0 else pending_heading or ""
         )
         pending_heading = None
+
+        # Flatten grouped drive-chart headers such as "Drive Started" above
+        # "Spot / Time / Obtained" while retaining each leaf label.
+        if header_position + 1 < len(lines):
+            second_header = parse_cells(lines[header_position + 1], delimiter)
+            if (
+                len(second_header) == len(headers)
+                and any(second_header)
+                and sum(bool(value) for value in second_header) >= 2
+                and any(not value for value in headers)
+            ):
+                headers = [
+                    _clean(f"{parent} {child}") if parent and child
+                    else child or parent
+                    for parent, child in zip(headers, second_header)
+                ]
+                header_position += 1
+
         data_rows = []
         data_line_numbers = []
         for offset in range(header_position + 1, len(lines)):
@@ -526,8 +577,12 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
         "records": records,
         "source_sections": source_sections,
         "table_inventory": table_inventory,
-        "source_line_count": len(nonempty),
-        "covered_line_count": min(covered, len(nonempty)),
+        # Count physical source lines, including intentional blank separators;
+        # source locators continue to refer to original clipboard positions.
+        "source_line_count": len(raw_lines),
+        "covered_line_count": min(
+            len(raw_lines), covered + (len(raw_lines) - len(nonempty))
+        ),
         "ignored_lines": ignored_lines,
         "unclassified_record_count": (
             int(free_report.get("unclassified_record_count") or 0)
@@ -963,6 +1018,8 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
         return "player_statistics"
     if has_player and len(normalized_headers) >= 2:
         return "player_statistics"
+    if "statistic" in normalized_headers and len(normalized_headers) >= 3:
+        return "team_statistics"
     if has_team and re.search(r"score|points|quarter|period", combined):
         return "scoring_summary"
     if re.search(r"game information|game notes|venue|attendance|weather", context, re.I):
