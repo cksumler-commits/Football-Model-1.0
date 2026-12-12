@@ -4297,8 +4297,8 @@ def _source_stat_components(stat_group, stat_scope, header, raw_value):
         if missing:
             parts = [None] * len(spec)
         else:
-            number = r"[+-]?\\d+(?:\\.\\d+)?"
-            pattern = rf"\\s*{number}(?:\\s*(?:-|–|/|of)\\s*{number}){{{len(spec) - 1}}}\\s*%?\\s*"
+            number = r"[+-]?\d+(?:\.\d+)?"
+            pattern = rf"\s*{number}(?:\s*(?:-|–|/|of)\s*{number}){{{len(spec) - 1}}}\s*%?\s*"
             if not re.fullmatch(pattern, raw, re.I):
                 return [(None, None, label or "Unmapped compound value")]
             parts = [
@@ -4311,7 +4311,7 @@ def _source_stat_components(stat_group, stat_scope, header, raw_value):
         ]
 
     if key == "time of possession" and stat_scope == "team":
-        match = re.fullmatch(r"(\\d{1,2}):(\\d{2})", raw)
+        match = re.fullmatch(r"(\d{1,2}):(\d{2})", raw)
         if match:
             return [(
                 "time_of_possession_seconds",
