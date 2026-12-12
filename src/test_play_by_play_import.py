@@ -3473,7 +3473,7 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
             "sacked for loss of 9 yards to the ETA22 (#1 K.Miles), "
             "fumble by #12 M.Grant recovered by ETA #98 P.Hamilton "
             "at ETA22 #98 P.Hamilton return 25 yards to the ETA47 "
-            "(#79 L.Simmons; #65 A.Otto)."
+            "(#79 L.Simmons; #65 A.Otto), End Of Play."
         )
         event = normalize_events([{"description": description}])[0]
         payload = _event_payload(event)
