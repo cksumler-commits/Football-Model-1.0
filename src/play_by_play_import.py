@@ -2651,6 +2651,34 @@ _PLAYER_MENTION = re.compile(
 
 
 
+# Football phrase families are interpreted in a participant's local clause.
+# They expand ordinary language recognition without treating a keyword anywhere
+# in the play as proof that every mentioned player performed that action.
+_PBP_ACTION_TERMS = {
+    "fumble": (r"fumbled by", r"fumbles?", r"lost the ball", r"loses the ball",
+               r"coughs? up the ball", r"ball comes loose", r"ball is loose"),
+    "forced_fumble": (r"forced by", r"forces? (?:the )?fumble",
+                      r"forced the ball loose", r"caused the fumble"),
+    "recovery": (r"recovered by", r"recovery by", r"recovers? (?:the )?fumble",
+                 r"recovers? the ball"),
+    "interception": (r"intercepted by", r"interception by", r"picked off by",
+                     r"picks? off"),
+    "tackle": (r"tackled by", r"tackle by", r"brought down by",
+               r"taken down by", r"stopped by", r"wrapped up by"),
+    "sack": (r"sacked by", r"sack by"),
+    "pass_defense": (r"pass broken up by", r"pass defended by",
+                     r"knocked away by", r"breaks? up the pass"),
+}
+
+
+def _has_pbp_action_term(category: str, text: str) -> bool:
+    """Recognize a football phrase family inside the supplied local text span."""
+    return any(
+        re.search(r"\\b(?:" + phrase + r")\\b", text, re.I)
+        for phrase in _PBP_ACTION_TERMS.get(category, ())
+    )
+
+
 def _extract_action_sequence(
     description: str,
     team_labels: Iterable[str] | None = None,
@@ -2871,7 +2899,7 @@ def _infer_participant_role(
     )
     latest_marker, latest_position = max(actor_markers, key=lambda item: item[1])
     if latest_position >= 0:
-        if latest_marker == "forced by":
+        if latest_marker == "forced by" or _has_pbp_action_term("forced_fumble", prefix):
             return "forced_fumble", "defense"
         if latest_marker == "fumbled by":
             return "ball_carrier", "offense"
@@ -2893,15 +2921,15 @@ def _infer_participant_role(
         ):
             return "kick_blocker", "defense"
         return "blocker", "unknown"
-    if "intercepted by" in prefix or "interception by" in prefix:
+    if _has_pbp_action_term("interception", prefix):
         return "interceptor", "defense"
-    if "sacked by" in prefix:
+    if _has_pbp_action_term("sack", prefix):
         return "sack_player", "defense"
     if "assisted by" in prefix:
         return "assisted_tackler", "defense"
-    if "pass broken up by" in prefix or "pass defended by" in prefix:
+    if _has_pbp_action_term("pass_defense", prefix):
         return "pass_defender", "defense"
-    if "tackled by" in prefix or "tackle by" in prefix:
+    if _has_pbp_action_term("tackle", prefix):
         return "tackler", "defense"
     if "field goal" in suffix or "extra point" in suffix:
         return "kicker", "special_teams"
