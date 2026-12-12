@@ -33,6 +33,7 @@ from play_by_play_import import (
     _prepare_source_document,
     _strip_source_document_fields,
     _source_stat_header_code,
+    _team_stat_label_column,
     _source_stat_numeric_value,
     _source_section_player_identity,
     _extract_pdf_source_sections,
@@ -82,6 +83,52 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(_source_stat_header_code("defense", "INT", "player"), "interceptions")
         self.assertEqual(_source_stat_header_code(None, "First Downs", "team"), "team_first_downs")
         self.assertIsNone(_source_stat_header_code("rushing", "YDS", "team"))
+
+    def test_pre_sto_team_stat_label_can_be_between_team_columns(self):
+        headers = ["Indiana Wesleyan (IN)", "", "College of Idaho"]
+        rows = [
+            {"values": ["31", "FIRST DOWNS", "22"]},
+            {"values": ["192", "NET YARDS RUSHING", "55"]},
+            {"values": ["6-58", "PENALTIES: NUMBER-YARDS", "10-91"]},
+        ]
+        team_columns = [(0, headers[0], 1), (2, headers[2], 2)]
+        self.assertEqual(
+            _team_stat_label_column(headers, rows, team_columns),
+            1,
+        )
+
+    def test_rushing_no_column_is_attempts_not_player_jersey(self):
+        participants = [{
+            "participation_id": 101,
+            "player_id": 201,
+            "team_id": 301,
+            "jersey_number_snapshot": "4",
+            "full_name": "Mark Fletcher Jr.",
+            "player_name": "Mark Fletcher Jr.",
+        }]
+        name, jersey, match, status = _source_section_player_identity(
+            {"stat_group": "rushing"},
+            ["Mark Fletcher Jr.", "16", "77", "0", "77"],
+            ["Player", "No.", "Gain", "Loss", "Net"],
+            participants,
+            301,
+        )
+        self.assertEqual(name, "Mark Fletcher Jr.")
+        self.assertIsNone(jersey)
+        self.assertEqual(match["player_id"], 201)
+        self.assertEqual(status, "matched")
+        self.assertEqual(
+            _source_stat_header_code("rushing", "No.", "player"),
+            "rush_attempts",
+        )
+        self.assertEqual(
+            _source_stat_header_code("receiving", "No.", "player"),
+            "receptions",
+        )
+        self.assertEqual(
+            _source_stat_header_code("punting", "No.", "player"),
+            "punt_attempts",
+        )
 
     def test_team_rushing_attempts_are_not_total_offensive_plays(self):
         self.assertIsNone(_source_stat_header_code(None, "Rush Att", "team"))
