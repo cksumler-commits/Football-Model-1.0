@@ -12,12 +12,16 @@ from intelligence_service.app import (
     FieldInterpretationRequest,
     MappingCorrectionRequest,
     MappingRejectionRequest,
+    RosterImportDecisionRequest,
+    RosterImportEvidenceRequest,
     approve_candidate,
     correct_mapping,
+    decide_roster_import_evidence,
     get_intelligence_connection,
     interpret_field,
     reject_mapping,
     submit_candidate,
+    submit_roster_import_evidence,
 )
 
 
@@ -203,6 +207,143 @@ class ContextualKnowledgeWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(corrected_result.status, "recognized")
         self.assertEqual(corrected_result.canonical_field, role_key)
+
+
+class ContextualPbpStatMappingTests(unittest.TestCase):
+    def test_reviewed_stat_mapping_reuses_only_exact_context(self):
+        organization_id = f"pbp-stat-test-{uuid4()}"
+        batch_id = uuid4()
+        label = f"Unusual Passing Yardage {uuid4().hex[:8]}"
+        source_url = "https://stats.example.edu/sports/football/boxscore/12345"
+        source_domain = "stats.example.edu"
+        provider_family = "sidearm"
+        extraction_mode = "html_tables_sidearm"
+        evidence_event = {
+            "source_label": label,
+            "source_value": "35",
+            "source_url": source_url,
+            "source_domain": source_domain,
+            "record_type": "source_stat_observation",
+            "context": "college_football_pbp",
+            "stat_scope": "player",
+            "stat_group": "passing",
+            "provider_family": provider_family,
+            "extraction_mode": extraction_mode,
+            "stage": "source_stat_label_interpretation",
+            "status": "unresolved",
+            "reason": "Reviewed contextual PBP stat evidence.",
+        }
+        evidence = submit_roster_import_evidence(
+            RosterImportEvidenceRequest(
+                batch_id=batch_id,
+                source_url=source_url,
+                events=[evidence_event],
+            )
+        )
+        self.assertEqual(evidence["count"], 1)
+
+        decision = decide_roster_import_evidence(
+            RosterImportDecisionRequest(
+                event_ids=evidence["event_ids"],
+                decision_type="map",
+                selected_field="pass_yards",
+                scope="page",
+                source_path="/sports/football/boxscore/12345",
+                context="college_football_pbp",
+                reason="Test: approved exact-context passing stat mapping.",
+                organization_id=organization_id,
+                stat_scope="player",
+                stat_group="passing",
+                provider_family=provider_family,
+                extraction_mode=extraction_mode,
+            )
+        )
+        self.assertTrue(decision["stat_mapping_saved"])
+
+        def interpret_with(**overrides):
+            structural_context = {
+                "record_type": "source_stat_observation",
+                "source_kind": "college_football_pbp",
+                "provider_family": provider_family,
+                "extraction_mode": extraction_mode,
+                "stat_scope": "player",
+                "stat_group": "passing",
+            }
+            structural_context.update(overrides.pop("structural_context", {}))
+            return interpret_field(
+                FieldInterpretationRequest(
+                    source_label=label,
+                    context="college_football_pbp",
+                    source_url=source_url,
+                    organization_id=organization_id,
+                    sample_values=["35"],
+                    structural_context=structural_context,
+                    **overrides,
+                )
+            )
+
+        exact = interpret_with()
+        self.assertEqual(exact.status, "recognized")
+        self.assertEqual(exact.canonical_field, "pass_yards")
+        self.assertEqual(exact.confidence, 1.0)
+
+        wrong_group = interpret_with(
+            structural_context={"stat_group": "rushing"},
+        )
+        self.assertEqual(wrong_group.status, "unrecognized")
+
+        wrong_scope = interpret_with(
+            structural_context={"stat_scope": "team"},
+        )
+        self.assertEqual(wrong_scope.status, "unrecognized")
+
+        wrong_provider = interpret_with(
+            structural_context={"provider_family": "prestosports"},
+        )
+        self.assertEqual(wrong_provider.status, "unrecognized")
+
+        wrong_extraction = interpret_with(
+            structural_context={"extraction_mode": "pdf_text_layout"},
+        )
+        self.assertEqual(wrong_extraction.status, "unrecognized")
+
+        wrong_organization = interpret_field(
+            FieldInterpretationRequest(
+                source_label=label,
+                context="college_football_pbp",
+                source_url=source_url,
+                organization_id=f"other-org-{uuid4()}",
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": provider_family,
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                },
+            )
+        )
+        self.assertEqual(wrong_organization.status, "unrecognized")
+
+        wrong_page = interpret_field(
+            FieldInterpretationRequest(
+                source_label=label,
+                context="college_football_pbp",
+                source_url="https://stats.example.edu/sports/football/boxscore/99999",
+                organization_id=organization_id,
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": provider_family,
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                },
+            )
+        )
+        self.assertEqual(wrong_page.status, "unrecognized")
 
 
 if __name__ == "__main__":
