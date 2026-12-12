@@ -105,6 +105,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(sections["scoring_summary"]["rows"][0]["values"][2], "UAPB")
         self.assertEqual(sections["team_statistics"]["rows"][0]["values"][2], "342")
         self.assertEqual(sections["player_statistics"]["rows"][0]["values"][0], "John Smith")
+        self.assertEqual(sections["player_statistics"]["stat_group"], "passing")
         self.assertEqual(sections["drive_summary"]["rows"][0]["values"][3], "Touchdown")
         self.assertEqual(len(report["records"]), 1)
         self.assertEqual(report["records"][0]["description"], "QB pass complete for 12 yards")
@@ -358,6 +359,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {section["section_type"] for section in report["source_sections"]},
             {"scoring_summary", "team_statistics", "player_statistics"},
         )
+        defense_section = next(
+            section for section in report["source_sections"]
+            if section["section_type"] == "player_statistics"
+        )
+        self.assertEqual(defense_section["stat_group"], "defense")
         self.assertEqual(
             report["extraction_mode"], "html_statistical_sections_without_pbp"
         )
