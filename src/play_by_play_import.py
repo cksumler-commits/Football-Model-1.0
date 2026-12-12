@@ -2760,21 +2760,6 @@ def _extract_action_sequence(
         )
         if role is None:
             continue
-        jersey_match = re.search(r"#(\d{1,2})", text[start:end])
-        prior_recovery_for_same_player = bool(
-            jersey_match and re.search(
-                r"\b(?:recovered by|intercepted by|interception by)\b"
-                r"[^#]{0,80}#" + re.escape(jersey_match.group(1)) + r"\b",
-                text[max(0, start - 220):start], re.I,
-            )
-        )
-        blocked_kick_recovery = bool(
-            "blocked" in text.casefold()
-            and re.search(
-                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
-                text, re.I,
-            )
-        )
         subject_action = _first_pbp_subject_action(segment)
         action_type = (
             "fumble" if "fumbled by" in action_prefix else
@@ -2814,12 +2799,38 @@ def _extract_action_sequence(
                 "returner": "return",
             }.get(role, role))
         )
-        if subject_action == "returner":
+        subject_action_roles = {
+            "forced_fumble": {"forced_fumble"},
+            "fumble": {"ball_carrier"},
+            "recovery": {"fumble_recovery"},
+            "interception": {"interceptor", "defensive_returner"},
+            "tackle": {"tackler"},
+            "sack": {"sack_player"},
+            "receiver": {"receiver"},
+            "passer": {"passer"},
+            "ball_carrier": {"ball_carrier"},
+            "returner": {
+                "returner", "kick_returner", "punt_returner",
+                "defensive_returner",
+            },
+        }
+        if subject_action and role in subject_action_roles.get(subject_action, set()):
             action_type = {
-                "kick_returner": "kick_return",
-                "punt_returner": "punt_return",
-                "defensive_returner": "fumble_or_interception_return",
-            }.get(role, "return")
+                "forced_fumble": "forced_fumble",
+                "fumble": "fumble",
+                "recovery": "fumble_recovery",
+                "interception": "interception",
+                "tackle": "tackle",
+                "sack": "sack",
+                "receiver": "reception",
+                "passer": "pass",
+                "ball_carrier": "rush_or_ball_advance",
+                "returner": {
+                    "kick_returner": "kick_return",
+                    "punt_returner": "punt_return",
+                    "defensive_returner": "fumble_or_interception_return",
+                }.get(role, "return"),
+            }[subject_action]
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
             r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
@@ -2846,28 +2857,6 @@ def _extract_action_sequence(
                 "source_player_name": source_name,
                 "participant_role": "interceptor",
                 "side_of_ball": "defense",
-                "yards": None,
-                "field_position": None,
-                "source_context_before": _clean(prefix),
-                "source_context_after": _clean(segment[:180]),
-                "_source_offset": start - 1,
-            })
-        elif (
-            role == "defensive_returner"
-            and prior_recovery_for_same_player
-            and not blocked_kick_recovery
-        ):
-            # One player can recover a fumble and then return it. Preserve both
-            # football actions instead of collapsing the recovery into the
-            # return role merely because the same jersey appears twice.
-            actions.append({
-                "action_sequence": len(actions) + 1,
-                "action_type": "fumble_recovery",
-                "participant_reference": reference,
-                "jersey_number": jersey,
-                "source_player_name": source_name,
-                "participant_role": "fumble_recovery",
-                "side_of_ball": "unknown",
                 "yards": None,
                 "field_position": None,
                 "source_context_before": _clean(prefix),
