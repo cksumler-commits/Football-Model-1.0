@@ -99,6 +99,14 @@ def _build_source_field_audit(records):
                     fields[key]["sample_values"] = list(dict.fromkeys(
                         str(value).strip()[:180] for value in values if str(value).strip()
                     ))[:4]
+        # The full inventory is authoritative. The compact coverage summary
+        # intentionally limits sample tables, so use inventory headers here to
+        # avoid silently omitting unknown columns beyond that display limit.
+        for table in record.get("source_table_inventory") or []:
+            if table.get("section_type") != "unknown":
+                continue
+            for label in table.get("unclassified_headers") or table.get("headers") or []:
+                observe(label, "unknown", table.get("source_table_index"))
         for table in (record.get("source_coverage") or {}).get("unclassified_tables") or []:
             for label in table.get("headers") or []:
                 observe(label, "unknown", table.get("table_index"))
