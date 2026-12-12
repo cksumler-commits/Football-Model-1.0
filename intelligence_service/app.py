@@ -1,4 +1,5 @@
 
+import json
 import re
 from typing import Literal, Optional
 from uuid import UUID
@@ -155,6 +156,13 @@ class RosterImportDecisionRequest(BaseModel):
     reason: Optional[str] = Field(default=None, max_length=1000)
     custom_field_name: Optional[str] = Field(default=None, max_length=80)
     organization_id: Optional[str] = Field(default=None, max_length=128)
+    stat_scope: Optional[Literal["player", "team"]] = None
+    stat_group: Optional[Literal[
+        "passing", "rushing", "receiving", "defense", "punting",
+        "kick_returns", "punt_returns", "kicking", "scoring",
+    ]] = None
+    provider_family: Optional[str] = Field(default=None, max_length=80)
+    extraction_mode: Optional[str] = Field(default=None, max_length=100)
 
 
 class WebsiteMappingResolveRequest(BaseModel):
@@ -492,7 +500,52 @@ def interpret_field(request: FieldInterpretationRequest):
                 else None
             )
             website_mapping_found = False
-            if source_domain:
+            structural = request.structural_context or {}
+            if context == "college_football_pbp" and source_domain:
+                stat_scope = str(structural.get("stat_scope") or "").casefold()
+                stat_group = str(structural.get("stat_group") or "").casefold()
+                provider_family = str(structural.get("provider_family") or "").casefold()
+                extraction_mode = str(structural.get("extraction_mode") or "").casefold()
+                if (
+                    request.organization_id and stat_scope in {"player", "team"}
+                    and stat_group and provider_family and extraction_mode
+                ):
+                    cursor.execute(
+                        """
+                        SELECT stat_code
+                        FROM pbp_stat_mappings
+                        WHERE organization_id = %s
+                          AND source_domain = %s
+                          AND source_path = %s
+                          AND normalized_label = %s
+                          AND provider_family = %s
+                          AND extraction_mode = %s
+                          AND stat_scope = %s
+                          AND stat_group = %s
+                          AND status = 'active'
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """,
+                        (
+                            request.organization_id, source_domain,
+                            urlparse(request.source_url).path or "/",
+                            normalized, provider_family, extraction_mode,
+                            stat_scope, stat_group,
+                        ),
+                    )
+                    pbp_stat_mapping = cursor.fetchone()
+                    if pbp_stat_mapping:
+                        stat_code = pbp_stat_mapping[0]
+                        selected = (None, stat_code, stat_code, context)
+                        status = "recognized"
+                        confidence = 1.0
+                        explanation = (
+                            "Applied an approved PBP stat mapping for the exact "
+                            "organization, provider, extraction mode, page, "
+                            "player/team scope, and stat group."
+                        )
+                        website_mapping_found = True
+            if source_domain and not website_mapping_found:
                 cursor.execute(
                     """
                     SELECT kc.id, kc.knowledge_key, kc.display_name,
@@ -2136,7 +2189,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
             cursor.execute(
                 """
                 SELECT id, source_domain, source_label, batch_id, source_url,
-                       source_value, record_type, context
+                       source_value, record_type, context, evidence
                 FROM roster_import_events
                 WHERE id = ANY(%s)
                 """,
@@ -2145,7 +2198,102 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
             events = cursor.fetchall()
             if len(events) != len(set(request.event_ids)):
                 raise HTTPException(status_code=404, detail="One or more evidence event IDs were not found.")
-            if request.scope in {"website", "page"} and request.decision_type == "map":
+            stat_context_fields = (
+                request.stat_scope, request.stat_group,
+                request.provider_family, request.extraction_mode,
+            )
+            has_stat_context = any(value is not None for value in stat_context_fields)
+            if has_stat_context and (
+                request.context != "college_football_pbp"
+                or request.decision_type != "map"
+                or request.scope != "page"
+                or not all(stat_context_fields)
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Contextual PBP stat mappings require a page-scoped map decision and complete stat/provider context.",
+                )
+
+            if has_stat_context:
+                if not request.organization_id or not request.source_path:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Organization and exact source page are required for reusable PBP stat mappings.",
+                    )
+                if not re.fullmatch(r"[a-z][a-z0-9_]{1,99}", str(request.selected_field or "")):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="selected_field must be a canonical stat code.",
+                    )
+                domains = {row[1] for row in events}
+                labels = {normalize_label(row[2]) for row in events}
+                paths = {
+                    (urlparse(str(row[4] or "")).path or "/")
+                    for row in events
+                }
+                if (
+                    len(domains) != 1 or None in domains
+                    or len(labels) != 1 or len(paths) != 1
+                    or next(iter(paths)) != request.source_path
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Reusable PBP stat mapping evidence must come from one exact page, domain, and source label.",
+                    )
+                if any(
+                    row[6] != "source_stat_observation"
+                    or row[7] != "college_football_pbp"
+                    for row in events
+                ):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Only PBP source-stat evidence can create contextual PBP stat mappings.",
+                    )
+                for event in events:
+                    evidence = event[8]
+                    if isinstance(evidence, str):
+                        try:
+                            evidence = json.loads(evidence)
+                        except (TypeError, ValueError):
+                            evidence = {}
+                    if (
+                        not isinstance(evidence, dict)
+                        or evidence.get("stat_scope") != request.stat_scope
+                        or evidence.get("stat_group") != request.stat_group
+                        or evidence.get("provider_family") != request.provider_family
+                        or evidence.get("extraction_mode") != request.extraction_mode
+                    ):
+                        raise HTTPException(
+                            status_code=422,
+                            detail="The selected stat/provider context does not match the submitted evidence.",
+                        )
+                cursor.execute(
+                    """
+                    INSERT INTO pbp_stat_mappings (
+                        organization_id, source_domain, source_path,
+                        source_label, normalized_label, provider_family,
+                        extraction_mode, stat_scope, stat_group, stat_code
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (
+                        organization_id, source_domain, source_path,
+                        normalized_label, provider_family, extraction_mode,
+                        stat_scope, stat_group
+                    )
+                    DO UPDATE SET source_label = EXCLUDED.source_label,
+                                  stat_code = EXCLUDED.stat_code,
+                                  status = 'active',
+                                  updated_at = NOW()
+                    """,
+                    (
+                        request.organization_id, next(iter(domains)),
+                        request.source_path, events[0][2], next(iter(labels)),
+                        request.provider_family, request.extraction_mode,
+                        request.stat_scope, request.stat_group,
+                        request.selected_field,
+                    ),
+                )
+            elif request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
                 labels = {normalize_label(row[2]) for row in events}
                 if len(domains) != 1 or None in domains or len(labels) != 1:
