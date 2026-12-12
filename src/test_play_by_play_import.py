@@ -507,6 +507,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(archived, pdf_bytes)
         self.assertEqual(len(fingerprint), 64)
         self.assertEqual(metadata["capture_method"], "original_website_pdf_bytes")
+        self.assertEqual(
+            metadata["section_index"][0]["section_type"], "play_by_play"
+        )
 
     def test_compact_gamebook_pbp_rows_keep_down_distance_yardline_and_quarter(self):
         report = parse_clipboard_text_with_report(
