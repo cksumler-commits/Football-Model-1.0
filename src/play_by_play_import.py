@@ -1663,9 +1663,9 @@ def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
                 for key, value in node.items():
                     section_type = _classify_embedded_json_section(key)
                     if (
-                        section_type != "unknown"
-                        and isinstance(value, list)
+                        isinstance(value, list)
                         and value
+                        and any(isinstance(item, Mapping) for item in value[:100])
                         and all(isinstance(item, Mapping) for item in value[:100])
                     ):
                         section_key = (script_index, tuple(path), str(key))
@@ -1676,28 +1676,66 @@ def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
                                 for item in value[:100]
                                 for field in item.keys()
                             ))
-                            sections.append({
-                                "section_type": section_type,
-                                "stat_group": _classify_website_stat_group(
-                                    str(key), "", headers
+                            classified = section_type != "unknown"
+                            preview_rows = [
+                                {
+                                    "source_row_index": row_index,
+                                    "values": [
+                                        _json_value_name(item.get(header))
+                                        or item.get(header)
+                                        for header in headers
+                                    ],
+                                    "source_field_values": dict(item),
+                                }
+                                for row_index, item in enumerate(value, start=1)
+                            ]
+                            section_path = list(path) + [str(key)]
+                            inventory.append({
+                                "script_index": script_index,
+                                "script_id": script_id or None,
+                                "script_type": script_type or None,
+                                "status": (
+                                    "structured_section_classified"
+                                    if classified else "structured_section_unclassified"
                                 ),
-                                "source_json_script_index": script_index,
-                                "source_json_path": list(path) + [str(key)],
-                                "headers": headers,
-                                "rows": [
+                                "section_type": (
+                                    section_type if classified else "unclassified_embedded_data"
+                                ),
+                                "source_key": str(key),
+                                "source_json_path": section_path,
+                                "row_count": len(value),
+                                "column_count": len(headers),
+                                "headers": headers[:80],
+                                "sample_rows": [
                                     {
-                                        "source_row_index": row_index,
+                                        "source_row_index": row["source_row_index"],
                                         "values": [
-                                            _json_value_name(item.get(header))
-                                            or item.get(header)
-                                            for header in headers
+                                            str(item)[:180] if item is not None else None
+                                            for item in row["values"][:16]
                                         ],
-                                        "source_field_values": dict(item),
                                     }
-                                    for row_index, item in enumerate(value, start=1)
+                                    for row in preview_rows[:3]
                                 ],
+                                "source_url": source_url,
+                            })
+                            sections.append({
+                                "section_type": (
+                                    section_type if classified else "unclassified_embedded_data"
+                                ),
+                                "stat_group": (
+                                    _classify_website_stat_group(str(key), "", headers)
+                                    if classified else None
+                                ),
+                                "title": str(key),
+                                "source_json_script_index": script_index,
+                                "source_json_path": section_path,
+                                "headers": headers,
+                                "rows": preview_rows,
+                                "row_count": len(value),
                                 "extraction_status": "raw_section_extracted",
-                                "interpretation_status": "unreconciled",
+                                "interpretation_status": (
+                                    "unreconciled" if classified else "unclassified"
+                                ),
                             })
                     if isinstance(value, (Mapping, list)):
                         walk(value, path + (str(key),), depth + 1)
@@ -1707,6 +1745,18 @@ def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
                         walk(item, path + (index,), depth + 1)
 
         walk(parsed, (script_id or f"script-{script_index}",))
+    for item in inventory:
+        if item.get("status") == "json_parsed":
+            item["structured_sections_discovered"] = sum(
+                1 for section in inventory
+                if section.get("script_index") == item.get("script_index")
+                and section.get("status", "").startswith("structured_section_")
+            )
+            item["unclassified_structured_sections"] = sum(
+                1 for section in inventory
+                if section.get("script_index") == item.get("script_index")
+                and section.get("status") == "structured_section_unclassified"
+            )
     return play_records, sections, inventory
 
 
