@@ -69,9 +69,9 @@ class PbpIntelligenceReviewDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
             "Review unfamiliar source labels. Approved play-by-play field mappings "
-            "can be saved to the source page. Stat mappings are page-scoped only "
-            "when the label is unique to one player/team stat group; otherwise "
-            "the decision is limited to this evidence batch."
+            "can be saved to the source page. Stat decisions are kept to this "
+            "evidence batch because the shared mapping schema does not yet store "
+            "player/team stat-group scope."
         ))
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([
@@ -109,8 +109,9 @@ class PbpIntelligenceReviewDialog(QDialog):
         layout.addLayout(action_row)
 
         self._populate_rows()
-        self.save_button.setEnabled(bool(self.review_rows))
-        self.reject_button.setEnabled(bool(self.review_rows))
+        has_central_evidence = any(row["event_ids"] for row in self.review_rows)
+        self.save_button.setEnabled(has_central_evidence)
+        self.reject_button.setEnabled(has_central_evidence)
 
     def _append_review_row(self, kind, review, evidence_items):
         label = str(review.get("source_label") or "").strip()
