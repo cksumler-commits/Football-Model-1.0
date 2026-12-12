@@ -2678,6 +2678,30 @@ _PBP_ACTION_TERMS = {
 }
 
 
+_PBP_SUBJECT_ACTION_TERMS = (
+    ("forced_fumble", r"\\b(?:forces? (?:the )?fumble|forced the ball loose|caused the fumble)\\b"),
+    ("fumble", r"\\b(?:fumbles?|loses the ball|lost the ball|coughs? up the ball)\\b"),
+    ("recovery", r"\\brecovers? (?:the )?(?:fumble|ball)\\b"),
+    ("interception", r"\\b(?:intercepts?|picks? off)\\b"),
+    ("tackle", r"\\b(?:tackles?|brings? down|stops?|wraps? up)\\b"),
+    ("sack", r"\\bsacks?\\b"),
+    ("receiver", r"\\b(?:catches?|caught|receives?|reels? in)\\b"),
+    ("passer", r"\\b(?:passes?|throws?|threw)\\b"),
+    ("ball_carrier", r"\\b(?:rushes?|runs?|ran|scrambles?)\\b"),
+    ("returner", r"\\breturns?\\b"),
+)
+
+
+def _first_pbp_subject_action(text: str) -> str | None:
+    """Find the first predicate attached to a player-name subject."""
+    matches = []
+    for category, pattern in _PBP_SUBJECT_ACTION_TERMS:
+        match = re.search(pattern, text, re.I)
+        if match:
+            matches.append((match.start(), category))
+    return min(matches, default=(None, None))[1]
+
+
 def _has_pbp_action_term(category: str, text: str) -> bool:
     """Recognize a football phrase family inside the supplied local text span."""
     return any(
@@ -3011,6 +3035,31 @@ def _infer_participant_role(
             else "offense"
         )
         return "lateral_receiver", lateral_side
+
+    # Also read active-voice provider sentences where the player is the
+    # grammatical subject and the action follows the name (e.g. "Smith
+    # fumbles", "Jones recovers the ball", or "Williams intercepts").
+    subject_action = _first_pbp_subject_action(suffix)
+    if subject_action == "forced_fumble":
+        return "forced_fumble", "defense"
+    if subject_action == "fumble":
+        return "ball_carrier", "offense"
+    if subject_action == "recovery":
+        return "fumble_recovery", "unknown"
+    if subject_action == "interception":
+        return "interceptor", "defense"
+    if subject_action == "tackle":
+        return "tackler", "defense"
+    if subject_action == "sack":
+        return "sack_player", "defense"
+    if subject_action == "receiver":
+        return "receiver", "offense"
+    if subject_action == "passer":
+        return "passer", "offense"
+    if subject_action == "ball_carrier":
+        return "ball_carrier", "offense"
+    if subject_action == "returner":
+        return "returner", "special_teams"
 
     # The role-specific prefix is bounded by the prior player mention.
     # When multiple action phrases occur before this player, the last one is
