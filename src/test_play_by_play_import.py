@@ -3467,6 +3467,46 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_active_voice_name_only_actions_use_game_roster_context(self):
+        description = (
+            "John Smith rushes for 8 yards. John Smith fumbles, "
+            "forced by Ben Thomas, recovered by David Jones at SCST41."
+        )
+        participants = [
+            {
+                "player_id": 101, "full_name": "John Smith",
+                "first_name": "John", "last_name": "Smith",
+                "jersey_number_snapshot": "22", "team_id": 1,
+                "team_name": "SCST",
+            },
+            {
+                "player_id": 102, "full_name": "Ben Thomas",
+                "first_name": "Ben", "last_name": "Thomas",
+                "jersey_number_snapshot": "25", "team_id": 2,
+                "team_name": "SCAR",
+            },
+            {
+                "player_id": 103, "full_name": "David Jones",
+                "first_name": "David", "last_name": "Jones",
+                "jersey_number_snapshot": "17", "team_id": 2,
+                "team_name": "SCAR",
+            },
+        ]
+        event = normalize_events([{"description": description}])[0]
+        payload = _event_payload(event, participants=participants)
+        roles = {
+            (item["source_player_name"], item["participant_role"])
+            for item in payload["action_sequence"]
+            if item.get("source_player_name")
+        }
+        self.assertIn(("John Smith", "ball_carrier"), roles)
+        self.assertIn(("Ben Thomas", "forced_fumble"), roles)
+        self.assertIn(("David Jones", "fumble_recovery"), roles)
+        self.assertEqual(
+            payload["sentence_structure"]["primary_subject"]["source_player_name"],
+            "John Smith",
+        )
+
     def test_sentence_structure_combines_subject_terminal_and_transition_context(self):
         description = (
             "2-7 ETA13 (13:08) No Huddle-Shotgun #12 M.Grant "
