@@ -4119,8 +4119,10 @@ _TEAM_STAT_HEADER_CODES = {
     "blocked kicks": "blocked_kicks",
     "third down attempts": "third_down_attempts",
     "third down conversions": "third_down_conversions",
+    "thirddown conversions": "third_down_conversions",
     "fourth down attempts": "fourth_down_attempts",
     "fourth down conversions": "fourth_down_conversions",
+    "fourthdown conversions": "fourth_down_conversions",
 }
 
 
@@ -4244,11 +4246,19 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("fumble_return_yards_team", "Fumble Return Yards"),
         ("fumble_return_touchdowns_team", "Fumble Return Touchdowns"),
     ),
-    ("team", None, "third down conversions"): (
+    ("team", None, "third down efficiency"): (
         ("third_down_conversions", "Third Down Conversions"),
         ("third_down_attempts", "Third Down Attempts"),
     ),
-    ("team", None, "fourth down conversions"): (
+    ("team", None, "thirddown conversions"): (
+        ("third_down_conversions", "Third Down Conversions"),
+        ("third_down_attempts", "Third Down Attempts"),
+    ),
+    ("team", None, "fourth down efficiency"): (
+        ("fourth_down_conversions", "Fourth Down Conversions"),
+        ("fourth_down_attempts", "Fourth Down Attempts"),
+    ),
+    ("team", None, "fourthdown conversions"): (
         ("fourth_down_conversions", "Fourth Down Conversions"),
         ("fourth_down_attempts", "Fourth Down Attempts"),
     ),
@@ -4302,7 +4312,7 @@ def _source_stat_components(stat_group, stat_scope, header, raw_value):
         if missing:
             parts = [None] * len(spec)
         else:
-            number = r"[+-]?\d+(?:\.\d+)?"
+            number = r"\d+(?:\.\d+)?"
             primary_value = re.sub(
                 r"\s*\(\s*[+-]?\d+(?:\.\d+)?\s*%\s*\)\s*$",
                 "",
