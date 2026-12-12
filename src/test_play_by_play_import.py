@@ -2257,6 +2257,35 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(roles_by_player["J.Smith"], "kick_blocker")
         self.assertEqual(roles_by_player["T.Carter"], "kick_recovery")
 
+        unattributed = _extract_action_sequence(
+            "Punt blocked by defense and recovered by offense"
+        )
+        self.assertEqual(
+            [item["action_type"] for item in unattributed],
+            ["blocked_kick", "blocked_kick_recovery"],
+        )
+
+        blocked_then_fumbled = (
+            "Punt blocked by #44 J.Smith, recovered by #21 T.Carter, "
+            "then fumbled by #21 T.Carter and recovered by #55 D.Williams"
+        )
+        compound_actions = _extract_action_sequence(blocked_then_fumbled)
+        self.assertEqual(
+            [item["action_type"] for item in compound_actions],
+            [
+                "blocked_kick", "blocked_kick_recovery",
+                "fumble", "fumble_recovery",
+            ],
+        )
+        compound_roles = {
+            (item["source_player_name"], item["participant_role"])
+            for item in compound_actions
+            if item["source_player_name"]
+        }
+        self.assertIn(("J.Smith", "kick_blocker"), compound_roles)
+        self.assertIn(("T.Carter", "fumbler"), compound_roles)
+        self.assertIn(("D.Williams", "fumble_recovery"), compound_roles)
+
     def test_kickoff_and_punt_returns_use_specific_participant_roles(self):
         kickoff = (
             "Kickoff by #1 K.Kicker 65 yards to #21 T.Carter return 5 yards"
