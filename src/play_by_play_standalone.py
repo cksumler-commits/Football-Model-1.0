@@ -133,15 +133,18 @@ def _build_source_field_audit(records):
         if section_type in {"unknown", "unclassified_embedded_data"}:
             status = "unresolved"
             target = None
+        elif section_type != "play_by_play":
+            # A familiar label such as "Down" inside a drive, timeline,
+            # metadata, or statistics table is not automatically a PBP field.
+            # Keep non-play sections typed and prevent false canonical mapping.
+            status = "retained_structured"
+            target = f"source_sections.{section_type}"
         elif destination:
             status = "mapped"
             target = destination
-        elif section_type == "play_by_play":
+        else:
             status = "unmapped_play_field"
             target = "source_field_values"
-        else:
-            status = "retained_structured"
-            target = f"source_sections.{section_type}"
         results.append({
             **item,
             "status": status,
