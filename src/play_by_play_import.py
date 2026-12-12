@@ -1081,11 +1081,17 @@ def _infer_website_stat_group_from_headers(headers, section_type=None):
         return "kick_returns"
     if keys & {"punt returns", "pr"}:
         return "punt_returns"
-    if keys & {"rec", "receptions"} and keys & {"tgt", "tgts", "targets"}:
+    if keys & {"rec", "receptions"} and keys & {
+        "tgt", "tgts", "targets", "yds", "yards", "td",
+    }:
         return "receiving"
     if keys & {"car", "carries", "rush attempts", "rush"}:
         return "rushing"
-    if keys & {"cmp", "comp", "completions"} and "att" in keys and keys & {"int", "ints", "interceptions"}:
+    if (
+        keys & {"cmp", "comp", "completions"}
+        and "att" in keys
+        and keys & {"yds", "yards", "td", "int", "ints", "interceptions"}
+    ):
         return "passing"
     return None
 
