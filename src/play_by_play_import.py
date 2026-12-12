@@ -6954,11 +6954,20 @@ def create_import_batch(
                                 "game_player_participation_id": resolved_player["participation_id"],
                                 "confidence": 0.98 if not resolved_player.get("created_new_identity") else 0.9,
                                 "notes": (
-                                    "Automatically matched existing player and confirmed team-season "
-                                    "membership from source evidence."
-                                    if not resolved_player.get("created_new_identity")
-                                    else "Automatically created and roster-added from a credited PBP "
-                                    "participant; identity flagged for verification."
+                                    (
+                                        "Automatically matched existing player and confirmed team-season "
+                                        "membership from source evidence."
+                                        if not resolved_player.get("created_new_identity")
+                                        else "Automatically created and roster-added from a credited PBP "
+                                        "participant; identity flagged for verification."
+                                    )
+                                    + (
+                                        " Role inferred from trailing parenthetical defender group; "
+                                        "verify before statistical credit."
+                                        if candidate.get("role_evidence")
+                                        == "trailing_parenthetical_defender_group"
+                                        else ""
+                                    )
                                 ),
                             })
                         elif resolved_player:
