@@ -3248,11 +3248,47 @@ def fetch_website_records(
             + detail
         ) from error
 
+    captured_json_documents = []
+    captured_json_bytes = 0
+
+    def capture_json_response(response):
+        nonlocal captured_json_bytes
+        if len(captured_json_documents) >= 40 or captured_json_bytes >= 20_000_000:
+            return
+        try:
+            response_url = _clean(response.url)
+            if not response_url.startswith(("http://", "https://")):
+                return
+            if response.status >= 400:
+                return
+            content_type = _clean(response.headers.get("content-type", "")).casefold()
+            if "json" not in content_type:
+                return
+            if not re.search(
+                r"(?:play|game|stat|score|football|event|live|pbp|drive|box|api)",
+                response_url,
+                re.I,
+            ):
+                return
+            body = response.body()
+            if not body or len(body) > 8_000_000:
+                return
+            captured_json_bytes += len(body)
+            captured_json_documents.append({
+                "url": response_url,
+                "content_type": content_type,
+                "body": bytes(body),
+            })
+        except Exception:
+            # A response may be evicted or cancelled before its body is read.
+            return
+
     try:
         with sync_playwright() as playwright:
             _check_import_cancelled(cancel_callback)
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
+            page.on("response", capture_json_response)
             page.goto(
                 normalized_url,
                 wait_until="domcontentloaded",
@@ -3347,6 +3383,34 @@ def fetch_website_records(
                     parent_page_url=normalized_url,
                 )
                 rendered_records.extend(document_records)
+
+            # Some providers keep the visible page shell empty and load the
+            # actual game feed from a public JSON endpoint. Parse those
+            # responses through the same embedded-data adapter as script JSON.
+            for json_index, json_document in enumerate(captured_json_documents):
+                _check_import_cancelled(cancel_callback)
+                try:
+                    json_payload = json.loads(json_document["body"].decode("utf-8"))
+                    json_html = (
+                        '<html><body><script type="application/json" id="captured-game-data">'
+                        + json.dumps(json_payload, ensure_ascii=False)
+                        + "</script></body></html>"
+                    )
+                    json_records = parse_website_html(
+                        json_html,
+                        cancel_callback=cancel_callback,
+                        source_url=json_document["url"],
+                    )
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    continue
+                for record in json_records:
+                    record["source_extraction_method"] = "network_json_endpoint"
+                    record["source_json_response_url"] = json_document["url"]
+                    record["source_json_response_index"] = json_index
+                    record["source_parent_page_url"] = normalized_url
+                    record["source_json_content_type"] = json_document["content_type"]
+                rendered_records.extend(json_records)
+
             if rendered_records:
                 return _merge_website_record_sets(static_records, rendered_records)
             if static_records and recognizable_static_event:
