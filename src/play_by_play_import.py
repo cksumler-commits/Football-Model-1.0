@@ -1714,6 +1714,8 @@ def _prepare_source_document(
             raw = next(iter(pdf_sources))
             metadata["capture_method"] = "original_website_pdf_bytes"
             metadata["representations"] = ["source_pdf_bytes"]
+            if records and records[0].get("source_sections"):
+                metadata["section_index"] = records[0]["source_sections"]
             return raw, hashlib.sha256(raw).hexdigest(), metadata
 
         representations: dict[str, Any] = {}
