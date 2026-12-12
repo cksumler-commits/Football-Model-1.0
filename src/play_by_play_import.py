@@ -2416,26 +2416,41 @@ def _parse_website_text_fallback(html: str, cancel_callback=None, source_url: st
     return _attach_source_coverage(records, report, extraction_mode="html_text_fallback")
 
 
+def _website_record_origin(record: Mapping[str, Any]) -> str:
+    """Identify the exact page/frame before comparing otherwise similar rows."""
+    frame_kind = _clean(record.get("source_frame_kind")).casefold()
+    if frame_kind == "embedded_frame":
+        source = _clean(record.get("source_frame_url") or record.get("source_url"))
+        return "frame:" + source.rstrip("/")
+    source = _clean(
+        record.get("source_parent_page_url")
+        or record.get("source_url")
+        or record.get("source_frame_url")
+    )
+    return "page:" + source.rstrip("/") if source else ""
+
+
 def _merge_website_record_sets(
     static_records: list[dict[str, Any]],
     rendered_records: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Merge static/rendered copies only when identity evidence is strong."""
+    """Merge static/rendered copies only within the same source page or frame."""
     merged: dict[tuple[Any, ...], dict[str, Any]] = {}
     unkeyed: list[dict[str, Any]] = []
     for record in [*rendered_records, *static_records]:
         description = _clean(record.get("description")).casefold()
         table_index = record.get("source_table_index")
         row_index = record.get("source_row_index")
+        origin = _website_record_origin(record)
         if description and _clean(record.get("clock")):
             key = (
-                "event", _clean(record.get("quarter")),
+                "event", origin, _clean(record.get("quarter")),
                 _clean(record.get("clock")), _clean(record.get("down")),
                 _clean(record.get("distance")),
                 _clean(record.get("possession_team_name")).casefold(), description,
             )
         elif table_index is not None and row_index is not None:
-            key = ("locator", table_index, row_index, description)
+            key = ("locator", origin, table_index, row_index, description)
         else:
             # Same description without a reliable clock/locator is not proof
             # of duplication. Preserve both rows rather than deleting plays.
