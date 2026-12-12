@@ -2907,7 +2907,22 @@ def _infer_participant_role(
     open_parenthesis = description.rfind("(", 0, start)
     close_parenthesis = description.find(")", end)
     if open_parenthesis >= 0 and close_parenthesis >= end:
-        play_text_before_group = description[:open_parenthesis].casefold()
+        # Restrict the trailing defender group to the most recent action
+        # clause. Looking at the entire play would let an earlier sack
+        # misclassify the tacklers after a later fumble return.
+        preceding_text = description[:open_parenthesis]
+        action_starts = list(re.finditer(
+            r"\\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass(?:es|ed)?|"
+            r"sacked?|return(?:ed)?|punt(?:s|ed)?|kickoff|"
+            r"fumble(?:s|d)?|intercept(?:ed|ion)|recovered)\\b",
+            preceding_text,
+            re.I,
+        ))
+        local_action_start = (
+            action_starts[-1].start()
+            if action_starts else max(0, open_parenthesis - 180)
+        )
+        play_text_before_group = preceding_text[local_action_start:].casefold()
         if re.search(r"\bsacked?\b", play_text_before_group, re.I):
             if prior_mentions and prior_mentions[-1]["start"] > open_parenthesis:
                 prior_role, _prior_side = _infer_participant_role(
