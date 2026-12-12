@@ -1426,6 +1426,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(classify_event("Team timeout"), EVENT_TIMEOUT)
         self.assertEqual(classify_event("No play, holding on offense"), EVENT_NO_PLAY)
         self.assertEqual(
+            classify_event("No play - holding on the punt"),
+            EVENT_NO_PLAY,
+        )
+        self.assertEqual(
+            classify_event("No play - false start before kickoff"),
+            EVENT_NO_PLAY,
+        )
+        self.assertEqual(
+            classify_event("No play - illegal formation on field goal attempt"),
+            EVENT_NO_PLAY,
+        )
+        self.assertEqual(
             classify_event("QB pass complete for 12 yards"),
             EVENT_SCRIMMAGE,
         )
