@@ -490,6 +490,7 @@ class PbpWorkbenchWidget(QWidget):
             "scrimmage", "kickoff", "punt", "field_goal", "try",
         }]
         timeline = [event for event in self.events if event not in plays]
+        participant_candidates = self._source_player_candidates()
         self.plays_table.setRowCount(0)
         for event in plays:
             roles = self._participant_roles_for_event(event, participant_candidates)
