@@ -47,6 +47,8 @@ from play_by_play_import import (
     _classify_website_table_section,
     _extract_pdf_team_statistics_layout,
     decode_source_document,
+    preview_legacy_source_document_compaction,
+    backfill_legacy_source_documents,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
@@ -4111,6 +4113,87 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         }
         self.assertIn(("8", "ball_carrier"), roles)
         self.assertIn(("21", "fumble_recovery"), roles)
+
+
+class _MaintenanceCursor:
+    def __init__(self, rows=None):
+        self.rows = list(rows or [])
+        self.query = ""
+        self.params = None
+
+    def execute(self, query, params=None):
+        self.query = query
+        self.params = params
+
+    def fetchall(self):
+        return self.rows
+
+
+class _MaintenanceConnection:
+    def __init__(self, rows=None):
+        self.test_cursor = _MaintenanceCursor(rows)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return False
+
+    def cursor(self):
+        return self.test_cursor
+
+
+class PbpStorageMaintenanceTests(unittest.TestCase):
+    def test_preview_scopes_payload_aggregation_to_eligible_org_batches(self):
+        connection = _MaintenanceConnection([
+            (7, "website", None, 1104, 1106, 100, 200, 300, None)
+        ])
+        result = preview_legacy_source_document_compaction(
+            lambda: connection, organization_id=1, limit=1000
+        )
+
+        self.assertEqual(connection.test_cursor.params, (1, 500))
+        self.assertIn("WITH eligible_batches AS", connection.test_cursor.query)
+        self.assertIn(
+            "JOIN eligible_batches eb ON eb.id = sr.import_batch_id",
+            connection.test_cursor.query,
+        )
+        self.assertIn(
+            "JOIN eligible_batches eb ON eb.id = r.import_batch_id",
+            connection.test_cursor.query,
+        )
+        self.assertEqual(result[0]["batch_id"], 7)
+        self.assertEqual(result[0]["estimated_payload_bytes"], 600)
+
+    def test_selected_batch_must_be_eligible_in_active_organization(self):
+        connection = _MaintenanceConnection(rows=[])
+        with self.assertRaisesRegex(ValueError, "not eligible"):
+            backfill_legacy_source_documents(
+                lambda: connection,
+                organization_id=1,
+                batch_ids=[7],
+            )
+
+        self.assertIn("id = ANY(%s::integer[])", connection.test_cursor.query)
+        self.assertEqual(
+            connection.test_cursor.params,
+            (1, 1, [7], [7], 1),
+        )
+
+    def test_selected_batch_ids_are_bounded_and_positive(self):
+        connection = _MaintenanceConnection(rows=[])
+        with self.assertRaisesRegex(ValueError, "positive"):
+            backfill_legacy_source_documents(
+                lambda: connection,
+                organization_id=1,
+                batch_ids=[0],
+            )
+        with self.assertRaisesRegex(ValueError, "no more than 25"):
+            backfill_legacy_source_documents(
+                lambda: connection,
+                organization_id=1,
+                batch_ids=list(range(1, 27)),
+            )
 
 
 if __name__ == "__main__":
