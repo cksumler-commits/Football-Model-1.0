@@ -734,6 +734,88 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertGreaterEqual(result["confidence"], 0.55)
                 self.assertTrue(result["evidence"])
 
+    def test_real_school_source_matrix_spans_fcs_g5_dii_and_power_four(self):
+        cases = [
+            (
+                "FCS SIDEARM — UAPB",
+                "https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145",
+                '<script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
+                "Group of Five SIDEARM — Coastal Carolina",
+                "https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171",
+                '<script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
+                "Division II SIDEARM — Fort Valley State",
+                "https://fvsusports.com/sports/football/stats/2026/tuskegee-university/boxscore/4369",
+                '<script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
+                "Power Four WMT Digital — Clemson",
+                "https://clemsontigers.com/sports/football/",
+                '<footer><a href="https://wmt.digital/">Powered by WMT Digital</a></footer>',
+                "wmt_digital",
+            ),
+            (
+                "PrestoSports StatView",
+                "https://prestolivestats.com/trsxf0cbff3yjwgx/wc44999hn4kqia3y",
+                "",
+                "prestosports",
+            ),
+        ]
+        for label, url, html, expected in cases:
+            with self.subTest(source=label):
+                result = detect_website_provider(html, url)
+                self.assertEqual(result["provider_family"], expected)
+                self.assertTrue(result["evidence"])
+
+    def test_fvsu_division_two_style_box_score_tables_are_retained_as_sections(self):
+        # Table labels and values reflect the official Fort Valley State vs.
+        # Tuskegee 2026 box score; the source uses a SIDEARM school domain.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/main.js"></script>
+        </head><body>
+          <h2>Scoring Summary</h2>
+          <table id="scoring">
+            <tr><th>Qtr. - Time</th><th>Qtr</th><th>Time</th><th>Scoring Play</th><th>TUS</th><th>FVS</th></tr>
+            <tr><td>4th - 00:00</td><td>4th</td><td>00:00</td><td>TUS - Ryans,Lorcan 35 yd field goal</td><td>24</td><td>23</td></tr>
+          </table>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>TUS</th><th>FVS</th></tr>
+            <tr><td>First Downs</td><td>8</td><td>18</td></tr>
+            <tr><td>Comp.-Att.-Int.</td><td>7-12-0</td><td>18-22-0</td></tr>
+            <tr><td>Penalties - Yds.</td><td>6-54</td><td>0-0</td></tr>
+            <tr><td>3rd. Down Conv.</td><td>1 of 8</td><td>7 of 12</td></tr>
+            <tr><td>Sacks: Total - Yds.</td><td>1-5</td><td>0-0</td></tr>
+          </table>
+          <h2>Play-by-Play</h2>
+          <table id="pbp">
+            <tr><th>Quarter</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>15:00</td><td>1</td><td>10</td><td>Kyle Keese kickoff 35 yards to CAU30</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://fvsusports.com/sports/football/stats/2026/tuskegee-university/boxscore/4369",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        sections = {item["section_type"]: item for item in report["source_sections"]}
+        self.assertIn("team_statistics", sections)
+        self.assertIn("scoring_summary", sections)
+        self.assertEqual(
+            sections["team_statistics"]["rows"][1]["values"],
+            ["Comp.-Att.-Int.", "7-12-0", "18-22-0"],
+        )
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["description"], "Kyle Keese kickoff 35 yards to CAU30")
+
     def test_prestosports_is_detected_from_embedded_statview_iframe(self):
         result = detect_website_provider(
             '<html><body><iframe src="https://prestolivestats.com/abc123/game456"></iframe></body></html>',
