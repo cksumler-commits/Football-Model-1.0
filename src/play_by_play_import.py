@@ -5365,6 +5365,17 @@ def map_source_stat_observations(
         raise ValueError("A source statistic label is required.")
     if not header_signature:
         raise ValueError("The source table header signature is required for a safe mapping.")
+    if source_table_index is None:
+        raise ValueError(
+            "The source table could not be uniquely identified; a reviewed mapping "
+            "cannot be applied across potentially different tables."
+        )
+    try:
+        source_table_index = int(source_table_index)
+    except (TypeError, ValueError) as error:
+        raise ValueError("The source table identity is invalid.") from error
+    if source_table_index < 0:
+        raise ValueError("The source table identity is invalid.")
     if stat.scope != scope:
         raise ValueError(
             f"{stat.label} is a {stat.scope}-scope statistic, not a {scope}-scope statistic."
