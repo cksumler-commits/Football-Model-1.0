@@ -412,10 +412,10 @@ class PbpWorkbenchWidget(QWidget):
                     if event.get("source_record", {}).get("drive_context")]
         unresolved = [event for event in self.events
                       if (event.get("football_signals") or {}).get("possession_status")
-                      in {
+                      in (
                           ["possible_change_unconfirmed"],
                           ["recovery_or_interception_evidence_present"],
-                      }]
+                      )]
         lines = [
             "DRIVE / POSSESSION VIEW",
             "",
