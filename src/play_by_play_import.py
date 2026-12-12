@@ -767,7 +767,9 @@ _WEBSITE_PROVIDER_FAMILIES = {
     "wmt_digital": {
         "label": "WMT Digital",
         "kind": "website_platform",
-        "domains": ("wmt.digital",),
+        # Clemson's official site is WMT Digital; its game-book PDFs are
+        # served from a separate data subdomain without the CMS footer.
+        "domains": ("wmt.digital", "clemsontigers.com", "data.clemsontigers.com"),
         "signatures": ("wmt digital", "astra cms", "wmt.digital"),
     },
     "statbroadcast": {
