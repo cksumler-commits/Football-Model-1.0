@@ -850,6 +850,134 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     return records
 
 
+
+def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
+    """Extract every PDF page; use OCR when selectable text is unavailable."""
+    try:
+        import fitz
+    except ImportError as error:
+        raise RuntimeError(
+            "PDF import requires PyMuPDF. Install the project's PDF dependencies."
+        ) from error
+
+    _check_import_cancelled(cancel_callback)
+    pdf_bytes = bytes(data or b"")
+    if not pdf_bytes.startswith(b"%PDF"):
+        raise ValueError("The website response is not a valid PDF document.")
+
+    document = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        document_page_count = len(document)
+    except TypeError:
+        document_page_count = sum(1 for _page in document)
+    records: list[dict[str, Any]] = []
+    page_texts: list[tuple[int, str]] = []
+    pages_with_play_rows: list[int] = []
+    unreadable_pages: list[int] = []
+    try:
+        for page_number, page in enumerate(document, start=1):
+            _check_import_cancelled(cancel_callback)
+            page_text = page.get_text("text") or ""
+            page_extraction_mode = "pdf_text"
+            if not _clean(page_text):
+                try:
+                    import pytesseract
+                    from PIL import Image
+                    import io
+
+                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+                    page_text = pytesseract.image_to_string(image) or ""
+                    if _clean(page_text):
+                        page_extraction_mode = "pdf_ocr"
+                except Exception:
+                    page_text = ""
+
+            if not _clean(page_text):
+                unreadable_pages.append(page_number)
+                continue
+
+            page_texts.append((page_number, page_text))
+            try:
+                report = parse_clipboard_text_with_report(
+                    page_text, cancel_callback=cancel_callback
+                )
+            except ValueError:
+                # A readable PDF page can contain a title, box score, or
+                # administrative note without containing any play rows.
+                report = {"records": []}
+            page_records = report["records"]
+            if page_records:
+                pages_with_play_rows.append(page_number)
+            else:
+                # A readable page with no recognized play row is still part
+                # of the imported source. Stage it as an unknown review item
+                # rather than silently dropping it or inventing a play.
+                page_records = [{
+                    "description": _clean(page_text)[:1200] or f"Readable PDF page {page_number}",
+                    "source_text": page_text,
+                    "source_sequence": str(len(records) + 1),
+                    "event_type": EVENT_UNKNOWN,
+                    "record_kind": "source_page_context",
+                    "extraction_status": "readable_unclassified_page",
+                }]
+            for record in page_records:
+                _check_import_cancelled(cancel_callback)
+                record["source_page"] = page_number
+                record["source_extraction_mode"] = page_extraction_mode
+                record["source_page_text"] = page_text
+                record["source_document_text"] = page_text
+                record["source_text"] = record.get("source_text") or record.get("description", "")
+                record["source_line_start"] = record.get("source_line_start")
+                record["source_line_end"] = record.get("source_line_end")
+                records.append(record)
+    finally:
+        document.close()
+
+    if unreadable_pages:
+        pages = ", ".join(str(page) for page in unreadable_pages)
+        raise ValueError(
+            "The PDF contains pages with no extractable text (pages "
+            f"{pages}). These pages appear scanned or image-only. Install "
+            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
+            "the importer stopped rather than silently skipping source pages."
+        )
+    if not records:
+        raise ValueError("The PDF did not contain any readable pages.")
+
+    full_document_text = "\n\n".join(
+        f"--- Page {page_number} ---\n{page_text}"
+        for page_number, page_text in page_texts
+    )
+    pages_with_records = sorted(set(pages_with_play_rows))
+    pages_without_records = sorted(
+        page_number for page_number, _page_text in page_texts
+        if page_number not in pages_with_play_rows
+    )
+    ocr_pages = sorted({
+        record.get("source_page")
+        for record in records
+        if record.get("source_extraction_mode") == "pdf_ocr"
+    })
+    coverage = {
+        "page_count": document_page_count,
+        "readable_page_count": len(page_texts),
+        "pages_with_play_rows": pages_with_records,
+        "pages_without_play_rows": pages_without_records,
+        "ocr_pages": ocr_pages,
+        "unreadable_pages": unreadable_pages,
+        "coverage_complete": len(page_texts) == document_page_count,
+        "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+    }
+    for record in records:
+        record["source_document_text"] = full_document_text
+        record["source_document_page_count"] = len(page_texts)
+        record["source_pages_with_records"] = pages_with_records
+        record["source_pages_without_records"] = pages_without_records
+        record["source_coverage"] = dict(coverage)
+    return records
+
+
 def parse_source(source_type: str, *, text: str | None = None,
                  url: str | None = None, pdf_path: str | Path | None = None,
                  cancel_callback=None):
