@@ -1,0 +1,101 @@
+"""Opt-in live regression checks against representative NCAA PBP sources.
+
+Run with FOOTBALL_MODEL_LIVE_PBP_TESTS=1. These tests intentionally use the
+same static HTML/PDF parsing functions as the production importer; they do not
+depend on browser automation or a Football Model database.
+"""
+import os
+import unittest
+
+import requests
+
+from play_by_play_import import parse_website_html, parse_pdf_bytes
+
+
+@unittest.skipUnless(
+    os.environ.get("FOOTBALL_MODEL_LIVE_PBP_TESTS") == "1",
+    "Set FOOTBALL_MODEL_LIVE_PBP_TESTS=1 to run external live-source checks.",
+)
+class LiveNcaPbpSourceTests(unittest.TestCase):
+    USER_AGENT = "FootballModel/1.0 live-source-regression"
+
+    def _check_sidearm(self, url):
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertGreaterEqual(
+            coverage.get("pbp_rows_extracted", 0), 10,
+            f"Expected chronological PBP rows from {url}; coverage={coverage}",
+        )
+        self.assertTrue(
+            coverage.get("page_section_coverage_complete"),
+            f"The PBP section was not recognized as a bounded page section: {url}",
+        )
+        self.assertTrue(
+            records[0].get("source_sections"),
+            f"Expected the non-play statistical tables to be retained: {url}",
+        )
+
+    def test_uapb_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145"
+        )
+
+    def test_coastal_carolina_sidearm_tabbed_pbp(self):
+        self._check_sidearm(
+            "https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171"
+        )
+
+    def test_fvsu_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://fvsusports.com/sports/football/stats/2026/tuskegee-university/boxscore/4369"
+        )
+
+    def test_harding_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://hardingsports.com/sports/football/stats/2026/arkansas-tech/boxscore/15205"
+        )
+
+    def test_linfield_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://golinfieldwildcats.com/sports/football/stats/2026/wartburg/boxscore/16126"
+        )
+
+    def test_uab_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394"
+        )
+
+    def test_clemson_wmt_gamebook_pdf(self):
+        url = "https://data.clemsontigers.com/pdf/football/2026-27/BoxScores/CU261003.pdf"
+        try:
+            response = requests.get(
+                url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live gamebook unavailable from this runner: {error}")
+
+        records = parse_pdf_bytes(response.content)
+        self.assertGreaterEqual(len(records), 20)
+        sections = records[0].get("source_sections") or []
+        section_types = {item.get("section_type") for item in sections}
+        self.assertIn("player_statistics", section_types)
+        self.assertIn("team_statistics", section_types)
+        self.assertTrue(any(
+            record.get("record_kind") != "source_page_context"
+            for record in records
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
