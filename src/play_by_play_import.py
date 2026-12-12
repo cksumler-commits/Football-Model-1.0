@@ -4214,6 +4214,10 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("team_fumbles", "Fumbles"),
         ("team_fumbles_lost", "Fumbles Lost"),
     ),
+    ("team", None, "penalties number yards"): (
+        ("penalties_team", "Penalties"),
+        ("penalty_yards_team", "Penalty Yards"),
+    ),
     ("team", None, "penalties numberyards"): (
         ("penalties_team", "Penalties"),
         ("penalty_yards_team", "Penalty Yards"),
@@ -4247,6 +4251,10 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("fumble_return_touchdowns_team", "Fumble Return Touchdowns"),
     ),
     ("team", None, "third down efficiency"): (
+        ("third_down_conversions", "Third Down Conversions"),
+        ("third_down_attempts", "Third Down Attempts"),
+    ),
+    ("team", None, "third down conversions"): (
         ("third_down_conversions", "Third Down Conversions"),
         ("third_down_attempts", "Third Down Attempts"),
     ),
