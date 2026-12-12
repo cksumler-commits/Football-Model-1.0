@@ -2870,7 +2870,9 @@ def _infer_participant_role(
         if latest_marker == "fumbled by":
             return "ball_carrier", "offense"
         if (
-            "blocked" in description.casefold()
+            latest_marker == "recovered by"
+            and "fumbled by" not in actor_context
+            and "blocked" in description.casefold()
             and re.search(
                 r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
                 description, re.I,
