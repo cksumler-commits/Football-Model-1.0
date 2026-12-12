@@ -44,6 +44,7 @@ from play_by_play_import import (
     _source_stat_numeric_value,
     _source_section_player_identity,
     _extract_pdf_source_sections,
+    _build_pdf_table_inventory,
     _extract_pdf_text_layout_sections,
     _classify_pdf_page_section,
     _classify_website_table_section,
@@ -587,6 +588,35 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertEqual(result[3], "not_applicable")
                 self.assertIsNone(result[1])
                 self.assertIsNone(result[2])
+
+    def test_pdf_inventory_retains_unclassified_table_headers_and_samples(self):
+        table = SimpleNamespace(
+            bbox=(10, 100, 500, 220),
+            extract=lambda: [
+                ["Coach Note", "Tracking Code"],
+                ["Boundary adjustment", "A-17"],
+                ["Personnel alert", "B-04"],
+            ],
+        )
+        page = SimpleNamespace(
+            find_tables=lambda: SimpleNamespace(tables=[table]),
+            get_text=lambda mode: [
+                (10, 20, 500, 40, "Sideline Notes"),
+            ] if mode == "blocks" else [],
+        )
+        inventory = _build_pdf_table_inventory(
+            page, "Sideline Notes", 6
+        )
+        self.assertEqual(len(inventory), 1)
+        item = inventory[0]
+        self.assertEqual(item["section_type"], "unknown")
+        self.assertEqual(item["source_page"], 6)
+        self.assertEqual(item["unclassified_headers"], ["Coach Note", "Tracking Code"])
+        self.assertEqual(
+            item["unclassified_sample_rows"],
+            [["Boundary adjustment", "A-17"], ["Personnel alert", "B-04"]],
+        )
+        self.assertEqual(item["source_locator"]["kind"], "pdf_table")
 
     def test_pdf_table_extraction_preserves_typed_player_rows_and_locators(self):
         table = SimpleNamespace(
