@@ -1178,11 +1178,25 @@ class PlayByPlayImportDialog(QDialog):
                 f"non-play sections {coverage.get('non_play_sections_extracted', 0)}; "
                 f"unclassified tables {coverage.get('unclassified_table_count', 0)}."
             )
+            coverage_summary += (
+                f" Play-row coverage: "
+                f"{'complete' if coverage.get('record_coverage_complete') else 'partial'}; "
+                f"full-page coverage: "
+                f"{'complete' if coverage.get('page_section_coverage_complete') else 'partial'}."
+            )
             if coverage.get("frame_url"):
                 coverage_summary += (
                     f" Source frame: {coverage.get('frame_kind') or 'embedded'} "
                     f"{coverage.get('frame_url')}."
                 )
+            elif coverage.get("source_frames"):
+                frame_summaries = [
+                    f"{item.get('kind') or 'source'}: {item.get('url')}"
+                    for item in coverage.get("source_frames")[:3]
+                    if item.get("url")
+                ]
+                if frame_summaries:
+                    coverage_summary += " Sources: " + "; ".join(frame_summaries) + "."
         elif coverage.get("source_line_count") is not None:
             coverage_summary = (
                 f" Source lines covered: {coverage.get('covered_line_count', 0)}"
