@@ -135,5 +135,19 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             standalone.parse_source = original
 
 
+    def test_host_import_handoff_emits_preview_without_writing(self):
+        payloads = []
+        self.widget.import_requested.connect(payloads.append)
+        self.widget.records = [{"record_kind": "source_page_context"}]
+        self.widget.set_import_enabled(
+            True,
+            "The host application is responsible for reviewed reconciliation.",
+        )
+        self.widget.import_button.click()
+        self.assertEqual(len(payloads), 1)
+        self.assertFalse(payloads[0]["database_writes"])
+        self.assertEqual(payloads[0]["commit_status"], "not_connected")
+
+
 if __name__ == "__main__":
     unittest.main()
