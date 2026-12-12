@@ -211,7 +211,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             by_label["Venue"]["destination"], "source_sections.game_metadata"
         )
         self.assertEqual(audit["field_count"], 8)
-        self.assertEqual(audit["retained_structured_count"], 4)
+        self.assertEqual(audit["retained_structured_count"], 5)
         self.assertEqual(audit["unresolved_count"], 1)
         self.assertEqual(audit["unmapped_play_field_count"], 1)
 
