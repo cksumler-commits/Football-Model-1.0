@@ -2804,7 +2804,7 @@ class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
                 self.submitted = {
                     "batch_id": batch_id, "source_url": source_url, "events": events,
                 }
-                return {"count": len(events), "event_ids": [101]}
+                return {"count": len(events), "event_ids": list(range(101, 101 + len(events)))} 
 
             def interpret_field(self, *_args, **_kwargs):
                 raise AssertionError("A local Qtr rule should not need remote interpretation.")
@@ -2823,11 +2823,14 @@ class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
             provider=provider,
         )
         self.assertEqual(report["evidence_submission"]["status"], "submitted")
-        self.assertEqual(report["evidence_submission"]["count"], 1)
-        self.assertEqual(report["evidence_submission"]["event_ids"], [101])
+        self.assertEqual(report["evidence_submission"]["count"], 2)
+        self.assertEqual(report["evidence_submission"]["event_ids"], [101, 102])
         self.assertEqual(provider.submitted["events"][0]["context"], "college_football_pbp")
         self.assertEqual(provider.submitted["events"][0]["stage"], "source_column_detection")
-        self.assertEqual(provider.submitted["events"][0]["sample_values"], ["1", "2"])
+        self.assertEqual(provider.submitted["events"][0]["source_value"], "1")
+        self.assertEqual(provider.submitted["events"][1]["source_value"], "2")
+        self.assertEqual(provider.submitted["events"][0]["status"], "accepted")
+        self.assertEqual(provider.submitted["events"][0]["proposed_field"], "quarter")
 
     def test_remote_mapping_must_match_observed_value_shape(self):
         from play_by_play_intelligence import interpret_pbp_source_fields
