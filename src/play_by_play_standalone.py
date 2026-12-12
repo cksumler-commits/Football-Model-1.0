@@ -105,8 +105,23 @@ def _build_source_field_audit(records):
         for table in record.get("source_table_inventory") or []:
             if table.get("section_type") != "unknown":
                 continue
-            for label in table.get("unclassified_headers") or table.get("headers") or []:
+            headers = table.get("unclassified_headers") or table.get("headers") or []
+            sample_rows = table.get("unclassified_sample_rows") or []
+            for column_index, label in enumerate(headers):
                 observe(label, "unknown", table.get("source_table_index"))
+                key = (
+                    table.get("source_table_index"), "unknown",
+                    str(label or "").strip().casefold(),
+                )
+                if key in fields:
+                    samples = [
+                        str(row[column_index]).strip()[:180]
+                        for row in sample_rows
+                        if column_index < len(row) and str(row[column_index]).strip()
+                    ]
+                    fields[key]["sample_values"] = list(dict.fromkeys(
+                        fields[key]["sample_values"] + samples
+                    ))[:4]
         for table in (record.get("source_coverage") or {}).get("unclassified_tables") or []:
             for label in table.get("headers") or []:
                 observe(label, "unknown", table.get("table_index"))
