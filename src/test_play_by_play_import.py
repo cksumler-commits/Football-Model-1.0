@@ -77,6 +77,18 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_transposed_team_stat_label_detection_accepts_compound_only_tables(self):
+        headers = ["TUS", "Statistic", "FVS"]
+        rows = [
+            {"values": ["6-54", "Penalties - Yds.", "0-0"]},
+            {"values": ["1 of 8", "3rd. Down Conv.", "7 of 12"]},
+        ]
+        team_columns = [(0, "TUS", 1), (2, "FVS", 2)]
+        self.assertEqual(
+            _team_stat_label_column(headers, rows, team_columns),
+            1,
+        )
+
     def test_compound_box_score_values_expand_only_with_contextual_headers(self):
         self.assertEqual(
             _source_stat_components("passing", "player", "C-A-I", "18-27-0"),
