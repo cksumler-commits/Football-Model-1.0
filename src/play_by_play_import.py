@@ -2478,6 +2478,171 @@ def _website_record_origin(record: Mapping[str, Any]) -> str:
     return "page:" + source.rstrip("/") if source else ""
 
 
+def _aggregate_website_source_coverage(
+    source_records: list[Mapping[str, Any]],
+    merged_records: list[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    """Combine per-page/frame diagnostics without double-counting static/rendered copies."""
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for record in source_records:
+        coverage = record.get("source_coverage")
+        if not isinstance(coverage, Mapping):
+            continue
+        origin = _website_record_origin(record) or (
+            "unlocated:" + _clean(coverage.get("source_url"))
+        )
+        grouped.setdefault(origin, []).append(coverage)
+
+    if not grouped:
+        return None
+
+    def count(report, field):
+        try:
+            return int(report.get(field) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    source_documents = []
+    unclassified_tables = []
+    provider_families = set()
+    provider_labels = set()
+    extraction_modes = set()
+    warnings = set()
+    source_frames = []
+    for origin, captures in grouped.items():
+        best = max(
+            captures,
+            key=lambda item: (
+                count(item, "pbp_rows_extracted"),
+                count(item, "tables_recognized"),
+                count(item, "tables_discovered"),
+            ),
+        )
+        modes = sorted({
+            _clean(item.get("source_extraction_mode") or item.get("extraction_mode"))
+            for item in captures
+            if _clean(item.get("source_extraction_mode") or item.get("extraction_mode"))
+        })
+        providers = sorted({
+            _clean(item.get("provider_family"))
+            for item in captures if _clean(item.get("provider_family"))
+        })
+        provider_families.update(providers)
+        provider_labels.update({
+            _clean(item.get("provider_label"))
+            for item in captures if _clean(item.get("provider_label"))
+        })
+        extraction_modes.update(modes)
+        for item in captures:
+            warnings.update(
+                _clean(value) for value in item.get("extraction_warnings") or []
+                if _clean(value)
+            )
+            frame_url = _clean(item.get("frame_url"))
+            frame_kind = _clean(item.get("frame_kind"))
+            if frame_url:
+                frame = {
+                    "url": frame_url,
+                    "kind": frame_kind or None,
+                    "parent_page_url": item.get("parent_page_url"),
+                }
+                if frame not in source_frames:
+                    source_frames.append(frame)
+            for table in item.get("unclassified_tables") or []:
+                candidate = dict(table)
+                candidate["source_origin"] = origin
+                candidate["source_url"] = item.get("source_url")
+                candidate["frame_url"] = item.get("frame_url")
+                identity = (
+                    origin,
+                    candidate.get("table_index"),
+                    candidate.get("table_id"),
+                    candidate.get("heading"),
+                )
+                if not any(
+                    (
+                        existing.get("source_origin"),
+                        existing.get("table_index"),
+                        existing.get("table_id"),
+                        existing.get("heading"),
+                    ) == identity
+                    for existing in unclassified_tables
+                ):
+                    unclassified_tables.append(candidate)
+
+        source_documents.append({
+            "origin": origin,
+            "source_url": best.get("source_url"),
+            "frame_url": best.get("frame_url"),
+            "frame_kind": best.get("frame_kind"),
+            "capture_modes": modes,
+            "tables_discovered": max(count(item, "tables_discovered") for item in captures),
+            "tables_recognized": max(count(item, "tables_recognized") for item in captures),
+            "pbp_tables_recognized": max(count(item, "pbp_tables_recognized") for item in captures),
+            "non_play_sections_extracted": max(
+                count(item, "non_play_sections_extracted") for item in captures
+            ),
+            "unclassified_table_count": len([
+                item for item in unclassified_tables
+                if item.get("source_origin") == origin
+            ]),
+        })
+
+    modes = sorted(extraction_modes)
+    providers = sorted(provider_families)
+    primary_url = next(
+        (
+            _clean(record.get("source_parent_page_url"))
+            or _clean(record.get("source_url"))
+            for record in source_records
+            if _clean(record.get("source_parent_page_url") or record.get("source_url"))
+        ),
+        None,
+    )
+    return {
+        "source_url": primary_url,
+        "provider_family": providers[0] if len(providers) == 1 else "multiple" if providers else "unknown",
+        "provider_families": providers,
+        "provider_label": next(iter(provider_labels)) if len(provider_labels) == 1 else "Multiple providers" if provider_labels else "Unknown provider",
+        "source_extraction_mode": modes[0] if len(modes) == 1 else "mixed" if modes else "unreported",
+        "source_extraction_modes": modes,
+        "tables_discovered": sum(item["tables_discovered"] for item in source_documents),
+        "tables_recognized": sum(item["tables_recognized"] for item in source_documents),
+        "pbp_tables_recognized": sum(item["pbp_tables_recognized"] for item in source_documents),
+        "pbp_rows_extracted": sum(
+            1 for record in merged_records
+            if record.get("record_kind") != "source_page_context"
+        ),
+        "non_play_sections_extracted": sum(
+            item["non_play_sections_extracted"] for item in source_documents
+        ),
+        "unclassified_table_count": len(unclassified_tables),
+        "unclassified_table_indices": [
+            item.get("table_index") for item in unclassified_tables
+        ],
+        "unclassified_tables": unclassified_tables[:10],
+        "source_documents": source_documents,
+        "source_frames": source_frames,
+        "extraction_warnings": sorted(warnings),
+        "source_retained": all(
+            bool(item.get("source_retained"))
+            for captures in grouped.values() for item in captures
+        ),
+        "record_coverage_complete": all(
+            bool(item.get("record_coverage_complete"))
+            for captures in grouped.values() for item in captures
+        ),
+        "page_section_coverage_complete": all(
+            bool(item.get("page_section_coverage_complete"))
+            for captures in grouped.values() for item in captures
+        ),
+        "coverage_complete": all(
+            bool(item.get("coverage_complete"))
+            for captures in grouped.values() for item in captures
+        ),
+    }
+
+
 def _merge_website_record_sets(
     static_records: list[dict[str, Any]],
     rendered_records: list[dict[str, Any]],
@@ -2512,6 +2677,11 @@ def _merge_website_record_sets(
             merged[key] = record
 
     records = [*merged.values(), *unkeyed]
+    aggregate_coverage = _aggregate_website_source_coverage(
+        [*rendered_records, *static_records], records
+    )
+    if records and aggregate_coverage is not None:
+        records[0]["source_coverage"] = aggregate_coverage
     records.sort(key=lambda item: (
         int(item.get("source_sequence") or item.get("source_record_index") or 0)
         if str(item.get("source_sequence") or item.get("source_record_index") or "").isdigit()
