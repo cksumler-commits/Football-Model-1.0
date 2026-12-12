@@ -2232,6 +2232,31 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
 
 
+    def test_blocked_kick_blocker_and_recovery_are_distinct_actions(self):
+        description = (
+            "Punt blocked by #44 J.Smith recovered by #21 T.Carter"
+        )
+        actions = _extract_action_sequence(description)
+        self.assertEqual(
+            [item["action_type"] for item in actions],
+            ["blocked_kick", "blocked_kick_recovery"],
+        )
+        self.assertEqual(
+            [item["participant_role"] for item in actions],
+            ["kick_blocker", "kick_recovery"],
+        )
+        self.assertEqual(
+            [item["side_of_ball"] for item in actions],
+            ["defense", "special_teams"],
+        )
+        candidates = _participant_candidates(description, [])
+        roles_by_player = {
+            item["source_player_name"]: item["role_guess"]
+            for item in candidates
+        }
+        self.assertEqual(roles_by_player["J.Smith"], "kick_blocker")
+        self.assertEqual(roles_by_player["T.Carter"], "kick_recovery")
+
     def test_swac_multi_action_fumble_return_and_lateral_remain_one_play(self):
         description = (
             "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
