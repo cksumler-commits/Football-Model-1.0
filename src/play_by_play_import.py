@@ -2750,9 +2750,7 @@ def _extract_action_sequence(
             re.I,
         )
         reference = text[start:end]
-        interception_prefix = bool(
-            re.search(r"\b(?:intercepted by|interception by)\b", action_prefix)
-        )
+        interception_prefix = _has_pbp_action_term("interception", action_prefix)
         if role == "defensive_returner" and interception_prefix:
             actions.append({
                 "action_sequence": len(actions) + 1,
