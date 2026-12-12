@@ -1289,11 +1289,12 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                         "fumble_or_interception_return",
                         "lateral",
                         "lateral_reception",
+                        "tackle",
                     ],
                 )
                 self.assertEqual(
                     [row[0] for row in actions],
-                    list(range(1, 8)),
+                    list(range(1, 9)),
                 )
                 recovery = actions[3]
                 self.assertEqual(recovery[2], pvu_team_id)
@@ -1320,6 +1321,15 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertEqual(
                     len(matched_action_participants), 7,
                     msg=f"Action participant resolution: {action_participants!r}",
+                )
+                self.assertTrue(
+                    any(
+                        item[0] == "D.McDaniel"
+                        and item[1] == "tackler"
+                        and item[2] == "unmatched"
+                        for item in action_participants
+                    ),
+                    msg=f"Terminal tackler should be recognized but not credited without a roster match: {action_participants!r}",
                 )
 
                 cursor.execute(
