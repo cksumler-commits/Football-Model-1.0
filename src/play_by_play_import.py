@@ -14,6 +14,7 @@ import re
 import zlib
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -853,12 +854,30 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
     """
     soup = BeautifulSoup(html or "", "html.parser")
     url_text = _clean(url).casefold()
-    asset_text = " ".join(
+    asset_urls = [
         _clean(tag.get(attribute))
         for tag in soup.find_all(["script", "link", "iframe", "embed", "object"])
         for attribute in ("src", "href", "data")
         if tag.get(attribute)
-    ).casefold()
+    ]
+    asset_text = " ".join(asset_urls).casefold()
+
+    def provider_host(value):
+        raw = _clean(value)
+        if not raw:
+            return ""
+        parsed = urlparse(raw if "://" in raw or raw.startswith("//") else "//" + raw)
+        return (parsed.hostname or "").casefold().rstrip(".")
+
+    source_host = provider_host(url_text)
+    asset_hosts = {
+        host for host in (provider_host(value) for value in asset_urls) if host
+    }
+
+    def matches_provider_domain(host, domain):
+        return bool(host) and (
+            host == domain or host.endswith("." + domain)
+        )
     metadata_text = " ".join(
         _clean(tag.get("content"))
         for tag in soup.find_all("meta")
@@ -881,14 +900,18 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
         scores[family] = 0.0
         evidence[family] = []
         for domain in profile["domains"]:
-            if domain in url_text:
+            if matches_provider_domain(source_host, domain):
                 scores[family] += 1.0
                 evidence[family].append("source_url_domain:" + domain)
-            if domain in asset_text:
+            if any(matches_provider_domain(host, domain) for host in asset_hosts):
                 scores[family] += 0.95
                 evidence[family].append("page_asset_domain:" + domain)
         for signature in profile["signatures"]:
-            if signature in evidence_text:
+            if "." in signature and not signature.endswith((".js", ".php")):
+                matched = any(matches_provider_domain(host, signature) for host in asset_hosts)
+            else:
+                matched = signature in evidence_text
+            if matched:
                 scores[family] += 0.55
                 evidence[family].append("page_signature:" + signature)
 
