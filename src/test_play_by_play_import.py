@@ -912,6 +912,74 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertEqual(result["provider_family"], expected)
                 self.assertTrue(result["evidence"])
 
+    def test_uapb_fcs_sidearm_extracts_drive_chart_and_compound_fumble_play(self):
+        # FCS UAPB vs FAMU box-score structure: Sidearm team stats, a
+        # multi-row drive chart, and a compound play with a fumble/recovery.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>
+        </head><body>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>UAPB</th><th>FAMU</th></tr>
+            <tr><td>First Downs</td><td>19</td><td>18</td></tr>
+            <tr><td>Rushing Net</td><td>211</td><td>75</td></tr>
+            <tr><td>Pass Net</td><td>140</td><td>319</td></tr>
+            <tr><td>Plays</td><td>65</td><td>62</td></tr>
+            <tr><td>Penalties - Yds.</td><td>6-55</td><td>8-55</td></tr>
+            <tr><td>Punts - Yds.</td><td>5-176</td><td>3-116</td></tr>
+            <tr><td>3rd Down Conv.</td><td>8 of 14</td><td>3 of 12</td></tr>
+            <tr><td>Sacks: Total - Yds.</td><td>3-25</td><td>0-0</td></tr>
+          </table>
+          <h2>Drive Chart</h2>
+          <table id="drive-chart">
+            <tr>
+              <th rowspan="2">Team - Yardline - Time</th>
+              <th rowspan="2">Team</th>
+              <th rowspan="2">Qtr.</th>
+              <th colspan="3">Drive Started</th>
+              <th colspan="3">Drive Ended</th>
+              <th colspan="2">Consumed</th>
+            </tr>
+            <tr>
+              <th>Spot</th><th>Time</th><th>Obtained</th>
+              <th>Spot</th><th>Time</th><th>How Lost</th>
+              <th>Plays-Yds.</th><th>TOP</th>
+            </tr>
+            <tr>
+              <td>UAPB35</td><td>UAPB</td><td>1</td>
+              <td>UAPB35</td><td>15:00</td><td>Kickoff</td>
+              <td>FAMU20</td><td>12:01</td><td>Punt</td>
+              <td>6-45</td><td>2:59</td>
+            </tr>
+          </table>
+          <h2>Play-by-Play</h2>
+          <table id="pbp">
+            <tr>
+              <th>Quarter</th><th>Time</th><th>Down</th>
+              <th>Distance</th><th>Field Position</th><th>Play</th>
+            </tr>
+            <tr>
+              <td>2</td><td>12:34</td><td>2nd</td><td>5</td><td>UAP5</td>
+              <td>No Huddle-Shotgun Parker,Armond pass complete short middle to Young,Tamez caught at UAPB05, for 1 yard loss to the UAPB06 fumbled by Young,Tamez at UAPB06 forced by Jackson,Camare recovered by FAMU Young,Tamez at UAPB06, End Of Play.</td>
+            </tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        section_types = {section["section_type"] for section in report["source_sections"]}
+        self.assertIn("team_statistics", section_types)
+        self.assertIn("drive_summary", section_types)
+        self.assertEqual(len(report["records"]), 1)
+        description = report["records"][0]["description"]
+        self.assertIn("fumbled by Young,Tamez", description)
+        self.assertIn("forced by Jackson,Camare", description)
+        self.assertIn("recovered by FAMU Young,Tamez", description)
+
     def test_uab_lower_fbs_sidearm_box_score_extracts_grouped_stats_players_and_plays(self):
         # Captured structure and values from the official UAB vs ULM 2026
         # SIDEARM box score: grouped team rows, separate player tables,
@@ -1055,7 +1123,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
           <h2>Play-by-Play</h2>
           <table id="pbp">
             <tr><th>Quarter</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
-            <tr><td>1</td><td>15:00</td><td>1</td><td>10</td><td>Kyle Keese kickoff 35 yards to CAU30</td></tr>
+            <tr><td>1</td><td>15:00</td><td>1</td><td>10</td><td>Ryans,Lorcan kickoff 65 yards to FVS00 Curry,Donte return 5 yards to FVS05 (Johnson,Denard; Morris,Johnny).</td></tr>
           </table>
         </body></html>
         """
@@ -1072,7 +1140,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ["Comp.-Att.-Int.", "7-12-0", "18-22-0"],
         )
         self.assertEqual(len(report["records"]), 1)
-        self.assertEqual(report["records"][0]["description"], "Kyle Keese kickoff 35 yards to CAU30")
+        self.assertIn("Ryans,Lorcan kickoff 65 yards", report["records"][0]["description"])
+        self.assertIn("Curry,Donte return 5 yards", report["records"][0]["description"])
 
     def test_prestosports_is_detected_from_embedded_statview_iframe(self):
         result = detect_website_provider(
