@@ -641,6 +641,8 @@ def interpret_pbp_source_stats(
                 "source": "local_stat_catalog",
                 "sample_values": item["sample_values"],
                 "nearby_headers": item["nearby_headers"],
+                "source_table_index": item.get("source_table_index"),
+                "header_signature": item["header_signature"],
             })
             continue
 
