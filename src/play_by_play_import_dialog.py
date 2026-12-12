@@ -266,6 +266,7 @@ class PlayByPlayImportDialog(QDialog):
         get_connection,
         parent=None,
         user_id=None,
+        enable_archive_maintenance=True,
     ):
         super().__init__(parent)
         self.organization_id = organization_id
@@ -284,6 +285,13 @@ class PlayByPlayImportDialog(QDialog):
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
         self._build_ui()
+        if not enable_archive_maintenance:
+            # The standalone parser launcher is for extraction/review testing.
+            # Keep backup-dependent source compaction disabled until the
+            # application's backup path has been verified.
+            self.archive_maintenance_button.hide()
+            self.cancel_archive_button.hide()
+            self.archive_status_label.hide()
 
     def _start_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
