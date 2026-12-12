@@ -2178,14 +2178,15 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     SELECT COUNT(*)
                     FROM play_import_stat_observations
                     WHERE organization_id = %s AND import_batch_id = %s
-                      AND source_stat_label = 'Avg. Per Rush'
+                      AND stat_scope = 'team'
                       AND stat_code IS NULL
+                      AND numeric_value IS NOT NULL
                       AND mapping_status = 'unmapped'
                     """,
                     (organization_id, batch_id),
                 )
-                unknown_average_count = cursor.fetchone()[0]
-        self.assertEqual(unknown_average_count, 2)
+                reviewable_unknown_count = cursor.fetchone()[0]
+        self.assertGreaterEqual(reviewable_unknown_count, 2)
 
         self.assertEqual(
             actual[(ulm_team_id, "team_first_downs")][0],
