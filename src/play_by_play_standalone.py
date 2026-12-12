@@ -1485,6 +1485,9 @@ class PbpWorkbenchWidget(QWidget):
                         "source_record": record, "section": section,
                         "row": source_row, "field": label, "value": value,
                     })
+            other_table.itemSelectionChanged.connect(
+                lambda t=other_table: self._show_structured_detail(t, self.stats_detail)
+            )
             self.stats_tabs.addTab(other_table, "Game / Other")
 
         # Unknown tables remain inspectable even when their meaning cannot
@@ -1529,6 +1532,9 @@ class PbpWorkbenchWidget(QWidget):
                     " | ".join(str(value) for value in headers),
                     " / ".join(" | ".join(str(value) for value in row) for row in samples),
                 ], {"source_record": record, "source_table": item})
+            unknown_table.itemSelectionChanged.connect(
+                lambda t=unknown_table: self._show_structured_detail(t, self.stats_detail)
+            )
             self.stats_tabs.addTab(unknown_table, "Unclassified Source")
 
         role_labels = {
