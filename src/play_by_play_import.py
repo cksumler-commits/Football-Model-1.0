@@ -5513,13 +5513,20 @@ def backfill_legacy_source_documents(
                                 - %s::text[])
                             || jsonb_build_object(
                                 'source_locator',
-                                COALESCE(sr.source_locator, '{}'::jsonb)
+                                COALESCE((
+                                    SELECT sr.source_locator
+                                    FROM play_import_source_records sr
+                                    WHERE sr.id = r.source_record_id
+                                      AND sr.import_batch_id = r.import_batch_id
+                                ), '{}'::jsonb)
                             )
-                        FROM play_import_source_records sr
-                        WHERE r.source_record_id = sr.id
-                          AND sr.import_batch_id = %s
+                        WHERE r.import_batch_id = %s
+                          AND r.organization_id = %s
                         """,
-                        (list(_SOURCE_DOCUMENT_RECORD_FIELDS), batch_id),
+                        (
+                            list(_SOURCE_DOCUMENT_RECORD_FIELDS),
+                            batch_id, organization_id,
+                        ),
                     )
                     cur.execute(
                         """
