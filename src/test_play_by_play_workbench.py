@@ -216,6 +216,52 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("SOURCE FIELD DESTINATIONS", report)
         self.assertIn("Unmapped Note", report)
 
+    def test_preview_displays_game_metadata_and_unclassified_source_tables(self):
+        self.widget._run_intelligence = lambda: None
+        self.widget._load_preview(
+            "website",
+            "https://example.edu/game",
+            [{
+                "record_kind": "source_page_context",
+                "source_sections": [{
+                    "section_type": "game_metadata",
+                    "source_table_heading": "Game Information",
+                    "headers": ["Venue", "Attendance"],
+                    "rows": [{
+                        "source_row_index": 1,
+                        "values": ["Stadium Field", "12,345"],
+                    }],
+                }],
+                "source_table_inventory": [{
+                    "source_table_index": 8,
+                    "source_table_heading": "Officials",
+                    "section_type": "unknown",
+                    "row_count": 2,
+                    "column_count": 2,
+                    "unclassified_headers": ["Referee", "Umpire"],
+                    "unclassified_sample_rows": [
+                        ["Jane Official", "John Official"],
+                    ],
+                }],
+            }],
+        )
+        tab_names = [
+            self.widget.stats_tabs.tabText(index)
+            for index in range(self.widget.stats_tabs.count())
+        ]
+        self.assertIn("Game / Other", tab_names)
+        self.assertIn("Unclassified Source", tab_names)
+        other_index = tab_names.index("Game / Other")
+        other_table = self.widget.stats_tabs.widget(other_index)
+        self.assertEqual(other_table.rowCount(), 2)
+        self.assertEqual(other_table.item(0, 2).text(), "Venue")
+        self.assertEqual(other_table.item(0, 3).text(), "Stadium Field")
+        unknown_index = tab_names.index("Unclassified Source")
+        unknown_table = self.widget.stats_tabs.widget(unknown_index)
+        self.assertEqual(unknown_table.rowCount(), 1)
+        self.assertIn("Referee", unknown_table.item(0, 3).text())
+        self.assertIn("Jane Official", unknown_table.item(0, 4).text())
+
     def test_source_context_records_are_not_normalized_as_unknown_plays(self):
         context = {
             "record_kind": "source_page_context",
