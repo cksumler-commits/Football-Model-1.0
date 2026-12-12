@@ -3308,6 +3308,37 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
     if source and source == full:
         return True
 
+    # Support provider notation "Last,First" and shortened first-name
+    # fragments only when the surname matches and the fragment is distinctive.
+    if "," in _clean(source_name):
+        source_last, source_first = (
+            part.strip().casefold()
+            for part in _clean(source_name).split(",", 1)
+        )
+        player_first = _clean(participant.get("first_name")).casefold()
+        player_last = _clean(participant.get("last_name")).casefold()
+        if not player_first or not player_last:
+            player_parts = _clean(participant.get("full_name")).split()
+            if len(player_parts) >= 2:
+                player_first = player_first or player_parts[0].casefold()
+                player_last = player_last or player_parts[-1].casefold()
+        source_last_key = re.sub(r"[^a-z]", "", source_last)
+        player_last_key = re.sub(r"[^a-z]", "", player_last)
+        source_first_key = re.sub(r"[^a-z]", "", source_first)
+        player_first_key = re.sub(r"[^a-z]", "", player_first)
+        if (
+            source_last_key == player_last_key
+            and source_first_key
+            and (
+                source_first_key == player_first_key
+                or (
+                    len(source_first_key) >= 3
+                    and player_first_key.startswith(source_first_key)
+                )
+            )
+        ):
+            return True
+
     initial_surname = re.fullmatch(
         r"([a-z])\.?\s*([a-z'-]+)",
         _clean(source_name).casefold(),
@@ -3919,6 +3950,10 @@ def _collect_player_mentions(
             variants.add(f"{first} {last}")
             variants.add(f"{first[0]}. {last}")
             variants.add(f"{first[0]}.{last}")
+            # Some conference/provider feeds reverse player names:
+            # "Last,First" or "Last, First".
+            variants.add(f"{last},{first}")
+            variants.add(f"{last}, {first}")
         if first and middle and last:
             variants.add(f"{first} {middle} {last}")
             variants.add(f"{first} {middle[:1]}. {last}")
@@ -3936,6 +3971,23 @@ def _collect_player_mentions(
         )
         for match in re.finditer(pattern, text, re.I):
             add(match.start(), match.end(), None, match.group(0), "roster_name")
+
+    # Reversed comma-name feeds sometimes abbreviate the first name.
+    # Match these only against one unique roster identity; otherwise preserve
+    # the source text for review rather than guessing.
+    reversed_name_pattern = re.compile(
+        r"(?<![A-Za-z])(?P<name>[A-Z][A-Za-z'’-]+,\\s*[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
+    )
+    for match in reversed_name_pattern.finditer(text):
+        matches = [
+            participant for participant in participants
+            if _name_matches(match.group("name"), participant)
+        ]
+        if len(matches) == 1:
+            add(
+                match.start(), match.end(), None,
+                match.group("name"), "roster_name",
+            )
 
     # Initial + surname is sufficiently structured to stage even when the
     # player is not yet in the roster. Such a new identity remains review-flagged.
