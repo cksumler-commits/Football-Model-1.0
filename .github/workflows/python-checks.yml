@@ -90,6 +90,11 @@ jobs:
       - name: Compile Python source and roster import session
         run: python -m compileall -q src intelligence_service
 
+      - name: Test play-by-play normalization
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_play_by_play_core
+
       - name: Smoke-test complete desktop application imports
         env:
           PYTHONPATH: src
