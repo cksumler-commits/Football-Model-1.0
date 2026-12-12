@@ -3045,6 +3045,10 @@ class PbpStatIntelligenceTests(unittest.TestCase):
             provider.interpret_calls[0][1]["structural_context"]["extraction_mode"],
             "html_tables_sidearm",
         )
+        self.assertEqual(
+            provider.interpret_calls[0][1]["structural_context"]["header_signature"],
+            "player|comp|att|total passing yards",
+        )
         self.assertEqual(report["evidence_submission"]["count"], 6)
         air_yards_evidence = next(
             item for item in provider.evidence
@@ -3052,6 +3056,14 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         )
         self.assertEqual(air_yards_evidence["proposed_field"], "pass_yards")
         self.assertEqual(air_yards_evidence["record_type"], "source_stat_observation")
+        self.assertEqual(air_yards_evidence["stat_scope"], "player")
+        self.assertEqual(air_yards_evidence["stat_group"], "passing")
+        self.assertEqual(air_yards_evidence["provider_family"], "sidearm")
+        self.assertEqual(air_yards_evidence["extraction_mode"], "html_tables_sidearm")
+        self.assertEqual(
+            air_yards_evidence["header_signature"],
+            "player|comp|att|total passing yards",
+        )
         review_item = next(
             item for item in report["evidence_items"]
             if item["source_label"] == "Total Passing Yards"
