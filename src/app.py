@@ -47,10 +47,7 @@ from user_store import authenticate_user, create_user
 from database import get_connection
 from database_migrations import apply_database_migrations
 from backup_manager import create_backup
-from play_by_play_import import (
-    purge_expired_source_documents,
-    stage_reviewed_pbp_preview,
-)
+from play_by_play_import import purge_expired_source_documents
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from team_statistics_page import TeamStatisticsDialog
@@ -66,7 +63,7 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from primary_team_roster_page import PlayersWorkspacePage
 from play_by_play_import_dialog import PlayByPlayImportDialog
-from play_by_play_standalone import PbpWorkbenchWidget
+from error_reporting import install_exception_reporting
 from play_log_calculations import (
     calculate_play_log_updates,
     find_yardline_gain_conflicts,
@@ -76,31 +73,6 @@ from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
 from player_identity import normalize_team_name, resolve_team, save_team_alias
 
-
-
-class _PbpWorkbenchStageWorker(QObject):
-    completed = Signal(int)
-    failed = Signal(str)
-
-    def __init__(self, organization_id, game_id, preview_payload, user_id):
-        super().__init__()
-        self.organization_id = organization_id
-        self.game_id = game_id
-        self.preview_payload = preview_payload
-        self.user_id = user_id
-
-    def run(self):
-        try:
-            batch_id = stage_reviewed_pbp_preview(
-                get_connection,
-                self.organization_id,
-                self.game_id,
-                self.preview_payload,
-                created_by_user_id=self.user_id,
-            )
-            self.completed.emit(int(batch_id))
-        except Exception as error:
-            self.failed.emit(str(error))
 
 
 class _StartupBackupWorker(QObject):
@@ -6360,120 +6332,35 @@ class FootballApp(QMainWindow):
             QMessageBox.warning(
                 self,
                 "No Game Selected",
-                "Select a game before opening the PBP workbench.",
+                "Select a game before importing play-by-play.",
             )
             return
 
-        user_id = self.current_user.get("user_id") or self.current_user.get("id")
-        workbench_dialog = QDialog(self)
-        workbench_dialog.setWindowTitle("Football Model — Play-by-Play Workbench")
-        workbench_dialog.resize(1500, 940)
-        workbench_layout = QVBoxLayout(workbench_dialog)
-        workbench = PbpWorkbenchWidget()
         try:
-            with get_connection() as connection:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        SELECT name, opponent, season, date
-                        FROM games
-                        WHERE id = %s AND organization_id = %s
-                        """,
-                        (game_id, self.organization_id),
-                    )
-                    game_context = cursor.fetchone()
-            if game_context:
-                game_name, opponent, season, game_date = game_context
-                workbench.set_game_context(
-                    f"Game: {game_name} · Opponent: {opponent or 'Not set'} · "
-                    f"Season: {season or 'Unknown'} · Date: {game_date or 'Unknown'}"
-                )
-            else:
-                workbench.set_game_context(f"Selected game ID: {game_id}")
-        except Exception:
-            workbench.set_game_context(f"Selected game ID: {game_id}")
-        workbench.set_import_enabled(
-            True,
-            "Stage the reviewed source records for the selected game. "
-            "This creates a review batch; it does not apply plays or statistics.",
-        )
-        workbench.import_button.setText("Stage Reviewed Data for Reconciliation")
-        workbench_layout.addWidget(workbench)
-
-        stage_state = {"batch_id": None, "thread": None, "worker": None}
-
-        def start_staging(payload):
-            if stage_state["thread"] is not None:
-                return
-            workbench.import_button.setEnabled(False)
-            workbench.extract_button.setEnabled(False)
-            workbench.status.setText(
-                "Staging reviewed source records for reconciliation…"
-            )
-            thread = QThread(workbench_dialog)
-            worker = _PbpWorkbenchStageWorker(
-                self.organization_id, game_id, payload, user_id
-            )
-            worker.moveToThread(thread)
-            thread.started.connect(worker.run)
-
-            def staged(batch_id):
-                stage_state["batch_id"] = batch_id
-                workbench.status.setText(
-                    f"Source staged as import batch #{batch_id}; opening reconciliation."
-                )
-                workbench_dialog.accept()
-
-            def failed(message):
-                workbench.status.setText("Staging failed; no reconciliation was opened.")
-                workbench.import_button.setEnabled(True)
-                workbench.extract_button.setEnabled(True)
-                QMessageBox.critical(
-                    workbench_dialog, "PBP Staging Error",
-                    f"The reviewed source could not be staged.\n\n{message}",
-                )
-
-            worker.completed.connect(staged)
-            worker.failed.connect(failed)
-            worker.completed.connect(thread.quit)
-            worker.failed.connect(thread.quit)
-            thread.finished.connect(worker.deleteLater)
-            thread.finished.connect(thread.deleteLater)
-            stage_state["thread"] = thread
-            stage_state["worker"] = worker
-            thread.finished.connect(lambda: stage_state.update(thread=None, worker=None))
-            thread.start()
-
-        workbench.import_requested.connect(start_staging)
-        workbench_dialog.exec()
-
-        # Closing the separate workbench must not destroy a running QThread.
-        extraction_thread = getattr(workbench, "_extract_thread", None)
-        if extraction_thread is not None and extraction_thread.isRunning():
-            extraction_thread.requestInterruption()
-            extraction_thread.wait()
-
-        # If staging began, let the worker finish before the parent UI continues.
-        thread = stage_state.get("thread")
-        if thread is not None and thread.isRunning():
-            thread.wait()
-        batch_id = stage_state.get("batch_id")
-        if batch_id is not None:
-            review_dialog = PlayByPlayImportDialog(
+            dialog = PlayByPlayImportDialog(
                 self.organization_id,
                 game_id,
                 get_connection,
                 self,
-                user_id=user_id,
-                initial_batch_id=batch_id,
+                user_id=(
+                    self.current_user.get("user_id")
+                    or self.current_user.get("id")
+                ),
             )
-            review_dialog.exec()
+            dialog.exec()
             self.load_game()
             self.update_game_analytics()
             if hasattr(self, "players_page") and hasattr(self.players_page, "refresh_all"):
                 self.players_page.refresh_all()
             if hasattr(self, "team_statistics_page") and hasattr(self.team_statistics_page, "refresh_all"):
                 self.team_statistics_page.refresh_all()
+        except Exception as error:
+            traceback.print_exc()
+            QMessageBox.critical(
+                self,
+                "Play-by-Play Import Error",
+                f"Could not open the import workflow.\\n\\n{error}",
+            )
 
 
     def manage_game_participation(self):
@@ -8216,7 +8103,7 @@ def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
 
 
 if __name__ == "__main__":
-    sys.excepthook = _log_uncaught_exception
+    install_exception_reporting("Football Model Desktop Application")
     app = QApplication(sys.argv)
     screen_bounds_filter = ScreenBoundsFilter(app)
     app.installEventFilter(screen_bounds_filter)
