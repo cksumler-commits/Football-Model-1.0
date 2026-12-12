@@ -1360,6 +1360,46 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(len(report["records"]), 1)
         self.assertIn("Burton,Ryder pass complete", report["records"][0]["description"])
 
+    def test_sidearm_div_pbp_is_extracted_alongside_html_statistics_tables(self):
+        # Representative of live SIDEARM pages: box-score stats are HTML
+        # tables, while chronological plays are rendered in separate divs.
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>
+        </head><body>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>UAP</th><th>FAM</th></tr>
+            <tr><td>First Downs</td><td>19</td><td>18</td></tr>
+            <tr><td>Rushing Net</td><td>211</td><td>75</td></tr>
+          </table>
+          <h2>Play By Play</h2>
+          <div>Start of 1st quarter, clock 15:00.</div>
+          <div>1st and 10 at UAP25 - Jennings,Jaylen rush right for 6 yards gain to the UAP31 (Bostic,Justin).</div>
+          <div>2nd and 4 at UAP31 - Schierholz,Jack pass complete short middle to Whitlock Jr.,Demetric for 12 yards to the UAP43 (Cole,Tylan), 1ST DOWN.</div>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html,
+            source_url="https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145",
+        )
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        self.assertEqual(report["extraction_mode"], "html_visible_pbp_with_structured_sections")
+        self.assertEqual(report["non_play_sections_extracted"], 1)
+        self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
+        self.assertTrue(any(
+            section["section_type"] == "team_statistics"
+            for section in report["source_sections"]
+        ))
+        descriptions = [record.get("description", "") for record in report["records"]]
+        self.assertTrue(any("Jennings,Jaylen rush" in value for value in descriptions))
+        self.assertTrue(any("Schierholz,Jack pass complete" in value for value in descriptions))
+        self.assertFalse(any(
+            "First Downs" in value or "Rushing Net" in value
+            for value in descriptions
+        ))
+        self.assertEqual(report["records"][0]["source_sections"], report["source_sections"])
+
     def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
         response = Mock()
         response.raise_for_status.return_value = None
