@@ -869,7 +869,11 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "tables_discovered": int(report.get("tables_discovered") or report.get("table_count") or 0),
         "tables_recognized": int(report.get("tables_recognized") or 0),
         "pbp_tables_recognized": int(report.get("pbp_tables_recognized") or 0),
-        "pbp_rows_extracted": int(report.get("pbp_rows_extracted") or len(records)),
+        "pbp_rows_extracted": int(
+            report["pbp_rows_extracted"]
+            if report.get("pbp_rows_extracted") is not None
+            else len(records)
+        ),
         "non_play_sections_extracted": int(report.get("non_play_sections_extracted") or len(report.get("source_sections") or [])),
         "unclassified_table_count": int(report.get("unclassified_table_count") or 0),
         "unclassified_table_indices": list(report.get("unclassified_table_indices") or []),
@@ -1486,7 +1490,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["tables_recognized"] = len(set(recognized_tables))
     report["pbp_table_indices"] = pbp_table_indices
     report["pbp_tables_recognized"] = len(pbp_table_indices)
-    report["pbp_rows_extracted"] = len(report.get("records") or [])
+    report["pbp_rows_extracted"] = sum(
+        1 for record in report.get("records") or []
+        if record.get("record_kind") != "source_page_context"
+    )
     report["non_play_sections_extracted"] = len(source_sections)
     report["unclassified_table_indices"] = unclassified_table_indices
     report["unclassified_table_count"] = len(unclassified_table_indices)
@@ -2341,6 +2348,10 @@ def _update_website_record_diagnostics(
             coverage = {}
             record["source_coverage"] = coverage
         coverage["source_url"] = source_url
+        coverage["provider_family"] = record.get("source_provider_family")
+        coverage["provider_label"] = record.get("source_provider_label")
+        coverage["provider_kind"] = record.get("source_provider_kind")
+        coverage["provider_confidence"] = record.get("source_provider_confidence")
         coverage["source_extraction_mode"] = extraction_mode
         coverage["frame_kind"] = frame_kind
         coverage["frame_url"] = source_url if frame_kind else None
