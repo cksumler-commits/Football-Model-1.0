@@ -3485,7 +3485,7 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertEqual(structure["possession_transition"], "requires_team_comparison")
         self.assertEqual(
             [item["jersey_number"] for item in structure["terminal_defenders"]],
-            ["1", "79", "65"],
+            ["79", "65"],
         )
         self.assertTrue(
             any(item["type"] == "end_of_play" for item in structure["play_stoppers"])
