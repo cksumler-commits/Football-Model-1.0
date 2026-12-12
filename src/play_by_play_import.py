@@ -2857,7 +2857,7 @@ def _infer_participant_role(
     # The role-specific prefix starts after the previous player mention and
     # can therefore hide "forced by"/"fumbled by"/"recovered by". Inspect the
     # full preceding text, but choose the latest explicit actor marker.
-    actor_context = description[:start].casefold()
+    actor_context = prefix
     actor_markers = (
         ("forced by", actor_context.rfind("forced by")),
         ("fumbled by", actor_context.rfind("fumbled by")),
