@@ -1481,6 +1481,37 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(coverage["tables_discovered"], 2)
         self.assertEqual(coverage["unclassified_table_count"], 1)
 
+    def test_website_pbp_header_search_uses_thead_beyond_first_fifteen_rows(self):
+        note_rows = "".join(
+            f"<tr><td>Source note {index}</td></tr>" for index in range(16)
+        )
+        html = f"""
+        <html><body>
+          <table id="late-header">
+            <tbody>{note_rows}</tbody>
+            <thead>
+              <tr>
+                <th>Qtr</th><th>Time</th><th>Down</th>
+                <th>Distance</th><th>Ball On</th><th>Play By Play</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>1</td><td>12:00</td><td>1</td><td>10</td>
+                <td>UAPB35</td><td>QB rush for 4 yards</td>
+              </tr>
+            </tbody>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        self.assertEqual(len(report["records"]), 1)
+        event = report["records"][0]
+        self.assertEqual(event["description"], "QB rush for 4 yards")
+        self.assertEqual(event["yardline"], "UAPB35")
+        self.assertEqual(event["source_table_id"], "late-header")
+        self.assertEqual(event["source_row_index"], 17)
+
     def test_html_table_maps_columns(self):
         html = """
         <table>
