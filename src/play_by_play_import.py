@@ -2162,6 +2162,11 @@ def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=Non
             })
             if score > best_score and len(candidate) >= 2:
                 best_score, header_index = score, row_index
+        # Unknown tables still need a usable structural preview. If no
+        # football/statistics header vocabulary is detected, preserve the
+        # first row as a provisional header rather than burying it in samples.
+        if header_index is None and rows and len(rows[0]) >= 2:
+            header_index = 0
         headers = rows[header_index] if header_index is not None else []
         values_rows = rows[header_index + 1:] if header_index is not None else rows
         bbox = getattr(table, "bbox", None)
@@ -2770,6 +2775,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     pdf_source_sections: list[dict[str, Any]] = []
+    pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
