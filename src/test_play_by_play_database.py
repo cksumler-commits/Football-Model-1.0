@@ -898,6 +898,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 "headers": ["Player", "#", "Att", "Yds", "TD"],
                 "rows": [
                     {"source_row_index": 1, "values": ["John Smith", "21", "10", "55", "1"]},
+                    {"source_row_index": 2, "values": ["Alex New", "99", "3", "12", "0"]},
                 ],
             },
         ]
@@ -929,7 +930,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 observations = cursor.fetchall()
 
-        self.assertEqual(len(observations), 4)
+        self.assertEqual(len(observations), 7)
         team_observation = next(
             row for row in observations
             if row[1] == "team" and row[2] == "team_first_downs"
@@ -962,6 +963,28 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(stored_sections, {
             "team_statistics": 1, "player_statistics": 1,
         })
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT p.id, p.needs_identity_review, rm.jersey_number,
+                           gp.id
+                    FROM players p
+                    JOIN roster_memberships rm
+                      ON rm.player_id = p.id AND rm.organization_id = p.organization_id
+                    JOIN team_rosters tr
+                      ON tr.id = rm.roster_id AND tr.organization_id = rm.organization_id
+                    JOIN game_player_participation gp
+                      ON gp.player_id = p.id AND gp.organization_id = p.organization_id
+                     AND gp.game_id = %s
+                    WHERE p.organization_id = %s AND p.full_name = 'Alex New'
+                    """,
+                    (game_id, organization_id),
+                )
+                created_player = cursor.fetchone()
+        self.assertIsNotNone(created_player)
+        self.assertTrue(created_player[1])
+        self.assertEqual(created_player[2], "99")
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
