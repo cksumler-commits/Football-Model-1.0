@@ -284,6 +284,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
               }, {
                 "category": "Coverage",
                 "note": "Late rotation"
+              }],
+              "events": [{
+                "type": "timeout",
+                "quarter": 1,
+                "clock": "08:00",
+                "description": "Timeout Alpha"
               }]
             }
           }
@@ -301,7 +307,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(event["source_provider_family"], "unknown")
         self.assertEqual(
             {section["section_type"] for section in event["source_sections"]},
-            {"drive_summary", "team_statistics", "unclassified_embedded_data"},
+            {"drive_summary", "team_statistics", "game_events", "unclassified_embedded_data"},
         )
         unknown = next(
             section for section in event["source_sections"]
