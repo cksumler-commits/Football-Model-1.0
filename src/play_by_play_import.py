@@ -1114,16 +1114,29 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
         values_rows = normalized[header_index + 1:]
         if not values_rows:
             continue
+        stat_group = (
+            _classify_website_stat_group(heading, "", headers)
+            or _classify_website_stat_group(page_text[:500], "", headers)
+        )
         section_type = _classify_website_table_section(headers, heading, "", "", [])
         if section_type in {"unknown", "play_by_play"}:
             section_type = _classify_website_table_section(
                 headers, page_text[:500], "", "", []
             )
+        # Clemson-style player tables use the section label in the first
+        # header cell (for example "RUSHING No. Gain Loss Net ...") rather
+        # than a literal "Player" column. The first data column is the name.
+        if section_type in {"unknown", "play_by_play"} and stat_group:
+            section_type = "player_statistics"
+        if section_type == "player_statistics" and stat_group:
+            if not any(_header_key(value) in {
+                "player", "player name", "name", "athlete",
+            } for value in headers):
+                first_key = _header_key(headers[0]) if headers else ""
+                if first_key in {"", stat_group, "full game", "individual statistics"}:
+                    headers[0] = "Player"
         if section_type in {"unknown", "play_by_play"}:
             continue
-        stat_group = _classify_website_stat_group(heading, "", headers)
-        if not stat_group and section_type == "player_statistics":
-            stat_group = _classify_website_stat_group(page_text[:500], "", headers)
 
         source_table_index = table_index_start + local_index
         sections.append({
@@ -1219,16 +1232,26 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
         ]
         heading = " ".join(preceding[-3:])
         context = heading or page_text[:400]
+        stat_group = (
+            _classify_website_stat_group(heading, "", headers)
+            or _classify_website_stat_group(page_text[:500], "", headers)
+        )
         section_type = _classify_website_table_section(headers, context, "", "", [])
         if section_type in {"unknown", "play_by_play"}:
             section_type = _classify_website_table_section(
                 headers, page_text[:500], "", "", []
             )
+        if section_type in {"unknown", "play_by_play"} and stat_group:
+            section_type = "player_statistics"
+        if section_type == "player_statistics" and stat_group:
+            if not any(_header_key(value) in {
+                "player", "player name", "name", "athlete",
+            } for value in headers):
+                first_key = _header_key(headers[0]) if headers else ""
+                if first_key in {"", stat_group, "full game", "individual statistics"}:
+                    headers[0] = "Player"
         if section_type in {"unknown", "play_by_play"}:
             continue
-        stat_group = _classify_website_stat_group(heading, "", headers)
-        if not stat_group and section_type == "player_statistics":
-            stat_group = _classify_website_stat_group(page_text[:500], "", headers)
 
         values_rows = []
         for data_line in lines[header_line_index + 1:]:
