@@ -83,8 +83,8 @@ def _build_source_field_audit(records):
                 fields[key]["sampled_value_count"] = len(samples)
                 evidence_count = evidence.get("observed_value_count")
                 if evidence_count is not None:
-                    fields[key]["observed_value_count"] = max(
-                        fields[key]["observed_value_count"],
+                    fields[key]["source_reported_value_count"] = max(
+                        fields[key].get("source_reported_value_count", 0),
                         int(evidence_count or 0),
                     )
         for label, value in (record.get("source_field_values") or {}).items():
@@ -140,6 +140,10 @@ def _build_source_field_audit(records):
 
     results = []
     for item in fields.values():
+        item["observed_value_count"] = max(
+            item["observed_value_count"],
+            item.pop("source_reported_value_count", 0),
+        )
         destination = _HEADER_ALIASES.get(_header_key(item["source_label"]))
         section_type = item["section_type"]
         if section_type in {"unknown", "unclassified_embedded_data"}:
