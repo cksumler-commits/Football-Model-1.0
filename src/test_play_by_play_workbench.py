@@ -233,11 +233,60 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._populate_structured_tables()
         self.assertEqual(self.widget.drives_table.rowCount(), 1)
         self.assertEqual(self.widget.participants_table.rowCount(), 3)
-        self.assertGreaterEqual(self.widget.stats_table.rowCount(), 2)
+        self.assertEqual(self.widget.stats_table.rowCount(), 1)
+        stat_headers = [
+            self.widget.stats_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.stats_table.columnCount())
+        ]
+        self.assertIn("ATT", stat_headers)
+        self.assertIn("YDS", stat_headers)
+        self.assertEqual(self.widget.stats_table.item(0, stat_headers.index("ATT")).text(), "8")
+        self.assertEqual(self.widget.stats_table.item(0, stat_headers.index("YDS")).text(), "42")
         self.assertEqual(self.widget.source_table.rowCount(), 1)
         self.assertIn("SIDEARM", self.widget.source_table.item(0, 2).text())
         self.assertIn("Unmatched", self.widget.participants_table.item(0, 4).text())
-        self.assertIn("Source-reported", self.widget.stats_table.item(0, 5).text())
+
+
+    def test_coach_tables_hide_raw_descriptions_and_show_supported_participant_roles(self):
+        source_context = {
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "headers": ["Player", "Cmp", "Att", "Yds"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["Bailey,Deuce", "12", "20", "145"]},
+                    {"source_row_index": 2, "values": ["Coppock,Clayton", "0", "0", "0"]},
+                ],
+            }],
+        }
+        event = {
+            "source_order": 1, "event_type": "scrimmage", "quarter": 2,
+            "clock": "08:14", "down": 2, "distance": 7, "yardline": "CCU 35",
+            "yards_gained": 12, "result": "first_down",
+            "description": "Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards",
+            "source_record": {
+                "description": "Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards",
+            },
+        }
+        self.widget.records = [source_context]
+        self.widget.events = [event]
+        self.widget._refresh_views()
+
+        play_headers = [
+            self.widget.plays_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.plays_table.columnCount())
+        ]
+        self.assertNotIn("Description", play_headers)
+        self.assertEqual(self.widget.plays_table.item(0, play_headers.index("Passer")).text(), "Bailey,Deuce")
+        self.assertEqual(self.widget.plays_table.item(0, play_headers.index("Receiver")).text(), "Coppock,Clayton")
+        self.assertNotIn("Bailey,Deuce pass complete", " ".join(
+            self.widget.plays_table.item(0, column).text()
+            for column in range(self.widget.plays_table.columnCount())
+        ))
+        self.assertIn("Bailey,Deuce", self.widget.source_table.item(0, 0).data(
+            standalone.Qt.ItemDataRole.UserRole
+        )["source_sections"][0]["rows"][0]["values"][0])
 
     def test_structured_row_detail_keeps_original_source_payload_available(self):
         source_record = {
