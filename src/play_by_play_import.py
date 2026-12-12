@@ -2692,7 +2692,10 @@ def backfill_legacy_source_documents(
                                 'source_rendered_html', 'source_static_html',
                                 'source_html', 'source_document_text',
                                 'source_visible_text', 'source_page_text',
-                                'document_text', 'original_clipboard'
+                                'document_text', 'original_clipboard',
+                                'source_document_page_count',
+                                'source_pages_with_records',
+                                'source_pages_without_records'
                               ]::text[]
                         WHERE a.source_record_id IN (
                             SELECT id FROM play_import_source_records
@@ -2788,6 +2791,7 @@ def reclaim_compacted_source_storage(
                   AND (
                       COALESCE(raw_payload, '{}'::jsonb) ?| %s::text[]
                       OR COALESCE(normalized_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(raw_payload, '{}'::jsonb) ? 'raw_payload'
                       OR COALESCE(normalized_payload, '{}'::jsonb) ? 'raw_payload'
                   )
                 """,
@@ -2800,7 +2804,10 @@ def reclaim_compacted_source_storage(
                 SELECT COUNT(*)
                 FROM play_import_reconciliations
                 WHERE (%s::integer IS NULL OR organization_id = %s)
-                  AND COALESCE(proposed_payload, '{}'::jsonb) ?| %s::text[]
+                  AND (
+                      COALESCE(proposed_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(proposed_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
                 """,
                 (organization_id, organization_id, document_fields),
             )
@@ -2811,7 +2818,10 @@ def reclaim_compacted_source_storage(
                 SELECT COUNT(*)
                 FROM play_actions
                 WHERE (%s::integer IS NULL OR organization_id = %s)
-                  AND COALESCE(source_payload, '{}'::jsonb) ?| %s::text[]
+                  AND (
+                      COALESCE(source_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(source_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
                 """,
                 (organization_id, organization_id, document_fields),
             )
