@@ -364,6 +364,14 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             "distance": 10,
             "possession_team_name": "Role Test Team",
             "source_document_text": "A large provider document repeated on every extracted event.",
+            "source_url": "https://school.example/sports/football/stats",
+            "source_frame_url": "https://prestolivestats.com/game/123",
+            "source_frame_kind": "embedded_frame",
+            "source_parent_page_url": "https://school.example/sports/football/stats",
+            "source_provider_family": "prestosports",
+            "source_provider_label": "PrestoSports",
+            "source_provider_kind": "website_platform",
+            "source_extraction_mode": "rendered_html_tables",
         }]
         batch_ids = []
         for _ in range(2):
@@ -392,7 +400,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     self.assertIsNotNone(source_document_id)
                     cursor.execute(
                         """
-                        SELECT raw_payload, normalized_payload, source_document_id
+                        SELECT raw_payload, normalized_payload, source_document_id,
+                               source_locator
                         FROM play_import_source_records
                         WHERE organization_id = %s AND import_batch_id = %s
                         ORDER BY source_sequence
@@ -400,8 +409,14 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                         """,
                         (organization_id, batch_id),
                     )
-                    raw_payload, normalized_payload, record_document_id = cursor.fetchone()
+                    raw_payload, normalized_payload, record_document_id, source_locator = cursor.fetchone()
                     self.assertEqual(record_document_id, source_document_id)
+                    self.assertEqual(source_locator["source_url"], "https://school.example/sports/football/stats")
+                    self.assertEqual(source_locator["source_frame_url"], "https://prestolivestats.com/game/123")
+                    self.assertEqual(source_locator["source_frame_kind"], "embedded_frame")
+                    self.assertEqual(source_locator["source_parent_page_url"], "https://school.example/sports/football/stats")
+                    self.assertEqual(source_locator["source_provider_family"], "prestosports")
+                    self.assertEqual(source_locator["source_extraction_mode"], "rendered_html_tables")
                     self.assertNotIn("raw_payload", normalized_payload)
                     self.assertNotIn("source_document_text", raw_payload)
                     cursor.execute(
