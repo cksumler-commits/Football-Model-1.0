@@ -406,6 +406,24 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(len(fingerprint), 64)
         self.assertEqual(metadata["capture_method"], "original_website_pdf_bytes")
 
+    def test_compact_gamebook_pbp_rows_keep_down_distance_yardline_and_quarter(self):
+        report = parse_clipboard_text_with_report(
+            "FIRST QUARTER MIA CLE\n"
+            "1-10 CLE25 (12:00) No Huddle #2 T.Reynolds rush for 4 yards gain to CLE29.\n"
+            "2-6 CLE29 (11:30) #2 T.Reynolds pass incomplete deep right."
+        )
+        self.assertEqual(len(report["records"]), 2)
+        first, second = report["records"]
+        self.assertEqual(first["quarter"], "1")
+        self.assertEqual(first["down"], "1")
+        self.assertEqual(first["distance"], "10")
+        self.assertEqual(first["yardline"], "CLE25")
+        self.assertEqual(first["clock"], "12:00")
+        self.assertEqual(second["quarter"], "1")
+        self.assertEqual(second["down"], "2")
+        self.assertEqual(second["distance"], "6")
+        self.assertEqual(second["yardline"], "CLE29")
+
     def test_parse_pdf_bytes_rejects_non_pdf_responses(self):
         with self.assertRaisesRegex(ValueError, "not a valid PDF"):
             parse_pdf_bytes(b"<html>not a PDF</html>")
