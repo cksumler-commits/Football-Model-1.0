@@ -4101,10 +4101,13 @@ def _persist_source_sections(
                     key: value for key, value in section.items()
                     if key not in {"headers", "rows"}
                 }, ensure_ascii=False),
-                json.dumps({
-                    "source_table_index": source_table_index,
-                    "source_page": section.get("source_page"),
-                }),
+                json.dumps(
+                    section.get("source_locator") or {
+                        "source_table_index": source_table_index,
+                        "source_page": section.get("source_page"),
+                    },
+                    ensure_ascii=False,
+                ),
                 _clean(section.get("extraction_status")) or "raw_section_extracted",
                 _clean(section.get("interpretation_status")) or "unreconciled",
             ),
