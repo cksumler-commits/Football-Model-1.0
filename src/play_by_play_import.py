@@ -2912,7 +2912,7 @@ def _infer_participant_role(
         # misclassify the tacklers after a later fumble return.
         preceding_text = description[:open_parenthesis]
         action_starts = list(re.finditer(
-            r"\\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass(?:es|ed)?|"
+            r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass(?:es|ed)?|"
             r"sacked?|return(?:ed)?|punt(?:s|ed)?|kickoff|"
             r"fumble(?:s|d)?|intercept(?:ed|ion)|recovered)\\b",
             preceding_text,
