@@ -811,7 +811,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             for marker in ("fumbled by", "recovered by", "forced by", "lateral to")
         )
         action_line = bool(re.search(
-            r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
             r"field goal|return|returned|sack|scramble|kneel|spike|"
             r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\\b",
             line, re.I,
@@ -819,7 +819,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
         previous_has_sequence_context = bool(
             previous and (
                 (previous.get("down") not in (None, "") and previous.get("distance") not in (None, ""))
-                or re.search(r"\\b[1-4](?:st|nd|rd|th)\\s*(?:and|&)\\s*\\d{1,2}\\b", previous_description, re.I)
+                or re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", previous_description, re.I)
             )
         )
         previous_has_action = bool(re.search(
@@ -839,7 +839,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             and action_line
         ):
             previous["description"] = _clean(previous_description + " " + line)
-            previous["source_text"] = str(previous.get("source_text", "")) + "\\n" + line
+            previous["source_text"] = str(previous.get("source_text", "")) + "\n" + line
             previous["source_line_end"] = line_number
             sequence = previous.get("source_sequence")
             start_line = previous.get("source_line_start")
