@@ -732,7 +732,7 @@ class PbpWorkbenchWidget(QWidget):
             "source_record_count": len(self.records),
             "event_record_count": len(self.events),
             "reviewed_source_records": self._reviewed_source_records(),
-            "source_intelligence_metadata": self._source_intelligence_metadata()
+            "source_intelligence_metadata": self._source_intelligence_metadata(),
             "source_context_records": [
                 record for record in self.records
                 if record.get("record_kind") == "source_page_context"
