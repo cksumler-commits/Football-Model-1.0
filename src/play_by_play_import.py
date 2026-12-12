@@ -386,6 +386,21 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
         section_type = _classify_website_table_section(
             headers, heading=heading
         )
+        header_signals = sum(
+            1 for value in headers
+            if (
+                _header_key(value) in _HEADER_ALIASES
+                or _header_key(value) in {
+                    "player", "player name", "name", "athlete", "statistic",
+                    "team", "teams", "team name", "school", "position",
+                    "pos", "class", "year", "jersey", "jersey number",
+                }
+            )
+        )
+        if section_type == "unknown" and header_signals < 2:
+            # A pipe can be part of a free-text play line; don't mistake it
+            # for a table unless the row has credible column-header evidence.
+            continue
         stat_group = _classify_website_stat_group(heading, "", headers)
         table_inventory.append({
             "source_table_index": table_index,
