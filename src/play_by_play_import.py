@@ -67,6 +67,9 @@ _HEADER_ALIASES = {
     "game time": "clock",
     "clock": "clock",
     "down": "down",
+    "down & distance": "down_distance",
+    "down/distance": "down_distance",
+    "down and distance": "down_distance",
     "distance": "distance",
     "to go": "distance",
     "yards to go": "distance",
@@ -429,68 +432,249 @@ def parse_clipboard_text(text: str, cancel_callback=None) -> list[dict[str, Any]
     )
 
 
-def parse_website_html_with_report(html: str, cancel_callback=None) -> dict[str, Any]:
-    """Extract all recognized play tables, with complete text fallback."""
+
+_WEBSITE_PROVIDER_FAMILIES = {
+    "sidearm": {
+        "label": "SIDEARM Sports",
+        "domains": ("sidearmsports.com",),
+        "signatures": (
+            "sidearm-responsive.js", "assets.sidearmsports.com",
+            "statcollector.sidearmsports.com", "sidearm sports",
+        ),
+    },
+    "statcrew": {
+        "label": "StatCrew",
+        "domains": ("statcrew.com",),
+        "signatures": ("statcrew", "stat crew"),
+    },
+    "genius_sports": {
+        "label": "Genius Sports",
+        "domains": ("geniussports.com",),
+        "signatures": ("genius sports", "geniussports", "geniuslive"),
+    },
+}
+
+
+def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]:
+    """Identify a website/report provider from URL and page-level evidence.
+
+    Provider recognition is deliberately independent of football-field
+    interpretation. A provider is reported as unknown when the evidence is
+    insufficient; the importer must not guess based on page appearance alone.
+    """
+    soup = BeautifulSoup(html or "", "html.parser")
+    url_text = _clean(url).casefold()
+    asset_text = " ".join(
+        _clean(tag.get(attribute))
+        for tag in soup.find_all(["script", "link"])
+        for attribute in ("src", "href")
+        if tag.get(attribute)
+    ).casefold()
+    metadata_text = " ".join(
+        _clean(tag.get("content"))
+        for tag in soup.find_all("meta")
+        if tag.get("content")
+    ).casefold()
+    class_text = " ".join(
+        " ".join(tag.get("class") or []) + " " + _clean(tag.get("id"))
+        for tag in soup.find_all(True)
+    ).casefold()
+    title_text = _clean(soup.title.get_text(" ", strip=True)) if soup.title else ""
+    evidence_text = " ".join((asset_text, metadata_text, class_text, title_text.casefold()))
+
+    scores: dict[str, float] = {}
+    evidence: dict[str, list[str]] = {}
+    for family, profile in _WEBSITE_PROVIDER_FAMILIES.items():
+        scores[family] = 0.0
+        evidence[family] = []
+        for domain in profile["domains"]:
+            if domain in url_text:
+                scores[family] += 1.0
+                evidence[family].append("source_url_domain:" + domain)
+            if domain in asset_text:
+                scores[family] += 0.95
+                evidence[family].append("page_asset_domain:" + domain)
+        for signature in profile["signatures"]:
+            if signature in evidence_text:
+                scores[family] += 0.55
+                evidence[family].append("page_signature:" + signature)
+
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    best_family, best_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) > 1 else 0.0
+    if best_score < 0.55 or best_score - second_score < 0.25:
+        return {
+            "provider_family": "unknown",
+            "provider_label": "Unknown website provider",
+            "confidence": 0.0,
+            "evidence": [],
+            "candidate_scores": scores,
+        }
+
+    confidence = min(0.99, 0.55 + best_score * 0.18)
+    if any(item.startswith("source_url_domain:") for item in evidence[best_family]):
+        confidence = max(confidence, 0.95)
+    return {
+        "provider_family": best_family,
+        "provider_label": _WEBSITE_PROVIDER_FAMILIES[best_family]["label"],
+        "confidence": round(confidence, 2),
+        "evidence": evidence[best_family],
+        "candidate_scores": scores,
+    }
+
+
+def _table_header_score(row) -> tuple[int, list[str]]:
+    cells = row.find_all(["th", "td"], recursive=False)
+    headers = [_clean(cell.get_text(" ", strip=True)) for cell in cells]
+    mapped = [
+        _HEADER_ALIASES.get(_header_key(value))
+        for value in headers
+    ]
+    score = sum(2 for value in mapped if value == "description")
+    score += sum(1 for value in mapped if value in {
+        "quarter", "clock", "down", "distance", "yardline",
+        "possession_team_name", "source_sequence",
+    })
+    if len(headers) == 1 and _header_key(headers[0]) in {
+        "play", "play by play", "game start", "halftime",
+    }:
+        score -= 2
+    return score, headers
+
+
+def _find_website_table_header(rows):
+    """Find the strongest actual header row, not the first section heading."""
+    candidates = []
+    for index, row in enumerate(rows[:10]):
+        score, headers = _table_header_score(row)
+        if score >= 2 and any(
+            _HEADER_ALIASES.get(_header_key(value)) == "description"
+            for value in headers
+        ):
+            candidates.append((score, -index, index, row, headers))
+    if not candidates:
+        return None, [], None
+    _score, _negative_index, index, row, headers = max(candidates)
+    return row, headers, index
+
+
+def _parse_compound_down_distance(value: Any) -> dict[str, str]:
+    text = _clean(value)
+    match = re.search(
+        r"\b([1-4])(?:st|nd|rd|th)\s*(?:and|&)\s*(\d{1,2})"
+        r"(?:\s+at\s+([A-Z]{2,5}\s*\d{1,2}))?",
+        text,
+        re.I,
+    )
+    if not match:
+        return {}
+    result = {"down": match.group(1), "distance": match.group(2)}
+    if match.group(3):
+        result["yardline"] = re.sub(r"\s+", "", match.group(3).upper())
+    return result
+
+
+def _table_context(table, table_index: int) -> dict[str, Any]:
+    caption = table.find("caption")
+    heading = ""
+    previous = table.find_previous(["h1", "h2", "h3", "h4", "h5", "h6"])
+    if previous:
+        heading = _clean(previous.get_text(" ", strip=True))
+    return {
+        "source_table_index": table_index,
+        "source_table_id": _clean(table.get("id")) or None,
+        "source_table_classes": list(table.get("class") or [])[:12],
+        "source_table_caption": _clean(caption.get_text(" ", strip=True)) if caption else None,
+        "source_table_heading": heading or None,
+    }
+
+
+def parse_website_html_with_report(html: str, cancel_callback=None, source_url: str | None = None) -> dict[str, Any]:
+    """Extract structured PBP tables and report provider/page coverage honestly."""
     _check_import_cancelled(cancel_callback)
     soup = BeautifulSoup(html or "", "html.parser")
     records: list[dict[str, Any]] = []
     source_text = soup.get_text("\n", strip=True)
+    provider = detect_website_provider(html or "", source_url)
+    recognized_tables = []
+    table_count = len(soup.find_all("table"))
 
-    for table in soup.find_all("table"):
+    for table_index, table in enumerate(soup.find_all("table")):
         _check_import_cancelled(cancel_callback)
         rows = table.find_all("tr")
         if len(rows) < 2:
             continue
-        header_row = next(
-            (row for row in rows if row.find("th")),
-            rows[0],
-        )
-        headers = [_clean(cell.get_text(" ", strip=True)) for cell in header_row.find_all(["th", "td"])]
-        if not headers or not any(
-            _HEADER_ALIASES.get(_header_key(header)) == "description"
-            for header in headers
-        ):
+        header_row, headers, header_index = _find_website_table_header(rows)
+        if header_row is None:
             continue
-        header_index = rows.index(header_row)
         table_rows = [
-            [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
+            [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"], recursive=False)]
             for row in rows[header_index + 1:]
         ]
         source_field_evidence = _build_source_field_evidence(
             headers, table_rows, element_tag="table",
             element_classes=list(table.get("class") or [])[:12],
         )
+        context = _table_context(table, table_index)
         table_record_start = len(records)
         for row_index, row in enumerate(rows[header_index + 1:], start=1):
             _check_import_cancelled(cancel_callback)
-            values = [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"])]
+            values = [
+                _clean(cell.get_text(" ", strip=True))
+                for cell in row.find_all(["th", "td"], recursive=False)
+            ]
             if not values or not any(values):
                 continue
+            # Skip repeated header rows and obvious section labels.
+            if values == headers or (
+                len(values) == 1 and _header_key(values[0]) in {
+                    "play", "play by play", "game start", "halftime",
+                }
+            ):
+                continue
             record = _mapped_row(headers, values)
+            compound = next((
+                value for header, value in zip(headers, values)
+                if _HEADER_ALIASES.get(_header_key(header)) == "down_distance"
+            ), None)
+            if compound:
+                for field, value in _parse_compound_down_distance(compound).items():
+                    record.setdefault(field, value)
             record["source_sequence"] = record.get("source_sequence") or str(len(records) + 1)
             record["source_text"] = " | ".join(values)
-            record["source_line_start"] = row_index
-            record["source_line_end"] = row_index
+            record["source_row_index"] = row_index
+            record["source_record_index"] = len(records) + 1
             record["record_kind"] = "event"
             record["extraction_status"] = "extracted"
+            record["source_provider_family"] = provider["provider_family"]
+            record["source_provider_label"] = provider["provider_label"]
+            record["source_provider_confidence"] = provider["confidence"]
+            record.update(context)
             if len(records) == table_record_start:
                 record["source_field_evidence"] = source_field_evidence
             records.append(record)
+        if len(records) > table_record_start:
+            recognized_tables.append(table_index)
 
     if records:
-        # Keep each structured table row exactly once. The HTML document text
-        # is retained as source context so non-table sections are not lost.
         for record in records:
             record["source_document_text"] = source_text
             record["source_html"] = html or ""
+        nonempty_lines = len([line for line in source_text.splitlines() if line.strip()])
         return {
             "records": records,
             "source_text": source_text,
-            "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
-            "covered_line_count": len([line for line in source_text.splitlines() if line.strip()]),
+            "provider": provider,
+            "table_count": table_count,
+            "recognized_table_indices": recognized_tables,
+            "unrecognized_table_count": max(0, table_count - len(recognized_tables)),
+            "source_line_count": nonempty_lines,
+            "covered_line_count": 0,
             "ignored_lines": [],
-            "coverage_complete": True,
-            "record_coverage_complete": False,
+            "unclassified_record_count": 0,
+            "coverage_complete": False,
+            "record_coverage_complete": True,
+            "page_section_coverage_complete": False,
             "source_retained": True,
             "extraction_mode": "html_tables",
         }
@@ -500,10 +684,20 @@ def parse_website_html_with_report(html: str, cancel_callback=None) -> dict[str,
 
     report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
     report["source_text"] = source_text
-    report["extraction_mode"] = "html_visible_text"
+    report["provider"] = provider
+    report["table_count"] = table_count
+    report["recognized_table_indices"] = []
+    report["unrecognized_table_count"] = table_count
+    report["coverage_complete"] = False
+    report["record_coverage_complete"] = bool(report.get("coverage_complete"))
+    report["page_section_coverage_complete"] = False
+    report["extraction_mode"] = "html_visible_text_unclassified"
     for record in report["records"]:
         record["source_document_text"] = source_text
         record["source_html"] = html or ""
+        record["source_provider_family"] = provider["provider_family"]
+        record["source_provider_label"] = provider["provider_label"]
+        record["source_provider_confidence"] = provider["confidence"]
     return report
 
 
