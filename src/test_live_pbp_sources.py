@@ -66,7 +66,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://gohuskies.com/sports/football/stats/2026/utah-state/boxscore/25199"
         )
 
-    def test_indiana_power_four_sidearm_boxscore_and_drive_chart(self):
+    def test_indiana_power_four_statbroadcast_boxscore_and_drive_chart(self):
         url = (
             "https://iuhoosiers.com/sports/football/stats/2026/"
             "howard/boxscore/28504"
@@ -81,7 +81,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         records = parse_website_html(response.text, source_url=url)
         self.assertTrue(records, f"No records extracted from {url}")
         coverage = records[0].get("source_coverage") or {}
-        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertEqual(coverage.get("provider_family"), "statbroadcast")
         self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
         section_types = {
             section.get("section_type")
