@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from backup_manager import create_backup
-from football_stat_catalog import STAT_BY_CODE
+from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 from roster_intelligence import ServiceIntelligenceProvider
 from play_by_play_core import normalize_event
 from play_by_play_intelligence import (
@@ -155,26 +155,10 @@ class PbpIntelligenceReviewDialog(QDialog):
             context_label = f"{scope or 'unknown'} / {group or 'unspecified'}"
             choices = [
                 code for code, definition in sorted(STAT_BY_CODE.items())
-                if definition.scope == scope
+                if stat_matches_scope_group(
+                    definition, scope, group, require_group=False,
+                )
             ]
-            group_categories = {
-                "passing": {"Passing"},
-                "rushing": {"Rushing"},
-                "receiving": {"Receiving"},
-                "defense": {"Defense", "Coverage"},
-                "punting": {"Punting"},
-                "kick_returns": {"Returns"},
-                "punt_returns": {"Returns"},
-                "kicking": {"Kicking"},
-                "scoring": {"Scoring"},
-            }
-            allowed_categories = group_categories.get(group.casefold())
-            if allowed_categories:
-                choices = [
-                    code for code in choices
-                    if STAT_BY_CODE[code].category in allowed_categories
-                    and not STAT_BY_CODE[code].derived
-                ]
         event_ids = [
             int(item["event_id"]) for item in matching
             if item.get("event_id") is not None
