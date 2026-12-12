@@ -3790,6 +3790,15 @@ def _extract_action_sequence(
         role, side = _infer_participant_role(
             text, start, end, next_start, participants=participants
         )
+        # These are relationships to the preceding action, not the next verb.
+        if re.search(r"\\bpass\\s+incomplete\\s+intended\\s+for\\s*$", action_prefix, re.I):
+            role, side = "target", "offense"
+        if (
+            role == "interceptor"
+            and re.search(r"\\bintercept(?:ed|ion)\\s+by\\s*$", action_prefix, re.I)
+            and re.search(r"\\breturn(?:s|ed)?\\b", segment, re.I)
+        ):
+            role, side = "defensive_returner", "defense"
         intended_target_match = list(re.finditer(
             r"\bintended for\b",
             text[max(0, start - 180):start],
@@ -3819,7 +3828,8 @@ def _extract_action_sequence(
                     target_span = text[target_mentions[0]["end"]:target_mentions[-1]["start"]]
                     ambiguous_target = bool(re.search(r"\bor\b", target_span, re.I))
                     if ambiguous_target:
-                        role = "target_candidate"
+                        # Keep the canonical target role; the shared group and
+                        # ambiguous confidence preserve the unresolved choice.
                         target_group_id = f"intended-target-{target_phrase_start}"
         if role is None:
             continue
@@ -3984,7 +3994,7 @@ def _extract_action_sequence(
                 "jersey_number": jersey,
                 "source_player_name": source_name,
                 "source_mention_start": start,
-                "participant_role": "post_catch_carrier",
+                "participant_role": "ball_carrier",
                 "side_of_ball": "offense",
                 "role_evidence": "receiver_post_catch_action_phrase",
                 "role_confidence": "explicit",
@@ -4213,6 +4223,15 @@ def _infer_participant_role(
             else "offense"
         )
         return "lateral_receiver", lateral_side
+
+    # A completed pass explicitly directed to this player establishes the
+    # receiver role even when the same clause also describes a later run.
+    if re.search(
+        r"\\b(?:complete(?:d)?\\s+to|caught\\s+by|reception\\s+by)\\s*$",
+        prefix,
+        re.I,
+    ):
+        return "receiver", "offense"
 
     # Also read active-voice provider sentences where the player is the
     # grammatical subject and the action follows the name (e.g. "Smith
