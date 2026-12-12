@@ -579,6 +579,7 @@ def interpret_field(request: FieldInterpretationRequest):
                         SELECT decision_type, scope
                         FROM roster_import_decisions
                         WHERE event_id = e.id
+                          AND scope IN ('website', 'page')
                         ORDER BY id DESC
                         LIMIT 1
                     ) d ON TRUE
