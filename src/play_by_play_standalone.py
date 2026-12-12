@@ -1,10 +1,10 @@
-"""Launch the existing PBP import/reconciliation dialog without the full app.
+"""Launch a read-only PBP extraction preview without the full desktop app.
 
 Run from the repository root with:
     python src/play_by_play_standalone.py
 
-This launcher deliberately skips the main application's startup backup. It
-reuses the same PBP dialog, parser, intelligence, and database workflow.
+The launcher reuses the production source parsers and canonical event
+normalizer, but does not stage imports or write to either database.
 """
 
 import sys
@@ -192,6 +192,7 @@ def main():
             get_connection=get_connection,
             user_id=user["id"],
             enable_archive_maintenance=False,
+            preview_only=True,
         )
         dialog.exec()
         return 0
