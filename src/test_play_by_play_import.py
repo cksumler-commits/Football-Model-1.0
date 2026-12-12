@@ -858,9 +858,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertEqual(result["provider_family"], expected)
                 self.assertTrue(result["evidence"])
 
-    def test_uab_lower_fbs_sidearm_box_score_extracts_stats_and_play_rows(self):
-        # Official UAB vs ULM 2026 box-score table labels and first-play
-        # structure, representing a lower-budget Group of Five FBS site.
+    def test_uab_lower_fbs_sidearm_box_score_extracts_grouped_stats_players_and_plays(self):
+        # Captured structure and values from the official UAB vs ULM 2026
+        # SIDEARM box score: grouped team rows, separate player tables,
+        # aggregate Team/Totals rows, and chronological play descriptions.
         html = """
         <html><head>
           <script src="https://assets.sidearmsports.com/responsive/js/main.js"></script>
@@ -868,15 +869,67 @@ class PlayByPlayParsingTests(unittest.TestCase):
           <h2>Team Statistics</h2>
           <table id="team-stats">
             <tr><th>-</th><th>ULM</th><th>UAB</th></tr>
-            <tr><td>First Downs</td><td>19</td><td>23</td></tr>
+            <tr><td>First Downs</td><td></td><td></td></tr>
+            <tr><td>Total</td><td>19</td><td>23</td></tr>
+            <tr><td>Rushing</td><td>12</td><td>17</td></tr>
+            <tr><td>Passing</td><td>4</td><td>6</td></tr>
+            <tr><td>Penalty</td><td>3</td><td>0</td></tr>
+            <tr><td>Rushing</td><td></td><td></td></tr>
+            <tr><td>Total (Net)</td><td>201</td><td>266</td></tr>
+            <tr><td>Attempts</td><td>43</td><td>52</td></tr>
+            <tr><td>Avg. Per Rush</td><td>4.7</td><td>5.1</td></tr>
+            <tr><td>Rushing TDs</td><td>2</td><td>1</td></tr>
+            <tr><td>Yds. Gained</td><td>208</td><td>287</td></tr>
+            <tr><td>Yds. Lost</td><td>7</td><td>21</td></tr>
+            <tr><td>Passing</td><td></td><td></td></tr>
+            <tr><td>Total (Net)</td><td>56</td><td>115</td></tr>
             <tr><td>Comp.-Att.-Int.</td><td>10 - 20 - 1</td><td>8 - 16 - 1</td></tr>
+            <tr><td>Avg / Att</td><td>2.8</td><td>7.2</td></tr>
+            <tr><td>Avg / Comp.</td><td>5.6</td><td>14.4</td></tr>
+            <tr><td>TDs</td><td>0</td><td>1</td></tr>
+            <tr><td>Total Offense</td><td></td><td></td></tr>
+            <tr><td>Yards</td><td>257</td><td>381</td></tr>
+            <tr><td>Plays</td><td>63</td><td>68</td></tr>
+            <tr><td>Avg. / Play</td><td>4.1</td><td>5.6</td></tr>
+            <tr><td>Fumbles - Lost</td><td>0-0</td><td>1-1</td></tr>
             <tr><td>Penalties - Yds.</td><td>1-5</td><td>8-67</td></tr>
+            <tr><td>Punting</td><td></td><td></td></tr>
+            <tr><td>Punts - Yds.</td><td>3-112</td><td>0-0</td></tr>
+            <tr><td>Kickoffs</td><td></td><td></td></tr>
+            <tr><td>Total - Yds.</td><td>4-258</td><td>7-436</td></tr>
+            <tr><td>Returns</td><td></td><td></td></tr>
+            <tr><td>Punt: Total - Yds. - TDs</td><td>0-0-0</td><td>3-13-0</td></tr>
+            <tr><td>Kickoff: Total - Yds. - TDs</td><td>2-40-0</td><td>1-15-0</td></tr>
+            <tr><td>INT: Total - Yds. - TDs</td><td>1-16-0</td><td>1-3-0</td></tr>
+            <tr><td>Fumble: Total - Yds. - TDs</td><td>0-0-0</td><td>0-0-0</td></tr>
+            <tr><td>Miscellaneous</td><td></td><td></td></tr>
+            <tr><td>Poss. Time</td><td>28:07</td><td>31:53</td></tr>
             <tr><td>3rd. Down Conv.</td><td>3 of 12</td><td>10 of 15</td></tr>
+            <tr><td>4th. Down Conversions</td><td>1 of 3</td><td>0 of 1</td></tr>
+            <tr><td>Red-Zone: Scores - Chances</td><td>4-4</td><td>1-1</td></tr>
+            <tr><td>Sacks: Total - Yds.</td><td>3-12</td><td>2-5</td></tr>
+            <tr><td>PAT: Total - Made</td><td>2-2</td><td>2-2</td></tr>
+            <tr><td>2PT Conversion: Total - Made</td><td>0 - 0</td><td>0 - 0</td></tr>
+            <tr><td>Field Goals: Total - Made</td><td>2-2</td><td>4-4</td></tr>
+          </table>
+          <h2>Offensive</h2>
+          <h3>ULM Passing</h3>
+          <table id="ulm-passing">
+            <tr><th>Player</th><th>Cmp</th><th>Att</th><th>Yds.</th><th>TD</th><th>INT</th><th>Long</th><th>Sack</th></tr>
+            <tr><td>Carlisle, Austin</td><td>10</td><td>19</td><td>56</td><td>0</td><td>1</td><td>10</td><td>2</td></tr>
+            <tr><td>Team</td><td>0</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+            <tr><td>Totals</td><td>10</td><td>20</td><td>56</td><td>0</td><td>1</td><td>10</td><td>2</td></tr>
+          </table>
+          <h3>UAB Passing</h3>
+          <table id="uab-passing">
+            <tr><th>Player</th><th>Cmp</th><th>Att</th><th>Yds.</th><th>TD</th><th>INT</th><th>Long</th><th>Sack</th></tr>
+            <tr><td>Burton, Ryder</td><td>8</td><td>16</td><td>115</td><td>1</td><td>1</td><td>43</td><td>3</td></tr>
+            <tr><td>Totals</td><td>8</td><td>16</td><td>115</td><td>1</td><td>1</td><td>43</td><td>3</td></tr>
           </table>
           <h2>Play-by-Play</h2>
           <table id="pbp">
             <tr><th>Quarter</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
-            <tr><td>1</td><td>15:00</td><td>1</td><td>10</td><td>McReynolds,Braylon rush middle for 1 yard loss to UAB24</td></tr>
+            <tr><td>2</td><td>10:58</td><td>1</td><td>10</td><td>1st and 10 at UAB25 - (10:58) Shotgun Burton,Ryder pass complete short middle to Mims,Ty caught at UAB36, for 11 yards to the UAB36 (Jackson,Zy), 1ST DOWN.</td></tr>
           </table>
         </body></html>
         """
@@ -889,12 +942,23 @@ class PlayByPlayParsingTests(unittest.TestCase):
             item for item in report["source_sections"]
             if item["section_type"] == "team_statistics"
         )
+        compound_row = next(
+            row for row in team_section["rows"]
+            if row["values"][0] == "Comp.-Att.-Int."
+        )
         self.assertEqual(
-            team_section["rows"][1]["values"],
+            compound_row["values"],
             ["Comp.-Att.-Int.", "10 - 20 - 1", "8 - 16 - 1"],
         )
+        player_sections = [
+            item for item in report["source_sections"]
+            if item["section_type"] == "player_statistics"
+        ]
+        self.assertEqual(len(player_sections), 2)
+        self.assertEqual(player_sections[0]["rows"][1]["values"][0], "Team")
+        self.assertEqual(player_sections[0]["rows"][2]["values"][0], "Totals")
         self.assertEqual(len(report["records"]), 1)
-        self.assertIn("McReynolds,Braylon rush", report["records"][0]["description"])
+        self.assertIn("Burton,Ryder pass complete", report["records"][0]["description"])
 
     def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
         response = Mock()
