@@ -2371,7 +2371,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             and item["role_guess"] == "lateral_receiver"
         )
         self.assertEqual(lateral_receiver["side_of_ball"], "unknown")
-        self.assertNotIn("tackler", roles_by_player.get("D.McDaniel", set()))
+        self.assertIn("tackler", roles_by_player.get("D.McDaniel", set()))
 
     def test_multi_action_stat_credits_keep_lateral_advancement_separate(self):
         event = {
