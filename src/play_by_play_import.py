@@ -3059,9 +3059,9 @@ def _infer_participant_role(
     if subject_action == "ball_carrier":
         return "ball_carrier", "offense"
     if subject_action == "returner":
-        if re.search(r"\\b(?:punt|punts|punted|punter)\\b", description, re.I):
+        if re.search(r"\b(?:punt|punts|punted|punter)\\b", description, re.I):
             return "punt_returner", "special_teams"
-        if re.search(r"\\b(?:kickoff|kicks off|kicked off)\\b", description, re.I):
+        if re.search(r"\b(?:kickoff|kicks off|kicked off)\\b", description, re.I):
             return "kick_returner", "special_teams"
         return "returner", "special_teams"
 
