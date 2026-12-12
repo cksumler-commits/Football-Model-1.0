@@ -2820,7 +2820,7 @@ def _extract_action_sequence(
             r"\b(?:punt|field goal|kickoff|extra point|PAT|kick)\b[^.;]{0,80}\bblocked\b"
             r"|\bblocked\b[^.;]{0,80}\b(?:punt|field goal|kickoff|extra point|PAT|kick)\b",
         ),
-        ("fumble", r"\b(?:fumbled by|loses the ball|lost the ball|coughs? up the ball|ball comes loose)\b"),
+        ("fumble", r"\b(?:fumbled by|fumble by|loses the ball|lost the ball|coughs? up the ball|ball comes loose)\b"),
         ("forced_fumble", r"\b(?:forced fumble by|forced by|forces? (?:the )?fumble)\b"),
         ("fumble_recovery", r"\b(?:recovered by|recovery by)\b"),
         ("lateral", r"\blateral to\b"),
