@@ -149,6 +149,8 @@ class PbpIntelligenceReviewDialog(QDialog):
                 if str(item.get("source_label") or "").casefold() == label.casefold()
                 and item.get("stat_scope") == scope
                 and (item.get("stat_group") or "") == group
+                and item.get("header_signature") == review.get("header_signature")
+                and item.get("source_table_index") == review.get("source_table_index")
             ]
             context_label = f"{scope or 'unknown'} / {group or 'unspecified'}"
             choices = [
@@ -234,13 +236,8 @@ class PbpIntelligenceReviewDialog(QDialog):
                 provider_context.get("extraction_mode", "unknown")
                 if kind == "stat" else None
             ),
-            "header_signature": next(
-                (
-                    item.get("header_signature")
-                    for item in matching if item.get("header_signature")
-                ),
-                None,
-            ),
+            "header_signature": review.get("header_signature"),
+            "source_table_index": review.get("source_table_index"),
             "combo": combo, "status_item": status_item,
         })
         if not event_ids and not (
@@ -350,6 +347,8 @@ class PbpIntelligenceReviewDialog(QDialog):
                     row["scope"],
                     row["group"],
                     target,
+                    header_signature=row["header_signature"],
+                    source_table_index=row.get("source_table_index"),
                     reviewer_user_id=self.reviewer_user_id,
                 )
             except Exception as error:
