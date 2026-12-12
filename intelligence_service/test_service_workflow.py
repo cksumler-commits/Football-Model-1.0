@@ -229,6 +229,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
             "stat_group": "passing",
             "provider_family": provider_family,
             "extraction_mode": extraction_mode,
+            "header_signature": "team|player|cmp|att|yds|td|int",
             "stage": "source_stat_label_interpretation",
             "status": "unresolved",
             "reason": "Reviewed contextual PBP stat evidence.",
@@ -247,8 +248,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
                 event_ids=evidence["event_ids"],
                 decision_type="map",
                 selected_field="pass_yards",
-                scope="page",
-                source_path="/sports/football/boxscore/12345",
+                scope="website",
                 context="college_football_pbp",
                 reason="Test: approved exact-context passing stat mapping.",
                 organization_id=organization_id,
@@ -256,6 +256,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
                 stat_group="passing",
                 provider_family=provider_family,
                 extraction_mode=extraction_mode,
+                header_signature="team|player|cmp|att|yds|td|int",
             )
         )
         self.assertTrue(decision["stat_mapping_saved"])
@@ -268,6 +269,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
                 "extraction_mode": extraction_mode,
                 "stat_scope": "player",
                 "stat_group": "passing",
+                "header_signature": "team|player|cmp|att|yds|td|int",
             }
             structural_context.update(overrides.pop("structural_context", {}))
             return interpret_field(
@@ -326,7 +328,7 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         )
         self.assertEqual(wrong_organization.status, "unrecognized")
 
-        wrong_page = interpret_field(
+        different_game_page = interpret_field(
             FieldInterpretationRequest(
                 source_label=label,
                 context="college_football_pbp",
@@ -340,10 +342,17 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
                     "extraction_mode": extraction_mode,
                     "stat_scope": "player",
                     "stat_group": "passing",
+                    "header_signature": "team|player|cmp|att|yds|td|int",
                 },
             )
         )
-        self.assertEqual(wrong_page.status, "unrecognized")
+        self.assertEqual(different_game_page.status, "recognized")
+        self.assertEqual(different_game_page.canonical_field, "pass_yards")
+
+        wrong_header_layout = interpret_with(
+            structural_context={"header_signature": "player|att|yds|car|td"},
+        )
+        self.assertEqual(wrong_header_layout.status, "unrecognized")
 
 
 if __name__ == "__main__":
