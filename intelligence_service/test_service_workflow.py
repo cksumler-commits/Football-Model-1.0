@@ -597,6 +597,45 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         )
         self.assertEqual(negative_wrong_provider.status, "unrecognized")
 
+        # A later import-only decision must not erase a reusable website rejection.
+        import_only_evidence = submit_roster_import_evidence(
+            RosterImportEvidenceRequest(
+                batch_id=uuid4(),
+                source_url=source_url,
+                events=[never_approved_event],
+            )
+        )
+        decide_roster_import_evidence(
+            RosterImportDecisionRequest(
+                event_ids=import_only_evidence["event_ids"],
+                decision_type="map",
+                selected_field="pass_yards",
+                scope="import",
+                context="college_football_pbp",
+                reason="Test: this one import was manually corrected.",
+                organization_id=organization_id,
+            )
+        )
+        website_rejection_remains = interpret_field(
+            FieldInterpretationRequest(
+                source_label=never_approved_label,
+                context="college_football_pbp",
+                source_url=source_url,
+                organization_id=organization_id,
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": provider_family,
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                    "header_signature": "team|player|cmp|att|yds|td|int",
+                },
+            )
+        )
+        self.assertEqual(website_rejection_remains.status, "rejected")
+
         # Page-scoped rejection must not leak to another game page on the same
         # domain, even when provider, group, scope, and headers are identical.
         page_label = f"Page Only Passing Label {uuid4().hex[:8]}"
