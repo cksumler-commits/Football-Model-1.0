@@ -267,6 +267,112 @@ INLINE_MIGRATIONS = (
         """
     ),
 
+    (
+        "014_source_stat_credit_provenance_identity.inline",
+        r"""
+        ALTER TABLE player_stat_credits
+            ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+                REFERENCES source_documents(id) ON DELETE SET NULL;
+        ALTER TABLE player_stat_credits
+            ADD COLUMN IF NOT EXISTS source_table_index INTEGER NOT NULL DEFAULT -1;
+        ALTER TABLE player_stat_credits
+            ADD COLUMN IF NOT EXISTS source_row_index INTEGER NOT NULL DEFAULT -1;
+        ALTER TABLE player_stat_credits
+            ADD COLUMN IF NOT EXISTS source_column_index INTEGER NOT NULL DEFAULT -1;
+
+        ALTER TABLE team_game_stat_records
+            ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+                REFERENCES source_documents(id) ON DELETE SET NULL;
+        ALTER TABLE team_game_stat_records
+            ADD COLUMN IF NOT EXISTS source_table_index INTEGER NOT NULL DEFAULT -1;
+        ALTER TABLE team_game_stat_records
+            ADD COLUMN IF NOT EXISTS source_row_index INTEGER NOT NULL DEFAULT -1;
+        ALTER TABLE team_game_stat_records
+            ADD COLUMN IF NOT EXISTS source_column_index INTEGER NOT NULL DEFAULT -1;
+
+        UPDATE player_stat_credits c
+        SET source_document_id = o.source_document_id,
+            source_table_index = COALESCE(o.source_table_index, -1),
+            source_row_index = COALESCE(o.source_row_index, -1),
+            source_column_index = COALESCE(o.source_column_index, -1)
+        FROM play_import_stat_observations o
+        WHERE o.accepted_stat_record_id = c.id
+          AND o.organization_id = c.organization_id
+          AND o.stat_scope = 'player'
+          AND o.source_document_id IS NOT NULL;
+
+        UPDATE team_game_stat_records c
+        SET source_document_id = o.source_document_id,
+            source_table_index = COALESCE(o.source_table_index, -1),
+            source_row_index = COALESCE(o.source_row_index, -1),
+            source_column_index = COALESCE(o.source_column_index, -1)
+        FROM play_import_stat_observations o
+        WHERE o.accepted_stat_record_id = c.id
+          AND o.organization_id = c.organization_id
+          AND o.stat_scope = 'team'
+          AND o.source_document_id IS NOT NULL;
+
+        WITH ranked AS (
+            SELECT id,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY organization_id, game_id, source_document_id,
+                                    source_table_index, source_row_index,
+                                    source_column_index,
+                                    game_player_participation_id,
+                                    stat_definition_id, data_origin
+                       ORDER BY id DESC
+                   ) AS duplicate_rank
+            FROM player_stat_credits
+            WHERE source_document_id IS NOT NULL
+              AND record_status = 'accepted'
+        )
+        UPDATE player_stat_credits c
+        SET record_status = 'superseded',
+            updated_at = CURRENT_TIMESTAMP
+        FROM ranked r
+        WHERE r.id = c.id AND r.duplicate_rank > 1;
+
+        WITH ranked AS (
+            SELECT id,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY organization_id, game_id, source_document_id,
+                                    source_table_index, source_row_index,
+                                    source_column_index, team_id,
+                                    stat_definition_id, data_origin
+                       ORDER BY id DESC
+                   ) AS duplicate_rank
+            FROM team_game_stat_records
+            WHERE source_document_id IS NOT NULL
+              AND record_status = 'accepted'
+        )
+        UPDATE team_game_stat_records c
+        SET record_status = 'superseded',
+            updated_at = CURRENT_TIMESTAMP
+        FROM ranked r
+        WHERE r.id = c.id AND r.duplicate_rank > 1;
+
+        CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_player_stat_credits_source_cell
+        ON player_stat_credits (
+            organization_id, game_id, source_document_id,
+            source_table_index, source_row_index, source_column_index,
+            game_player_participation_id, stat_definition_id, data_origin
+        )
+        WHERE source_document_id IS NOT NULL
+          AND record_status = 'accepted';
+
+        CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_team_game_stat_records_source_cell
+        ON team_game_stat_records (
+            organization_id, game_id, source_document_id,
+            source_table_index, source_row_index, source_column_index,
+            team_id, stat_definition_id, data_origin
+        )
+        WHERE source_document_id IS NOT NULL
+          AND record_status = 'accepted';
+        """
+    ),
+
 )
 
  
