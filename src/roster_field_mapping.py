@@ -81,6 +81,22 @@ def classify_player_fields(player):
         if target and _valid_core_value(target, value):
             current = str(player.get(target) or "").strip()
             incoming = str(value).strip()
+            if target == "class_year":
+                class_match = re.match(
+                    r"^(R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)(?:\\s+|$)",
+                    incoming,
+                    re.IGNORECASE,
+                )
+                if class_match:
+                    token = class_match.group(1).casefold().replace(".", "")
+                    class_labels = {
+                        "fr": "Freshman", "r-fr": "Redshirt Freshman",
+                        "so": "Sophomore", "r-so": "Redshirt Sophomore",
+                        "jr": "Junior", "r-jr": "Redshirt Junior",
+                        "sr": "Senior", "r-sr": "Redshirt Senior",
+                        "gr": "Graduate", "graduate": "Graduate",
+                    }
+                    incoming = class_labels.get(token, incoming)
             if target == "name":
                 prefixed_number = re.match(
                     r"^#?(\d{1,2})\s+(.+)$",
