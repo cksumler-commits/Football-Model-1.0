@@ -681,8 +681,8 @@ class PbpWorkbenchWidget(QWidget):
             details.append(f"\nRecord {index}:\n{json.dumps(record, indent=2, ensure_ascii=False, default=str)}")
         return "\n".join(details)
 
-    def _system_preview(self):
-        payload = {
+    def _system_preview_payload(self):
+        return {
             "mode": "preview_only",
             "database_writes": False,
             "source_type": self.source_kind,
@@ -701,7 +701,14 @@ class PbpWorkbenchWidget(QWidget):
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
         }
-        return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+
+    def _system_preview(self):
+        return json.dumps(
+            self._system_preview_payload(),
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
 
 
 def main():
