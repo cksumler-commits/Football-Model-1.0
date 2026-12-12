@@ -1028,7 +1028,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             for page_text in (
                 "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards",
                 "Box Score",
-                "TEAM STATISTICS\\nFirst Downs 18\\nTotal Offense 342",
+                "TEAM STATISTICS\nFirst Downs 18\nTotal Offense 342",
                 "2nd and 6 at PVU39 Q1 11:20 QB pass complete for 8 yards",
             ):
                 page = document.new_page()
