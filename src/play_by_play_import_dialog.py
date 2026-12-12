@@ -77,8 +77,9 @@ class PbpIntelligenceReviewDialog(QDialog):
         layout.addWidget(QLabel(
             "Review unfamiliar source labels. Approved play-by-play field mappings "
             "can be saved to the source page. Reviewed stat mappings are reusable "
-            "only for the same organization, provider, extraction mode, table "
-            "header layout, player/team scope, and stat group. Mapped observations still require "
+            "only for the same organization, source domain, provider, extraction "
+            "mode, table header layout, player/team scope, and stat group. "
+            "Mapped observations still require "
             "separate source-stat acceptance."
         ))
         self.table = QTableWidget(0, 6)
