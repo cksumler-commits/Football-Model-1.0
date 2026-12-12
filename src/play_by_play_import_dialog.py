@@ -732,13 +732,14 @@ class PlayByPlayImportDialog(QDialog):
         get_connection,
         parent=None,
         user_id=None,
+        initial_batch_id=None,
     ):
         super().__init__(parent)
         self.organization_id = organization_id
         self.game_id = game_id
         self.get_connection = get_connection
         self.user_id = user_id
-        self.batch_id = None
+        self.batch_id = initial_batch_id
         self.source_intelligence_metadata = {}
         self.pdf_path = None
         self._import_thread = None
@@ -751,6 +752,17 @@ class PlayByPlayImportDialog(QDialog):
         self.setWindowTitle("Import and Reconcile Play-by-Play")
         self.resize(1180, 760)
         self._build_ui()
+        if self.batch_id is not None:
+            self.setWindowTitle("Review Staged Play-by-Play")
+            for widget in (
+                self.source_selector, self.url_input, self.clipboard_input,
+                self.pdf_label, self.pdf_button, self.parse_button,
+                self.cancel_import_button, self.review_intelligence_button,
+                self.extraction_report_label,
+            ):
+                widget.hide()
+            self.batch_label.setText(f"Staged workbench import #{self.batch_id}")
+            self.refresh_review()
 
     def _start_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
