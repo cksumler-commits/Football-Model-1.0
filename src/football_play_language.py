@@ -40,9 +40,15 @@ _NEGATED_PHRASE = re.compile(r"\b(no|not)\s+(?:interception|fumble|touchdown|saf
 
 def _negated(text: str, start: int) -> bool:
     prefix = text[max(0, start - 48):start]
-    return bool(_NEGATION.search(prefix)) or bool(
-        _NEGATED_PHRASE.search(text[max(0, start - 8):start + 24])
-    )
+    # Negation scope ends at punctuation; do not let "no penalty" negate a
+    # later touchdown or action in the next clause.
+    clause = re.split(r"[;,.!?]", prefix)[-1]
+    return bool(re.search(
+        r"\\b(?:no|not|never|without|ruled out|overturned)\\b"
+        r"(?:\\s+\\w+){0,3}\\s*$",
+        clause,
+        re.I,
+    ))
 
 
 def interpret_football_language(description: Any) -> dict:
