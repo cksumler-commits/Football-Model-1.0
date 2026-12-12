@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget, QHeaderView,
 )
 
-from play_by_play_core import normalize_event
+from play_by_play_core import EVENT_TYPES, normalize_event
 from play_by_play_import import parse_source
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
@@ -195,6 +195,9 @@ class PbpWorkbenchWidget(QWidget):
         for field, editor in self.review_fields.items():
             editor.setPlaceholderText("Leave blank if unknown")
             review_form.addRow(field.replace("_", " ").title(), editor)
+        self.review_event_type = QComboBox()
+        self.review_event_type.addItems(sorted(EVENT_TYPES))
+        review_form.addRow("Event classification", self.review_event_type)
         self.page_widgets[1][1].addLayout(review_form)
         self.apply_review_button = QPushButton("Apply correction to preview")
         self.apply_review_button.setEnabled(False)
@@ -353,6 +356,7 @@ class PbpWorkbenchWidget(QWidget):
                 for field, editor in self.review_fields.items():
                     value = payload.get(field)
                     editor.setText("" if value is None else str(value))
+                self.review_event_type.setCurrentText(payload.get("event_type") or "unknown")
                 self.apply_review_button.setEnabled(True)
             else:
                 self.selected_play = None
@@ -379,6 +383,9 @@ class PbpWorkbenchWidget(QWidget):
                 "Quarter, down, distance, and yards gained must be whole numbers or blank.",
             )
             return
+        selected_type = self.review_event_type.currentText()
+        if selected_type != event.get("event_type"):
+            changes["event_type"] = {"before": event.get("event_type"), "after": selected_type}
         if not changes:
             self.status.setText("No preview corrections were made.")
             return
