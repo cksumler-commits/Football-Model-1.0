@@ -1327,12 +1327,21 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
-            if not extracted_sections:
-                extracted_sections = _extract_pdf_text_layout_sections(
-                    page, page_text, page_number,
-                    table_index_start=page_number * 1000,
-                    cancel_callback=cancel_callback,
-                )
+            layout_sections = _extract_pdf_text_layout_sections(
+                page, page_text, page_number,
+                table_index_start=page_number * 1000,
+                cancel_callback=cancel_callback,
+            )
+            known_section_keys = {
+                (item.get("section_type"), item.get("stat_group"),
+                 tuple(item.get("headers") or []))
+                for item in extracted_sections
+            }
+            extracted_sections.extend(
+                item for item in layout_sections
+                if (item.get("section_type"), item.get("stat_group"),
+                    tuple(item.get("headers") or [])) not in known_section_keys
+            )
             pdf_source_sections.extend(extracted_sections)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
@@ -1501,12 +1510,21 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
-            if not extracted_sections:
-                extracted_sections = _extract_pdf_text_layout_sections(
-                    page, page_text, page_number,
-                    table_index_start=page_number * 1000,
-                    cancel_callback=cancel_callback,
-                )
+            layout_sections = _extract_pdf_text_layout_sections(
+                page, page_text, page_number,
+                table_index_start=page_number * 1000,
+                cancel_callback=cancel_callback,
+            )
+            known_section_keys = {
+                (item.get("section_type"), item.get("stat_group"),
+                 tuple(item.get("headers") or []))
+                for item in extracted_sections
+            }
+            extracted_sections.extend(
+                item for item in layout_sections
+                if (item.get("section_type"), item.get("stat_group"),
+                    tuple(item.get("headers") or [])) not in known_section_keys
+            )
             pdf_source_sections.extend(extracted_sections)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
