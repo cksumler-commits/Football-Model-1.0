@@ -150,6 +150,7 @@ INLINE_MIGRATIONS = (
             stat_scope VARCHAR(16) NOT NULL CHECK (stat_scope IN ('player', 'team', 'unknown')),
             source_table_index INTEGER,
             source_row_index INTEGER NOT NULL,
+            source_record_id BIGINT REFERENCES play_import_source_records(id) ON DELETE SET NULL,
             source_team_label TEXT,
             team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
             source_player_name TEXT,
