@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
+    QFormLayout,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -29,7 +31,7 @@ from PySide6.QtWidgets import (
 from backup_manager import create_backup
 from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 from roster_intelligence import ServiceIntelligenceProvider
-from play_by_play_core import normalize_event
+from play_by_play_core import EVENT_TYPES, normalize_event
 from play_by_play_intelligence import (
     PBP_CANONICAL_FIELDS,
     apply_confirmed_pbp_field_mappings,
@@ -935,7 +937,7 @@ class PlayByPlayImportDialog(QDialog):
 
         self.clipboard_input = QTextEdit()
         self.clipboard_input.setPlaceholderText(
-            "Paste play-by-play rows or descriptions here..."
+            "Paste play-by-play rows or copied source content here..."
         )
         self.clipboard_input.setMinimumHeight(130)
         layout.addWidget(self.clipboard_input)
