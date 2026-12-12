@@ -221,6 +221,21 @@ class PbpWorkbenchWidget(QWidget):
             ["Order", "Quarter", "Clock", "Down", "Distance", "Spot", "Type", "Yards", "Result", "Description"])
         self.events_table = self._table(self.page_widgets[2][1],
             ["Order", "Category", "Quarter", "Clock", "Description", "Source sequence"])
+        self.event_detail = QLabel("Select a timeline event to inspect its source evidence.")
+        self.event_detail.setWordWrap(True)
+        self.event_detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.page_widgets[2][1].addWidget(self.event_detail)
+        event_review_form = QFormLayout()
+        self.event_review_description = QLineEdit()
+        self.event_review_type = QComboBox()
+        self.event_review_type.addItems(sorted(EVENT_TYPES))
+        event_review_form.addRow("Description", self.event_review_description)
+        event_review_form.addRow("Event classification", self.event_review_type)
+        self.page_widgets[2][1].addLayout(event_review_form)
+        self.apply_event_review_button = QPushButton("Apply event correction to preview")
+        self.apply_event_review_button.setEnabled(False)
+        self.apply_event_review_button.clicked.connect(self._apply_event_review)
+        self.page_widgets[2][1].addWidget(self.apply_event_review_button)
         self.drives_text = self._text(self.page_widgets[3][1],
             "Drive grouping requires reliable possession and drive-boundary evidence.")
         self.participants_text = self._text(self.page_widgets[4][1],
@@ -257,6 +272,7 @@ class PbpWorkbenchWidget(QWidget):
         self.apply_review_button.clicked.connect(self._apply_play_review)
         self.page_widgets[1][1].addWidget(self.apply_review_button)
         self.selected_play = None
+        self.selected_event = None
 
     def pages_changed(self, index):
         if 0 <= index < self.stack.count():
@@ -466,17 +482,30 @@ class PbpWorkbenchWidget(QWidget):
         item = table.item(row, 0)
         payload = item.data(Qt.ItemDataRole.UserRole) if item else None
         if payload:
-            self.detail.setText(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+            rendered = json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+            self.detail.setText(rendered)
             if table is self.plays_table:
                 self.selected_play = payload
+                self.selected_event = None
+                self.apply_event_review_button.setEnabled(False)
                 for field, editor in self.review_fields.items():
                     value = payload.get(field)
                     editor.setText("" if value is None else str(value))
                 self.review_event_type.setCurrentText(payload.get("event_type") or "unknown")
                 self.apply_review_button.setEnabled(True)
+            elif table is self.events_table:
+                self.selected_play = None
+                self.selected_event = payload
+                self.apply_review_button.setEnabled(False)
+                self.event_detail.setText(rendered)
+                self.event_review_description.setText(str(payload.get("description") or ""))
+                self.event_review_type.setCurrentText(payload.get("event_type") or "unknown")
+                self.apply_event_review_button.setEnabled(True)
             else:
                 self.selected_play = None
+                self.selected_event = None
                 self.apply_review_button.setEnabled(False)
+                self.apply_event_review_button.setEnabled(False)
 
     def _apply_play_review(self):
         if not self.selected_play:
@@ -517,6 +546,38 @@ class PbpWorkbenchWidget(QWidget):
             f"Preview correction applied to source record #{event.get('source_order')}; source evidence retained · no database writes"
         )
         self.detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
+
+    def _apply_event_review(self):
+        if not self.selected_event:
+            return
+        event = self.selected_event
+        changes = {}
+        description = self.event_review_description.text().strip()
+        event_type = self.event_review_type.currentText()
+        if description != str(event.get("description") or ""):
+            changes["description"] = {
+                "before": event.get("description"),
+                "after": description or None,
+            }
+        if event_type != event.get("event_type"):
+            changes["event_type"] = {
+                "before": event.get("event_type"),
+                "after": event_type,
+            }
+        if not changes:
+            self.status.setText("No timeline-event corrections were made.")
+            return
+        event.setdefault("review_changes", []).append(changes)
+        for field, change in changes.items():
+            event[field] = change["after"]
+        event["review_status"] = "corrected_in_preview"
+        event["football_language"] = interpret_football_language(event.get("description", ""))
+        event["football_signals"] = _football_signals(event.get("description", ""))
+        self._refresh_views()
+        self.status.setText(
+            f"Timeline event #{event.get('source_order')} corrected in preview · original source retained · no database writes"
+        )
+        self.event_detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
 
     def _drive_summary(self):
         # Only display drive/possession facts explicitly supplied by the source.
