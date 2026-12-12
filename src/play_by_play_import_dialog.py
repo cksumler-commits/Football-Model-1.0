@@ -924,6 +924,12 @@ class PlayByPlayImportDialog(QDialog):
         )
         action_row.addWidget(self.review_intelligence_button)
         layout.addLayout(action_row)
+        self.extraction_report_label = QLabel(
+            "Extraction diagnostics will appear after a source is staged."
+        )
+        self.extraction_report_label.setWordWrap(True)
+        self.extraction_report_label.setMaximumHeight(72)
+        layout.addWidget(self.extraction_report_label)
 
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels([
@@ -1186,7 +1192,9 @@ class PlayByPlayImportDialog(QDialog):
         else:
             coverage_summary = ""
         self.batch_label.setText(
-            f"Import #{batch_id} — {record_count} source records staged. "
+            f"Import #{batch_id} — {record_count} source records staged."
+        )
+        self.extraction_report_label.setText(
             f"{team_summary}{unresolved_summary}{coverage_summary}{warning_summary}"
         )
         self.refresh_review()
