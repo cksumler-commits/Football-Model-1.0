@@ -3221,5 +3221,139 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertTrue(result["manually_resolved"])
 
 
+
+    def test_intelligence_stat_mapping_is_persisted_as_canonical_player_stat(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-intelligence-stat-mapping-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Alabama A&M", "AMU"),
+                )
+                opponent_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    ) VALUES (%s, %s, 2026, 'active') RETURNING id
+                    """,
+                    (organization_id, team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    ) VALUES (%s, %s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Trey Carter", "Trey", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    ) VALUES (%s, %s, %s, %s)
+                    """,
+                    (organization_id, roster_id, player_id, "21"),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "PBP intelligence stat mapping game",
+                        team_id, opponent_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        intelligence_metadata = {
+            "stat_intelligence": {
+                "context": "college_football_pbp",
+                "recognized_mappings": [{
+                    "source_label": "Total Passing Yards",
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                    "canonical_stat_code": "pass_yards",
+                    "confidence": 0.99,
+                    "source": "shared_intelligence",
+                    "explanation": "Contextual passing-yard mapping.",
+                }],
+            },
+        }
+        records = [{
+            "description": "Q1 15:00, 1st and 10, Trey Carter pass for 35 yards",
+            "quarter": 1,
+            "game_time": "15:00",
+            "down": 1,
+            "distance": 10,
+            "possession_team_name": "Prairie View A&M",
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "source_table_index": 1,
+                "source_table_heading": "Prairie View A&M Passing",
+                "source_table_caption": "Player passing statistics",
+                "headers": ["Player", "Total Passing Yards"],
+                "rows": [{
+                    "source_row_index": 1,
+                    "values": ["Trey Carter", "35"],
+                }],
+            }],
+        }]
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "clipboard",
+            records,
+            source_document_content="Original PBP source-stat evidence",
+            source_intelligence_metadata=intelligence_metadata,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT source_stat_label, stat_code, numeric_value,
+                           mapping_status, identity_status, player_id, team_id
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND game_id = %s
+                      AND import_batch_id = %s
+                    """,
+                    (organization_id, game_id, batch_id),
+                )
+                observation = cursor.fetchone()
+
+        self.assertIsNotNone(observation)
+        self.assertEqual(observation[0], "Total Passing Yards")
+        self.assertEqual(observation[1], "pass_yards")
+        self.assertEqual(float(observation[2]), 35.0)
+        self.assertEqual(observation[3], "mapped")
+        self.assertEqual(observation[4], "matched")
+        self.assertEqual(observation[5], player_id)
+        self.assertEqual(observation[6], team_id)
+
+
 if __name__ == "__main__":
     unittest.main()
