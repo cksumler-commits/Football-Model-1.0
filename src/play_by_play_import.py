@@ -2899,6 +2899,8 @@ def reclaim_compacted_source_storage(
         with connection_factory() as connection:
             connection.autocommit = True
             with connection.cursor() as cur:
+                # Fail rather than wait indefinitely behind another open view.
+                cur.execute("SET lock_timeout = '30s'")
                 cur.execute(f"VACUUM (FULL, ANALYZE) public.{table_name}")
                 cur.execute(
                     "SELECT pg_total_relation_size(%s::regclass)",
