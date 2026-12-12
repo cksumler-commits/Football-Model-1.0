@@ -2426,6 +2426,51 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         ),
                     )
                     stat_mapping_deactivated = cursor.rowcount > 0
+                    if request.scope == "page" and not stat_mapping_deactivated:
+                        # A page-specific rejection must override an existing
+                        # website-wide mapping for this page without changing
+                        # the reusable mapping for other pages.
+                        cursor.execute(
+                            """
+                            INSERT INTO pbp_stat_mappings (
+                                organization_id, source_domain, source_path,
+                                source_label, normalized_label, provider_family,
+                                extraction_mode, stat_scope, stat_group, stat_code,
+                                header_signature, status
+                            )
+                            SELECT organization_id, source_domain, %s,
+                                   source_label, normalized_label, provider_family,
+                                   extraction_mode, stat_scope, stat_group, stat_code,
+                                   header_signature, 'inactive'
+                            FROM pbp_stat_mappings
+                            WHERE organization_id = %s
+                              AND source_domain = %s
+                              AND source_path = '*'
+                              AND normalized_label = %s
+                              AND provider_family = %s
+                              AND extraction_mode = %s
+                              AND stat_scope = %s
+                              AND stat_group = %s
+                              AND header_signature = %s
+                              AND status = 'active'
+                            ON CONFLICT (
+                                organization_id, source_domain, source_path,
+                                normalized_label, provider_family, extraction_mode,
+                                stat_scope, stat_group, header_signature
+                            )
+                            DO UPDATE SET stat_code = EXCLUDED.stat_code,
+                                          status = 'inactive',
+                                          updated_at = NOW()
+                            """,
+                            (
+                                request.source_path, request.organization_id,
+                                next(iter(domains)), next(iter(labels)),
+                                request.provider_family, request.extraction_mode,
+                                request.stat_scope, request.stat_group,
+                                request.header_signature,
+                            ),
+                        )
+                        stat_mapping_deactivated = cursor.rowcount > 0
             elif request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
                 labels = {normalize_label(row[2]) for row in events}
