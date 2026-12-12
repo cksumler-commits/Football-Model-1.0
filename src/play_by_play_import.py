@@ -442,10 +442,10 @@ _WEBSITE_PROVIDER_FAMILIES = {
             "statcollector.sidearmsports.com", "sidearm sports",
         ),
     },
-    "statcrew": {
-        "label": "StatCrew",
-        "domains": ("statcrew.com",),
-        "signatures": ("statcrew", "stat crew"),
+    "statbroadcast": {
+        "label": "StatBroadcast",
+        "domains": ("statbroadcast.com",),
+        "signatures": ("statbroadcast", "stat broadcast", "statbroadcast.php"),
     },
     "genius_sports": {
         "label": "Genius Sports",
