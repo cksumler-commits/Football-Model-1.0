@@ -2333,6 +2333,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "fumble_or_interception_return",
                 "lateral",
                 "lateral_reception",
+                "tackle",
             ],
             [
                 (item["action_type"], item["participant_reference"], item["participant_role"])
@@ -2343,6 +2344,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(actions[4]["yards"], 61)
         self.assertIsNone(actions[5]["yards"])
         self.assertEqual(actions[6]["yards"], 35)
+        self.assertEqual(actions[7]["participant_role"], "tackler")
+        self.assertEqual(actions[7]["jersey_number"], "19")
         self.assertEqual(
             [item["action_sequence"] for item in actions],
             list(range(1, len(actions) + 1)),
