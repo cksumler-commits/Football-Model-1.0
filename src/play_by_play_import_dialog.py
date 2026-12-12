@@ -76,9 +76,10 @@ class PbpIntelligenceReviewDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(
             "Review unfamiliar source labels. Approved play-by-play field mappings "
-            "can be saved to the source page. Stat decisions are kept to this "
-            "evidence batch because the shared mapping schema does not yet store "
-            "player/team stat-group scope."
+            "can be saved to the source page. Reviewed stat mappings are reusable "
+            "only for the same organization, provider, extraction mode, page, "
+            "player/team scope, and stat group. Mapped observations still require "
+            "separate source-stat acceptance."
         ))
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([
@@ -140,6 +141,8 @@ class PbpIntelligenceReviewDialog(QDialog):
         else:
             scope = str(review.get("stat_scope") or "")
             group = str(review.get("stat_group") or "")
+            stat_report = self.source_intelligence.get("stat_intelligence") or {}
+            provider_context = stat_report.get("provider_context") or {}
             matching = [
                 item for item in evidence_items
                 if str(item.get("source_label") or "").casefold() == label.casefold()
@@ -208,11 +211,27 @@ class PbpIntelligenceReviewDialog(QDialog):
             "group": review.get("stat_group"), "event_ids": event_ids,
             "source_url": next(
                 (item.get("source_url") for item in matching if item.get("source_url")),
-                self.source_intelligence.get("source_url"),
+                (
+                    (self.source_intelligence.get("stat_intelligence") or {}).get("source_url")
+                    if kind == "stat"
+                    else self.source_intelligence.get("source_url")
+                ) or self.source_intelligence.get("source_url"),
             ),
             "source_domain": next(
                 (item.get("source_domain") for item in matching if item.get("source_domain")),
-                self.source_intelligence.get("source_domain"),
+                (
+                    (self.source_intelligence.get("stat_intelligence") or {}).get("source_domain")
+                    if kind == "stat"
+                    else self.source_intelligence.get("source_domain")
+                ) or self.source_intelligence.get("source_domain"),
+            ),
+            "provider_family": (
+                provider_context.get("provider_family", "unknown")
+                if kind == "stat" else None
+            ),
+            "extraction_mode": (
+                provider_context.get("extraction_mode", "unknown")
+                if kind == "stat" else None
             ),
             "combo": combo, "status_item": status_item,
         })
@@ -266,8 +285,15 @@ class PbpIntelligenceReviewDialog(QDialog):
 
     def _decision_scope(self, row):
         if row["kind"] == "stat":
-            # The shared website-mapping schema does not encode stat group and
-            # player/team scope. Avoid globalizing an ambiguous stat abbreviation.
+            parsed = urlparse(str(row.get("source_url") or ""))
+            if (
+                parsed.hostname and parsed.path
+                and row.get("scope") in {"player", "team"}
+                and row.get("group")
+                and row.get("provider_family") not in {None, "", "unknown"}
+                and row.get("extraction_mode") not in {None, "", "unknown"}
+            ):
+                return "page", parsed.path
             return "import", None
         parsed = urlparse(str(row.get("source_url") or ""))
         if parsed.hostname:
@@ -335,6 +361,10 @@ class PbpIntelligenceReviewDialog(QDialog):
                 row["event_ids"], "map", selected_field=target,
                 scope=scope, source_path=source_path,
                 context="college_football_pbp", reason=reason,
+                stat_scope=(row["scope"] if row["kind"] == "stat" and scope == "page" else None),
+                stat_group=(row["group"] if row["kind"] == "stat" and scope == "page" else None),
+                provider_family=(row["provider_family"] if row["kind"] == "stat" and scope == "page" else None),
+                extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "page" else None),
             )
         except Exception as error:
             if local_mapping:
