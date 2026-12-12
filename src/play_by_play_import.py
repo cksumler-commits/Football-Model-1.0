@@ -2754,10 +2754,22 @@ def _extract_action_sequence(
         )
         if role is None:
             continue
+        subject_action = _first_pbp_subject_action(segment)
         action_type = (
             "fumble" if "fumbled by" in action_prefix else
             "lateral" if "lateral to" in action_prefix else
             {
+                "forced_fumble": "forced_fumble",
+                "fumble": "fumble",
+                "recovery": "fumble_recovery",
+                "interception": "interception",
+                "tackle": "tackle",
+                "sack": "sack",
+                "receiver": "reception",
+                "passer": "pass",
+                "ball_carrier": "rush_or_ball_advance",
+                "returner": "return",
+            }.get(subject_action, {
                 "ball_carrier": "rush_or_ball_advance",
                 "passer": "pass",
                 "receiver": "reception",
@@ -2779,7 +2791,7 @@ def _extract_action_sequence(
                 "punter": "punt",
                 "kicker": "kick_attempt",
                 "returner": "return",
-            }.get(role, role)
+            }.get(role, role))
         )
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
