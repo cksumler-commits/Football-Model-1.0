@@ -254,5 +254,20 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Original drive row", self.widget.source_detail.toPlainText())
         self.assertEqual(source_record["source_text"], "Original drive row")
 
+
+    def test_system_preview_has_coach_readable_summary_and_raw_handoff(self):
+        self.widget.records = [{"record_kind": "source_page_context"}]
+        self.widget.events = [{
+            "event_type": "scrimmage",
+            "description": "Runner rushes for 4 yards",
+        }]
+        self.widget._populate_structured_tables()
+        summary = self.widget._system_preview_text()
+        self.assertIn("MODEL PREPARATION SUMMARY", summary)
+        self.assertIn("Normalized play candidates: 1", summary)
+        self.assertIn("IMPORT STATE", summary)
+        self.assertIn("RAW HANDOFF PAYLOAD", summary)
+        self.assertIn('"database_writes": false', summary)
+
 if __name__ == "__main__":
     unittest.main()
