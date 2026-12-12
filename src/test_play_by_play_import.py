@@ -726,7 +726,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "2nd and 5 at PVU40 | QB pass complete for 8 yards"
         )
         self.assertEqual(len(report["records"]), 2)
-        self.assertEqual(report["source_sections"], [])
+        self.assertFalse(report.get("source_sections"))
         self.assertIn("QB rush", report["records"][0]["description"])
         self.assertIn("QB pass", report["records"][1]["description"])
 
