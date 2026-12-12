@@ -1498,6 +1498,7 @@ class TableExtractor:
                         else values[name_index]
                     )
 
+                    name, leading_number = split_roster_name_and_number(name)
                     if not TableExtractor._valid_name(name):
                         continue
 
@@ -1545,6 +1546,17 @@ class TableExtractor:
                                 or None
                             ),
                         )
+
+                    # A jersey number may be embedded in the displayed
+                    # name by some roster layouts. Preserve the raw source row,
+                    # but keep the player-facing name and number separate.
+                    if leading_number:
+                        player["name"] = name
+                        first_name, last_name = split_name(name)
+                        player["first_name"] = first_name
+                        player["last_name"] = last_name
+                        if not clean_text(player.get("jersey_number", "")):
+                            player["jersey_number"] = leading_number
 
                     # Use a link in the row only if the name cell
                     # did not contain a profile link.
