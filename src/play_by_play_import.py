@@ -1867,6 +1867,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     # for callers of the report API as well as the list compatibility wrapper.
     if records and source_sections:
         records[0]["source_sections"] = source_sections
+    if records and embedded_data_inventory:
+        records[0]["source_embedded_data_inventory"] = embedded_data_inventory
     unclassified_table_indices = [
         item["source_table_index"] for item in table_inventory
         if item.get("section_type") == "unknown"
@@ -2043,6 +2045,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["source_sections"] = source_sections
     report["table_inventory"] = table_inventory
     report["embedded_data_inventory"] = embedded_data_inventory
+    if report.get("records") and embedded_data_inventory:
+        report["records"][0]["source_embedded_data_inventory"] = embedded_data_inventory
     report["embedded_json_play_rows_extracted"] = len(json_records)
     report["recognized_table_indices"] = list(recognized_tables)
     report["unrecognized_table_count"] = max(
@@ -3644,6 +3648,7 @@ _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
     "source_sections",
     "source_pdf_page_sections",
     "source_table_inventory",
+    "source_embedded_data_inventory",
     "source_document_page_count",
     "source_pages_with_records",
     "source_pages_without_records",
@@ -3761,6 +3766,15 @@ def _prepare_source_document(
         if table_inventory:
             representations["table_inventory"] = json.dumps(
                 table_inventory, ensure_ascii=False, separators=(",", ":"),
+            )
+        embedded_inventory = next(
+            (record.get("source_embedded_data_inventory") for record in records
+             if record.get("source_embedded_data_inventory")),
+            None,
+        )
+        if embedded_inventory:
+            representations["embedded_data_inventory"] = json.dumps(
+                embedded_inventory, ensure_ascii=False, separators=(",", ":"),
             )
         if not representations:
             return None, None, metadata
