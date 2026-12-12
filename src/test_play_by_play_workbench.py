@@ -62,6 +62,27 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("How Lost: Punt", summary)
         self.assertIn("not treated as verified team possession", summary)
 
+    def test_drive_page_shows_explicit_context_without_creating_drive_boundaries(self):
+        self.widget.events = [{
+            "source_order": 3,
+            "quarter": 2,
+            "clock": "08:14",
+            "description": "Smith fumbles",
+            "possession_team_name": "Team B",
+            "source_record": {
+                "drive_context": {"drive_number": 4, "start_yardline": "OWN 25"},
+                "possession_team_name": "Team B",
+            },
+            "football_signals": {
+                "possession_status": ["possible_change_unconfirmed"],
+            },
+        }]
+        summary = self.widget._drive_summary()
+        self.assertIn('"drive_number": 4', summary)
+        self.assertIn("Team B", summary)
+        self.assertIn("does not create drive boundaries", summary)
+        self.assertIn("Possible possession changes awaiting sequence/team evidence: 1", summary)
+
     def test_preview_correction_preserves_original_source_record(self):
         source_record = {
             "record_kind": "event",
