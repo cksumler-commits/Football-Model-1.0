@@ -643,6 +643,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             record["source_sequence"] = record.get("source_sequence") or str(len(records) + 1)
             record["source_text"] = " | ".join(values)
             record["source_row_index"] = row_index
+            record["source_event_id"] = f"html-table-{table_index}-row-{row_index}"
             record["source_record_index"] = len(records) + 1
             record["record_kind"] = "event"
             record["extraction_status"] = "extracted"
@@ -676,7 +677,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "record_coverage_complete": True,
             "page_section_coverage_complete": False,
             "source_retained": True,
-            "extraction_mode": "html_tables",
+            "extraction_mode": f"html_tables_{provider['provider_family']}",
         }
 
     if not source_text.strip():
@@ -883,15 +884,15 @@ def _merge_website_record_sets(
         description = _clean(record.get("description")).casefold()
         table_index = record.get("source_table_index")
         row_index = record.get("source_row_index")
-        if table_index is not None and row_index is not None:
-            key = ("locator", table_index, row_index, description)
-        elif description and _clean(record.get("clock")):
+        if description and _clean(record.get("clock")):
             key = (
                 "event", _clean(record.get("quarter")),
                 _clean(record.get("clock")), _clean(record.get("down")),
                 _clean(record.get("distance")),
                 _clean(record.get("possession_team_name")).casefold(), description,
             )
+        elif table_index is not None and row_index is not None:
+            key = ("locator", table_index, row_index, description)
         else:
             # Same description without a reliable clock/locator is not proof
             # of duplication. Preserve both rows rather than deleting plays.
