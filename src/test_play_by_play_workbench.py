@@ -157,6 +157,64 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             stage_preview.assert_called_once()
             self.assertEqual(stage_preview.call_args.args[1:3], (1, 99))
 
+    def test_source_field_audit_accounts_for_mapped_unmapped_and_unknown_columns(self):
+        records = [{
+            "record_kind": "event",
+            "source_table_index": 2,
+            "source_field_values": {
+                "Qtr": "1",
+                "Drive Result Detail": "Punt",
+            },
+            "source_field_evidence": [{
+                "source_label": "Qtr",
+                "sample_values": ["1"],
+                "source_table_index": 2,
+            }],
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "source_table_index": 4,
+                "headers": ["Player", "Cmp", "Special Source Metric"],
+                "rows": [{
+                    "values": ["Jane Player", "12", "7"],
+                }],
+            }],
+            "source_coverage": {
+                "unclassified_tables": [{
+                    "table_index": 5,
+                    "headers": ["Mystery Field"],
+                }],
+            },
+        }]
+        audit = standalone._build_source_field_audit(records)
+        by_label = {item["source_label"]: item for item in audit["fields"]}
+        self.assertEqual(by_label["Qtr"]["status"], "mapped")
+        self.assertEqual(by_label["Qtr"]["destination"], "quarter")
+        self.assertEqual(by_label["Cmp"]["status"], "retained_structured")
+        self.assertEqual(
+            by_label["Special Source Metric"]["destination"],
+            "source_sections.player_statistics",
+        )
+        self.assertEqual(
+            by_label["Drive Result Detail"]["status"], "unmapped_play_field"
+        )
+        self.assertEqual(by_label["Mystery Field"]["status"], "unresolved")
+        self.assertEqual(audit["field_count"], 5)
+        self.assertEqual(audit["unresolved_count"], 1)
+        self.assertEqual(audit["unmapped_play_field_count"], 1)
+
+    def test_source_field_audit_is_in_system_preview_and_coverage_report(self):
+        self.widget.records = [{
+            "record_kind": "event",
+            "source_field_values": {"Qtr": "1", "Unmapped Note": "Coach note"},
+            "source_table_index": 1,
+        }]
+        payload = self.widget._system_preview_payload()
+        self.assertEqual(payload["source_field_audit"]["mapped_count"], 1)
+        self.assertEqual(payload["source_field_audit"]["unmapped_play_field_count"], 1)
+        report = self.widget._source_coverage_report()
+        self.assertIn("SOURCE FIELD DESTINATIONS", report)
+        self.assertIn("Unmapped Note", report)
+
     def test_source_context_records_are_not_normalized_as_unknown_plays(self):
         context = {
             "record_kind": "source_page_context",
