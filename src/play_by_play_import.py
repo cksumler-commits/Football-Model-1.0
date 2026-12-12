@@ -3487,11 +3487,11 @@ def _extract_action_sequence(
                 "passer": "pass",
                 "ball_carrier": "rush_or_ball_advance",
                 "returner": "return",
-                "target": "intended_target",
             }.get(subject_action, {
                 "ball_carrier": "rush_or_ball_advance",
                 "passer": "pass",
                 "receiver": "reception",
+                "target": "intended_target",
                 "fumble_recovery": "fumble_recovery",
                 "forced_fumble": "forced_fumble",
                 "defensive_returner": "fumble_or_interception_return",
