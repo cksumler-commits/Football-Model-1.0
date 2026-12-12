@@ -1152,6 +1152,31 @@ class PlayByPlayImportDialog(QDialog):
                 f"{len(coverage.get('pages_with_play_rows') or [])}; OCR pages: "
                 f"{len(coverage.get('ocr_pages') or [])}."
             )
+        elif coverage.get("tables_discovered") is not None:
+            provider_label = (
+                coverage.get("provider_label")
+                or coverage.get("provider_family")
+                or "Unknown provider"
+            )
+            extraction_mode = (
+                coverage.get("source_extraction_mode")
+                or coverage.get("extraction_mode")
+                or "unreported extraction mode"
+            )
+            coverage_summary = (
+                f" Website extraction: {provider_label} via {extraction_mode}; "
+                f"tables recognized {coverage.get('tables_recognized', 0)}"
+                f"/{coverage.get('tables_discovered', 0)}; "
+                f"PBP tables {coverage.get('pbp_tables_recognized', 0)}; "
+                f"PBP rows {coverage.get('pbp_rows_extracted', 0)}; "
+                f"non-play sections {coverage.get('non_play_sections_extracted', 0)}; "
+                f"unclassified tables {coverage.get('unclassified_table_count', 0)}."
+            )
+            if coverage.get("frame_url"):
+                coverage_summary += (
+                    f" Source frame: {coverage.get('frame_kind') or 'embedded'} "
+                    f"{coverage.get('frame_url')}."
+                )
         elif coverage.get("source_line_count") is not None:
             coverage_summary = (
                 f" Source lines covered: {coverage.get('covered_line_count', 0)}"
