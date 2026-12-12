@@ -72,6 +72,7 @@ class FieldInterpretationResponse(BaseModel):
         "recognized",
         "ambiguous",
         "unrecognized",
+        "rejected",
     ]
     confidence: float = Field(ge=0.0, le=1.0)
     source: str
