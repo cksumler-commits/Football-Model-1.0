@@ -2496,12 +2496,20 @@ def fetch_website_records(
             # render the actual tables in a child frame. page.content() only
             # returns the parent document, so inspect each accessible frame as
             # an independent source while retaining its URL and raw HTML.
+            main_document_url = _clean(
+                getattr(page, "url", normalized_url)
+            ) or normalized_url
             rendered_documents = [{
-                "url": normalized_url,
+                "url": main_document_url,
                 "html": page.content(),
                 "kind": "main_document",
             }]
-            seen_frame_urls = {normalized_url.rstrip("/")}
+            # Include both the requested URL and any redirect destination so
+            # Playwright's main frame is not parsed a second time as an iframe.
+            seen_frame_urls = {
+                normalized_url.rstrip("/"),
+                main_document_url.rstrip("/"),
+            }
             for frame in getattr(page, "frames", []) or []:
                 frame_url = _clean(getattr(frame, "url", ""))
                 if not frame_url or frame_url.rstrip("/") in seen_frame_urls:
