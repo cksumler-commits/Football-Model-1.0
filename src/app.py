@@ -6425,6 +6425,12 @@ class FootballApp(QMainWindow):
         workbench.import_requested.connect(start_staging)
         workbench_dialog.exec()
 
+        # Closing the separate workbench must not destroy a running QThread.
+        extraction_thread = getattr(workbench, "_extract_thread", None)
+        if extraction_thread is not None and extraction_thread.isRunning():
+            extraction_thread.requestInterruption()
+            extraction_thread.wait()
+
         # If staging began, let the worker finish before the parent UI continues.
         thread = stage_state.get("thread")
         if thread is not None and thread.isRunning():
