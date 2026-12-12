@@ -20,6 +20,7 @@ from play_by_play_import import (
     parse_website_html_with_report,
     detect_website_provider,
     parse_pdf_file,
+    parse_pdf_bytes,
     fetch_website_records,
     _detect_source_team_prefix,
     _source_names_compatible,
@@ -369,6 +370,45 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(timeout["proposed_action"], "ignore")
         self.assertEqual(timeout["decision_status"], "accepted")
+
+    def test_website_fetcher_parses_direct_pdf_box_score_and_archives_original_bytes(self):
+        import fitz
+
+        document = fitz.open()
+        page = document.new_page()
+        page.insert_text(
+            (72, 72),
+            "1-10 CLE25 (12:00) No Huddle #2 T.Reynolds rush for 4 yards",
+        )
+        pdf_bytes = document.tobytes()
+        document.close()
+
+        response = Mock()
+        response.content = pdf_bytes
+        response.headers = {"Content-Type": "application/pdf"}
+        response.raise_for_status.return_value = None
+
+        with patch("play_by_play_import.requests.get", return_value=response):
+            records = fetch_website_records(
+                "https://data.example.edu/football/boxscore.pdf"
+            )
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["source_delivery_format"], "pdf")
+        self.assertEqual(records[0]["source_extraction_mode"], "website_pdf")
+        self.assertEqual(records[0]["source_page"], 1)
+        self.assertEqual(records[0]["source_pdf_bytes"], pdf_bytes)
+        self.assertEqual(records[0]["down"], "1")
+        self.assertEqual(records[0]["distance"], "10")
+
+        archived, fingerprint, metadata = _prepare_source_document(records, "website")
+        self.assertEqual(archived, pdf_bytes)
+        self.assertEqual(len(fingerprint), 64)
+        self.assertEqual(metadata["capture_method"], "original_website_pdf_bytes")
+
+    def test_parse_pdf_bytes_rejects_non_pdf_responses(self):
+        with self.assertRaisesRegex(ValueError, "not a valid PDF"):
+            parse_pdf_bytes(b"<html>not a PDF</html>")
 
     def test_website_fetcher_parses_text_only_html_sources(self):
         html = """
