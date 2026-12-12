@@ -22,7 +22,7 @@ from src.roster_extractor import (
     RosterEngine, PLAYER_FIELDS, clean_text, TableExtractor,
     split_roster_name_and_number, is_plausible_player_name,
     normalize_class_year, normalize_position, initialize_extracted_player,
-    store_source_field, CardExtractor, source_field_type,
+    store_source_field, CardExtractor, PatternExtractor, source_field_type,
 )
 
 
