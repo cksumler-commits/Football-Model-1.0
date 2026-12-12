@@ -2323,7 +2323,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 observations = cursor.fetchall()
 
-        self.assertEqual(len(observations), 26, observations)
+        self.assertEqual(len(observations), 30, observations)
         self.assertTrue(all(row[5] == "mapped" for row in observations), observations)
         self.assertTrue(all(row[6] == "pending" for row in observations), observations)
 
@@ -2404,7 +2404,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 batch_status = cursor.fetchone()[0]
 
-        self.assertEqual(len(persisted), 26, persisted)
+        self.assertEqual(len(persisted), 30, persisted)
         self.assertTrue(all(row[3:] == ("official_box_score", "accepted") for row in persisted))
         persisted_values = {
             (team_id, stat_code): float(value)
