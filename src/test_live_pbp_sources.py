@@ -66,6 +66,29 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://gohuskies.com/sports/football/stats/2026/utah-state/boxscore/25199"
         )
 
+    def test_indiana_power_four_sidearm_boxscore_and_drive_chart(self):
+        url = (
+            "https://iuhoosiers.com/sports/football/stats/2026/"
+            "howard/boxscore/28504"
+        )
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
+
     def test_fvsu_sidearm_boxscore(self):
         self._check_sidearm(
             "https://fvsusports.com/sports/football/stats/2026/tuskegee-university/boxscore/4369"
