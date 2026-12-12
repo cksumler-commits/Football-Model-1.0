@@ -2168,7 +2168,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 numeric_value, _raw_value, mapping_status = actual[
                     (uab_team_id, stat_code)
                 ]
-                self.assertEqual(numeric_value, expected_value)
+                self.assertEqual(float(numeric_value), expected_value)
                 self.assertEqual(mapping_status, "mapped")
 
         self.assertEqual(
