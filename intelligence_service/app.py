@@ -2192,6 +2192,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
     if request.decision_type == "map" and not request.selected_field:
         raise HTTPException(status_code=422, detail="selected_field is required for map decisions.")
     stat_mapping_saved = False
+    stat_mapping_deactivated = False
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -2213,7 +2214,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
             has_stat_context = any(value is not None for value in stat_context_fields)
             if has_stat_context and (
                 request.context != "college_football_pbp"
-                or request.decision_type != "map"
+                or request.decision_type not in {"map", "reject"}
                 or request.scope not in {"page", "website"}
                 or not all(stat_context_fields)
                 or not request.header_signature
@@ -2231,7 +2232,9 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         status_code=422,
                         detail="Organization and source page are required for reusable PBP stat mappings.",
                     )
-                if not re.fullmatch(r"[a-z][a-z0-9_]{1,99}", str(request.selected_field or "")):
+                if request.decision_type == "map" and not re.fullmatch(
+                    r"[a-z][a-z0-9_]{1,99}", str(request.selected_field or "")
+                ):
                     raise HTTPException(
                         status_code=422,
                         detail="selected_field must be a canonical stat code.",
@@ -2289,37 +2292,63 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         status_code=422,
                         detail="A reusable PBP stat mapping decision must refer to one source table.",
                     )
-                cursor.execute(
-                    """
-                    INSERT INTO pbp_stat_mappings (
-                        organization_id, source_domain, source_path,
-                        source_label, normalized_label, provider_family,
-                        extraction_mode, stat_scope, stat_group, stat_code,
-                        header_signature
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (
-                        organization_id, source_domain, source_path,
-                        normalized_label, provider_family, extraction_mode,
-                        stat_scope, stat_group, header_signature
-                    )
-                    DO UPDATE SET source_label = EXCLUDED.source_label,
-                                  stat_code = EXCLUDED.stat_code,
-                                  status = 'active',
-                                  updated_at = NOW()
-                    """,
-                    (
-                        request.organization_id, next(iter(domains)),
-                        (
-                            request.source_path if request.scope == "page" else "*"
-                        ),
-                        events[0][2], next(iter(labels)),
-                        request.provider_family, request.extraction_mode,
-                        request.stat_scope, request.stat_group,
-                        request.selected_field, request.header_signature,
-                    ),
+                mapping_source_path = (
+                    request.source_path if request.scope == "page" else "*"
                 )
-                stat_mapping_saved = True
+                if request.decision_type == "map":
+                    cursor.execute(
+                        """
+                        INSERT INTO pbp_stat_mappings (
+                            organization_id, source_domain, source_path,
+                            source_label, normalized_label, provider_family,
+                            extraction_mode, stat_scope, stat_group, stat_code,
+                            header_signature
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (
+                            organization_id, source_domain, source_path,
+                            normalized_label, provider_family, extraction_mode,
+                            stat_scope, stat_group, header_signature
+                        )
+                        DO UPDATE SET source_label = EXCLUDED.source_label,
+                                      stat_code = EXCLUDED.stat_code,
+                                      status = 'active',
+                                      updated_at = NOW()
+                        """,
+                        (
+                            request.organization_id, next(iter(domains)),
+                            mapping_source_path, events[0][2], next(iter(labels)),
+                            request.provider_family, request.extraction_mode,
+                            request.stat_scope, request.stat_group,
+                            request.selected_field, request.header_signature,
+                        ),
+                    )
+                    stat_mapping_saved = True
+                else:
+                    cursor.execute(
+                        """
+                        UPDATE pbp_stat_mappings
+                        SET status = 'inactive', updated_at = NOW()
+                        WHERE organization_id = %s
+                          AND source_domain = %s
+                          AND source_path = %s
+                          AND normalized_label = %s
+                          AND provider_family = %s
+                          AND extraction_mode = %s
+                          AND stat_scope = %s
+                          AND stat_group = %s
+                          AND header_signature = %s
+                          AND status = 'active'
+                        """,
+                        (
+                            request.organization_id, next(iter(domains)),
+                            mapping_source_path, next(iter(labels)),
+                            request.provider_family, request.extraction_mode,
+                            request.stat_scope, request.stat_group,
+                            request.header_signature,
+                        ),
+                    )
+                    stat_mapping_deactivated = cur.rowcount > 0
             elif request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
                 labels = {normalize_label(row[2]) for row in events}
@@ -2388,6 +2417,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
         "result": "recorded",
         "decision_count": len(request.event_ids),
         "stat_mapping_saved": stat_mapping_saved,
+        "stat_mapping_deactivated": stat_mapping_deactivated,
     }
 
 
