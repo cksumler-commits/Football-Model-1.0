@@ -1098,7 +1098,8 @@ class PbpWorkbenchWidget(QWidget):
         }
         roles = {key: [str(value)] if value not in (None, "") else [] for key, value in explicit.items()}
         for role in (
-            "target", "assisted_tackler", "sack_player", "pass_defender",
+            "target", "target_candidate", "post_catch_carrier",
+            "assisted_tackler", "sack_player", "pass_defender",
             "punt_returner", "kick_returner", "returner", "fumble_recovery",
             "forced_fumble", "lateral_passer", "lateral_receiver", "kickoff_kicker",
             "kick_blocker", "kick_recovery", "holder", "long_snapper", "punter",
@@ -1114,8 +1115,10 @@ class PbpWorkbenchWidget(QWidget):
                 roles[role].append(name)
             # Incomplete-pass targets belong in the familiar Receiver column,
             # while retaining their distinct target role in the action payload.
-            if role == "target" and name not in roles.setdefault("receiver", []):
+            if role in {"target", "target_candidate"} and name not in roles.setdefault("receiver", []):
                 roles["receiver"].append(name)
+            if role == "post_catch_carrier" and name not in roles.setdefault("ball_carrier", []):
+                roles["ball_carrier"].append(name)
         return roles
 
     def _populate_structured_tables(self):
@@ -1277,7 +1280,9 @@ class PbpWorkbenchWidget(QWidget):
         
 
         role_labels = {
-            "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver", "target": "Intended target",
+            "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
+            "target": "Intended target", "target_candidate": "Possible intended target",
+            "post_catch_carrier": "Post-catch ball carrier",
             "tackler": "Tackler", "assisted_tackler": "Assisted tackler",
             "sack_player": "Sack", "pass_defender": "Pass defender", "interceptor": "Interceptor",
             "defensive_returner": "Defensive returner", "punt_returner": "Punt returner",
