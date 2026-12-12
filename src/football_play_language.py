@@ -11,7 +11,7 @@ from typing import Any
 
 
 _RULES = (
-    ("offensive_action", "offense", "pass", r"\b(pass(?:es|ed)?|throw(?:s|ing)?|threw|complete(?:d)? pass|incomplete pass)\b"),
+    ("offensive_action", "offense", "pass", r"\b(pass(?:es|ed)?(?!\s+(?:interference|defended|broken up))|throw(?:s|ing)?|threw|complete(?:d)? pass|incomplete pass)\b"),
     ("offensive_action", "offense", "rush", r"\b(rush(?:es|ed)?|rushing|run(?:s|ning)?|ran|scrambl(?:e|ed|ing)|kneel(?:s|ed)?|spike(?:s|d)?)\b"),
     ("defensive_action", "defense", "tackle", r"\b(tackl(?:e|ed|ing)|tackle for loss)\b"),
     ("defensive_action", "defense", "sack", r"\b(sack(?:s|ed)?)\b"),
@@ -30,22 +30,14 @@ _RULES = (
     ("scoring_evidence", "contextual", "made_kick", r"\b(field goal is good|extra point is good|PAT is good)\b"),
 )
 
-_NEGATION = re.compile(
-    r"\b(no|not|never|without|ruled out|overturned|stands as incomplete)\b"
-    r"(?:\W+\w+){0,4}\W*$",
-    re.I,
-)
-_NEGATED_PHRASE = re.compile(r"\b(no|not)\s+(?:interception|fumble|touchdown|safety)\b", re.I)
-
-
 def _negated(text: str, start: int) -> bool:
     prefix = text[max(0, start - 48):start]
     # Negation scope ends at punctuation; do not let "no penalty" negate a
     # later touchdown or action in the next clause.
     clause = re.split(r"[;,.!?]", prefix)[-1]
     return bool(re.search(
-        r"\\b(?:no|not|never|without|ruled out|overturned)\\b"
-        r"(?:\\s+\\w+){0,3}\\s*$",
+        r"\b(?:no|not|never|without|ruled out|overturned)\b"
+        r"(?:\s+\w+){0,3}\s*$",
         clause,
         re.I,
     ))
