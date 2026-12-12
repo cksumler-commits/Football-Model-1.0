@@ -637,6 +637,60 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(content, clipboard.encode("utf-8"))
         self.assertEqual(metadata["capture_method"], "original_clipboard_text")
 
+    def test_sidearm_grouped_team_stat_labels_map_with_row_context(self):
+        cases = [
+            ("first downs", "Total", "23", [("team_first_downs", 23.0)]),
+            ("first downs", "Rushing", "17", [("team_rush_first_downs", 17.0)]),
+            ("first downs", "Passing", "6", [("team_pass_first_downs", 6.0)]),
+            ("rushing", "Total (Net)", "266", [("team_rush_yards", 266.0)]),
+            ("rushing", "Attempts", "52", [("team_rush_attempts", 52.0)]),
+            ("passing", "Total (Net)", "115", [("team_pass_yards", 115.0)]),
+            ("total offense", "Yards", "381", [("team_total_yards", 381.0)]),
+            ("total offense", "Plays", "68", [("team_plays", 68.0)]),
+            ("total offense", "Avg. / Play", "5.6", [("team_yards_per_play", 5.6)]),
+            ("miscellaneous", "Poss. Time", "31:53", [("time_of_possession_seconds", 1913.0)]),
+        ]
+        for group, label, raw, expected in cases:
+            with self.subTest(group=group, label=label):
+                actual = _source_stat_components(group, "team", label, raw)
+                self.assertEqual(
+                    [(code, value) for code, value, _component in actual],
+                    expected,
+                )
+
+        compound_cases = [
+            ("penalties", "Total - Yds.", "8-67", [
+                ("penalties_team", 8.0), ("penalty_yards_team", 67.0),
+            ]),
+            (None, "Punt: Total - Yds. - TDs", "3-13-0", [
+                ("punt_returns_team", 3.0),
+                ("punt_return_yards_team", 13.0),
+                ("punt_return_touchdowns_team", 0.0),
+            ]),
+            (None, "Kickoff: Total - Yds. - TDs", "1-15-0", [
+                ("kickoff_returns_team", 1.0),
+                ("kickoff_return_yards_team", 15.0),
+                ("kickoff_return_touchdowns_team", 0.0),
+            ]),
+            (None, "INT: Total - Yds. - TDs", "1-3-0", [
+                ("interceptions_team", 1.0),
+                ("interception_return_yards_team", 3.0),
+                ("interception_return_touchdowns_team", 0.0),
+            ]),
+            (None, "Fumble: Total - Yds. - TDs", "0-0-0", [
+                ("fumble_returns_team", 0.0),
+                ("fumble_return_yards_team", 0.0),
+                ("fumble_return_touchdowns_team", 0.0),
+            ]),
+        ]
+        for group, label, raw, expected in compound_cases:
+            with self.subTest(group=group, label=label):
+                actual = _source_stat_components(group, "team", label, raw)
+                self.assertEqual(
+                    [(code, value) for code, value, _component in actual],
+                    expected,
+                )
+
     def test_real_college_box_score_compound_labels_cover_fcs_g5_and_dii_variants(self):
         # Label/value variants are taken from official UAPB (FCS), Coastal
         # Carolina (Group of Five), and Fort Valley State (Division II) pages.
