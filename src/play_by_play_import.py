@@ -2679,6 +2679,19 @@ def _has_pbp_action_term(category: str, text: str) -> bool:
     )
 
 
+def _latest_pbp_action_term(text: str, categories) -> str | None:
+    """Return the last explicit actor/action phrase in a local clause span."""
+    latest = None
+    latest_start = -1
+    for category in categories:
+        for phrase in _PBP_ACTION_TERMS.get(category, ()):
+            for match in re.finditer(r"\\b(?:" + phrase + r")\\b", text, re.I):
+                if match.start() >= latest_start:
+                    latest = category
+                    latest_start = match.start()
+    return latest
+
+
 def _extract_action_sequence(
     description: str,
     team_labels: Iterable[str] | None = None,
@@ -2894,45 +2907,25 @@ def _infer_participant_role(
         )
         return "lateral_receiver", lateral_side
 
-    # The role-specific prefix is bounded by the prior player mention. This
-    # prevents old recovery markers from leaking into later return/tackle
-    # participants while retaining the marker immediately before this player.
-    # Plain-language equivalents should be understood when they name
-    # the actor directly, not merely because the phrase appears elsewhere.
-    if _has_pbp_action_term("fumble", prefix):
-        return "ball_carrier", "offense"
-    if _has_pbp_action_term("recovery", prefix):
+    # The role-specific prefix is bounded by the prior player mention.
+    # When multiple action phrases occur before this player, the last one is
+    # the actor relationship being described (e.g. "loses the ball, recovered
+    # by #21" assigns recovery to #21, not the earlier fumble to #21).
+    latest_actor_action = _latest_pbp_action_term(
+        prefix, ("fumble", "forced_fumble", "recovery")
+    )
+    if latest_actor_action == "forced_fumble":
+        return "forced_fumble", "defense"
+    if latest_actor_action == "recovery":
         if (
             "blocked" in description.casefold()
-            and re.search(r"\b(?:punt|field goal|kickoff|extra point|PAT)\b", description, re.I)
+            and re.search(r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
+    if latest_actor_action == "fumble":
+        return "ball_carrier", "offense"
 
-    actor_context = prefix
-    actor_markers = (
-        ("forced by", actor_context.rfind("forced by")),
-        ("forced fumble by", actor_context.rfind("forced fumble by")),
-        ("fumbled by", actor_context.rfind("fumbled by")),
-        ("recovered by", actor_context.rfind("recovered by")),
-    )
-    latest_marker, latest_position = max(actor_markers, key=lambda item: item[1])
-    if latest_position >= 0:
-        if latest_marker == "forced by" or _has_pbp_action_term("forced_fumble", prefix):
-            return "forced_fumble", "defense"
-        if latest_marker == "fumbled by":
-            return "ball_carrier", "offense"
-        if (
-            latest_marker == "recovered by"
-            and "fumbled by" not in actor_context
-            and "blocked" in description.casefold()
-            and re.search(
-                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
-                description, re.I,
-            )
-        ):
-            return "kick_recovery", "special_teams"
-        return "fumble_recovery", "unknown"
     if re.search(r"\bblocked by\b", prefix):
         if re.search(
             r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
