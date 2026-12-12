@@ -1595,11 +1595,15 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
 
         if pbp_report is not None:
             report = pbp_report
-            report["extraction_mode"] = "html_visible_pbp_with_structured_sections"
+            report["extraction_mode"] = (
+                "html_visible_pbp_with_structured_sections"
+                if heading_matches
+                else "html_visible_pbp_sequence_fallback"
+            )
             report["source_sections"] = source_sections
             report["table_inventory"] = table_inventory
             report["non_play_sections_extracted"] = len(source_sections)
-            report["page_section_coverage_complete"] = True
+            report["page_section_coverage_complete"] = bool(heading_matches)
         else:
             # Statistical-only pages remain useful input; do not manufacture
             # chronological plays from scoring or box-score table rows.
