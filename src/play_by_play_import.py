@@ -2841,8 +2841,15 @@ def _infer_participant_role(
     # Explicit actor phrases take precedence over later actions in the same
     # play. Otherwise a forced-fumble actor can be mislabeled as a returner
     # merely because the recovered ball is returned later in the description.
-    if "recovered by" in prefix:
-        if "fumbled by" in prefix:
+    recovered_by_position = prefix.rfind("recovered by")
+    fumbled_by_position = prefix.rfind("fumbled by")
+    if max(recovered_by_position, fumbled_by_position) >= 0:
+        # The most recent actor marker before this name determines the role.
+        # A player can recover a blocked kick and later fumble it on the same
+        # play, so checking only whether either phrase exists is insufficient.
+        if fumbled_by_position > recovered_by_position:
+            return "ball_carrier", "offense"
+        if fumbled_by_position >= 0:
             return "fumble_recovery", "unknown"
         if (
             "blocked" in description.casefold()
@@ -2862,8 +2869,6 @@ def _infer_participant_role(
         ):
             return "kick_blocker", "defense"
         return "blocker", "unknown"
-    if "fumbled by" in prefix:
-        return "ball_carrier", "offense"
     if "return" in suffix and (
         "fumble" in description.casefold() or "intercept" in description.casefold()
     ):
