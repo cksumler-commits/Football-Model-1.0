@@ -126,7 +126,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            _source_stat_components("team", "team", "Third-Down Conversions", "4 of 11 (36%)"),
+            _source_stat_components(None, "team", "Third-Down Conversions", "4 of 11 (36%)"),
             [
                 ("third_down_conversions", 4.0, "Third-Down Conversions — Third Down Conversions"),
                 ("third_down_attempts", 11.0, "Third-Down Conversions — Third Down Attempts"),
@@ -193,7 +193,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
     def test_team_rushing_attempts_are_not_total_offensive_plays(self):
         self.assertIsNone(_source_stat_header_code(None, "Rush Att", "team"))
-        self.assertIsNone(_source_stat_header_code(None, "Rushing Attempts", "team"))
+        self.assertEqual(
+            _source_stat_header_code(None, "Rushing Attempts", "team"),
+            "team_rush_attempts",
+        )
+        self.assertNotEqual(
+            _source_stat_header_code(None, "Rushing Attempts", "team"),
+            "team_plays",
+        )
 
     def test_summary_rows_with_trailing_punctuation_are_not_players(self):
         for label in ("Totals:", "Totals", "Team:", "Team Totals:", "Opponents:"):
