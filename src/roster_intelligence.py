@@ -112,7 +112,8 @@ class ServiceIntelligenceProvider:
     def decide_import_evidence(
         self, event_ids, decision_type, selected_field=None,
         scope="import", source_path=None, context="college_roster", reason=None,
-        custom_field_name=None,
+        custom_field_name=None, stat_scope=None, stat_group=None,
+        provider_family=None, extraction_mode=None,
     ):
         return self._post_json("/v1/imports/evidence/decisions", {
             "event_ids": [int(value) for value in event_ids],
@@ -124,6 +125,10 @@ class ServiceIntelligenceProvider:
             "reason": reason,
             "custom_field_name": custom_field_name,
             "organization_id": self.organization_id,
+            "stat_scope": stat_scope,
+            "stat_group": stat_group,
+            "provider_family": provider_family,
+            "extraction_mode": extraction_mode,
         })
 
     def get_website_mappings(self, source_domain, context="college_roster"):
