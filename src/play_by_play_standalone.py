@@ -578,8 +578,8 @@ class PbpWorkbenchWidget(QWidget):
             "punter": "punter", "returner": "returner",
             "player_name": "unspecified_source_identity",
         }
-        rows = []
-        seen = set()
+        lines = ["STRUCTURED PARTICIPANT EVIDENCE", ""]
+        explicit_count = 0
         for event in self.events:
             record = event.get("source_record") or {}
             for source_field, role in role_fields.items():
@@ -588,38 +588,115 @@ class PbpWorkbenchWidget(QWidget):
                     continue
                 names = value if isinstance(value, (list, tuple)) else [value]
                 for name in names:
-                    identity = (str(name), role, event.get("source_order"), source_field)
-                    if identity in seen:
-                        continue
-                    seen.add(identity)
-                    rows.append(
-                        f"Play #{event.get('source_order')} | {str(name)} | {role} | source field: {source_field}"
+                    explicit_count += 1
+                    lines.append(
+                        f"Play #{event.get('source_order')} | {name} | {role} "
+                        f"| explicit source field: {source_field}"
                     )
-        return (
-            "STRUCTURED PARTICIPANT EVIDENCE\n\n"
-            + ("\n".join(rows) if rows else
-               "No structured participant identity fields were supplied by this source.")
-            + "\n\nRole labels above come only from explicit source fields. "
-              "They are not roster identity matches, and names found only in free text are not assigned roles."
-        )
+
+        lines.extend(["", "SOURCE PLAYER / PARTICIPANT TABLES", ""])
+        table_count = 0
+        for record_index, record in enumerate(self.records, start=1):
+            for section in record.get("source_sections") or []:
+                section_type = str(section.get("section_type") or "").casefold()
+                if not any(token in section_type for token in ("player", "participant")):
+                    continue
+                table_count += 1
+                headers = section.get("headers") or []
+                lines.append(
+                    f"Source record #{record_index} · {section.get('title') or section_type or 'Untitled section'}"
+                )
+                if headers:
+                    lines.append("Columns: " + " | ".join(str(value) for value in headers))
+                for row in section.get("rows") or []:
+                    values = row.get("values") if isinstance(row, dict) else row
+                    if isinstance(values, dict):
+                        rendered = " | ".join(f"{key}: {value}" for key, value in values.items())
+                    elif isinstance(values, (list, tuple)):
+                        rendered = " | ".join(str(value) for value in values if value not in (None, ""))
+                    else:
+                        rendered = str(values or row)
+                    if rendered:
+                        lines.append(rendered)
+
+        if not explicit_count:
+            lines.insert(2, "No explicit participant-role fields were supplied by the play records.")
+        if not table_count:
+            lines.extend(["No source player/participant tables were extracted."])
+        lines.extend([
+            "",
+            "IMPORTANT: Explicit source roles are evidence, not roster identity matches.",
+            "Names found only in free text are not assigned roles. Player-stat table rows remain source-reported data.",
+        ])
+        return "\\n".join(lines)
+
     def _stat_summary(self):
         sections = []
-        for record in self.records:
+        seen = set()
+        for record_index, record in enumerate(self.records, start=1):
             for key in ("source_sections", "source_table_inventory"):
                 value = record.get(key)
-                if value and value not in sections:
-                    sections.append(value)
+                if not value:
+                    continue
+                candidates = value if isinstance(value, list) else [value]
+                for section in candidates:
+                    marker = json.dumps(section, sort_keys=True, default=str)
+                    if marker in seen:
+                        continue
+                    seen.add(marker)
+                    sections.append((record_index, key, section))
+
         stat_intelligence = (self.intelligence or {}).get("stats") or {}
-        if not sections and not stat_intelligence.get("recognized_mappings") and not stat_intelligence.get("review_labels"):
-            return (
-                "SOURCE STATISTICS\n\nNo separate statistics sections were extracted "
-                "into the preview payload. This is not evidence that the game had no statistics."
-            )
-        return json.dumps({
-            "extracted_source_sections": sections,
-            "source_stat_intelligence": stat_intelligence,
-            "warning": "Source-reported statistics are evidence only; they are not applied as coach-owned game stats.",
-        }, indent=2, ensure_ascii=False, default=str)
+        recognized = stat_intelligence.get("recognized_mappings") or []
+        review = stat_intelligence.get("review_labels") or []
+        lines = [
+            "SOURCE-REPORTED STATISTICS",
+            "",
+            f"Extracted source table/section records: {len(sections)}",
+            f"Recognized statistic labels: {len(recognized)}",
+            f"Statistic labels needing review: {len(review)}",
+            "",
+        ]
+        for record_index, origin, section in sections:
+            if not isinstance(section, dict):
+                lines.append(f"Source record #{record_index} · {origin}: {section}")
+                continue
+            section_type = section.get("section_type") or section.get("title") or "Unclassified section"
+            lines.append(f"SOURCE RECORD #{record_index} · {section_type} ({origin})")
+            headers = section.get("headers") or []
+            if headers:
+                lines.append("Columns: " + " | ".join(str(value) for value in headers))
+            for row in section.get("rows") or []:
+                values = row.get("values") if isinstance(row, dict) else row
+                if isinstance(values, dict):
+                    rendered = " | ".join(f"{key}: {value}" for key, value in values.items())
+                elif isinstance(values, (list, tuple)):
+                    rendered = " | ".join(str(value) for value in values if value not in (None, ""))
+                else:
+                    rendered = str(values or row)
+                if rendered:
+                    lines.append(rendered)
+            lines.append("")
+
+        if recognized:
+            lines.extend(["RECOGNIZED SOURCE STAT LABELS"])
+            for item in recognized:
+                lines.append(
+                    f"{item.get('source_label')} → {item.get('canonical_stat_code')} "
+                    f"(confidence: {item.get('confidence', 'not supplied')})"
+                )
+        if review:
+            lines.extend(["", "STAT LABELS NEEDING REVIEW"])
+            for item in review:
+                lines.append(
+                    f"{item.get('source_label')} · {item.get('status') or 'unresolved'}"
+                )
+        lines.extend([
+            "",
+            "Source-reported statistics are evidence only. They are not applied as coach-owned game stats.",
+            "A missing source table does not mean the game had no statistics.",
+        ])
+        return "\\n".join(lines)
 
 
     def _populate_intelligence(self):
