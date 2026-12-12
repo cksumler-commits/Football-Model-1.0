@@ -946,6 +946,8 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "non_play_sections_extracted": int(report.get("non_play_sections_extracted") or len(report.get("source_sections") or [])),
         "unclassified_table_count": int(report.get("unclassified_table_count") or 0),
         "unclassified_table_indices": list(report.get("unclassified_table_indices") or []),
+        "embedded_data_discovered": len(report.get("embedded_data_inventory") or []),
+        "embedded_json_play_rows_extracted": int(report.get("embedded_json_play_rows_extracted") or 0),
         "extraction_warnings": list(report.get("extraction_warnings") or []),
     }
     unclassified_tables = [
@@ -977,6 +979,8 @@ def _attach_source_coverage(records, report, extraction_mode=None):
             records[0]["source_sections"] = report["source_sections"]
         if report.get("table_inventory"):
             records[0]["source_table_inventory"] = report["table_inventory"]
+        if report.get("embedded_data_inventory"):
+            records[0]["embedded_data_inventory"] = report["embedded_data_inventory"]
     return records
 
 
@@ -1806,6 +1810,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         for record in records:
             record["source_document_text"] = source_text
             record["source_html"] = html or ""
+            record["source_provider_family"] = provider["provider_family"]
+            record["source_provider_label"] = provider["provider_label"]
+            record["source_provider_kind"] = provider["provider_kind"]
+            record["source_provider_confidence"] = provider["confidence"]
         nonempty_lines = len([line for line in source_text.splitlines() if line.strip()])
         return {
             "records": records,
@@ -1839,8 +1847,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "extraction_mode": f"html_tables_{provider['provider_family']}",
         }
 
-    if not source_text.strip():
-        raise ValueError("The supplied webpage contains no readable text.")
+    if not source_text.strip() and not source_sections:
+        raise ValueError("The supplied webpage contains no readable text or structured game data.")
 
     if source_sections:
         # Many SIDEARM pages publish statistics in semantic HTML tables but
@@ -1969,6 +1977,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["extraction_warnings"] = []
     report["source_sections"] = source_sections
     report["table_inventory"] = table_inventory
+    report["embedded_data_inventory"] = embedded_data_inventory
+    report["embedded_json_play_rows_extracted"] = len(json_records)
     report["recognized_table_indices"] = list(recognized_tables)
     report["unrecognized_table_count"] = max(
         0, table_count - len(recognized_tables)
