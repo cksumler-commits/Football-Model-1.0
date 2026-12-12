@@ -3467,6 +3467,30 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_legacy_name_only_carries_and_tacklers_use_unique_roster_surnames(self):
+        description = "WILLIAMS Carries (Hand Off) Tackled by MAY at the CBW45."
+        participants = [
+            {
+                "player_id": 201, "full_name": "Chris Williams",
+                "first_name": "Chris", "last_name": "Williams",
+                "jersey_number_snapshot": None, "team_id": 1,
+            },
+            {
+                "player_id": 202, "full_name": "Derek May",
+                "first_name": "Derek", "last_name": "May",
+                "jersey_number_snapshot": None, "team_id": 2,
+            },
+        ]
+        event = normalize_events([{"description": description}])[0]
+        payload = _event_payload(event, participants=participants)
+        roles = {
+            (item.get("source_player_name"), item.get("participant_role"))
+            for item in payload["action_sequence"]
+        }
+        self.assertIn(("WILLIAMS", "ball_carrier"), roles)
+        self.assertIn(("MAY", "tackler"), roles)
+        self.assertEqual(payload["sentence_structure"]["terminal_field_position"], "CBW45")
+
     def test_kickoff_return_sentence_identifies_returner_and_final_defenders(self):
         description = (
             "#46 M.Lye kickoff 60 yards to the BUF05 "
