@@ -2793,6 +2793,42 @@ class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
         self.assertEqual(records[0]["yards_gained"], "5")
         self.assertEqual(records[0]["clock"], "10:00")
 
+    def test_pbp_field_evidence_is_submitted_to_shared_review_workflow(self):
+        from play_by_play_intelligence import interpret_pbp_source_fields
+
+        class EvidenceProvider:
+            def __init__(self):
+                self.submitted = None
+
+            def submit_import_evidence(self, batch_id, source_url, events):
+                self.submitted = {
+                    "batch_id": batch_id, "source_url": source_url, "events": events,
+                }
+                return {"count": len(events), "event_ids": [101]}
+
+            def interpret_field(self, *_args, **_kwargs):
+                raise AssertionError("A local Qtr rule should not need remote interpretation.")
+
+        provider = EvidenceProvider()
+        report = interpret_pbp_source_fields(
+            [{
+                "source_field_evidence": [{
+                    "source_label": "Qtr", "sample_values": ["1", "2"],
+                    "nearby_headers": ["Time", "Down"],
+                }],
+            }],
+            source_type="website",
+            source_url="https://athletics.example.edu/football/stats",
+            batch_id="pbp-evidence-test",
+            provider=provider,
+        )
+        self.assertEqual(report["evidence_submission"]["status"], "submitted")
+        self.assertEqual(report["evidence_submission"]["count"], 1)
+        self.assertEqual(report["evidence_submission"]["event_ids"], [101])
+        self.assertEqual(provider.submitted["events"][0]["context"], "college_football_pbp")
+        self.assertEqual(provider.submitted["events"][0]["stage"], "source_column_detection")
+        self.assertEqual(provider.submitted["events"][0]["sample_values"], ["1", "2"])
+
     def test_remote_mapping_must_match_observed_value_shape(self):
         from play_by_play_intelligence import interpret_pbp_source_fields
         provider = self.RecognizingProvider(canonical="yards_gained")
