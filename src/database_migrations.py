@@ -318,7 +318,6 @@ INLINE_MIGRATIONS = (
                        PARTITION BY organization_id, game_id, source_document_id,
                                     source_table_index, source_row_index,
                                     source_column_index,
-                                    game_player_participation_id,
                                     stat_definition_id, data_origin
                        ORDER BY id DESC
                    ) AS duplicate_rank
@@ -337,7 +336,7 @@ INLINE_MIGRATIONS = (
                    ROW_NUMBER() OVER (
                        PARTITION BY organization_id, game_id, source_document_id,
                                     source_table_index, source_row_index,
-                                    source_column_index, team_id,
+                                    source_column_index,
                                     stat_definition_id, data_origin
                        ORDER BY id DESC
                    ) AS duplicate_rank
@@ -356,7 +355,7 @@ INLINE_MIGRATIONS = (
         ON player_stat_credits (
             organization_id, game_id, source_document_id,
             source_table_index, source_row_index, source_column_index,
-            game_player_participation_id, stat_definition_id, data_origin
+            stat_definition_id, data_origin
         )
         WHERE source_document_id IS NOT NULL
           AND record_status = 'accepted';
@@ -366,7 +365,7 @@ INLINE_MIGRATIONS = (
         ON team_game_stat_records (
             organization_id, game_id, source_document_id,
             source_table_index, source_row_index, source_column_index,
-            team_id, stat_definition_id, data_origin
+            stat_definition_id, data_origin
         )
         WHERE source_document_id IS NOT NULL
           AND record_status = 'accepted';
