@@ -1585,7 +1585,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             play_line_indexes = [
                 index for index, line in enumerate(source_lines)
                 if re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
-                and re.search(r"\b(?:rush|pass|punt|kickoff|field goal|sack|penalty|timeout|intercept|fumble)\b", line, re.I)
+                and re.search(
+                    r"\b(?:rush|pass|punt|kickoff|field goal|sack|penalty|timeout|intercept|fumble)\b",
+                    " ".join(source_lines[index:index + 4]), re.I,
+                )
             ]
             if len(play_line_indexes) >= 2:
                 pbp_text = "\n".join(source_lines[max(0, play_line_indexes[0] - 4):]).strip()
