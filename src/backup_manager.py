@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import time
 from datetime import datetime
@@ -116,6 +117,55 @@ def _create_verified_database_backup(
         )
 
 
+
+def _verified_backup_files(filename_prefix):
+    """Return recovery dumps that pass pg_restore's archive-directory check."""
+    if not PG_RESTORE.exists() or not BACKUP_FOLDER.exists():
+        return []
+    verified = []
+    for path in sorted(
+        BACKUP_FOLDER.glob(f"{filename_prefix}_*.dump"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    ):
+        try:
+            result = subprocess.run(
+                [str(PG_RESTORE), "--list", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if result.returncode == 0 and path.is_file() and path.stat().st_size:
+                verified.append(path)
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return verified
+
+
+def has_verified_recovery_backup():
+    """Check that every configured database has at least one verified dump."""
+    if not PG_RESTORE.exists():
+        return False
+    desktop_settings = get_database_settings()
+    intelligence_settings = _intelligence_database_settings()
+    required_prefixes = ["football_model"]
+    if intelligence_settings and intelligence_settings["dbname"] != desktop_settings["dbname"]:
+        required_prefixes.append("roster_intelligence")
+    return all(_verified_backup_files(prefix) for prefix in required_prefixes)
+
+
+def _prune_recovery_backups(filename_prefix, keep=2):
+    """Retain the newest verified recovery points; never prune before replacement."""
+    verified = _verified_backup_files(filename_prefix)
+    for obsolete in verified[max(1, int(keep)):]:
+        try:
+            obsolete.unlink()
+        except OSError as error:
+            record_exception(
+                f"Could not prune obsolete verified backup {obsolete}", error
+            )
+
+
 def _intelligence_database_settings():
     password = os.getenv("INTELLIGENCE_DB_PASSWORD")
     if not password:
@@ -165,6 +215,14 @@ def create_backup(cancel_event=None):
         messages = [message for _success, message in results]
         if not all(success for success, _message in results):
             return False, "\n\n".join(messages)
+
+        # Retention runs only after every configured database has a newly
+        # created and verified recovery point. Keep one previous verified
+        # recovery point as rollback protection.
+        _prune_recovery_backups("football_model", keep=2)
+        if intelligence_settings and intelligence_settings["dbname"] != desktop_settings["dbname"]:
+            _prune_recovery_backups("roster_intelligence", keep=2)
+
         if not intelligence_settings:
             messages.append(
                 "Roster intelligence backup skipped: "
