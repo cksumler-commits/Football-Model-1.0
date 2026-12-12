@@ -38,6 +38,7 @@ from play_by_play_import import (
     _extract_pdf_source_sections,
     _extract_pdf_text_layout_sections,
     _classify_pdf_page_section,
+    _classify_website_table_section,
     _extract_pdf_team_statistics_layout,
     decode_source_document,
 )
@@ -262,6 +263,35 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(
             _classify_pdf_page_section(
                 "Drive Started Drive Ended Consumed\\nTeam Qtr Spot Time Obtained Spot Time How lost"
+            ),
+            ("drive_summary", None),
+        )
+        self.assertEqual(
+            _classify_pdf_page_section("Participation report\\nMiami (FL)"),
+            ("participation", None),
+        )
+
+    def test_website_drive_and_participation_tables_use_consistent_section_types(self):
+        self.assertEqual(
+            _classify_website_table_section(
+                ["Team", "Qtr", "Drive Started", "Drive Ended", "Consumed"],
+                heading="Drive Chart",
+            ),
+            "drive_summary",
+        )
+        self.assertEqual(
+            _classify_website_table_section(
+                ["Player", "Participation"],
+                heading="Participation Report",
+            ),
+            "participation",
+        )
+
+    def test_pdf_drive_chart_header_and_participation_report_are_classified(self):
+        self.assertEqual(
+            _classify_pdf_page_section(
+                "Drive Started Drive Ended Consumed\\n"
+                "Team Qtr Spot Time Obtained Spot Time How lost"
             ),
             ("drive_summary", None),
         )
