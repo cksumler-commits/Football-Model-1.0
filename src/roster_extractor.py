@@ -1206,6 +1206,8 @@ def normalize_class_year(value):
         "r-sr": "Redshirt Senior", "r-sr.": "Redshirt Senior",
         "gr": "Graduate", "gr.": "Graduate",
         "graduate": "Graduate",
+        "5th": "Fifth Year", "5th year": "Fifth Year",
+        "fifth year": "Fifth Year",
         "freshman": "Freshman", "sophomore": "Sophomore",
         "junior": "Junior", "senior": "Senior",
         "redshirt freshman": "Redshirt Freshman",
