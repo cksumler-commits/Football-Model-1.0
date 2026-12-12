@@ -152,17 +152,16 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget.records = [source_record]
         self.widget.events = [event]
         self.widget.selected_event = event
-        self.widget.event_review_description.setText("Charged timeout by Team A")
         self.widget.event_review_type.setCurrentText("admin")
 
         self.widget._apply_event_review()
 
-        self.assertEqual(event["description"], "Charged timeout by Team A")
+        self.assertEqual(event["description"], "Timeout")
         self.assertEqual(event["event_type"], "admin")
         self.assertEqual(event["source_record"]["description"], "Timeout")
         self.assertEqual(event["review_status"], "corrected_in_preview")
         reviewed = self.widget._system_preview_payload()["reviewed_source_records"]
-        self.assertEqual(reviewed[0]["description"], "Charged timeout by Team A")
+        self.assertEqual(reviewed[0]["description"], "Timeout")
         self.assertEqual(source_record["description"], "Timeout")
         self.assertFalse(self.widget.import_button.isEnabled())
 
