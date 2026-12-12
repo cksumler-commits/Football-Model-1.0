@@ -228,6 +228,8 @@ class PbpIntelligenceReviewDialog(QDialog):
             "header_signature": review.get("header_signature"),
             "source_table_index": review.get("source_table_index"),
             "combo": combo, "status_item": status_item,
+            "decision_state": "pending",
+            "local_mapping_applied": False,
         })
         if not event_ids and not (
             kind == "stat"
@@ -264,6 +266,12 @@ class PbpIntelligenceReviewDialog(QDialog):
             )
             return None
         row = self.review_rows[row_index]
+        if row.get("decision_state") != "pending":
+            QMessageBox.information(
+                self, "Evidence Already Reviewed",
+                "This source label already has a saved review decision for this import.",
+            )
+            return None
         if not row["event_ids"] and not (
             row["kind"] == "stat"
             and self.connection_factory is not None
@@ -344,6 +352,7 @@ class PbpIntelligenceReviewDialog(QDialog):
                     source_table_index=row.get("source_table_index"),
                     reviewer_user_id=self.reviewer_user_id,
                 )
+                row["local_mapping_applied"] = True
             except Exception as error:
                 QMessageBox.critical(
                     self, "Source Statistic Could Not Be Mapped",
@@ -357,6 +366,7 @@ class PbpIntelligenceReviewDialog(QDialog):
                 "shared evidence unavailable."
             )
             row["combo"].setEnabled(False)
+            row["decision_state"] = "mapped_local_only"
             return
 
         try:
@@ -370,6 +380,15 @@ class PbpIntelligenceReviewDialog(QDialog):
                 extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "website" else None),
                 header_signature=(row["header_signature"] if row["kind"] == "stat" and scope == "website" else None),
             )
+            if (
+                decision_result.get("success") is False
+                or str(decision_result.get("status") or "").casefold() in {"failed", "error"}
+                or str(decision_result.get("result") or "").casefold() in {"failed", "error"}
+            ):
+                raise RuntimeError(
+                    str(decision_result.get("message") or decision_result.get("error")
+                        or "The intelligence service did not confirm the evidence decision.")
+                )
             if (
                 row["kind"] == "stat" and scope == "website"
                 and not decision_result.get("stat_mapping_saved")
@@ -411,10 +430,19 @@ class PbpIntelligenceReviewDialog(QDialog):
                 "Saved for this import" if scope == "import" else "Saved to source page"
             )
         row["combo"].setEnabled(False)
+        row["decision_state"] = "mapped"
 
     def _reject_selected(self):
         row = self._selected_review()
         if row is None:
+            return
+        if row.get("local_mapping_applied"):
+            QMessageBox.warning(
+                self, "Current Import Already Mapped",
+                "This label has already been applied to pending observations in the current import. "
+                "Rejecting it now could leave the current batch and shared intelligence inconsistent. "
+                "Finish the mapping decision or restart the import review before rejecting it.",
+            )
             return
         if not row["event_ids"]:
             QMessageBox.warning(
@@ -446,6 +474,17 @@ class PbpIntelligenceReviewDialog(QDialog):
                 f"{type(error).__name__}: {error}",
             )
             return
+        if (
+            decision_result.get("success") is False
+            or str(decision_result.get("status") or "").casefold() in {"failed", "error"}
+            or str(decision_result.get("result") or "").casefold() in {"failed", "error"}
+        ):
+            QMessageBox.critical(
+                self, "Intelligence Decision Not Confirmed",
+                str(decision_result.get("message") or decision_result.get("error")
+                    or "The intelligence service did not confirm the rejection."),
+            )
+            return
         if row["kind"] == "stat" and scope == "website":
             row["status_item"].setText(
                 "Rejected; reusable provider/layout mapping disabled."
@@ -455,6 +494,7 @@ class PbpIntelligenceReviewDialog(QDialog):
         else:
             row["status_item"].setText("Rejected in shared evidence")
         row["combo"].setEnabled(False)
+        row["decision_state"] = "rejected"
 
 
 class _PlayByPlayImportWorker(QObject):
