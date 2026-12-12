@@ -236,20 +236,31 @@ class PbpWorkbenchWidget(QWidget):
         self.apply_event_review_button.setEnabled(False)
         self.apply_event_review_button.clicked.connect(self._apply_event_review)
         self.page_widgets[2][1].addWidget(self.apply_event_review_button)
-        self.drives_text = self._text(self.page_widgets[3][1],
-            "Drive grouping requires reliable possession and drive-boundary evidence.")
-        self.participants_text = self._text(self.page_widgets[4][1],
-            "Participant names and roles will appear when the source provides evidence.")
-        self.stats_text = self._text(self.page_widgets[5][1],
-            "Source-reported statistics are kept separate from play-derived calculations.")
+        self.drives_table = self._table(self.page_widgets[3][1],
+            ["Source", "Drive row", "Start", "End", "Result", "Review status"])
+        self.drives_detail = self._text(self.page_widgets[3][1], "Source drive evidence; boundaries are not inferred.")
+        self.participants_table = self._table(self.page_widgets[4][1],
+            ["Source order", "Play / Section", "Player", "Role", "Identity status"])
+        self.participants_detail = self._text(self.page_widgets[4][1], "Source names require roster identity review.")
+        self.stats_table = self._table(self.page_widgets[5][1],
+            ["Source", "Section", "Player / Team", "Statistic", "Value", "Status"])
+        self.stats_detail = self._text(self.page_widgets[5][1], "Source-reported statistics are separate from calculated and coach-adjusted stats.")
         self.intelligence_table = self._table(self.page_widgets[6][1],
             ["Evidence type", "Observed label / term", "Interpretation", "Confidence", "Evidence / Status"])
-        self.source_text = self._text(self.page_widgets[7][1],
-            "Original source text and extraction diagnostics.")
+        self.source_table = self._table(self.page_widgets[7][1],
+            ["Record", "Kind", "Source", "Sections", "Evidence"])
+        self.source_detail = self._text(self.page_widgets[7][1], "Select a source record to inspect its complete retained payload.")
         self.system_text = self._text(self.page_widgets[8][1],
             "The reviewed records that would be handed to the Football Model importer.")
         for table in (self.plays_table, self.events_table, self.intelligence_table):
             table.itemSelectionChanged.connect(lambda t=table: self._show_row_detail(t))
+        for table, view in ((self.drives_table, self.drives_detail),
+                            (self.participants_table, self.participants_detail),
+                            (self.stats_table, self.stats_detail),
+                            (self.source_table, self.source_detail)):
+            table.itemSelectionChanged.connect(
+                lambda t=table, v=view: self._show_structured_detail(t, v)
+            )
         self.detail = QLabel("Select a row to inspect its full normalized and source evidence.")
         self.detail.setWordWrap(True)
         self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -448,11 +459,8 @@ class PbpWorkbenchWidget(QWidget):
             ("\n".join(f"  {key}: {value}" for key, value in sorted(signals.items())) or "  No recognized vocabulary signals.") +
             "\n\nUnknown fields remain unknown. Possession is not assigned from keywords alone."
         )
-        self.drives_text.setPlainText(self._drive_summary())
-        self.participants_text.setPlainText(self._participant_summary())
-        self.stats_text.setPlainText(self._stat_summary())
+        self._populate_structured_tables()
         self._populate_intelligence()
-        self.source_text.setPlainText(self._source_summary())
         self.system_text.setPlainText(self._system_preview())
         self.preview_updated.emit(self._system_preview_payload())
 
@@ -795,6 +803,86 @@ class PbpWorkbenchWidget(QWidget):
         ])
         return "\n".join(lines)
 
+
+    def _populate_structured_tables(self):
+        for table in (self.drives_table, self.participants_table, self.stats_table, self.source_table):
+            table.setRowCount(0)
+        for record_index, record in enumerate(self.records, start=1):
+            sections = record.get("source_sections") or []
+            for section in sections:
+                kind = str(section.get("section_type") or "").casefold()
+                headers = section.get("headers") or []
+                for source_row in section.get("rows") or []:
+                    values = source_row.get("values") if isinstance(source_row, dict) else source_row
+                    if isinstance(values, dict):
+                        mapped = values
+                    elif isinstance(values, (list, tuple)):
+                        mapped = {str(headers[i]) if i < len(headers) else f"Column {i+1}": v
+                                  for i, v in enumerate(values)}
+                    else:
+                        mapped = {"Value": values}
+                    identity = next((v for k, v in mapped.items()
+                                     if any(t in str(k).casefold() for t in ("player", "athlete", "name", "team"))), None)
+                    if "drive" in kind:
+                        start = next((v for k, v in mapped.items() if "start" in str(k).casefold()), None)
+                        end = next((v for k, v in mapped.items() if "end" in str(k).casefold()), None)
+                        result = next((v for k, v in mapped.items()
+                                       if any(t in str(k).casefold() for t in ("result", "how", "obtained"))), None)
+                        self._add_row(self.drives_table,
+                            [f"Record {record_index}", len(self.drives_table)+1, start, end, result,
+                             "Source-reported · sequence verification required"],
+                            {"source_record": record, "section": section, "row": source_row, "values": mapped})
+                    if any(t in kind for t in ("player", "participant")):
+                        self._add_row(self.participants_table,
+                            [f"Record {record_index}", section.get("title") or kind, identity,
+                             "Source table participant", "Unmatched · roster review required"],
+                            {"source_record": record, "section": section, "row": source_row, "values": mapped})
+                    if any(t in kind for t in ("stat", "box", "scoring", "team", "player")):
+                        for label, value in mapped.items():
+                            if value in (None, "") or value == identity:
+                                continue
+                            self._add_row(self.stats_table,
+                                [f"Record {record_index}", section.get("title") or kind, identity,
+                                 label, value, "Source-reported · mapping review pending"],
+                                {"source_record": record, "section": section, "row": source_row,
+                                 "identity": identity, "source_label": label, "value": value})
+            self._add_row(self.source_table,
+                [record_index, record.get("record_kind") or "event",
+                 record.get("source_url") or record.get("source_provider_label")
+                 or record.get("source_provider_family") or self.source_kind,
+                 len(sections), "Source record and original evidence retained"], record)
+
+        role_fields = {"passer": "Passer", "rusher": "Ball carrier", "receiver": "Receiver",
+                       "tackler": "Tackler", "interceptor": "Interceptor", "kicker": "Kicker",
+                       "punter": "Punter", "returner": "Returner", "player_name": "Unspecified"}
+        for event in self.events:
+            source = event.get("source_record") or {}
+            for field, role in role_fields.items():
+                value = source.get(field)
+                if value in (None, ""):
+                    continue
+                for name in value if isinstance(value, (list, tuple)) else [value]:
+                    self._add_row(self.participants_table,
+                        [event.get("source_order"), event.get("description"), name, role,
+                         "Unmatched · roster review required"],
+                        {"event": event, "source_field": field, "name": name, "role": role})
+        if not self.drives_table.rowCount():
+            self.drives_detail.setPlainText("No source drive-chart rows were extracted. Drive boundaries remain unresolved; none are invented.")
+        if not self.participants_table.rowCount():
+            self.participants_detail.setPlainText("No explicit participant identities or player tables were extracted. Names are not guessed from free text.")
+        if not self.stats_table.rowCount():
+            self.stats_detail.setPlainText("No structured statistical rows were extracted. Absence of a table does not mean zero statistics.")
+        if not self.source_table.rowCount():
+            self.source_detail.setPlainText("Extract a source to inspect its record inventory.")
+
+    def _show_structured_detail(self, table, view):
+        row = table.currentRow()
+        if row < 0:
+            return
+        item = table.item(row, 0)
+        payload = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if payload is not None:
+            view.setPlainText(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
 
     def _populate_intelligence(self):
         self.intelligence_table.setRowCount(0)
