@@ -4686,6 +4686,10 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("fourth_down_conversions", "Fourth Down Conversions"),
         ("fourth_down_attempts", "Fourth Down Attempts"),
     ),
+    ("team", None, "redzone scores chances"): (
+        ("red_zone_scores", "Red Zone Scores"),
+        ("red_zone_attempts", "Red Zone Chances"),
+    ),
     ("team", None, "redzone scoreschances"): (
         ("red_zone_scores", "Red Zone Scores"),
         ("red_zone_attempts", "Red Zone Chances"),
