@@ -527,7 +527,7 @@ def interpret_field(request: FieldInterpretationRequest):
                           AND stat_scope = %s
                           AND stat_group = %s
                           AND header_signature = %s
-                          AND status = 'active'
+                          AND status IN ('active', 'inactive')
                         ORDER BY
                             CASE WHEN source_path = %s THEN 0 ELSE 1 END,
                             updated_at DESC
