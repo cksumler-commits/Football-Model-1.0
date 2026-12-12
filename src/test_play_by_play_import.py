@@ -1428,7 +1428,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
             source_url="https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171",
         )
         self.assertEqual(report["provider"]["provider_family"], "sidearm")
-        self.assertEqual(report["extraction_mode"], "html_visible_pbp_with_structured_sections")
+        self.assertEqual(report["extraction_mode"], "html_visible_pbp_sequence_fallback")
+        self.assertFalse(report["page_section_coverage_complete"])
         self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
         descriptions = [record.get("description", "") for record in report["records"]]
         self.assertTrue(any("Bailey,Deuce pass complete" in value for value in descriptions))
