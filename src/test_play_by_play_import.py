@@ -1449,6 +1449,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             classify_event("Fake field goal keeper rush for 7 yards"),
             EVENT_SCRIMMAGE,
         )
+        self.assertEqual(
+            classify_event("Fake punt pass complete for 18 yards", "punt"),
+            EVENT_SCRIMMAGE,
+        )
 
     def test_reconciliation_flags_extra_and_missing_records(self):
         events = normalize_events([
