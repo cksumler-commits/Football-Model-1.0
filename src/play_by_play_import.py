@@ -4383,6 +4383,10 @@ def _team_stat_label_column(headers, rows, team_columns):
         "third down efficiency", "fourth down efficiency",
         "third down conversions", "fourth down conversions",
     }
+    recognized_labels.update(
+        key for (scope, group, key) in _COMPOUND_SOURCE_STAT_COMPONENTS
+        if scope == "team" and group is None
+    )
     candidates = []
     for index, _header in enumerate(headers):
         if index in team_indices:
