@@ -163,6 +163,7 @@ class RosterImportDecisionRequest(BaseModel):
     ]] = None
     provider_family: Optional[str] = Field(default=None, max_length=80)
     extraction_mode: Optional[str] = Field(default=None, max_length=100)
+    header_signature: Optional[str] = Field(default=None, max_length=500)
 
 
 class WebsiteMappingResolveRequest(BaseModel):
@@ -506,9 +507,11 @@ def interpret_field(request: FieldInterpretationRequest):
                 stat_group = str(structural.get("stat_group") or "").casefold()
                 provider_family = str(structural.get("provider_family") or "").casefold()
                 extraction_mode = str(structural.get("extraction_mode") or "").casefold()
+                header_signature = str(structural.get("header_signature") or "")
                 if (
                     request.organization_id and stat_scope in {"player", "team"}
                     and stat_group and provider_family and extraction_mode
+                    and header_signature
                 ):
                     cursor.execute(
                         """
@@ -516,21 +519,25 @@ def interpret_field(request: FieldInterpretationRequest):
                         FROM pbp_stat_mappings
                         WHERE organization_id = %s
                           AND source_domain = %s
-                          AND source_path = %s
+                          AND (source_path = %s OR source_path = '*')
                           AND normalized_label = %s
                           AND provider_family = %s
                           AND extraction_mode = %s
                           AND stat_scope = %s
                           AND stat_group = %s
+                          AND header_signature = %s
                           AND status = 'active'
-                        ORDER BY updated_at DESC
+                        ORDER BY
+                            CASE WHEN source_path = %s THEN 0 ELSE 1 END,
+                            updated_at DESC
                         LIMIT 1
                         """,
                         (
                             request.organization_id, source_domain,
                             urlparse(request.source_url).path or "/",
                             normalized, provider_family, extraction_mode,
-                            stat_scope, stat_group,
+                            stat_scope, stat_group, header_signature,
+                            urlparse(request.source_url).path or "/",
                         ),
                     )
                     pbp_stat_mapping = cursor.fetchone()
@@ -2207,8 +2214,9 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
             if has_stat_context and (
                 request.context != "college_football_pbp"
                 or request.decision_type != "map"
-                or request.scope != "page"
+                or request.scope not in {"page", "website"}
                 or not all(stat_context_fields)
+                or not request.header_signature
             ):
                 raise HTTPException(
                     status_code=422,
@@ -2216,10 +2224,12 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                 )
 
             if has_stat_context:
-                if not request.organization_id or not request.source_path:
+                if not request.organization_id or (
+                    request.scope == "page" and not request.source_path
+                ):
                     raise HTTPException(
                         status_code=422,
-                        detail="Organization and exact source page are required for reusable PBP stat mappings.",
+                        detail="Organization and source page are required for reusable PBP stat mappings.",
                     )
                 if not re.fullmatch(r"[a-z][a-z0-9_]{1,99}", str(request.selected_field or "")):
                     raise HTTPException(
@@ -2235,7 +2245,10 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                 if (
                     len(domains) != 1 or None in domains
                     or len(labels) != 1 or len(paths) != 1
-                    or next(iter(paths)) != request.source_path
+                    or (
+                        request.scope == "page"
+                        and next(iter(paths)) != request.source_path
+                    )
                 ):
                     raise HTTPException(
                         status_code=422,
@@ -2263,6 +2276,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         or evidence.get("stat_group") != request.stat_group
                         or evidence.get("provider_family") != request.provider_family
                         or evidence.get("extraction_mode") != request.extraction_mode
+                        or evidence.get("header_signature") != request.header_signature
                     ):
                         raise HTTPException(
                             status_code=422,
@@ -2273,13 +2287,14 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     INSERT INTO pbp_stat_mappings (
                         organization_id, source_domain, source_path,
                         source_label, normalized_label, provider_family,
-                        extraction_mode, stat_scope, stat_group, stat_code
+                        extraction_mode, stat_scope, stat_group, stat_code,
+                        header_signature
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (
                         organization_id, source_domain, source_path,
                         normalized_label, provider_family, extraction_mode,
-                        stat_scope, stat_group
+                        stat_scope, stat_group, header_signature
                     )
                     DO UPDATE SET source_label = EXCLUDED.source_label,
                                   stat_code = EXCLUDED.stat_code,
@@ -2288,10 +2303,13 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     """,
                     (
                         request.organization_id, next(iter(domains)),
-                        request.source_path, events[0][2], next(iter(labels)),
+                        (
+                            request.source_path if request.scope == "page" else "*"
+                        ),
+                        events[0][2], next(iter(labels)),
                         request.provider_family, request.extraction_mode,
                         request.stat_scope, request.stat_group,
-                        request.selected_field,
+                        request.selected_field, request.header_signature,
                     ),
                 )
                 stat_mapping_saved = True
