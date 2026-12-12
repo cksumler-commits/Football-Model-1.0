@@ -4386,6 +4386,44 @@ _TEAM_STAT_HEADER_CODES = {
     "fourthdown conversions": "fourth_down_conversions",
 }
 
+_TEAM_STAT_GROUP_HEADER_CODES = {
+    "first downs": {
+        "total": "team_first_downs",
+        "rushing": "team_rush_first_downs",
+        "passing": "team_pass_first_downs",
+    },
+    "rushing": {
+        "total net": "team_rush_yards",
+        "attempts": "team_rush_attempts",
+    },
+    "passing": {
+        "total net": "team_pass_yards",
+    },
+    "total offense": {
+        "yards": "team_total_yards",
+        "plays": "team_plays",
+        "avg play": "team_yards_per_play",
+    },
+}
+
+
+def _team_stat_group_from_heading(label):
+    key = _header_key(label)
+    return {
+        "first downs": "first downs",
+        "rushing": "rushing",
+        "passing": "passing",
+        "total offense": "total offense",
+        "punting": "punting",
+        "kickoffs": "kickoffs",
+        "returns": "returns",
+        "miscellaneous": "miscellaneous",
+        "penalties": "penalties",
+        "time of possession": "time of possession",
+        "kicking": "kicking",
+        "turnovers": "turnovers",
+    }.get(key)
+
 
 def _team_stat_label_column(headers, rows, team_columns):
     """Find the statistic-label column in two-team transposed box-score tables.
@@ -4439,7 +4477,11 @@ def _source_stat_numeric_value(value):
 def _source_stat_header_code(stat_group, header, stat_scope):
     key = _header_key(header)
     if stat_scope == "team":
-        return _TEAM_STAT_HEADER_CODES.get(key)
+        group_key = _header_key(stat_group or "")
+        return (
+            _TEAM_STAT_GROUP_HEADER_CODES.get(group_key, {}).get(key)
+            or _TEAM_STAT_HEADER_CODES.get(key)
+        )
     return _SOURCE_STAT_HEADER_CODES.get(stat_group or "", {}).get(key)
 
 
@@ -4469,6 +4511,18 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
     ("player", "defense", "intyds"): (
         ("interceptions", "Interceptions"),
         ("interception_return_yards", "Interception Return Yards"),
+    ),
+    ("team", "penalties", "total yards"): (
+        ("penalties_team", "Penalties"),
+        ("penalty_yards_team", "Penalty Yards"),
+    ),
+    ("team", "kickoffs", "total yds"): (
+        ("kickoffs_team", "Kickoffs"),
+        ("kickoff_yards_team", "Kickoff Yards"),
+    ),
+    ("team", "kickoffs", "total yards"): (
+        ("kickoffs_team", "Kickoffs"),
+        ("kickoff_yards_team", "Kickoff Yards"),
     ),
     ("team", None, "compattint"): (
         ("team_pass_completions", "Completions"),
@@ -4957,6 +5011,7 @@ def _persist_source_stat_observations(
             if stat_scope == "team" and team_columns else None
         )
         transposed = team_stat_label_column is not None
+        transposed_group = group
 
         for row_item in rows:
             row_index = int(row_item.get("source_row_index") or 0)
@@ -4978,6 +5033,16 @@ def _persist_source_stat_observations(
                     if team_stat_label_column is not None
                     and team_stat_label_column < len(values) else ""
                 )
+                if row_stat_label and not any(
+                    _clean(values[column_index])
+                    for column_index, _team_label, _team_id in team_columns
+                    if column_index < len(values)
+                ):
+                    heading_group = _team_stat_group_from_heading(row_stat_label)
+                    if heading_group:
+                        transposed_group = heading_group
+                        continue
+                row_payload["stat_group"] = transposed_group
                 for column_index, team_label, team_id in team_columns:
                     if column_index >= len(values):
                         continue
@@ -4985,12 +5050,12 @@ def _persist_source_stat_observations(
                     if not raw_value:
                         continue
                     components = _source_stat_components(
-                        group, "team", row_stat_label, raw_value
+                        transposed_group, "team", row_stat_label, raw_value
                     )
                     for component_index, (stat_code, numeric_value, component_label) in enumerate(components):
                         persist_observation(
                             section_id=section_id, section=section,
-                            section_type=section_type, group=group,
+                            section_type=section_type, group=transposed_group,
                             stat_scope="team", row_index=row_index,
                             row_payload=row_payload, team_label=team_label,
                             team_id=team_id, player_name=None, jersey=None,
