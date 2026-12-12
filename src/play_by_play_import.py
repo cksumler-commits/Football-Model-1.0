@@ -410,11 +410,16 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
         if header_position + 1 < len(lines):
             second_header = parse_cells(lines[header_position + 1], delimiter)
             if (
-                len(second_header) == len(headers)
+                abs(len(second_header) - len(headers)) <= 1
                 and any(second_header)
                 and sum(bool(value) for value in second_header) >= 2
                 and any(not value for value in headers)
             ):
+                column_count = max(len(headers), len(second_header))
+                headers = (headers + [""] * (column_count - len(headers)))
+                second_header = (
+                    second_header + [""] * (column_count - len(second_header))
+                )
                 headers = [
                     _clean(f"{parent} {child}") if parent and child
                     else child or parent
@@ -502,6 +507,8 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
                 "rows": [
                     {
                         "source_row_index": row_index,
+                        "source_line_start": data_line_numbers[row_index - 1],
+                        "source_line_end": data_line_numbers[row_index - 1],
                         "values": values,
                         "source_field_values": {
                             _clean(headers[index])[:150]: value[:500]
@@ -577,12 +584,10 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
         "records": records,
         "source_sections": source_sections,
         "table_inventory": table_inventory,
-        # Count physical source lines, including intentional blank separators;
-        # source locators continue to refer to original clipboard positions.
-        "source_line_count": len(raw_lines),
-        "covered_line_count": min(
-            len(raw_lines), covered + (len(raw_lines) - len(nonempty))
-        ),
+        # Blank separators are not source content; row locators still retain
+        # their original physical line numbers.
+        "source_line_count": len(nonempty),
+        "covered_line_count": min(covered, len(nonempty)),
         "ignored_lines": ignored_lines,
         "unclassified_record_count": (
             int(free_report.get("unclassified_record_count") or 0)
