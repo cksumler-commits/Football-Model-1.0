@@ -94,7 +94,8 @@ def classify_player_fields(player):
                         "so": "Sophomore", "r-so": "Redshirt Sophomore",
                         "jr": "Junior", "r-jr": "Redshirt Junior",
                         "sr": "Senior", "r-sr": "Redshirt Senior",
-                        "gr": "Graduate", "graduate": "Graduate",\n                        "5th": "Fifth Year", "5th year": "Fifth Year",
+                        "gr": "Graduate", "graduate": "Graduate",
+                        "5th": "Fifth Year", "5th year": "Fifth Year",
                     }
                     incoming = class_labels.get(token, incoming)
             if target == "name":
