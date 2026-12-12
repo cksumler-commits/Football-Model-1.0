@@ -462,7 +462,7 @@ class PbpWorkbenchWidget(QWidget):
         )
         self._populate_structured_tables()
         self._populate_intelligence()
-        self.system_text.setPlainText(self._system_preview())
+        self.system_text.setPlainText(self._system_preview_text())
         self.preview_updated.emit(self._system_preview_payload())
 
     def set_import_enabled(self, enabled, tooltip=None):
@@ -1012,6 +1012,62 @@ class PbpWorkbenchWidget(QWidget):
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
         }
+
+    def _system_preview_text(self):
+        payload = self._system_preview_payload()
+        plays = [
+            event for event in self.events
+            if event.get("event_type") in {
+                "scrimmage", "kickoff", "punt", "field_goal", "try",
+                "no_play", "penalty_only", "unknown",
+            }
+        ]
+        timeline = len(self.events) - len(plays)
+        fields = payload.get("source_intelligence_metadata") or {}
+        stats = fields.get("stat_intelligence") or {}
+        unresolved_fields = len(fields.get("review_labels") or [])
+        unresolved_stats = len(stats.get("review_labels") or [])
+        lines = [
+            "MODEL PREPARATION SUMMARY",
+            "",
+            f"Source type: {self.source_kind}",
+            f"Extracted source records: {len(self.records)}",
+            f"Normalized play candidates: {len(plays)}",
+            f"Timeline / administrative events: {timeline}",
+            f"Source-only context records: {len(payload.get('source_context_records') or [])}",
+            f"Preview corrections: {payload.get('reviewed_event_count', 0)}",
+            f"Normalization errors: {len(self.normalization_errors)}",
+            f"Participant evidence rows: {self.participants_table.rowCount()}",
+            f"Source statistic values: {self.stats_table.rowCount()}",
+            f"Source drive rows: {self.drives_table.rowCount()}",
+            f"Unresolved source-field labels: {unresolved_fields}",
+            f"Unresolved statistic labels: {unresolved_stats}",
+            "",
+            "IMPORT STATE",
+            "No database writes have occurred in this workbench preview.",
+            "Staging creates a review batch; it does not automatically accept plays or statistics.",
+            "Insert/update/reject counts become available only after comparison with the selected game's existing records.",
+            "",
+            "REVIEW WARNINGS",
+        ]
+        warnings = []
+        if self.normalization_errors:
+            warnings.append("Some source records could not be normalized.")
+        if unresolved_fields or unresolved_stats:
+            warnings.append("Some source labels still need intelligence mapping.")
+        if not self.participants_table.rowCount():
+            warnings.append("No structured participant identities were extracted.")
+        if not self.drives_table.rowCount():
+            warnings.append("No source drive chart was extracted; drive boundaries remain unresolved.")
+        if not warnings:
+            warnings.append("No extraction-level warnings were recorded; this does not replace coach review.")
+        lines.extend(f"• {warning}" for warning in warnings)
+        lines.extend([
+            "",
+            "RAW HANDOFF PAYLOAD",
+            self._system_preview(),
+        ])
+        return "\\n".join(lines)
 
     def _system_preview(self):
         return json.dumps(
