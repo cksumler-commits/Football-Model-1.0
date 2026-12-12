@@ -1936,6 +1936,52 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             (12.0, "3-12", "mapped"),
         )
 
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND team_id = %s AND stat_code = 'team_first_downs'
+                    """,
+                    (organization_id, batch_id, home_team_id),
+                )
+                home_first_down_observation_id = cursor.fetchone()[0]
+        apply_source_stat_observation_decision(
+            get_connection,
+            organization_id,
+            home_first_down_observation_id,
+            "accepted",
+        )
+        self.assertEqual(
+            create_import_batch(
+                get_connection,
+                organization_id,
+                game_id,
+                "website",
+                records,
+                source_url=source_url,
+            ),
+            batch_id,
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM team_game_stat_records t
+                    JOIN stat_definitions d ON d.id = t.stat_definition_id
+                    WHERE t.organization_id = %s
+                      AND t.game_id = %s
+                      AND t.team_id = %s
+                      AND d.stat_code = 'team_first_downs'
+                      AND t.data_origin = 'official_box_score'
+                    """,
+                    (organization_id, game_id, home_team_id),
+                )
+                accepted_credit_count = cursor.fetchone()[0]
+        self.assertEqual(accepted_credit_count, 1)
+
 
     def test_import_auto_creates_unmatched_player_and_adds_detected_team_roster(self):
         with get_connection() as connection:
