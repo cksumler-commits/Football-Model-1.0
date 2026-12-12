@@ -150,6 +150,48 @@ class PlayByPlayParsingTests(unittest.TestCase):
             sections[0]["source_locator"]["kind"], "pdf_text_layout"
         )
 
+    def test_pdf_bytes_pipeline_attaches_extracted_gamebook_stat_rows(self):
+        import fitz
+
+        document = fitz.open()
+        page = document.new_page()
+        page.insert_text((50, 90), "Rushing Statistics")
+        x_positions = (50, 190, 270, 350)
+        y_positions = (120, 150, 180, 210)
+        for x in x_positions:
+            page.draw_line((x, y_positions[0]), (x, y_positions[-1]))
+        for y in y_positions:
+            page.draw_line((x_positions[0], y), (x_positions[-1], y))
+        cells = [
+            ("Player", "Att", "Yds", "TD"),
+            ("John Smith", "12", "85", "1"),
+            ("Totals:", "24", "140", "2"),
+        ]
+        for row_index, row in enumerate(cells):
+            for column_index, value in enumerate(row):
+                page.insert_text(
+                    (x_positions[column_index] + 5, y_positions[row_index] + 20),
+                    value,
+                )
+        pdf_bytes = document.tobytes()
+        document.close()
+
+        records = parse_pdf_bytes(pdf_bytes)
+        self.assertTrue(records)
+        sections = records[0].get("source_sections") or []
+        self.assertTrue(sections)
+        rushing = next(
+            section for section in sections
+            if section["section_type"] == "player_statistics"
+        )
+        self.assertEqual(rushing["stat_group"], "rushing")
+        self.assertEqual(rushing["source_page"], 1)
+        self.assertTrue(rushing["rows"])
+        self.assertIn(
+            rushing["extraction_status"],
+            {"pdf_table_extracted", "pdf_text_layout_extracted"},
+        )
+
     def test_source_page_context_is_not_proposed_as_a_play(self):
         events = normalize_events([
             {
