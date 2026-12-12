@@ -235,9 +235,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "sidearm",
             ),
             (
-                "https://stats.statcrew.com/football/boxscore",
-                "<html><body><div>StatCrew statistics</div></body></html>",
-                "statcrew",
+                "https://www.statbroadcast.com/events/statbroadcast.php?t=1&gid=utah",
+                "<html><body><div>StatBroadcast XML play feed</div></body></html>",
+                "statbroadcast",
             ),
             (
                 "https://stats.example.edu/football",
