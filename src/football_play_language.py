@@ -49,6 +49,10 @@ def _negated(text: str, start: int, end: int) -> bool:
     # suppressing the touchdown. Also recognize postposed ruling reversals.
     prefix = text[max(0, start - 64):start]
     clause = re.split(r"[;,.!?]", prefix)[-1]
+    # "No play due to a false start" negates the snap/play, not the
+    # penalty phrase that explains why the play was nullified.
+    if re.search(r"\\bno\\s+play\\b", clause, re.I):
+        return False
     if _NEGATION.search(clause):
         return True
     suffix = re.split(r"[;,.!?]", text[end:end + 40])[0]
