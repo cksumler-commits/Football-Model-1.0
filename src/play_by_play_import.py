@@ -24,7 +24,11 @@ from game_participation import sync_game_roster_participants
 from player_identity import (
     record_player_alias, resolve_player, detect_team_mentions, resolve_team,
 )
-from football_participant_roles import save_play_participant
+from football_participant_roles import (
+    save_play_participant,
+    normalize_participation_role,
+    role_side_of_ball,
+)
 from statistics_repository import seed_global_stat_catalog
 from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 
@@ -9347,6 +9351,108 @@ def resolve_existing_player_candidate(
                     "manually_resolved": True,
                 }
 
+
+
+def correct_participant_candidate_role(
+    connection_factory,
+    organization_id: int,
+    participant_candidate_id: int,
+    new_role: str,
+    reviewer_user_id: int | None = None,
+):
+    """Correct an imported participant's action role before the play is accepted.
+
+    This updates only the import candidate and its linked imported action
+    participant. It never edits coach-owned play_participants or stat credits.
+    """
+    role_code = normalize_participation_role(new_role, allow_custom=False)
+    side = role_side_of_ball(role_code)
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT source_record_id, role_guess, side_of_ball,
+                           match_status, notes
+                    FROM play_import_participant_candidates
+                    WHERE id = %s AND organization_id = %s
+                    FOR UPDATE
+                    """,
+                    (participant_candidate_id, organization_id),
+                )
+                candidate = cur.fetchone()
+                if candidate is None:
+                    raise ValueError("The participant candidate was not found.")
+                source_record_id, previous_role, previous_side, match_status, previous_notes = candidate
+                if match_status == "rejected":
+                    raise ValueError("A rejected participant candidate cannot be corrected.")
+                cur.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s
+                      AND source_record_id = %s
+                      AND decision_status <> 'pending'
+                    """,
+                    (organization_id, source_record_id),
+                )
+                if cur.fetchone()[0]:
+                    raise ValueError(
+                        "Participant roles must be corrected before accepting or rejecting the play."
+                    )
+                if previous_role == role_code and previous_side == side:
+                    return {
+                        "changed": False,
+                        "previous_role": previous_role,
+                        "role": role_code,
+                        "side_of_ball": side,
+                    }
+                note = (
+                    f"Reviewer corrected participant role from "
+                    f"{previous_role or 'unclassified'} to {role_code}."
+                )
+                if previous_notes:
+                    note = f"{previous_notes} {note}"
+                cur.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET role_guess = %s,
+                        side_of_ball = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        notes = %s
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        role_code, side, reviewer_user_id, note,
+                        participant_candidate_id, organization_id,
+                    ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET participant_role = %s,
+                        side_of_ball = %s,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        role_code, side, note, organization_id,
+                        participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
+                )
+                return {
+                    "changed": True,
+                    "previous_role": previous_role,
+                    "previous_side_of_ball": previous_side,
+                    "role": role_code,
+                    "side_of_ball": side,
+                }
 
 
 def _event_to_play_values(event: Mapping[str, Any], game_name: str):
