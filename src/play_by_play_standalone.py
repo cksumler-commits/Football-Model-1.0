@@ -590,7 +590,15 @@ class PbpWorkbenchWidget(QWidget):
             "mode": "preview_only",
             "database_writes": False,
             "source_type": self.source_kind,
-            "record_count": len(self.events),
+            "source_record_count": len(self.records),
+            "event_record_count": len(self.events),
+            "source_context_records": [
+                record for record in self.records
+                if record.get("record_kind") == "source_page_context"
+            ],
+            "reviewed_event_count": sum(
+                1 for event in self.events if event.get("review_changes")
+            ),
             "normalization_errors": self.normalization_errors,
             "proposed_events": self.events,
             "intelligence": self.intelligence,
