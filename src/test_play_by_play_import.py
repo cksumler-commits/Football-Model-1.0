@@ -834,6 +834,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "wmt_digital",
             ),
             (
+                "Power Four WMT game-book PDF — Clemson",
+                "https://data.clemsontigers.com/pdf/football/2026-27/BoxScores/CU261003.pdf",
+                "",
+                "wmt_digital",
+            ),
+            (
                 "PrestoSports StatView",
                 "https://prestolivestats.com/trsxf0cbff3yjwgx/wc44999hn4kqia3y",
                 "",
