@@ -16,6 +16,8 @@ from copy import deepcopy
 from collections import Counter
 from pathlib import Path
 
+from error_reporting import install_exception_reporting, record_exception, show_exception_dialog
+
 from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
@@ -54,7 +56,7 @@ def _football_signals(description: str) -> dict:
 
 class _PbpPreviewExtractionWorker(QObject):
     completed = Signal(object, str, str, object)
-    failed = Signal(str)
+    failed = Signal(str, str)
     cancelled = Signal()
 
     def __init__(self, source_kind, source_value):
@@ -88,7 +90,13 @@ class _PbpPreviewExtractionWorker(QObject):
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
             else:
-                self.failed.emit(str(error))
+                import traceback
+                report = record_exception(
+                    "Standalone PBP source extraction failed",
+                    error,
+                    traceback.format_exc(),
+                )
+                self.failed.emit(str(error), report)
 
 
 class PbpWorkbenchWidget(QWidget):
@@ -365,12 +373,16 @@ class PbpWorkbenchWidget(QWidget):
                 f"Review workspace · {len(self.events)} records analyzed · source remains uncommitted"
             )
         except Exception as error:
-            self.status.setText("Preview analysis failed")
-            QMessageBox.critical(self, "PBP analysis failed", str(error))
+            import traceback
+            report = record_exception(
+                "Standalone PBP preview analysis failed", error, traceback.format_exc()
+            )
+            self.status.setText("Preview analysis failed · traceback saved")
+            show_exception_dialog(self, "PBP analysis failed", str(error), report)
 
-    def _on_extraction_failed(self, message):
-        self.status.setText("Extraction failed")
-        QMessageBox.critical(self, "PBP extraction failed", message)
+    def _on_extraction_failed(self, message, report):
+        self.status.setText("Extraction failed · traceback saved")
+        show_exception_dialog(self, "PBP extraction failed", message, report)
 
     def _on_extraction_cancelled(self):
         self.status.setText("Extraction cancelled · no database writes")
@@ -1086,6 +1098,7 @@ class PbpWorkbenchWidget(QWidget):
 
 
 def main():
+    install_exception_reporting("Standalone PBP Workbench")
     app = QApplication(sys.argv)
     window = QMainWindow()
     window.setWindowTitle("Football Model — Play-by-Play Workbench")
