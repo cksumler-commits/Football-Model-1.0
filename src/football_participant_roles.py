@@ -42,6 +42,7 @@ ROLE_DEFINITIONS = (
     ParticipantRole("kick_returner", "Kick Returner", "special_teams"),
     ParticipantRole("punt_returner", "Punt Returner", "special_teams"),
     ParticipantRole("kicker", "Kicker", "special_teams"),
+    ParticipantRole("kickoff_kicker", "Kickoff Kicker", "special_teams"),
     ParticipantRole("punter", "Punter", "special_teams"),
     ParticipantRole("kick_blocker", "Kick Blocker", "defense"),
     ParticipantRole("kick_recovery", "Blocked Kick Recovery", "special_teams"),
