@@ -1708,7 +1708,6 @@ class PlayByPlayParsingTests(unittest.TestCase):
     def test_website_fetcher_reads_embedded_iframe_play_by_play(self):
         parent_html = """
         <html><body>
-          <h1>Football Statistics</h1>
           <iframe src="https://prestolivestats.com/game/123"></iframe>
         </body></html>
         """
