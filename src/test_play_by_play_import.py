@@ -36,6 +36,7 @@ from play_by_play_import import (
     _source_stat_numeric_value,
     _source_section_player_identity,
     _extract_pdf_source_sections,
+    _extract_pdf_text_layout_sections,
     decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
@@ -122,6 +123,32 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(section["rows"][1]["values"][0], "Totals:")
         self.assertEqual(section["source_locator"]["kind"], "pdf_table")
         self.assertEqual(section["extraction_status"], "pdf_table_extracted")
+
+    def test_pdf_text_layout_fallback_extracts_unruled_stat_rows(self):
+        words = [
+            (50, 100, 90, 112, "Player"),
+            (200, 100, 225, 112, "Att"),
+            (270, 100, 295, 112, "Yds"),
+            (50, 125, 78, 137, "John"),
+            (82, 125, 112, 137, "Smith"),
+            (200, 125, 215, 137, "12"),
+            (270, 125, 285, 137, "85"),
+        ]
+        page = SimpleNamespace(get_text=lambda mode: words)
+        sections = _extract_pdf_text_layout_sections(
+            page, "Rushing Statistics", 4, table_index_start=4000
+        )
+        self.assertEqual(len(sections), 1)
+        self.assertEqual(sections[0]["section_type"], "player_statistics")
+        self.assertEqual(sections[0]["stat_group"], "rushing")
+        self.assertEqual(sections[0]["headers"], ["Player", "Att", "Yds"])
+        self.assertEqual(
+            sections[0]["rows"][0]["values"],
+            ["John Smith", "12", "85"],
+        )
+        self.assertEqual(
+            sections[0]["source_locator"]["kind"], "pdf_text_layout"
+        )
 
     def test_source_page_context_is_not_proposed_as_a_play(self):
         events = normalize_events([
