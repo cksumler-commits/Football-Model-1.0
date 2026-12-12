@@ -2825,6 +2825,10 @@ class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
         self.assertEqual(report["evidence_submission"]["status"], "submitted")
         self.assertEqual(report["evidence_submission"]["count"], 2)
         self.assertEqual(report["evidence_submission"]["event_ids"], [101, 102])
+        self.assertEqual(
+            [item["event_id"] for item in report["evidence_items"]], [101, 102]
+        )
+        self.assertEqual(report["evidence_items"][0]["source_label"], "Qtr")
         self.assertEqual(provider.submitted["events"][0]["context"], "college_football_pbp")
         self.assertEqual(provider.submitted["events"][0]["stage"], "source_column_detection")
         self.assertEqual(provider.submitted["events"][0]["source_value"], "1")
@@ -2968,6 +2972,13 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         )
         self.assertEqual(air_yards_evidence["proposed_field"], "pass_yards")
         self.assertEqual(air_yards_evidence["record_type"], "source_stat_observation")
+        review_item = next(
+            item for item in report["evidence_items"]
+            if item["source_label"] == "Total Passing Yards"
+        )
+        self.assertEqual(review_item["stat_scope"], "player")
+        self.assertEqual(review_item["stat_group"], "passing")
+        self.assertIn("event_id", review_item)
 
     def test_stat_mapping_with_wrong_scope_is_sent_to_review(self):
         from play_by_play_intelligence import interpret_pbp_source_stats
