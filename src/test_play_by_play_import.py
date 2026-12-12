@@ -708,6 +708,57 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["clock"], "12:00")
         self.assertEqual(records[0]["description"], "QB pass complete for 8 yards")
 
+    def test_clipboard_import_extracts_multiple_typed_sections_and_play_rows(self):
+        source = (
+            "Team Statistics\n"
+            "Statistic\tUAPB\tFAM\n"
+            "First Downs\t19\t18\n"
+            "Penalties - Yds.\t6-55\t8-55\n"
+            "\n"
+            "Passing\n"
+            "Player\tC-A-I\tYDS\tTD\n"
+            "Parker,Armond\t23-39-0\t319\t2\n"
+            "\n"
+            "Play-by-Play\n"
+            "Quarter\tTime\tDown\tDistance\tPlay\n"
+            "1\t12:00\t1\t10\tParker,Armond pass complete for 12 yards\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertEqual(
+            {section["section_type"] for section in report["source_sections"]},
+            {"team_statistics", "player_statistics"},
+        )
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(
+            report["records"][0]["description"],
+            "Parker,Armond pass complete for 12 yards",
+        )
+        self.assertEqual(report["records"][0]["quarter"], "1")
+        self.assertEqual(report["records"][0]["record_kind"], "event")
+        self.assertEqual(
+            report["records"][0]["source_sections"][0]["rows"][1]["values"],
+            ["Penalties - Yds.", "6-55", "8-55"],
+        )
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(report["source_line_count"], 10)
+
+    def test_clipboard_statistics_only_do_not_become_play_events(self):
+        source = (
+            "Team Statistics\n"
+            "Statistic\tFVS\tOPP\n"
+            "First Downs\t18\t8\n"
+            "Penalties - Yds.\t0-0\t6-54\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["record_kind"], "source_page_context")
+        self.assertEqual(
+            {section["section_type"] for section in report["source_sections"]},
+            {"team_statistics"},
+        )
+        self.assertEqual(report["records"][0]["event_type"], "unknown")
+        self.assertTrue(report["coverage_complete"])
+
     def test_website_provider_detection_recognizes_three_website_platforms(self):
         cases = [
             (
