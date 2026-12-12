@@ -852,8 +852,9 @@ def store_source_field(
     )
     if getattr(interpretation, "status", "unrecognized") == "recognized":
         field = getattr(interpretation, "canonical_field", "") or field
-    else:
-        field = ""
+    # A direct, built-in source label remains authoritative when the
+    # contextual intelligence layer has no additional opinion. Only truly
+    # unknown labels should fall through to custom-field handling.
 
     if field:
         # Website-approved custom destinations are stored in custom_fields,
