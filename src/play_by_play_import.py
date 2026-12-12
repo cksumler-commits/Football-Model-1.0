@@ -3136,6 +3136,33 @@ def _prepare_source_document(
     return raw, hashlib.sha256(raw).hexdigest(), metadata
 
 
+def _verify_source_document_archive(
+    compressed_content: bytes,
+    content_encoding: str,
+    expected_sha256: str,
+    expected_original_size: int,
+    expected_compressed_size: int,
+) -> bytes:
+    """Decompress and independently verify an archived source before compaction."""
+    if content_encoding != "zlib":
+        raise ValueError(
+            f"Unsupported source archive encoding: {content_encoding!r}"
+        )
+    compressed = bytes(compressed_content or b"")
+    if len(compressed) != int(expected_compressed_size):
+        raise ValueError("Stored source archive compressed size does not match metadata.")
+    try:
+        original = zlib.decompress(compressed)
+    except zlib.error as exc:
+        raise ValueError("Stored source archive could not be decompressed.") from exc
+    if len(original) != int(expected_original_size):
+        raise ValueError("Stored source archive original size does not match metadata.")
+    actual_sha256 = hashlib.sha256(original).hexdigest()
+    if actual_sha256 != str(expected_sha256):
+        raise ValueError("Stored source archive SHA-256 does not match metadata.")
+    return original
+
+
 def _event_payload(
     event: NormalizedPbpEvent,
     team_labels: Iterable[str] | None = None,
@@ -5356,6 +5383,36 @@ def backfill_legacy_source_documents(
                             ),
                         )
                         source_document_id = cur.fetchone()[0]
+                        # Verify the persisted row (including the ON CONFLICT
+                        # reuse path) before deleting any event-level evidence.
+                        cur.execute(
+                            """
+                            SELECT content_encoding, content_bytes,
+                                   content_sha256, original_size_bytes,
+                                   compressed_size_bytes
+                            FROM source_documents
+                            WHERE id = %s AND organization_id = %s
+                            FOR UPDATE
+                            """,
+                            (source_document_id, organization_id),
+                        )
+                        stored_archive = cur.fetchone()
+                        if stored_archive is None:
+                            raise RuntimeError(
+                                "Source archive disappeared before compaction."
+                            )
+                        _verify_source_document_archive(
+                            stored_archive[1],
+                            stored_archive[0],
+                            stored_archive[2],
+                            stored_archive[3],
+                            stored_archive[4],
+                        )
+                        if stored_archive[2] != archive_hash:
+                            raise RuntimeError(
+                                "Persisted source archive fingerprint differs from "
+                                "the source evidence being compacted."
+                            )
                         totals["documents_archived"] += 1
                         totals["original_bytes"] += len(archive_content)
                         totals["compressed_bytes"] += len(compressed)
@@ -5421,15 +5478,7 @@ def backfill_legacy_source_documents(
                         SET proposed_payload =
                             (COALESCE(r.proposed_payload, '{}'::jsonb)
                                 - 'raw_payload'
-                                - ARRAY[
-                                    'source_rendered_html', 'source_static_html',
-                                    'source_html', 'source_document_text',
-                                    'source_visible_text', 'source_page_text',
-                                    'document_text', 'original_clipboard',
-                                    'source_document_page_count',
-                                    'source_pages_with_records',
-                                    'source_pages_without_records'
-                                  ]::text[])
+                                - %s::text[])
                             || jsonb_build_object(
                                 'source_locator',
                                 COALESCE(sr.source_locator, '{}'::jsonb)
@@ -5438,25 +5487,20 @@ def backfill_legacy_source_documents(
                         WHERE r.source_record_id = sr.id
                           AND sr.import_batch_id = %s
                         """,
-                        (batch_id,),
+                        (list(_SOURCE_DOCUMENT_RECORD_FIELDS), batch_id),
                     )
                     cur.execute(
                         """
                         UPDATE play_actions a
                         SET source_payload = COALESCE(a.source_payload, '{}'::jsonb)
                             - 'raw_payload'
-                            - ARRAY[
-                                'source_rendered_html', 'source_static_html',
-                                'source_html', 'source_document_text',
-                                'source_visible_text', 'source_page_text',
-                                'document_text', 'original_clipboard'
-                              ]::text[]
+                            - %s::text[]
                         WHERE a.source_record_id IN (
                             SELECT id FROM play_import_source_records
                             WHERE import_batch_id = %s
                         )
                         """,
-                        (batch_id,),
+                        (list(_SOURCE_DOCUMENT_RECORD_FIELDS), batch_id),
                     )
                     cur.execute(
                         """
