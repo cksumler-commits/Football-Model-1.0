@@ -4563,7 +4563,7 @@ def _persist_source_stat_observations(
                 organization_id, game_id, import_batch_id,
                 source_document_id, source_section_id,
                 source_section_type, stat_group, stat_scope,
-                source_table_index, source_row_index,
+                source_table_index, source_row_index, source_column_index,
                 source_team_label, team_id, source_player_name,
                 source_jersey_number, player_id,
                 game_player_participation_id, source_stat_label,
@@ -4571,7 +4571,7 @@ def _persist_source_stat_observations(
                 identity_status, mapping_status, source_row_payload,
                 source_locator, notes
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                     %s, %s, %s::jsonb, %s::jsonb, %s)
             ON CONFLICT DO NOTHING
@@ -4579,7 +4579,7 @@ def _persist_source_stat_observations(
             (
                 organization_id, game_id, batch_id, source_document_id,
                 section_id, section_type, group, stat_scope,
-                section.get("source_table_index"), row_index,
+                section.get("source_table_index"), row_index, column_index,
                 team_label, team_id, player_name, jersey,
                 match.get("player_id"), match.get("participation_id"),
                 source_stat_label, stat_code, definition_id, raw_value,
