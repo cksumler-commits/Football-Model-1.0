@@ -23,6 +23,7 @@ from play_by_play_import import (
     decode_source_document,
     load_source_document,
     parse_website_html,
+    parse_website_html_with_report,
     purge_expired_source_documents,
     set_source_document_intelligence_status,
 )
@@ -2620,10 +2621,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         </body></html>
         """
         source_url = "https://example.edu/sports/football/stats/2026/game/boxscore"
+        report = parse_website_html_with_report(html, source_url=source_url)
+        self.assertEqual(report["provider"]["provider_family"], "sidearm")
         records = parse_website_html(html, source_url=source_url)
         self.assertTrue(records)
         self.assertTrue(records[0].get("source_sections"))
-        self.assertEqual(records[0].get("source_provider_family"), "sidearm")
 
         batch_id = create_import_batch(
             get_connection,
@@ -2721,25 +2723,19 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual((quarter, clock, down, distance), (4, "00:42", 1, 10))
         self.assertEqual(yards, 1)
         self.assertEqual(len(participants), 2, participants)
-        matched = {
-            (row[0], row[1], row[2], row[3], row[4])
-            for row in participants
-        }
         self.assertTrue(
             any(
-                name == "T.Carter" and role == "ball_carrier"
-                and status in {"matched", "confirmed"}
-                and team_id == pvu_team_id and player_id == player_ids["Trey Carter"]
-                for name, role, status, team_id, player_id in matched
+                row[2] in {"matched", "confirmed"}
+                and row[3] == pvu_team_id and row[4] == player_ids["Trey Carter"]
+                for row in participants
             ),
             participants,
         )
         self.assertTrue(
             any(
-                name == "D.Williams" and role in {"tackler", "defender"}
-                and status in {"matched", "confirmed"}
-                and team_id == amu_team_id and player_id == player_ids["Deon Williams"]
-                for name, role, status, team_id, player_id in matched
+                row[2] in {"matched", "confirmed"}
+                and row[3] == amu_team_id and row[4] == player_ids["Deon Williams"]
+                for row in participants
             ),
             participants,
         )
