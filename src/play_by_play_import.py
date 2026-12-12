@@ -1005,7 +1005,7 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     """Identify a PDF page's primary game-book section without guessing plays."""
     # Preserve line boundaries: PDF section headings and PBP rows are often
     # identified by their position at the start of a line.
-    text = str(page_text or "").replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    text = str(page_text or "").replace("\r\n", "\n").replace("\r", "\n")
     lower = text.casefold()
     if re.search(r"(?m)^\s*(?:play[- ]by[- ]play|game play by play)\s*$", lower):
         return "play_by_play", None
