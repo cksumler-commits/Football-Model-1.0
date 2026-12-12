@@ -5576,16 +5576,29 @@ def backfill_legacy_source_documents(
                                 normalized_payload = json.loads(normalized_payload)
 
                             payloads = [raw_payload, normalized_payload]
-                            for container in (raw_payload, normalized_payload):
-                                if isinstance(container, Mapping):
-                                    nested = container.get("raw_payload")
-                                    if isinstance(nested, str):
-                                        try:
-                                            nested = json.loads(nested)
-                                        except (TypeError, ValueError):
-                                            nested = None
-                                    if isinstance(nested, Mapping):
-                                        payloads.append(nested)
+                            pending_payloads = list(payloads)
+                            while pending_payloads:
+                                container = pending_payloads.pop()
+                                if not isinstance(container, Mapping):
+                                    continue
+                                nested = container.get("raw_payload")
+                                if isinstance(nested, str):
+                                    try:
+                                        nested = json.loads(nested)
+                                    except (TypeError, ValueError):
+                                        nested = None
+                                if isinstance(nested, Mapping):
+                                    payloads.append(nested)
+                                    pending_payloads.append(nested)
+                                elif isinstance(nested, list):
+                                    payloads.extend(
+                                        item for item in nested
+                                        if isinstance(item, Mapping)
+                                    )
+                                    pending_payloads.extend(
+                                        item for item in nested
+                                        if isinstance(item, Mapping)
+                                    )
 
                             for payload in payloads:
                                 if not isinstance(payload, Mapping):
