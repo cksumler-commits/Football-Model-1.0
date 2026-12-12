@@ -670,10 +670,10 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
         for value in (headers or [])
     )
 
-    if has_play or re.search(r"play[- ]by[- ]play|game events|play log", context, re.I):
-        return "play_by_play"
     if re.search(r"scoring summary|scoring plays|score by quarter", combined):
         return "scoring_summary"
+    if has_play or re.search(r"play[- ]by[- ]play|game events|play log", context, re.I):
+        return "play_by_play"
     if re.search(r"drive chart|all drives|drive summary|drive details", combined):
         return "drive_summary"
     if re.search(r"participation|players who participated|participating players", combined):
