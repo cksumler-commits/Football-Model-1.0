@@ -317,9 +317,9 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
         start = 0
         for index in range(1, len(block)):
             line = block[index][1]
-            if not ("\\t" in line or "|" in line):
+            if not ("\t" in line or "|" in line):
                 continue
-            delimiter_for_split = "\\t" if "\\t" in line else "|"
+            delimiter_for_split = "\t" if "\t" in line else "|"
             try:
                 cells = [_clean(value) for value in next(csv.reader(
                     [line], delimiter=delimiter_for_split,
@@ -335,7 +335,7 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
             }
             if len(cells) >= 2 and len(keys & header_markers) >= 2:
                 previous = block[index - 1][1]
-                if not ("\\t" in previous or "|" in previous):
+                if not ("\t" in previous or "|" in previous):
                     split_blocks.append(block[start:index - 1])
                     start = max(start, index - 1)
         if start < len(block):
