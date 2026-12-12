@@ -3095,22 +3095,22 @@ def _analyze_pbp_sentence(
     )
 
     spots = list(re.finditer(
-        r"\\b(?:at|to)\\s+(?:the\\s+)?([A-Z]{2,5}\\s*\\d{1,2})\\b",
+        r"\b(?:at|to)\\s+(?:the\\s+)?([A-Z]{2,5}\\s*\\d{1,2})\\b",
         text,
         re.I,
     ))
     terminal_spot = (
-        re.sub(r"\\s+", "", spots[-1].group(1).upper())
+        re.sub(r"\s+", "", spots[-1].group(1).upper())
         if spots else None
     )
 
     transition_evidence = []
     transition_patterns = (
-        ("interception", r"\\b(?:intercepted by|picked off by|interception by)\\b", "explicit"),
-        ("turnover_on_downs", r"\\bturnover on downs\\b", "explicit"),
-        ("fumble_recovery", r"\\b(?:fumble by|fumbled by|fumble recovered by|recovered by)\\b", "requires_team_comparison"),
-        ("punt", r"\\b(?:punt|punts|punted)\\b", "next_drive_expected"),
-        ("kickoff", r"\\b(?:kickoff|kicks off|kicked off)\\b", "next_drive_expected"),
+        ("interception", r"\b(?:intercepted by|picked off by|interception by)\\b", "explicit"),
+        ("turnover_on_downs", r"\bturnover on downs\\b", "explicit"),
+        ("fumble_recovery", r"\b(?:fumble by|fumbled by|fumble recovered by|recovered by)\\b", "requires_team_comparison"),
+        ("punt", r"\b(?:punt|punts|punted)\\b", "next_drive_expected"),
+        ("kickoff", r"\b(?:kickoff|kicks off|kicked off)\\b", "next_drive_expected"),
     )
     for reason, pattern, confidence in transition_patterns:
         for match in re.finditer(pattern, text, re.I):
@@ -3123,14 +3123,14 @@ def _analyze_pbp_sentence(
     transition_evidence.sort(key=lambda item: item["source_offset"])
 
     stopper_patterns = (
-        ("no_play", r"\\bno play\\b"),
-        ("incomplete_pass", r"\\bpass incomplete|\\bincomplete pass\\b"),
-        ("touchdown", r"\\btouchdown\\b"),
-        ("out_of_bounds", r"\\bout of bounds|\\bstepped out\\b"),
-        ("tackle", r"\\btackled by|\\bbrought down by|\\btaken down by\\b"),
-        ("downed", r"\\bdowned at\\b"),
-        ("end_of_play", r"\\bend of play\\b|\\bplay ends?\\b"),
-        ("whistle", r"\\bwhistle(?:d)?\\b"),
+        ("no_play", r"\bno play\\b"),
+        ("incomplete_pass", r"\bpass incomplete|\\bincomplete pass\\b"),
+        ("touchdown", r"\btouchdown\\b"),
+        ("out_of_bounds", r"\bout of bounds|\\bstepped out\\b"),
+        ("tackle", r"\btackled by|\\bbrought down by|\\btaken down by\\b"),
+        ("downed", r"\bdowned at\\b"),
+        ("end_of_play", r"\bend of play\\b|\\bplay ends?\\b"),
+        ("whistle", r"\bwhistle(?:d)?\\b"),
     )
     stoppers = []
     for stopper_type, pattern in stopper_patterns:
