@@ -92,7 +92,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         report = parse_clipboard_text_with_report(source)
         self.assertTrue(report["coverage_complete"])
-        self.assertEqual(report["source_line_count"], 10)
+        # Coverage counts non-empty source lines; blank separators are not
+        # source records, while row locators preserve physical line numbers.
+        self.assertEqual(report["source_line_count"], 9)
         self.assertEqual(len(report["records"]), 1)
         self.assertEqual(
             report["records"][0]["record_kind"], "source_page_context"
@@ -1003,6 +1005,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
             (
                 "Division II SIDEARM — Fort Valley State",
                 "https://fvsusports.com/sports/football/stats/2026/tuskegee-university/boxscore/4369",
+                '<script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
+                "Division II SIDEARM — Harding",
+                "https://hardingsports.com/sports/football/stats/2026/arkansas-tech/boxscore/15205",
+                '<script src="https://dbukjj6eu5tsf.cloudfront.net/assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
+                "Division III SIDEARM — Linfield",
+                "https://golinfieldwildcats.com/sports/football/stats/2026/wartburg/boxscore/16126",
                 '<script src="https://assets.sidearmsports.com/responsive/js/bundle.js"></script>',
                 "sidearm",
             ),
