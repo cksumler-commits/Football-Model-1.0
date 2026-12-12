@@ -1157,6 +1157,123 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
     return sections
 
 
+def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_start=0, cancel_callback=None):
+    """Conservative fallback for unruled PDF tables using word coordinates."""
+    try:
+        words = page.get_text("words") or []
+    except Exception:
+        return []
+    positioned = []
+    for word in words:
+        if len(word) < 5:
+            continue
+        try:
+            x0, y0, x1, y1 = map(float, word[:4])
+        except (TypeError, ValueError):
+            continue
+        positioned.append((y0, x0, x1, _clean(word[4])))
+    positioned.sort(key=lambda item: (item[0], item[1]))
+
+    lines = []
+    for y0, x0, x1, token in positioned:
+        target = next(
+            (line for line in reversed(lines) if abs(line["y"] - y0) <= 3.0),
+            None,
+        )
+        if target is None:
+            target = {"y": y0, "words": []}
+            lines.append(target)
+        target["words"].append((x0, x1, token))
+    for line in lines:
+        line["words"].sort(key=lambda item: item[0])
+        line["text"] = " ".join(item[2] for item in line["words"])
+
+    sections = []
+    known_headers = {
+        "player", "name", "no", "number", "att", "car", "rush",
+        "yds", "yards", "td", "cmp", "comp", "int", "solo", "ast",
+        "tot", "tkl", "sacks", "gain", "loss", "net", "punts",
+        "team", "first", "downs", "penalties", "plays", "result",
+    }
+    for header_line_index, line in enumerate(lines):
+        _check_import_cancelled(cancel_callback)
+        tokens = line["words"]
+        normalized_tokens = [_header_key(token[2]) for token in tokens]
+        signal_count = sum(token in known_headers for token in normalized_tokens)
+        if len(tokens) < 2 or signal_count < 2:
+            continue
+
+        header_groups = []
+        for token in tokens:
+            if not header_groups or token[0] - header_groups[-1][-1][1] > 14:
+                header_groups.append([token])
+            else:
+                header_groups[-1].append(token)
+        headers = [" ".join(item[2] for item in group) for group in header_groups]
+        if len(headers) < 2:
+            continue
+        header_x = [group[0][0] for group in header_groups]
+        preceding = [
+            item["text"] for item in lines[max(0, header_line_index - 4):header_line_index]
+            if item["text"]
+        ]
+        heading = " ".join(preceding[-3:])
+        context = heading or page_text[:400]
+        section_type = _classify_website_table_section(headers, context, "", "", [])
+        if section_type in {"unknown", "play_by_play"}:
+            section_type = _classify_website_table_section(
+                headers, page_text[:500], "", "", []
+            )
+        if section_type in {"unknown", "play_by_play"}:
+            continue
+        stat_group = _classify_website_stat_group(heading, "", headers)
+        if not stat_group and section_type == "player_statistics":
+            stat_group = _classify_website_stat_group(page_text[:500], "", headers)
+
+        values_rows = []
+        for data_line in lines[header_line_index + 1:]:
+            if data_line["y"] - line["y"] > 260:
+                break
+            row_values = [[] for _header in headers]
+            for x0, _x1, token in data_line["words"]:
+                column = min(
+                    range(len(header_x)),
+                    key=lambda index: abs(x0 - header_x[index]),
+                )
+                row_values[column].append(token)
+            values = [" ".join(value) for value in row_values]
+            if sum(bool(value) for value in values) < 2:
+                if values_rows:
+                    break
+                continue
+            if sum(_header_key(value) in known_headers for value in values) >= 2:
+                break
+            values_rows.append(values)
+        if not values_rows:
+            continue
+
+        sections.append({
+            "section_type": section_type,
+            "stat_group": stat_group,
+            "source_page": page_number,
+            "source_table_index": table_index_start + len(sections),
+            "source_table_heading": heading or None,
+            "source_table_caption": None,
+            "headers": headers,
+            "rows": [
+                {"source_row_index": row_index, "values": values}
+                for row_index, values in enumerate(values_rows, start=1)
+            ],
+            "source_locator": {
+                "kind": "pdf_text_layout", "page": page_number,
+                "header_y": line["y"],
+            },
+            "extraction_status": "pdf_text_layout_extracted",
+            "interpretation_status": "unreconciled",
+        })
+    return sections
+
+
 def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
@@ -1210,6 +1327,12 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
+            if not extracted_sections:
+                extracted_sections = _extract_pdf_text_layout_sections(
+                    page, page_text, page_number,
+                    table_index_start=page_number * 1000,
+                    cancel_callback=cancel_callback,
+                )
             pdf_source_sections.extend(extracted_sections)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
@@ -1375,15 +1498,16 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
             page_texts.append((page_number, page_text))
             extracted_sections = _extract_pdf_source_sections(
                 page, page_text, page_number,
-                table_index_start=next_pdf_table_index,
+                table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
+            if not extracted_sections:
+                extracted_sections = _extract_pdf_text_layout_sections(
+                    page, page_text, page_number,
+                    table_index_start=page_number * 1000,
+                    cancel_callback=cancel_callback,
+                )
             pdf_source_sections.extend(extracted_sections)
-            try:
-                page_table_count = len(page.find_tables().tables)
-            except Exception:
-                page_table_count = 0
-            next_pdf_table_index += max(page_table_count, 1)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
                 page_records = [{
