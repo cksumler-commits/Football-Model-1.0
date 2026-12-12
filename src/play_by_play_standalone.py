@@ -47,8 +47,8 @@ def _football_signals(description: str) -> dict:
             grouped.setdefault(item["category"], []).append(item["matched_text"].casefold())
     if report["possession_status"] == "possible_change_unconfirmed":
         grouped["possession_status"] = ["possible_change_unconfirmed"]
-    elif report["possession_status"] == "change_evidence_with_named_recovery":
-        grouped["possession_status"] = ["recovery_or_interception_evidence_present"]
+    elif report["possession_status"] == "change_evidence_with_named_actor":
+        grouped["possession_status"] = ["change_evidence_with_named_actor"]
     return grouped
 
 class _PbpPreviewExtractionWorker(QObject):
@@ -545,7 +545,7 @@ class PbpWorkbenchWidget(QWidget):
                       if (event.get("football_signals") or {}).get("possession_status")
                       in (
                           ["possible_change_unconfirmed"],
-                          ["recovery_or_interception_evidence_present"],
+                          ["change_evidence_with_named_actor"],
                       )]
         lines = [
             "DRIVE / POSSESSION VIEW",
