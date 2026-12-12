@@ -5259,6 +5259,14 @@ def _participant_candidates(
     mentions = _collect_player_mentions(
         text, participants, team_labels=team_labels
     )
+    shared_actions = _extract_action_sequence(
+        text, participants=participants, team_labels=team_labels
+    )
+    actions_by_mention_start = {}
+    for action in shared_actions:
+        mention_start = action.get("source_mention_start")
+        if mention_start is not None:
+            actions_by_mention_start.setdefault(mention_start, []).append(action)
 
     for mention_index, mention in enumerate(mentions):
         jersey = mention["jersey"]
@@ -5270,16 +5278,26 @@ def _participant_candidates(
             if mention_index + 1 < len(mentions)
             else len(text)
         )
-        role, side = _infer_participant_role(
-            text, start, end, next_start, participants=participants
-        )
+        mention_actions = actions_by_mention_start.get(start, [])
+        if mention_actions:
+            roles = list(dict.fromkeys(
+                (action.get("participant_role"), action.get("side_of_ball") or "unknown")
+                for action in mention_actions
+                if action.get("participant_role")
+            ))
+            role, side = roles[0] if roles else (None, "unknown")
+        else:
+            role, side = _infer_participant_role(
+                text, start, end, next_start, participants=participants
+            )
+            roles = [(role, side)] if role else []
         # Preserve mentions without a reliable action role as reviewable identity
         # evidence. This does not create an action or statistical credit.
-        unresolved_role = role is None
+        unresolved_role = not roles
         if unresolved_role:
             role, side = "unresolved_reference", "unknown"
+            roles = [(role, side)]
         segment = text[end:next_start]
-        roles = [(role, side)]
         prefix_text = text[max(0, start - 100):start]
         prefix = prefix_text.casefold()
         team_reference = None
@@ -5415,11 +5433,18 @@ def _participant_candidates(
         ]
 
         for candidate_role, candidate_side in roles:
+            role_action = next((
+                action for action in mention_actions
+                if action.get("participant_role") == candidate_role
+            ), {})
             role_inferred_from_parenthetical = _is_parenthetical_tackle_inference(
                 text, start, end, candidate_role
             )
             candidate_notes = notes
-            role_evidence = "source_action_phrase_or_subject_predicate"
+            role_evidence = (
+                role_action.get("role_evidence")
+                or "source_action_phrase_or_subject_predicate"
+            )
             if role_inferred_from_parenthetical:
                 role_evidence = "trailing_parenthetical_defender_group"
                 candidate_notes = (
@@ -5434,10 +5459,16 @@ def _participant_candidates(
             candidates.append({
                 "source_jersey_number": jersey,
                 "source_player_name": source_name,
-                "participant_yards": participant_yards,
+                "participant_yards": (
+                    None if candidate_role == "post_catch_carrier"
+                    else participant_yards
+                ),
                 "role_guess": candidate_role,
                 "side_of_ball": candidate_side,
                 "role_evidence": role_evidence,
+                "role_confidence": role_action.get("role_confidence"),
+                "action_type": role_action.get("action_type"),
+                "ambiguity_group_id": role_action.get("ambiguity_group_id"),
                 "match_status": status,
                 "confidence": confidence,
                 "game_player_participation_id": (
@@ -9161,6 +9192,9 @@ def _stat_values_for_participant(
                 values["pass_touchdowns"] = 1
         if intercepted:
             values["interceptions_thrown"] = 1
+    elif role == "target":
+        # An incomplete pass still records an intended target, but not a catch.
+        values["targets"] = 1
     elif role == "receiver":
         values["targets"] = 1
         if complete and not intercepted:
