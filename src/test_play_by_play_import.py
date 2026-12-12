@@ -1398,7 +1398,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "First Downs" in value or "Rushing Net" in value
             for value in descriptions
         ))
-        self.assertEqual(report["records"][0]["source_sections"], report["source_sections"])
+        parsed_records = parse_website_html(
+            html,
+            source_url="https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145",
+        )
+        self.assertEqual(parsed_records[0]["source_sections"], report["source_sections"])
 
     def test_clemson_wmt_pdf_url_keeps_provider_identity_through_website_import(self):
         response = Mock()
