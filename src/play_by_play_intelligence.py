@@ -497,6 +497,12 @@ def _collect_pbp_stat_observations(records):
             return
         local_code = _source_stat_header_code(normalized_group, label, scope)
         source_table_index = section.get("source_table_index")
+        try:
+            source_table_index = (
+                int(source_table_index) if source_table_index is not None else None
+            )
+        except (TypeError, ValueError):
+            source_table_index = None
         header_signature = _stat_header_signature(nearby_headers)
         observation_key = (
             scope, normalized_group, key, header_signature, source_table_index,
