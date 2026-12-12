@@ -3576,6 +3576,514 @@ def purge_expired_source_documents(
                 return len(cur.fetchall())
 
 
+
+_SOURCE_STAT_HEADER_CODES = {
+    "passing": {
+        "att": "pass_attempts", "attempts": "pass_attempts",
+        "cmp": "pass_completions", "comp": "pass_completions",
+        "completions": "pass_completions", "yds": "pass_yards",
+        "yards": "pass_yards", "td": "pass_touchdowns",
+        "tds": "pass_touchdowns", "int": "interceptions_thrown",
+        "ints": "interceptions_thrown", "sacks": "sacks_taken",
+        "sack": "sacks_taken", "long": "pass_long",
+        "longest": "pass_long", "first downs": "pass_first_downs",
+    },
+    "rushing": {
+        "att": "rush_attempts", "attempts": "rush_attempts",
+        "car": "rush_attempts", "carries": "rush_attempts",
+        "yds": "rush_yards", "yards": "rush_yards",
+        "td": "rush_touchdowns", "tds": "rush_touchdowns",
+        "long": "rush_long", "longest": "rush_long",
+        "fum": "rush_fumbles", "fumbles": "rush_fumbles",
+        "first downs": "rush_first_downs",
+    },
+    "receiving": {
+        "rec": "receptions", "receptions": "receptions",
+        "yds": "receiving_yards", "yards": "receiving_yards",
+        "td": "receiving_touchdowns", "tds": "receiving_touchdowns",
+        "long": "receiving_long", "longest": "receiving_long",
+        "tgts": "targets", "tgt": "targets", "targets": "targets",
+        "first downs": "receiving_first_downs",
+    },
+    "defense": {
+        "solo": "tackles_solo", "sol": "tackles_solo",
+        "ast": "tackles_assisted", "assists": "tackles_assisted",
+        "tot": "tackles_total", "total": "tackles_total",
+        "tackles": "tackles_total", "tfl": "tackles_for_loss",
+        "sacks": "sacks", "sack": "sacks",
+        "int": "interceptions", "ints": "interceptions",
+        "pbu": "passes_defended", "pd": "passes_defended",
+        "passes defended": "passes_defended",
+        "ff": "forced_fumbles", "forced fumbles": "forced_fumbles",
+        "fr": "fumble_recoveries", "fumble recoveries": "fumble_recoveries",
+        "qbh": "quarterback_hits", "qb hits": "quarterback_hits",
+    },
+    "kicking": {
+        "fgm": "field_goals_made", "fg made": "field_goals_made",
+        "fga": "field_goal_attempts", "fg att": "field_goal_attempts",
+        "xpm": "extra_points_made", "pat made": "extra_points_made",
+        "xpa": "extra_point_attempts", "pat att": "extra_point_attempts",
+        "long": "field_goal_long",
+    },
+    "punting": {
+        "att": "punt_attempts", "punts": "punt_attempts",
+        "yds": "punt_yards", "yards": "punt_yards",
+        "net": "punt_net_yards", "net yds": "punt_net_yards",
+        "long": "punt_long", "in20": "punts_inside_20",
+        "in 20": "punts_inside_20", "tb": "punt_touchbacks",
+        "touchbacks": "punt_touchbacks",
+    },
+    "kick_returns": {
+        "ret": "kick_returns", "returns": "kick_returns",
+        "yds": "kick_return_yards", "yards": "kick_return_yards",
+        "long": "kick_return_long", "td": "kick_return_touchdowns",
+        "tds": "kick_return_touchdowns",
+    },
+    "punt_returns": {
+        "ret": "punt_returns", "returns": "punt_returns",
+        "yds": "punt_return_yards", "yards": "punt_return_yards",
+        "long": "punt_return_long", "td": "punt_return_touchdowns",
+        "tds": "punt_return_touchdowns",
+    },
+}
+_TEAM_STAT_HEADER_CODES = {
+    "first downs": "team_first_downs",
+    "rush first downs": "team_rush_first_downs",
+    "rushing first downs": "team_rush_first_downs",
+    "pass first downs": "team_pass_first_downs",
+    "passing first downs": "team_pass_first_downs",
+    "rush att": "team_plays", "rushing attempts": "team_plays",
+    "rush yds": "team_rush_yards", "rushing yards": "team_rush_yards",
+    "pass yds": "team_pass_yards", "passing yards": "team_pass_yards",
+    "total offense": "team_total_yards", "total yards": "team_total_yards",
+    "total offense yards": "team_total_yards",
+    "turnovers": "turnovers", "takeaways": "takeaways",
+    "sacks": "sacks_team", "team sacks": "sacks_team",
+    "tfl": "tackles_for_loss_team", "tackles for loss": "tackles_for_loss_team",
+    "penalties": "penalties_team", "penalty yards": "penalty_yards_team",
+    "punts": "punts_team", "gross punt yards": "gross_punt_yards_team",
+    "net punt yards": "net_punt_yards_team",
+    "kick return yards": "kickoff_return_yards_team",
+    "punt return yards": "punt_return_yards_team",
+    "blocked kicks": "blocked_kicks",
+    "third down attempts": "third_down_attempts",
+    "third down conversions": "third_down_conversions",
+    "fourth down attempts": "fourth_down_attempts",
+    "fourth down conversions": "fourth_down_conversions",
+}
+
+
+def _source_stat_numeric_value(value):
+    """Parse only an unambiguous scalar; dash/blank remains unknown, not zero."""
+    text = _clean(value)
+    if not text or text.casefold() in {"-", "—", "–", "n/a", "na", "none", "null"}:
+        return None
+    text = text.replace(",", "").replace("%", "").strip()
+    text = re.sub(r"(?i)\s*(?:yards?|yds?)$", "", text).strip()
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
+        return None
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _source_stat_header_code(stat_group, header, stat_scope):
+    key = _header_key(header)
+    if stat_scope == "team":
+        return _TEAM_STAT_HEADER_CODES.get(key)
+    return _SOURCE_STAT_HEADER_CODES.get(stat_group or "", {}).get(key)
+
+
+def _source_section_team_label(section, row, headers):
+    keys = {_header_key(header): index for index, header in enumerate(headers)}
+    for key in ("team", "team name", "school"):
+        if key in keys and keys[key] < len(row):
+            value = _clean(row[keys[key]])
+            if value:
+                return value
+    context = " ".join((
+        _clean(section.get("source_table_heading")),
+        _clean(section.get("source_table_caption")),
+    ))
+    return context or None
+
+
+def _source_section_player_identity(section, row, headers, participants, team_id):
+    keys = {_header_key(header): index for index, header in enumerate(headers)}
+    player_index = next(
+        (keys[key] for key in ("player", "player name", "name", "athlete")
+         if key in keys),
+        None,
+    )
+    if player_index is None or player_index >= len(row):
+        return None, None, None, "unresolved"
+    player_name = _clean(row[player_index])
+    if not player_name or player_name.casefold() in {
+        "team", "totals", "total", "team totals", "opponents",
+    }:
+        return player_name or None, None, None, "not_applicable"
+    jersey_index = next(
+        (keys[key] for key in ("#", "no", "number", "jersey")
+         if key in keys),
+        None,
+    )
+    jersey = (
+        _clean(row[jersey_index]).lstrip("#").strip()
+        if jersey_index is not None and jersey_index < len(row) else None
+    )
+    if not jersey:
+        match = re.match(r"^#?(\d{1,2})\s+(.+)$", player_name)
+        if match:
+            jersey, player_name = match.group(1), match.group(2).strip()
+    matches = [
+        item for item in participants
+        if _name_matches(player_name, item)
+        and (
+            team_id is None or item.get("team_id") in {None, team_id}
+        )
+        and (
+            not jersey
+            or str(item.get("jersey_number_snapshot") or "").lstrip("0")
+               == str(jersey).lstrip("0")
+        )
+    ]
+    identities = {
+        (item.get("participation_id"), item.get("player_id"), item.get("team_id"))
+        for item in matches
+    }
+    if len(identities) == 1:
+        participation_id, player_id, resolved_team_id = next(iter(identities))
+        return player_name, jersey or None, {
+            "participation_id": participation_id,
+            "player_id": player_id,
+            "team_id": resolved_team_id,
+        }, "matched" if participation_id is not None else "unmatched"
+    return player_name, jersey or None, None, "ambiguous" if matches else "unmatched"
+
+
+def _persist_source_stat_observations(
+    cur, connection, organization_id, game_id, batch_id,
+    source_document_id, records, participants, game_teams,
+):
+    """Persist typed box-score cells separately from chronological play events."""
+    sections = records[0].get("source_sections") if records else None
+    if not isinstance(sections, list) or not sections:
+        return 0
+    seed_global_stat_catalog(connection)
+    team_ids = [team["id"] for team in game_teams]
+    inserted = 0
+
+    def resolve_source_team(label):
+        label = _clean(label)
+        if not label:
+            return None, "unresolved"
+        resolution = resolve_team(
+            cur, organization_id, label, allowed_team_ids=team_ids
+        )
+        if resolution.get("status") == "matched":
+            return resolution.get("team_id"), "matched"
+        return None, "ambiguous" if resolution.get("status") == "ambiguous" else "unmatched"
+
+    for section_index, section in enumerate(sections):
+        section_type = _clean(section.get("section_type"))
+        if section_type not in {"team_statistics", "player_statistics"}:
+            continue
+        headers = list(section.get("headers") or [])
+        rows = section.get("rows") or []
+        stat_scope = "team" if section_type == "team_statistics" else "player"
+        group = _clean(section.get("stat_group")) or None
+        keys = [_header_key(header) for header in headers]
+        identity_headers = {
+            "team", "team name", "school", "player", "player name",
+            "name", "athlete", "#", "no", "number", "jersey",
+            "pos", "position", "class", "year",
+        }
+        team_label_header = next(
+            (index for index, key in enumerate(keys)
+             if key in {"team", "team name", "school"}), None
+        )
+        player_header = any(
+            key in {"player", "player name", "name", "athlete"} for key in keys
+        )
+        # Some providers publish team stats transposed: statistic labels down
+        # the first column, with one column per team.
+        team_columns = []
+        if stat_scope == "team":
+            for index, header in enumerate(headers):
+                team_id, team_status = resolve_source_team(header)
+                if team_id is not None:
+                    team_columns.append((index, _clean(header), team_id))
+        transposed = (
+            stat_scope == "team" and bool(team_columns)
+            and not any(key in identity_headers for key in keys[1:])
+        )
+        for row_item in rows:
+            row_index = int(row_item.get("source_row_index") or 0)
+            values = list(row_item.get("values") or [])
+            if not values:
+                continue
+            row_payload = {
+                "section_type": section_type,
+                "stat_group": group,
+                "headers": headers,
+                "values": values,
+                "source_table_index": section.get("source_table_index"),
+                "source_row_index": row_index,
+            }
+            if transposed:
+                row_stat_label = _clean(values[0]) if values else ""
+                stat_code = _TEAM_STAT_HEADER_CODES.get(_header_key(row_stat_label))
+                for column_index, team_label, team_id in team_columns:
+                    if column_index >= len(values):
+                        continue
+                    raw_value = _clean(values[column_index])
+                    if not raw_value:
+                        continue
+                    numeric_value = _source_stat_numeric_value(raw_value)
+                    definition_id = None
+                    if stat_code:
+                        cur.execute(
+                            """
+                            SELECT id FROM stat_definitions
+                            WHERE stat_code = %s
+                              AND (organization_id = %s OR organization_id IS NULL)
+                              AND scope = 'team' AND is_active = TRUE
+                            ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
+                            LIMIT 1
+                            """,
+                            (stat_code, organization_id, organization_id),
+                        )
+                        found = cur.fetchone()
+                        definition_id = found[0] if found else None
+                    cur.execute(
+                        """
+                        INSERT INTO play_import_stat_observations (
+                            organization_id, game_id, import_batch_id,
+                            source_document_id, source_section_type, stat_group,
+                            stat_scope, source_table_index, source_row_index,
+                            source_team_label, team_id, source_stat_label,
+                            stat_code, stat_definition_id, raw_value, numeric_value,
+                            identity_status, mapping_status, source_row_payload,
+                            source_locator, notes
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, 'team', %s, %s,
+                                %s, %s, %s, %s, %s, %s, %s,
+                                'matched', %s, %s::jsonb, %s::jsonb, %s)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        (
+                            organization_id, game_id, batch_id, source_document_id,
+                            section_type, group, section.get("source_table_index"),
+                            row_index, team_label, team_id, row_stat_label,
+                            stat_code, definition_id, raw_value, numeric_value,
+                            "mapped" if stat_code and definition_id else (
+                                "unsupported" if stat_code else "unmapped"
+                            ),
+                            json.dumps(row_payload, ensure_ascii=False),
+                            json.dumps({
+                                "source_table_index": section.get("source_table_index"),
+                                "source_row_index": row_index,
+                                "source_column_index": column_index,
+                            }),
+                            None if numeric_value is not None else
+                            "Value is not a single numeric scalar; retained for review.",
+                        ),
+                    )
+                    inserted += max(cur.rowcount, 0)
+                continue
+
+            team_label = _source_section_team_label(section, values, headers)
+            team_id, team_status = resolve_source_team(team_label)
+            player_name = jersey = None
+            player_match = None
+            identity_status = "not_applicable"
+            if stat_scope == "player":
+                player_name, jersey, player_match, identity_status = (
+                    _source_section_player_identity(
+                        section, values, headers, participants, team_id
+                    )
+                )
+                if player_match and team_id is None:
+                    team_id = player_match.get("team_id")
+                    team_status = "matched" if team_id is not None else team_status
+
+            for column_index, (header, raw_value) in enumerate(zip(headers, values)):
+                label = _clean(header)
+                if not label or _header_key(label) in identity_headers:
+                    continue
+                raw_value = _clean(raw_value)
+                if not raw_value:
+                    continue
+                stat_code = _source_stat_header_code(group, label, stat_scope)
+                numeric_value = _source_stat_numeric_value(raw_value)
+                definition_id = None
+                if stat_code:
+                    cur.execute(
+                        """
+                        SELECT id FROM stat_definitions
+                        WHERE stat_code = %s
+                          AND (organization_id = %s OR organization_id IS NULL)
+                          AND scope = %s AND is_active = TRUE
+                        ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
+                        LIMIT 1
+                        """,
+                        (stat_code, organization_id, stat_scope, organization_id),
+                    )
+                    found = cur.fetchone()
+                    definition_id = found[0] if found else None
+                match = player_match or {}
+                cur.execute(
+                    """
+                    INSERT INTO play_import_stat_observations (
+                        organization_id, game_id, import_batch_id,
+                        source_document_id, source_section_type, stat_group,
+                        stat_scope, source_table_index, source_row_index,
+                        source_team_label, team_id, source_player_name,
+                        source_jersey_number, player_id,
+                        game_player_participation_id, source_stat_label,
+                        stat_code, stat_definition_id, raw_value, numeric_value,
+                        identity_status, mapping_status, source_row_payload,
+                        source_locator, notes
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s::jsonb, %s::jsonb, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (
+                        organization_id, game_id, batch_id, source_document_id,
+                        section_type, group, stat_scope,
+                        section.get("source_table_index"), row_index,
+                        team_label, team_id, player_name, jersey,
+                        match.get("player_id"), match.get("participation_id"),
+                        label, stat_code, definition_id, raw_value, numeric_value,
+                        identity_status,
+                        "mapped" if stat_code and definition_id else (
+                            "unsupported" if stat_code else "unmapped"
+                        ),
+                        json.dumps(row_payload, ensure_ascii=False),
+                        json.dumps({
+                            "source_table_index": section.get("source_table_index"),
+                            "source_row_index": row_index,
+                            "source_column_index": column_index,
+                        }),
+                        None if numeric_value is not None else
+                        "Value is not a single numeric scalar; retained for review.",
+                    ),
+                )
+                inserted += max(cur.rowcount, 0)
+    return inserted
+
+
+def apply_source_stat_observation_decision(
+    connection_factory, organization_id, observation_id, decision,
+    reviewer_user_id=None,
+):
+    """Accept/reject one source-reported stat without replacing other origins."""
+    decision = _clean(decision).casefold()
+    if decision not in {"accepted", "rejected"}:
+        raise ValueError("Source-stat decision must be accepted or rejected.")
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        game_id, stat_scope, team_id, game_player_participation_id,
+                        stat_definition_id, numeric_value, source_record_id,
+                        review_status, source_stat_label, raw_value
+                    FROM play_import_stat_observations
+                    WHERE id = %s AND organization_id = %s
+                    FOR UPDATE
+                    """,
+                    (observation_id, organization_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError("Source-stat observation was not found.")
+                (
+                    game_id, scope, team_id, participation_id, definition_id,
+                    value, source_record_id, status, label, raw_value,
+                ) = row
+                if status != "pending":
+                    raise ValueError("This source-stat observation has already been reviewed.")
+                if decision == "accepted":
+                    if value is None or definition_id is None:
+                        raise ValueError(
+                            "This source value has no supported numeric mapping and cannot be credited."
+                        )
+                    if scope == "player" and participation_id is None:
+                        raise ValueError(
+                            "Resolve the player to this game's roster before accepting this statistic."
+                        )
+                    if scope == "team" and team_id is None:
+                        raise ValueError(
+                            "Resolve the team before accepting this statistic."
+                        )
+                    origin = "official_box_score"
+                    if scope == "player":
+                        cur.execute(
+                            """
+                            INSERT INTO player_stat_credits (
+                                organization_id, game_id,
+                                game_player_participation_id, play_id,
+                                stat_definition_id, stat_value, data_origin,
+                                record_status, created_by_user_id,
+                                source_record_id, notes
+                            )
+                            VALUES (%s, %s, %s, NULL, %s, %s, %s,
+                                    'accepted', %s, %s, %s)
+                            RETURNING id
+                            """,
+                            (
+                                organization_id, game_id, participation_id,
+                                definition_id, value, origin, reviewer_user_id,
+                                source_record_id,
+                                f"Accepted source-reported box-score value: {label}={raw_value}.",
+                            ),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            INSERT INTO team_game_stat_records (
+                                organization_id, game_id, team_id,
+                                stat_definition_id, stat_value, data_origin,
+                                record_status, created_by_user_id,
+                                source_record_id, notes
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s,
+                                    'accepted', %s, %s, %s)
+                            RETURNING id
+                            """,
+                            (
+                                organization_id, game_id, team_id,
+                                definition_id, value, origin, reviewer_user_id,
+                                source_record_id,
+                                f"Accepted source-reported box-score value: {label}={raw_value}.",
+                            ),
+                        )
+                    stat_record_id = cur.fetchone()[0]
+                else:
+                    stat_record_id = None
+                cur.execute(
+                    """
+                    UPDATE play_import_stat_observations
+                    SET review_status = %s,
+                        accepted_stat_record_id = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        decision, stat_record_id, reviewer_user_id,
+                        observation_id, organization_id,
+                    ),
+                )
+                return stat_record_id
+
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
