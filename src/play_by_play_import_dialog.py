@@ -1366,6 +1366,30 @@ class PlayByPlayImportDialog(QDialog):
                     )
                     rows = cursor.fetchall()
 
+            source_record_ids = sorted({row[1] for row in rows if row[1] is not None})
+            participant_map = {}
+            if source_record_ids:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT source_record_id, source_player_name, role_guess
+                            FROM play_import_participant_candidates
+                            WHERE organization_id = %s
+                              AND source_record_id = ANY(%s)
+                            ORDER BY id
+                            """,
+                            (self.organization_id, source_record_ids),
+                        )
+                        for source_record_id, player_name, role_guess in cursor.fetchall():
+                            if not player_name or not role_guess:
+                                continue
+                            role_key = str(role_guess).casefold()
+                            role_key = {"rusher": "ball_carrier"}.get(role_key, role_key)
+                            role_bucket = participant_map.setdefault(source_record_id, {}).setdefault(role_key, [])
+                            if player_name not in role_bucket:
+                                role_bucket.append(player_name)
+
             self.table.setRowCount(len(rows))
             pending = 0
             for row_index, row in enumerate(rows):
