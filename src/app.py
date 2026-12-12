@@ -105,12 +105,12 @@ class _DatabaseBackupWorker(QObject):
                     # Optional retention failure must be visible with its full
                     # traceback, without changing the successful backup result.
                     record_exception(
-                        "Startup backup succeeded but source-retention maintenance failed",
+                        "Final backup succeeded but source-retention maintenance failed",
                         retention_error,
                     )
             self.completed.emit(bool(success), str(message or ""))
         except Exception as error:
-            record_exception("Unexpected startup backup worker failure", error)
+            record_exception("Unexpected database backup worker failure", error)
             self.completed.emit(False, str(error))
 
 
