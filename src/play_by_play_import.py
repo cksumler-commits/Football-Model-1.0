@@ -2925,7 +2925,7 @@ def _extract_action_sequence(
                     marker_action_type = "blocked_kick_recovery"
             nearby_recovery_actions = [
                 item for item in actions
-                if abs(item.get("_source_offset", len(text)) - match.start()) <= 100
+                if abs(item.get("_source_offset", len(text)) - match.start()) <= 45
                 and item.get("participant_role") in {
                     "fumble_recovery", "kick_recovery",
                 }
