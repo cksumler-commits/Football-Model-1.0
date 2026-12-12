@@ -1867,19 +1867,30 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 },
             ],
         }]
+        records = [{
+            "description": "Presto-style team statistics table.",
+            "event_type": "unknown",
+            "record_kind": "source_page_context",
+            "source_sections": sections,
+        }]
+        source_url = "https://stats.example.edu/football/boxscore"
         batch_id = create_import_batch(
             get_connection,
             organization_id,
             game_id,
             "website",
-            [{
-                "description": "Presto-style team statistics table.",
-                "event_type": "unknown",
-                "record_kind": "source_page_context",
-                "source_sections": sections,
-            }],
-            source_url="https://stats.example.edu/football/boxscore",
+            records,
+            source_url=source_url,
         )
+        duplicate_batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            records,
+            source_url=source_url,
+        )
+        self.assertEqual(duplicate_batch_id, batch_id)
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
