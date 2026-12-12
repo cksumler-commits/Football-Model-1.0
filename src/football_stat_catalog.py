@@ -261,6 +261,47 @@ TEAM_STATS = (
 ALL_STATS = PLAYER_STATS + TEAM_STATS
 STAT_BY_CODE = {stat.code: stat for stat in ALL_STATS}
 
+# Source table groups are not identical to catalog categories. In particular,
+# team passing/rushing values belong to Team Offense, not the player Passing
+# category. Keep this relationship centralized so the review UI and importer
+# enforce the same scope/group rules.
+STAT_GROUP_CATEGORIES = {
+    "player": {
+        "passing": {"Passing"},
+        "rushing": {"Rushing"},
+        "receiving": {"Receiving"},
+        "defense": {"Defense", "Coverage"},
+        "punting": {"Punting"},
+        "kick_returns": {"Returns"},
+        "punt_returns": {"Returns"},
+        "kicking": {"Kicking"},
+        "scoring": {"Scoring"},
+    },
+    "team": {
+        "passing": {"Team Offense"},
+        "rushing": {"Team Offense"},
+        "receiving": {"Team Offense"},
+        "defense": {"Team Defense"},
+        "punting": {"Special Teams"},
+        "kick_returns": {"Special Teams"},
+        "punt_returns": {"Special Teams"},
+        "kicking": {"Special Teams"},
+        "scoring": {"Scoring"},
+    },
+}
+
+
+def stat_matches_scope_group(stat, scope, group, *, require_group=False):
+    """Return whether a direct stat belongs to the requested source context."""
+    if stat is None or stat.scope != str(scope or "").casefold() or stat.derived:
+        return False
+    normalized_group = str(group or "").strip().casefold()
+    allowed = STAT_GROUP_CATEGORIES.get(stat.scope, {}).get(normalized_group)
+    if allowed is None:
+        return not require_group
+    return stat.category in allowed
+
+
 SIGNED_YARDAGE_STAT_CODES = {
     "pass_yards",
     "rush_yards",
