@@ -515,7 +515,7 @@ def interpret_field(request: FieldInterpretationRequest):
                 ):
                     cursor.execute(
                         """
-                        SELECT stat_code
+                        SELECT stat_code, status
                         FROM pbp_stat_mappings
                         WHERE organization_id = %s
                           AND source_domain = %s
@@ -542,16 +542,25 @@ def interpret_field(request: FieldInterpretationRequest):
                     )
                     pbp_stat_mapping = cursor.fetchone()
                     if pbp_stat_mapping:
-                        stat_code = pbp_stat_mapping[0]
-                        selected = (None, stat_code, stat_code, context)
-                        status = "recognized"
-                        confidence = 1.0
-                        explanation = (
-                            "Applied an approved PBP stat mapping for the exact "
-                            "organization, source domain, provider, extraction mode, "
-                            "table-header layout, player/team scope, and stat group."
-                        )
+                        stat_code, mapping_status = pbp_stat_mapping
                         website_mapping_found = True
+                        if mapping_status == "active":
+                            selected = (None, stat_code, stat_code, context)
+                            status = "recognized"
+                            confidence = 1.0
+                            explanation = (
+                                "Applied an approved PBP stat mapping for the exact "
+                                "organization, source domain, provider, extraction mode, "
+                                "table-header layout, player/team scope, and stat group."
+                            )
+                        else:
+                            status = "rejected"
+                            confidence = 1.0
+                            explanation = (
+                                "This source-stat label was explicitly rejected for "
+                                "this exact organization/provider/layout/scope/group "
+                                "context and will not be automatically mapped."
+                            )
             if source_domain and not website_mapping_found:
                 cursor.execute(
                     """
