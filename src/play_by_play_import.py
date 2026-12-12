@@ -3862,7 +3862,7 @@ def _source_section_player_identity(section, row, headers, participants, team_id
     # PDF game books commonly punctuate aggregate rows as "Totals:".
     # Normalize terminal punctuation before identity matching so a summary
     # can never become an auto-created player.
-    summary_identity = re.sub(r"[\\s:;,.]+$", "", player_name).casefold()
+    summary_identity = re.sub(r"[\s:;,.]+$", "", player_name).casefold()
     if not summary_identity or summary_identity in {
         "team", "teams", "total", "totals", "team total", "team totals",
         "opponent", "opponents",
