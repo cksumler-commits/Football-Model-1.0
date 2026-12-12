@@ -2744,17 +2744,19 @@ def _infer_participant_role(
         if prior_mentions else raw_prefix
     )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
-    # A fumble recovery is a distinct action even when the same player
-    # subsequently advances the ball. Do not let a later return verb erase it.
+    # Explicit actor phrases take precedence over later actions in the same
+    # play. Otherwise a forced-fumble actor can be mislabeled as a returner
+    # merely because the recovered ball is returned later in the description.
     if "recovered by" in prefix:
         return "fumble_recovery", "unknown"
+    if "forced by" in prefix:
+        return "forced_fumble", "defense"
+    if "fumbled by" in prefix:
+        return "ball_carrier", "offense"
     if "return" in suffix and (
         "fumble" in description.casefold() or "intercept" in description.casefold()
     ):
         return "defensive_returner", "defense"
-    if "forced by" in prefix:
-        return "forced_fumble", "defense"
-    if "fumbled by" in prefix:
         return "ball_carrier", "offense"
     if "intercepted by" in prefix or "interception by" in prefix:
         return "interceptor", "defense"
