@@ -1306,7 +1306,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 cursor.execute(
                     """
                     SELECT source_player_name, participant_role, match_status,
-                           team_id, player_id
+                           team_id, player_id, notes
                     FROM play_action_participants
                     WHERE organization_id = %s AND game_id = %s AND play_id = %s
                     ORDER BY action_id, id
@@ -1339,7 +1339,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, terminal_tackler[4], game_id),
                 )
                 terminal_identity = cursor.fetchone()
-                self.assertEqual(terminal_identity, (True, "unknown"))
+                self.assertEqual(terminal_identity, (True, "played"))
+                self.assertIn(
+                    "role inferred from trailing parenthetical defender group",
+                    terminal_tackler[5].casefold(),
+                )
 
                 cursor.execute(
                     """
