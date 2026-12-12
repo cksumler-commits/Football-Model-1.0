@@ -47,10 +47,12 @@ EVENT_TYPES = {
 # Order matters: narrow non-scrimmage event signals must be checked before
 # broad words such as "pass", "run", "play", and "penalty".
 _EVENT_PATTERNS = (
-    (EVENT_ADMIN, re.compile(r"\b(?:media timeout|commercial break|tv timeout|injury timeout|equipment timeout|measurement|change of possession|start of (?:the )?(?:quarter|half)|coin toss)\b", re.I)),
-    (EVENT_TIMEOUT, re.compile(r"\b(?:team\s+)?timeout\b|\bcharged timeout\b", re.I)),
+    # Timeline markers must lead the row; a play description may mention an
+    # injury timeout or change of possession without becoming an admin event.
+    (EVENT_ADMIN, re.compile(r"^\s*(?:media timeout|commercial break|tv timeout|injury timeout|equipment timeout|measurement|change of possession|start of (?:the )?(?:quarter|half)|coin toss)\b", re.I)),
+    (EVENT_TIMEOUT, re.compile(r"^\s*(?:(?:team\s+)?timeout|charged timeout)\b", re.I)),
     (EVENT_REPLAY, re.compile(r"\b(?:replay review|under review|call stands|call is confirmed|call overturned)\b", re.I)),
-    (EVENT_QUARTER_BREAK, re.compile(r"\b(?:end of (?:the )?(?:1st|2nd|3rd|4th|first|second|third|fourth|quarter|half)|quarter ends|halftime|end of game|game over)\b", re.I)),
+    (EVENT_QUARTER_BREAK, re.compile(r"^\s*(?:end of (?:the )?(?:1st|2nd|3rd|4th|first|second|third|fourth|quarter|half)|quarter ends|halftime|end of game|game over)\b", re.I)),
     # A no-play ruling takes precedence over action words in the penalty text.
     # For example, "No play - holding on the punt" is not a punt event.
     (EVENT_NO_PLAY, re.compile(r"^\s*no play\b", re.I)),
@@ -143,7 +145,7 @@ def classify_event(description: Any, explicit_type: Any = None) -> str:
         and re.search(r"\bfake\s+(?:punt|field goal)\b", text, re.I)
     ):
         return EVENT_SCRIMMAGE
-    if explicit in EVENT_TYPES:
+    if explicit in EVENT_TYPES and explicit != EVENT_UNKNOWN:
         return explicit
     if explicit in aliases:
         return aliases[explicit]
