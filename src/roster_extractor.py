@@ -1137,7 +1137,7 @@ def split_roster_name_and_number(value):
     """Separate a leading jersey number from a player's displayed name."""
     value = clean_text(value)
     match = re.match(
-        r"^#?(\\d{1,2})\\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
+        r"^#?(\d{1,2})\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
         value,
     )
     if match:
@@ -1159,7 +1159,7 @@ def is_plausible_player_name(value):
     if ":" in value or "@" in value:
         return False
     return bool(re.fullmatch(
-        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
+        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
         value,
     ))
 
@@ -1193,7 +1193,7 @@ def normalize_class_year(value):
         return labels[normalized]
 
     match = re.match(
-        r"^(R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)(?=\\s|$)",
+        r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?=\s|$)",
         value,
         re.IGNORECASE,
     )
