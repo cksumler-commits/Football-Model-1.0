@@ -68,6 +68,7 @@ _HEADER_ALIASES = {
     "clock": "clock",
     "down": "down",
     "down & distance": "down_distance",
+    "down distance": "down_distance",
     "down/distance": "down_distance",
     "down and distance": "down_distance",
     "distance": "distance",
@@ -744,7 +745,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["table_count"] = table_count
     report["recognized_table_indices"] = []
     report["unrecognized_table_count"] = table_count
-    report["record_coverage_complete"] = bool(report.get("coverage_complete"))
+    report["record_coverage_complete"] = False
     report["coverage_complete"] = False
     report["page_section_coverage_complete"] = False
     report["extraction_mode"] = "html_visible_text_unclassified"
