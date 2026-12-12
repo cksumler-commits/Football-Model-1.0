@@ -875,6 +875,61 @@ class PbpWorkbenchWidget(QWidget):
         return "\n".join(lines)
 
 
+    def _source_player_candidates(self):
+        candidates = []
+        seen = set()
+        for record in self.records:
+            for section in record.get("source_sections") or []:
+                kind = str(section.get("section_type") or "").casefold()
+                if "player" not in kind and "participant" not in kind:
+                    continue
+                headers = section.get("headers") or []
+                for row in section.get("rows") or []:
+                    values = row.get("values") if isinstance(row, dict) else row
+                    if isinstance(values, dict):
+                        mapped = values
+                    elif isinstance(values, (list, tuple)):
+                        mapped = {str(headers[i]): value for i, value in enumerate(values) if i < len(headers)}
+                    else:
+                        continue
+                    name = next((str(value).strip() for key, value in mapped.items()
+                                 if any(token in str(key).casefold() for token in ("player", "athlete", "name"))
+                                 and value not in (None, "")), "")
+                    if not name or name.casefold() in seen:
+                        continue
+                    seen.add(name.casefold())
+                    parts = name.replace(",", " ").split()
+                    candidates.append({
+                        "player_id": f"source:{len(candidates) + 1}",
+                        "full_name": name,
+                        "first_name": parts[0] if parts else "",
+                        "last_name": parts[-1] if len(parts) > 1 else "",
+                    })
+        return candidates
+
+    def _participant_roles_for_event(self, event, candidates):
+        source = event.get("source_record") or {}
+        description = event.get("description") or ""
+        explicit = {
+            "passer": source.get("passer"),
+            "ball_carrier": source.get("rusher") or source.get("ball_carrier"),
+            "receiver": source.get("receiver"),
+            "tackler": source.get("tackler"),
+            "interceptor": source.get("interceptor"),
+            "defensive_returner": source.get("returner"),
+            "kicker": source.get("kicker"),
+            "punter": source.get("punter"),
+        }
+        roles = {key: [str(value)] if value not in (None, "") else [] for key, value in explicit.items()}
+        for mention in _collect_player_mentions(description, candidates):
+            role, _side = _infer_participant_role(
+                description, mention["start"], mention["end"], participants=candidates
+            )
+            name = mention.get("source_name")
+            if role in roles and name and name not in roles[role]:
+                roles[role].append(name)
+        return roles
+
     def _populate_structured_tables(self):
         """Render source tables as coach-readable rows, not label/value prose."""
         for table in (self.drives_table, self.participants_table, self.source_table):
