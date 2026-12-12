@@ -27,6 +27,8 @@ from roster_page_intelligence import RosterPageAnalyzer
 
 from bs4 import BeautifulSoup
 
+from roster_field_mapping import classify_player_fields
+
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -1232,12 +1234,16 @@ def finalize_extracted_player(player):
 
     player.setdefault("raw_fields", {})
     player.setdefault("custom_fields", {})
+    player.setdefault("archived_fields", {})
+    player.setdefault("field_mappings", {})
     player.setdefault("source_headers", [])
     player.setdefault("raw_source_row", [])
     player.setdefault("warnings", [])
     player.setdefault("extraction_methods", [])
     player.setdefault("source_candidates", [])
     player.setdefault("source_conflicts", {})
+
+    classify_player_fields(player)
 
     if player.get("height"):
         player["height"] = normalize_height(player["height"])
@@ -3883,6 +3889,8 @@ class RosterDatabase:
         "warnings",
         "raw_fields",
         "custom_fields",
+        "field_mappings",
+        "archived_fields",
         "source_headers",
         "raw_source_row",
         "extraction_methods",
@@ -3898,6 +3906,8 @@ class RosterDatabase:
         "warnings": [],
         "raw_fields": {},
         "custom_fields": {},
+        "field_mappings": {},
+        "archived_fields": {},
         "source_headers": [],
         "raw_source_row": [],
         "extraction_methods": [],
@@ -4020,6 +4030,8 @@ class RosterDatabase:
             source_row_index INTEGER,
             raw_fields TEXT,
             custom_fields TEXT,
+            field_mappings TEXT,
+            archived_fields TEXT,
             source_headers TEXT,
             raw_source_row TEXT,
             extraction_methods TEXT,
@@ -4063,6 +4075,8 @@ class RosterDatabase:
                 "source_row_index": "INTEGER",
                 "raw_fields": "TEXT",
                 "custom_fields": "TEXT",
+                "field_mappings": "TEXT",
+                "archived_fields": "TEXT",
                 "source_headers": "TEXT",
                 "raw_source_row": "TEXT",
                 "extraction_methods": "TEXT",
@@ -5212,6 +5226,9 @@ class RosterExtractorWindow(QMainWindow):
                         record[field] = default.copy()
 
                 record["record_type"] = record_type
+                record.setdefault("archived_fields", {})
+                record.setdefault("field_mappings", {})
+                classify_player_fields(record)
                 record.setdefault("staff_role", "")
                 record.setdefault("profile_url", "")
                 record.setdefault("source_row_index", None)
