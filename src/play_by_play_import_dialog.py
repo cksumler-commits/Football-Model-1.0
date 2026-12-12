@@ -663,7 +663,8 @@ class _LegacyCompactionPreviewDialog(QDialog):
 
     HEADERS = [
         "Batch ID", "Source", "Created", "Records", "Reviews",
-        "Raw MB", "Normalized MB", "Proposed MB", "Total MB",
+        "Raw Bytes", "Raw MiB", "Normalized Bytes", "Normalized MiB",
+        "Proposed Bytes", "Proposed MiB", "Total Bytes", "Total MiB",
         "Source Document ID",
     ]
 
@@ -671,13 +672,14 @@ class _LegacyCompactionPreviewDialog(QDialog):
         super().__init__(parent)
         self.candidates = list(candidates or [])
         self.setWindowTitle("Eligible Legacy Imports — Read-only Preview")
-        self.resize(1260, 560)
+        self.resize(1500, 600)
 
         layout = QVBoxLayout(self)
         note = QLabel(
             "This is a read-only estimate. No batches are selected and no data "
-            "is changed by viewing or copying this preview. Review the estimates, "
-            "then close this window to enter exact batch IDs."
+            "is changed by viewing or copying this preview. Byte counts are exact "
+            "database estimates; MiB values are for readability. Close this window "
+            "to enter exact batch IDs."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -690,21 +692,25 @@ class _LegacyCompactionPreviewDialog(QDialog):
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(False)
         for row_index, item in enumerate(self.candidates):
+            raw = int(item.get("raw_payload_bytes") or 0)
+            normalized = int(item.get("normalized_payload_bytes") or 0)
+            proposed = int(item.get("proposed_payload_bytes") or 0)
+            total = int(item.get("estimated_payload_bytes") or 0)
             values = [
                 item.get("batch_id"),
                 item.get("source_type"),
                 item.get("created_at"),
                 f'{int(item.get("record_count") or 0):,}',
                 f'{int(item.get("reconciliation_count") or 0):,}',
-                self._mb(item.get("raw_payload_bytes")),
-                self._mb(item.get("normalized_payload_bytes")),
-                self._mb(item.get("proposed_payload_bytes")),
-                self._mb(item.get("estimated_payload_bytes")),
+                f"{raw:,}", self._mib(raw),
+                f"{normalized:,}", self._mib(normalized),
+                f"{proposed:,}", self._mib(proposed),
+                f"{total:,}", self._mib(total),
                 item.get("source_document_id") if item.get("source_document_id") is not None else "—",
             ]
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(str(value if value is not None else "—"))
-                if column in (0, 3, 4, 5, 6, 7, 8):
+                if column not in (1, 2, 13):
                     cell.setTextAlignment(
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                     )
@@ -728,8 +734,8 @@ class _LegacyCompactionPreviewDialog(QDialog):
         self.total_label = QLabel(
             f"{len(self.candidates):,} eligible batches | "
             f"{total_records:,} source records | {total_reviews:,} reviews | "
-            f"{self._mb(total_bytes)} MB estimated duplicated payload "
-            f"({total_bytes:,} bytes)"
+            f"{total_bytes:,} estimated duplicated payload bytes "
+            f"({self._mib(total_bytes)} MiB)"
         )
         self.total_label.setWordWrap(True)
         layout.addWidget(self.total_label)
@@ -737,7 +743,7 @@ class _LegacyCompactionPreviewDialog(QDialog):
         actions = QHBoxLayout()
         copy_table = QPushButton("Copy Table (TSV)")
         copy_table.setToolTip(
-            "Copy all rows and columns in a tab-separated format for pasting into a spreadsheet or chat."
+            "Copy exact byte counts and readable MiB values for every batch."
         )
         copy_table.clicked.connect(self._copy_table)
         actions.addWidget(copy_table)
@@ -757,22 +763,26 @@ class _LegacyCompactionPreviewDialog(QDialog):
         layout.addLayout(actions)
 
     @staticmethod
-    def _mb(value):
+    def _mib(value):
         return f"{int(value or 0) / (1024 * 1024):,.2f}"
 
     def _table_text(self):
         lines = ["\t".join(self.HEADERS)]
         for item in self.candidates:
+            raw = int(item.get("raw_payload_bytes") or 0)
+            normalized = int(item.get("normalized_payload_bytes") or 0)
+            proposed = int(item.get("proposed_payload_bytes") or 0)
+            total = int(item.get("estimated_payload_bytes") or 0)
             values = [
                 item.get("batch_id", ""),
                 item.get("source_type", ""),
                 item.get("created_at", ""),
                 item.get("record_count", 0),
                 item.get("reconciliation_count", 0),
-                f'{int(item.get("raw_payload_bytes") or 0):,}',
-                f'{int(item.get("normalized_payload_bytes") or 0):,}',
-                f'{int(item.get("proposed_payload_bytes") or 0):,}',
-                f'{int(item.get("estimated_payload_bytes") or 0):,}',
+                raw, self._mib(raw),
+                normalized, self._mib(normalized),
+                proposed, self._mib(proposed),
+                total, self._mib(total),
                 item.get("source_document_id") if item.get("source_document_id") is not None else "",
             ]
             lines.append("\t".join(str(value if value is not None else "") for value in values))
@@ -783,8 +793,8 @@ class _LegacyCompactionPreviewDialog(QDialog):
         QApplication.clipboard().setText(self._table_text())
         QMessageBox.information(
             self, "Preview Copied",
-            "The complete preview table has been copied as tab-separated text. "
-            "You can paste it into a spreadsheet, document, or chat.",
+            "The complete preview table has been copied with exact byte counts "
+            "and matching MiB columns.",
         )
 
     def _copy_preview_image(self):
@@ -796,7 +806,6 @@ class _LegacyCompactionPreviewDialog(QDialog):
             "For the complete dataset, use Copy Table (TSV).",
         )
 
-
     def _copy_summary(self):
         from PySide6.QtWidgets import QApplication
         total_bytes = sum(
@@ -806,7 +815,7 @@ class _LegacyCompactionPreviewDialog(QDialog):
         lines = [
             "Eligible legacy PBP import preview (read-only)",
             f"Batches: {len(self.candidates):,}",
-            f"Estimated duplicated payload: {self._mb(total_bytes)} MB ({total_bytes:,} bytes)",
+            f"Estimated duplicated payload: {total_bytes:,} bytes ({self._mib(total_bytes)} MiB)",
             "",
             self._table_text(),
             "",
