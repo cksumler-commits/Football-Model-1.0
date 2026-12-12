@@ -12,7 +12,7 @@ from intelligence_service.database import get_intelligence_connection
 
 
 SERVICE_NAME = "Football Intelligence Service"
-SERVICE_VERSION = "0.2.1"
+SERVICE_VERSION = "0.2.2"
 KNOWLEDGE_VERSION = "bootstrap-0"
 
 
@@ -2184,6 +2184,7 @@ def get_roster_import_evidence(
 def decide_roster_import_evidence(request: RosterImportDecisionRequest):
     if request.decision_type == "map" and not request.selected_field:
         raise HTTPException(status_code=422, detail="selected_field is required for map decisions.")
+    stat_mapping_saved = False
     with get_intelligence_connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -2293,6 +2294,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         request.selected_field,
                     ),
                 )
+                stat_mapping_saved = True
             elif request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
                 labels = {normalize_label(row[2]) for row in events}
@@ -2357,7 +2359,11 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     """,
                     (event_id, request.decision_type, request.selected_field, request.scope, request.reason),
                 )
-    return {"result": "recorded", "decision_count": len(request.event_ids)}
+    return {
+        "result": "recorded",
+        "decision_count": len(request.event_ids),
+        "stat_mapping_saved": stat_mapping_saved,
+    }
 
 
 @app.post("/v1/website-mappings/resolve")
