@@ -209,7 +209,7 @@ class PbpWorkbenchWidget(QWidget):
         ("Overview", "Extraction summary, classification totals, and data-quality warnings."),
         ("Plays", "Normalized football plays with source sequence and editable preview corrections."),
         ("Game Events", "Non-scrimmage timeline events, administrative records, penalties, and event review."),
-        ("Drives & Possession", "Source-backed drive charts and possession evidence; uncertain transitions remain unresolved."),
+        ("Drives & Possession", "Source-reported drives and evidence-backed reconstructed possession candidates; uncertain transitions remain unresolved."),
         ("Participants", "Player and team references extracted from the source, with identity evidence for later roster matching."),
         ("Statistics", "Source-reported player and team statistics, kept separate from calculated and coach-adjusted values."),
         ("Intelligence", "Observed source labels, field interpretations, statistic mappings, and confidence evidence."),
@@ -837,11 +837,13 @@ class PbpWorkbenchWidget(QWidget):
                 ["change_evidence_with_named_actor"],
             )
         ]
+        reconstructed = getattr(self, "reconstructed_drives", [])
         lines = [
             "DRIVE / POSSESSION REVIEW",
             "",
             f"Source drive-chart sections: {len(source_sections)}",
             f"Rows in source drive charts: {len(source_rows)}",
+            f"Reconstructed possession-sequence candidates: {len(reconstructed)}",
             f"Plays with explicit drive context: {len(explicit_contexts)}",
             f"Plays with source possession-team labels: {len(explicit_possessions)}",
             f"Possible possession changes awaiting sequence/team evidence: {len(unresolved)}",
@@ -874,11 +876,24 @@ class PbpWorkbenchWidget(QWidget):
                 f"{event.get('clock') or '--:--'} · {event.get('event_type')} "
                 f"· review required"
             )
+        lines.extend(["", "RECONSTRUCTED POSSESSION-SEQUENCE CANDIDATES"])
+        for drive in reconstructed:
+            lines.append(
+                f"Candidate drive {drive.get('drive_number')} · "
+                f"{drive.get('possession_team_name')} · "
+                f"{drive.get('play_count')} scrimmage plays · "
+                f"{drive.get('yards_gained') if drive.get('yards_gained') is not None else 'yards unknown'} · "
+                f"{drive.get('start_yardline') or 'start unknown'} to "
+                f"{drive.get('end_yardline') or 'end unknown'} · "
+                f"{drive.get('end_boundary_evidence')}"
+            )
+        if not reconstructed:
+            lines.append("No continuous source-explicit possession sequence was available to reconstruct a candidate drive.")
         lines.extend([
             "",
-            "Source drive charts and possession labels are displayed as reported evidence, not treated as verified team possession or independently verified facts.",
-            "The workbench does not create drive boundaries, identify a recovering team, or switch possession from play keywords.",
-            "Sequence-level reconciliation is required before these facts can become system game state.",
+            "Source drive charts are source-reported evidence. Reconstructed rows are review-only candidates built from consecutive explicit possession labels; they are not official drive boundaries.",
+            "The workbench does not assign possession from turnover keywords, home/away perspective, or unverified player positions. Uncertain transitions remain unresolved.",
+            "Coach review and game-context reconciliation are required before candidates become system game state.",
         ])
         return "\n".join(lines)
 
@@ -1242,7 +1257,7 @@ class PbpWorkbenchWidget(QWidget):
         
 
         role_labels = {
-            "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
+            "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver", "target": "Intended target",
             "tackler": "Tackler", "assisted_tackler": "Assisted tackler",
             "sack_player": "Sack", "pass_defender": "Pass defender", "interceptor": "Interceptor",
             "defensive_returner": "Defensive returner", "punt_returner": "Punt returner",
