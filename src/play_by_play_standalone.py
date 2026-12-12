@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from play_by_play_core import EVENT_TYPES, normalize_event
-from play_by_play_import import parse_source
+from play_by_play_import import parse_source, _collect_player_mentions, _infer_participant_role
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
 
@@ -264,13 +264,13 @@ class PbpWorkbenchWidget(QWidget):
         self.apply_event_review_button.clicked.connect(self._apply_event_review)
         self.page_widgets[2][1].addWidget(self.apply_event_review_button)
         self.drives_table = self._table(self.page_widgets[3][1],
-            ["Source", "Drive row", "Start", "End", "Result", "Review status"])
+            ["Drive Chart", "Drive #", "Start", "End", "Plays", "Yards", "Result", "Review status"])
         self.drives_detail = self._text(self.page_widgets[3][1], "Source drive evidence; boundaries are not inferred.")
         self.participants_table = self._table(self.page_widgets[4][1],
             ["Source order", "Play / Section", "Player", "Role", "Identity status"])
         self.participants_detail = self._text(self.page_widgets[4][1], "Source names require roster identity review.")
         self.stats_table = self._table(self.page_widgets[5][1],
-            ["Source", "Section", "Player / Team", "Statistic", "Value", "Status"])
+            ["Section", "Group", "Statistic"])
         self.stats_detail = self._text(self.page_widgets[5][1], "Source-reported statistics are separate from calculated and coach-adjusted stats.")
         self.intelligence_table = self._table(self.page_widgets[6][1],
             ["Evidence type", "Observed label / term", "Interpretation", "Confidence", "Evidence / Status"])
