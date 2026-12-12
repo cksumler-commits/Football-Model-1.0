@@ -12,13 +12,130 @@ PBP_CANONICAL_FIELDS = frozenset({
     "event_type", "source_sequence", "source_event_id",
 })
 
+# These aliases are intentionally scoped to a table already classified as
+# play-by-play. Generic labels such as "YDS", "NO", and "TYPE" are omitted:
+# their meaning changes across passing, rushing, receiving, and team tables.
+_LOCAL_PBP_FIELD_ALIASES = {
+    "qtr": "quarter",
+    "quarter": "quarter",
+    "period": "quarter",
+    "time": "clock",
+    "game time": "clock",
+    "game clock": "clock",
+    "clock": "clock",
+    "down": "down",
+    "downs": "down",
+    "distance": "distance",
+    "to go": "distance",
+    "yards to go": "distance",
+    "spot": "yardline",
+    "field position": "yardline",
+    "yard line": "yardline",
+    "yardline": "yardline",
+    "ball on": "yardline",
+    "starting spot": "yardline",
+    "play": "description",
+    "description": "description",
+    "play description": "description",
+    "play text": "description",
+    "result": "result",
+    "play result": "result",
+    "yards": "yards_gained",
+    "yards gained": "yards_gained",
+    "gain": "yards_gained",
+    "team": "possession_team_name",
+    "team name": "possession_team_name",
+    "offense": "possession_team_name",
+    "offensive team": "possession_team_name",
+    "possession": "possession_team_name",
+    "possession team": "possession_team_name",
+    "play type": "play_type",
+    "event type": "event_type",
+    "sequence": "source_sequence",
+    "play number": "source_sequence",
+    "play no": "source_sequence",
+    "event id": "source_event_id",
+    "event identifier": "source_event_id",
+}
+
+
+def _normalized_label(value):
+    return " ".join(str(value or "").casefold().split()).strip()
+
+
+def _sample_values_fit_field(canonical_field, sample_values):
+    """Reject a label interpretation when its observed values contradict it."""
+    values = [str(value or "").strip() for value in (sample_values or [])]
+    values = [value for value in values if value]
+    if not values:
+        return True
+
+    if canonical_field == "quarter":
+        return all(
+            value.casefold() in {"1", "2", "3", "4", "1st", "2nd", "3rd", "4th",
+                                 "q1", "q2", "q3", "q4", "first", "second",
+                                 "third", "fourth"}
+            for value in values
+        )
+    if canonical_field == "clock":
+        return all(
+            __import__("re").fullmatch(r"\d{1,2}:[0-5]\d", value) is not None
+            for value in values
+        )
+    if canonical_field == "down":
+        return all(
+            __import__("re").fullmatch(r"[1-4](?:st|nd|rd|th)?", value, __import__("re").I)
+            is not None for value in values
+        )
+    if canonical_field in {"distance", "yards_gained"}:
+        return all(
+            __import__("re").fullmatch(r"-?\d+(?:\.\d+)?\s*(?:yds?|yards?)?", value, __import__("re").I)
+            is not None or (
+                canonical_field == "distance" and value.casefold() in {"goal", "g"}
+            )
+            for value in values
+        )
+    if canonical_field == "yardline":
+        return all(
+            __import__("re").fullmatch(
+                r"(?:(?:[A-Za-z]{2,5})\s*)?\d{1,2}", value
+            ) is not None
+            or __import__("re").fullmatch(
+                r"(?:own|opp|opponent)\s+\d{1,2}", value, __import__("re").I
+            ) is not None
+            for value in values
+        )
+    if canonical_field == "possession_team_name":
+        return all(not value.isdigit() for value in values)
+    return True
+
+
+def _local_field_interpretation(observation):
+    label = observation["source_label"]
+    canonical = _LOCAL_PBP_FIELD_ALIASES.get(_normalized_label(label))
+    if canonical not in PBP_CANONICAL_FIELDS:
+        return None
+    if not _sample_values_fit_field(canonical, observation.get("sample_values")):
+        return None
+    return {
+        "status": "recognized",
+        "canonical_field": canonical,
+        "confidence": 0.98,
+        "source": "local_pbp_rules",
+        "explanation": (
+            "Recognized a play-by-play-specific header alias and verified that "
+            "the observed sample values fit the field."
+        ),
+        "alternatives": [],
+    }
+
 
 def _collect_field_observations(records):
     observations = {}
     for record in records or []:
         for item in record.get("source_field_evidence") or []:
             label = str(item.get("source_label") or "").strip()
-            key = " ".join(label.casefold().split())
+            key = _normalized_label(label)
             if not key or len(label) > 150:
                 continue
             current = observations.setdefault(key, {
@@ -42,7 +159,7 @@ def _collect_field_observations(records):
 def apply_confirmed_pbp_field_mappings(records, report):
     """Apply only validated, context-approved PBP aliases; preserve source values."""
     mapping_by_label = {
-        " ".join(str(item.get("source_label") or "").casefold().split()): item
+        _normalized_label(item.get("source_label")): item
         for item in (report or {}).get("recognized_mappings", [])
         if item.get("canonical_field") in PBP_CANONICAL_FIELDS
         and float(item.get("confidence") or 0.0) >= 0.90
@@ -51,7 +168,7 @@ def apply_confirmed_pbp_field_mappings(records, report):
     for record in records or []:
         raw_values = record.get("source_field_values") or {}
         for label, value in raw_values.items():
-            mapping = mapping_by_label.get(" ".join(str(label).casefold().split()))
+            mapping = mapping_by_label.get(_normalized_label(label))
             if not mapping:
                 continue
             field_name = mapping["canonical_field"]
@@ -74,12 +191,19 @@ def interpret_pbp_source_fields(
     records, *, source_type, source_url=None, organization_id=None,
     batch_id=None, provider=None,
 ):
-    """Record source-column observations; never rewrite or auto-map source rows."""
+    """Interpret source columns locally first, then consult shared intelligence.
+
+    Local rules keep common, well-evidenced PBP fields usable offline. The
+    shared service is reserved for unfamiliar labels and cannot override a
+    local interpretation. Every remote interpretation is checked against the
+    observed value shape before it is trusted.
+    """
     observations = _collect_field_observations(records)
     report = {
         "context": PBP_INTELLIGENCE_CONTEXT,
         "status": "no_structured_fields" if not observations else "completed",
         "observed_field_count": len(observations), "recognized_count": 0,
+        "local_recognized_count": 0, "service_recognized_count": 0,
         "review_count": 0, "recognized_mappings": [], "review_labels": [],
         "errors": [],
     }
@@ -98,8 +222,34 @@ def interpret_pbp_source_fields(
         "source_type": str(source_type or "unknown"),
         "extraction_stage": "source_column_detection",
     }
+    service_unavailable = False
+
     for observation in observations[:60]:
         label = observation["source_label"]
+        local_result = _local_field_interpretation(observation)
+        if local_result:
+            report["recognized_count"] += 1
+            report["local_recognized_count"] += 1
+            report["recognized_mappings"].append({
+                "source_label": label,
+                "canonical_field": local_result["canonical_field"],
+                "confidence": local_result["confidence"],
+                "source": local_result["source"],
+                "explanation": local_result["explanation"],
+            })
+            continue
+
+        if service_unavailable:
+            report["review_count"] += 1
+            report["review_labels"].append({
+                "source_label": label, "status": "service_unavailable",
+                "alternatives": [],
+                "explanation": "No safe local rule matched; shared intelligence was unavailable.",
+                "sample_values": observation["sample_values"],
+                "nearby_headers": observation["nearby_headers"],
+            })
+            continue
+
         try:
             result = intelligence.interpret_field(
                 label, sample_values=observation["sample_values"],
@@ -112,30 +262,52 @@ def interpret_pbp_source_fields(
             )
             status = str(result.get("status") or "unrecognized")
             canonical = result.get("canonical_field")
-            if status == "recognized" and canonical in PBP_CANONICAL_FIELDS:
+            confidence = float(result.get("confidence") or 0.0)
+            shape_matches = (
+                canonical in PBP_CANONICAL_FIELDS
+                and _sample_values_fit_field(canonical, observation["sample_values"])
+            )
+            if (
+                status == "recognized" and shape_matches
+                and confidence >= 0.90
+            ):
                 report["recognized_count"] += 1
+                report["service_recognized_count"] += 1
                 report["recognized_mappings"].append({
                     "source_label": label, "canonical_field": canonical,
-                    "confidence": float(result.get("confidence") or 0.0),
+                    "confidence": confidence, "source": "shared_intelligence",
                     "explanation": str(result.get("explanation") or ""),
                 })
                 continue
-            if status == "recognized" and canonical not in PBP_CANONICAL_FIELDS:
+
+            if status == "recognized":
                 status = "ambiguous"
             intelligence.submit_candidate(
-                    label=label, batch_id=batch_id, source_domain=source_domain,
-                    occurrence_count=observation.get("occurrence_count", 1), context=PBP_INTELLIGENCE_CONTEXT,
-                )
+                label=label, batch_id=batch_id, source_domain=source_domain,
+                occurrence_count=observation.get("occurrence_count", 1),
+                context=PBP_INTELLIGENCE_CONTEXT,
+            )
             report["review_count"] += 1
             report["review_labels"].append({
                 "source_label": label, "status": status,
                 "alternatives": list(result.get("alternatives") or []),
                 "explanation": str(result.get("explanation") or ""),
+                "sample_values": observation["sample_values"],
+                "nearby_headers": observation["nearby_headers"],
             })
         except Exception as error:
-            report["status"] = "unavailable"
+            service_unavailable = True
+            report["status"] = "partial" if report["recognized_count"] else "unavailable"
             report["errors"].append(f"{type(error).__name__}: {error}")
-            break
+            report["review_count"] += 1
+            report["review_labels"].append({
+                "source_label": label, "status": "service_unavailable",
+                "alternatives": [],
+                "explanation": "No safe local rule matched; shared intelligence was unavailable.",
+                "sample_values": observation["sample_values"],
+                "nearby_headers": observation["nearby_headers"],
+            })
+
     if len(observations) > 60:
         report["errors"].append(
             f"Only the first 60 of {len(observations)} unique source labels were interpreted."
