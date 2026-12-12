@@ -665,7 +665,7 @@ class PbpWorkbenchWidget(QWidget):
             "The workbench does not create drive boundaries, identify a recovering team, or switch possession from play keywords.",
             "Sequence-level reconciliation is required before these facts can become system game state.",
         ])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     def _participant_summary(self):
         role_fields = {
@@ -725,7 +725,7 @@ class PbpWorkbenchWidget(QWidget):
             "IMPORTANT: Explicit source roles are evidence, not roster identity matches.",
             "Names found only in free text are not assigned roles. Player-stat table rows remain source-reported data.",
         ])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     def _stat_summary(self):
         sections = []
@@ -793,7 +793,7 @@ class PbpWorkbenchWidget(QWidget):
             "Source-reported statistics are evidence only. They are not applied as coach-owned game stats.",
             "A missing source table does not mean the game had no statistics.",
         ])
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
 
     def _populate_intelligence(self):
