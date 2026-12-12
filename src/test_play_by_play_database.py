@@ -1882,16 +1882,6 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             records,
             source_url=source_url,
         )
-        duplicate_batch_id = create_import_batch(
-            get_connection,
-            organization_id,
-            game_id,
-            "website",
-            records,
-            source_url=source_url,
-        )
-        self.assertEqual(duplicate_batch_id, batch_id)
-
         with get_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -1953,16 +1943,40 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             home_first_down_observation_id,
             "accepted",
         )
-        self.assertEqual(
-            create_import_batch(
-                get_connection,
-                organization_id,
-                game_id,
-                "website",
-                records,
-                source_url=source_url,
-            ),
-            batch_id,
+        reimported_batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            records,
+            source_url=source_url,
+        )
+        self.assertNotEqual(reimported_batch_id, batch_id)
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT source_document_id)
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = ANY(%s)
+                    """,
+                    (organization_id, [batch_id, reimported_batch_id]),
+                )
+                self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute(
+                    """
+                    SELECT id FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND team_id = %s AND stat_code = 'team_first_downs'
+                    """,
+                    (organization_id, reimported_batch_id, home_team_id),
+                )
+                reimported_observation_id = cursor.fetchone()[0]
+        apply_source_stat_observation_decision(
+            get_connection,
+            organization_id,
+            reimported_observation_id,
+            "accepted",
         )
         with get_connection() as connection:
             with connection.cursor() as cursor:
