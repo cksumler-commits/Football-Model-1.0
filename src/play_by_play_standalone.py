@@ -60,6 +60,89 @@ def _aggregate_football_signals(events) -> Counter:
     return totals
 
 
+def _reconstruct_explicit_possession_drives(events):
+    """Build review-only possession segments from explicit source team labels.
+
+    These are candidates, not official drives. Unknown possession never gets
+    filled from keywords, home/away perspective, or an unverified player role.
+    """
+    ordered = sorted(
+        (event for event in events if event.get("event_type") not in {
+            "admin", "timeout", "replay",
+        }),
+        key=lambda event: (
+            event.get("source_order")
+            if isinstance(event.get("source_order"), int) else 10**9
+        ),
+    )
+    drives = []
+    current = None
+
+    def finish(boundary_evidence):
+        nonlocal current
+        if current is None:
+            return
+        plays = [
+            event for event in current["events"]
+            if event.get("event_type") == "scrimmage"
+        ]
+        current["play_count"] = len(plays)
+        current["yards_gained"] = (
+            sum(event["yards_gained"] for event in plays
+                if isinstance(event.get("yards_gained"), (int, float)))
+            if any(isinstance(event.get("yards_gained"), (int, float)) for event in plays)
+            else None
+        )
+        current["start_yardline"] = (
+            current["events"][0].get("yardline") if current["events"] else None
+        )
+        current["end_yardline"] = (
+            current["events"][-1].get("yardline") if current["events"] else None
+        )
+        current["end_boundary_evidence"] = boundary_evidence
+        current["review_status"] = "candidate_requires_drive_review"
+        current["reconstruction_method"] = "consecutive_explicit_source_possession"
+        drives.append(current)
+        current = None
+
+    for event in ordered:
+        event_type = event.get("event_type")
+        possession = event.get("possession_team_name")
+        if event_type == "scrimmage":
+            if not possession:
+                finish("unlabeled_scrimmage_break")
+                continue
+            if current and current["possession_team_name"] != possession:
+                finish("next_play_source_possession_changed")
+            if current is None:
+                current = {
+                    "drive_number": len(drives) + 1,
+                    "possession_team_name": possession,
+                    "events": [],
+                    "source_order_start": event.get("source_order"),
+                    "source_order_end": event.get("source_order"),
+                    "start_boundary_evidence": "explicit_source_possession_label",
+                }
+            current["events"].append(event)
+            current["source_order_end"] = event.get("source_order")
+        elif event_type in {"punt", "field_goal", "try"} and current:
+            # A separately represented kick attempt can close the current
+            # offense's sequence, but does not independently assign possession.
+            current["events"].append(event)
+            current["source_order_end"] = event.get("source_order")
+            finish("following_special_teams_attempt")
+        elif event_type == "kickoff":
+            finish("kickoff_marker_after_possession_sequence")
+        elif event_type == "quarter_break":
+            finish("period_boundary_partial_sequence")
+    finish("end_of_available_source")
+    for drive in drives:
+        for event in drive["events"]:
+            event["reconstructed_drive_number"] = drive["drive_number"]
+            event["reconstructed_drive_status"] = drive["review_status"]
+    return drives
+
+
 def _football_signals(description: str) -> dict:
     """Preserve legacy summary keys while using the richer language engine."""
     report = interpret_football_language(description)
@@ -494,6 +577,7 @@ class PbpWorkbenchWidget(QWidget):
                 self.normalization_errors.append({
                     "source_order": index, "error": str(error), "source_record": record,
                 })
+        self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
         self._run_intelligence()
         self._refresh_views()
         self.navigation.setCurrentRow(0)
@@ -1087,6 +1171,18 @@ class PbpWorkbenchWidget(QWidget):
                 "Original source evidence retained",
             ], record)
 
+        for drive in getattr(self, "reconstructed_drives", []):
+            self._add_row(self.drives_table, [
+                "Reconstructed candidate",
+                drive.get("drive_number"),
+                drive.get("start_yardline"),
+                drive.get("end_yardline"),
+                drive.get("play_count"),
+                drive.get("yards_gained"),
+                drive.get("end_boundary_evidence"),
+                "Candidate · explicit possession evidence · coach review required",
+            ], drive)
+
         # Separate statistical domains into their own tables. Within each
         # table, preserve the source's row/column structure instead of
         # exploding every metric into a label/value paragraph.
@@ -1164,8 +1260,9 @@ class PbpWorkbenchWidget(QWidget):
                         "Source evidence · roster identity review pending",
                     ], {"event": event, "name": name, "role": role_code})
 
+        self.drives_detail.setPlainText(self._drive_summary())
         if not self.drives_table.rowCount():
-            self.drives_detail.setPlainText("No source drive-chart rows were extracted. Drive boundaries remain unresolved; none are invented.")
+            self.drives_detail.setPlainText("No source drive chart or evidence-backed possession sequence was available. Drive boundaries remain unresolved; none are invented.")
         if not self.participants_table.rowCount():
             self.participants_detail.setPlainText("No structured participant identities or player-stat rows were extracted. Names are not guessed from free text.")
         if not self.stats_table.rowCount():
