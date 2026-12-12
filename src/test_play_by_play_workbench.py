@@ -1,11 +1,14 @@
 import json
 import os
+import time
+import threading
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
+import play_by_play_standalone as standalone
 from play_by_play_core import normalize_event
 from play_by_play_standalone import PbpWorkbenchWidget
 
@@ -98,6 +101,38 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(payload["source_record_count"], 1)
         self.assertEqual(payload["event_record_count"], 0)
         self.assertEqual(payload["source_context_records"], [context])
+
+
+    def test_extract_runs_parser_off_the_ui_thread(self):
+        main_thread = threading.current_thread()
+        observed = {}
+        original = standalone.parse_source
+
+        def fake_parse_source(kind, **kwargs):
+            observed["thread"] = threading.current_thread()
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(1)
+            self.widget.source_input.setText("sample clipboard text")
+            self.widget._extract()
+            self.assertFalse(self.widget.extract_button.isEnabled())
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertIsNotNone(observed.get("thread"))
+            self.assertIsNot(observed["thread"], main_thread)
+            self.assertEqual(len(self.widget.events), 1)
+            self.assertTrue(self.widget.extract_button.isEnabled())
+        finally:
+            standalone.parse_source = original
 
 
 if __name__ == "__main__":
