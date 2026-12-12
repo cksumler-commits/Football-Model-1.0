@@ -1127,7 +1127,7 @@ class PlayByPlayImportDialog(QDialog):
                 self._archive_worker.cancel_event.set()
             self._archive_thread.requestInterruption()
             self.archive_status_label.setText(
-                "Cancellation requested; the current import batch will finish safely first."
+                "Cancellation requested; the active batch or table rewrite will finish safely before stopping."
             )
 
     def _source_archive_maintenance_completed(self, totals):
@@ -1205,13 +1205,13 @@ class PlayByPlayImportDialog(QDialog):
         archive_row = QHBoxLayout()
         self.archive_maintenance_button = QPushButton("Review / Compact Existing Imports")
         self.archive_maintenance_button.setToolTip(
-            "Preview eligible legacy imports, choose exact batch IDs, then archive and compact only those imports."
+            "Preview eligible legacy imports, choose exact batch IDs, archive and compact them, then reclaim PostgreSQL storage only when all eligible batches are complete."
         )
         self.archive_maintenance_button.clicked.connect(
             self._start_source_archive_maintenance
         )
         archive_row.addWidget(self.archive_maintenance_button)
-        self.cancel_archive_button = QPushButton("Cancel Compaction")
+        self.cancel_archive_button = QPushButton("Cancel Maintenance")
         self.cancel_archive_button.setEnabled(False)
         self.cancel_archive_button.clicked.connect(
             self._cancel_source_archive_maintenance
