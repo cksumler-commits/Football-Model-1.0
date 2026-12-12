@@ -760,7 +760,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             current_quarter = heading_quarter
         drive_marker = _drive_context_from_line(line, current_quarter)
         if drive_marker and not re.search(
-            r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
             r"field goal|return|sack|scramble|kneel|spike|intercept|fumble|"
             r"penalty|timeout)\\b",
             line,
@@ -1531,7 +1531,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         source_lines = source_text.splitlines()
         heading_matches = [
             match for match in re.finditer(
-                r"(?im)^\\s*(?:play[- ]by[- ]play)\\s*$", source_text
+                r"(?im)^\s*(?:play[- ]by[- ]play)\s*$", source_text
             )
         ]
         pbp_report = None
@@ -1555,7 +1555,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                         r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
                         r"field goal|return|returned|sack|scramble|kneel|spike|"
                         r"intercept|interception|fumble|recovered|penalty|timeout|"
-                        r"touchdown|no play|quarter|half|end of game)\\b",
+                        r"touchdown|no play|quarter|half|end of game)\b",
                         description, re.I,
                     ))
                     if has_down_distance or normalized.event_type != EVENT_UNKNOWN or has_action:
