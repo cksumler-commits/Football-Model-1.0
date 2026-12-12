@@ -3467,6 +3467,38 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_d3_last_first_names_match_roster_and_preserve_pass_roles(self):
+        description = (
+            "Ogden,Alec RE pass complete to Wind,Nick for 5 yards "
+            "to the UWW42 (Jamari Edwards)."
+        )
+        participants = [
+            {
+                "player_id": 301, "full_name": "Alec Ogden",
+                "first_name": "Alec", "last_name": "Ogden",
+                "jersey_number_snapshot": None, "team_id": 1,
+            },
+            {
+                "player_id": 302, "full_name": "Nick Wind",
+                "first_name": "Nick", "last_name": "Wind",
+                "jersey_number_snapshot": None, "team_id": 1,
+            },
+            {
+                "player_id": 303, "full_name": "Jamari Edwards",
+                "first_name": "Jamari", "last_name": "Edwards",
+                "jersey_number_snapshot": None, "team_id": 2,
+            },
+        ]
+        event = normalize_events([{"description": description}])[0]
+        payload = _event_payload(event, participants=participants)
+        roles = {
+            (item.get("source_player_name"), item.get("participant_role"))
+            for item in payload["action_sequence"]
+        }
+        self.assertIn(("Ogden,Alec", "passer"), roles)
+        self.assertIn(("Wind,Nick", "receiver"), roles)
+        self.assertIn(("Jamari Edwards", "tackler"), roles)
+
     def test_legacy_name_only_carries_and_tacklers_use_unique_roster_surnames(self):
         description = "WILLIAMS Carries (Hand Off) Tackled by MAY at the CBW45."
         participants = [
