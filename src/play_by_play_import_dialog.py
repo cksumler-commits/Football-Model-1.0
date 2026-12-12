@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QHeaderView,
     QVBoxLayout,
 )
 
@@ -30,6 +31,7 @@ from play_by_play_intelligence import (
 )
 from play_by_play_import import (
     apply_reconciliation_decision,
+    apply_source_stat_observation_decision,
     create_import_batch,
     create_missing_player_from_candidate,
     resolve_existing_player_candidate,
@@ -466,6 +468,27 @@ class PlayByPlayImportDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._show_selected_detail)
         layout.addWidget(self.table, 1)
 
+        layout.addWidget(QLabel(
+            "Source-reported statistics — accepted values remain labeled as official box-score references."
+        ))
+        self.stat_observation_table = QTableWidget(0, 7)
+        self.stat_observation_table.setHorizontalHeaderLabels([
+            "Scope", "Player / Team", "Source Field", "Value",
+            "Mapped Statistic", "Identity", "Review",
+        ])
+        self.stat_observation_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.stat_observation_table.setSelectionMode(
+            QTableWidget.SelectionMode.ExtendedSelection
+        )
+        self.stat_observation_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.stat_observation_table.setMaximumHeight(190)
+        self.stat_observation_table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.stat_observation_table)
+
         self.detail_preview = QTextEdit()
         self.detail_preview.setReadOnly(True)
         self.detail_preview.setMaximumHeight(180)
@@ -493,6 +516,14 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button = QPushButton("Correct Selected")
         self.refresh_button = QPushButton("Refresh Review")
         self.resolve_player_button = QPushButton("Resolve / Create Missing Player")
+        self.accept_source_stats_button = QPushButton("Accept Selected Source Stats")
+        self.reject_source_stats_button = QPushButton("Reject Selected Source Stats")
+        self.accept_source_stats_button.clicked.connect(
+            lambda: self._apply_selected_source_stats("accepted")
+        )
+        self.reject_source_stats_button.clicked.connect(
+            lambda: self._apply_selected_source_stats("rejected")
+        )
         self.close_button = QPushButton("Close")
         self.accept_button.clicked.connect(lambda: self._apply_selected("accepted"))
         self.reject_button.clicked.connect(lambda: self._apply_selected("rejected"))
@@ -503,6 +534,7 @@ class PlayByPlayImportDialog(QDialog):
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
             self.refresh_button, self.resolve_player_button,
+            self.accept_source_stats_button, self.reject_source_stats_button,
         ):
             review_row.addWidget(button)
         review_row.addStretch()
@@ -746,8 +778,46 @@ class PlayByPlayImportDialog(QDialog):
                         item.setToolTip(value)
                     self.table.setItem(row_index, column, item)
 
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            id, stat_scope,
+                            COALESCE(source_player_name, source_team_label, 'Unresolved'),
+                            source_stat_label, raw_value, stat_code,
+                            identity_status, mapping_status, review_status
+                        FROM play_import_stat_observations
+                        WHERE organization_id = %s AND import_batch_id = %s
+                        ORDER BY source_table_index, source_row_index, id
+                        """,
+                        (self.organization_id, self.batch_id),
+                    )
+                    stat_rows = cursor.fetchall()
+            self.stat_observation_table.setRowCount(len(stat_rows))
+            pending_stats = 0
+            for row_index, stat_row in enumerate(stat_rows):
+                (
+                    observation_id, scope, identity, source_label, raw_value,
+                    stat_code, identity_status, mapping_status, review_status,
+                ) = stat_row
+                if review_status == "pending":
+                    pending_stats += 1
+                values = [
+                    str(scope), str(identity), str(source_label), str(raw_value),
+                    str(stat_code or "Unmapped"), str(identity_status),
+                    str(review_status),
+                ]
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if column == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, observation_id)
+                    self.stat_observation_table.setItem(row_index, column, item)
+
             self.batch_label.setText(
-                f"Import #{self.batch_id} — {len(rows)} review items; {pending} pending"
+                f"Import #{self.batch_id} — {len(rows)} play reviews; "
+                f"{pending} pending; {len(stat_rows)} source-stat values "
+                f"({pending_stats} pending)"
             )
             self.status_label.setText("Review loaded.")
         except Exception as error:
@@ -755,6 +825,48 @@ class PlayByPlayImportDialog(QDialog):
                 self, "Review Error",
                 f"Could not load reconciliation items.\\n\\n{error}",
             )
+
+    def _selected_source_stat_ids(self):
+        selection = self.stat_observation_table.selectionModel().selectedRows()
+        observation_ids = []
+        for selected in selection:
+            item = self.stat_observation_table.item(selected.row(), 0)
+            if item is None:
+                continue
+            observation_id = item.data(Qt.ItemDataRole.UserRole)
+            if observation_id is not None:
+                observation_ids.append(int(observation_id))
+        return observation_ids
+
+    def _apply_selected_source_stats(self, decision):
+        observation_ids = self._selected_source_stat_ids()
+        if not observation_ids:
+            QMessageBox.information(
+                self, "No Source Statistics Selected",
+                "Select one or more source-stat rows first.",
+            )
+            return
+        applied = 0
+        errors = []
+        for observation_id in observation_ids:
+            try:
+                apply_source_stat_observation_decision(
+                    self.get_connection,
+                    self.organization_id,
+                    observation_id,
+                    decision,
+                    reviewer_user_id=self.user_id,
+                )
+                applied += 1
+            except Exception as error:
+                errors.append(f"Observation #{observation_id}: {error}")
+        self.refresh_review()
+        summary = f"{applied} source-stat observation(s) {decision}."
+        if errors:
+            summary += "\\n\\nNot applied:\\n" + "\\n".join(errors[:12])
+            QMessageBox.warning(self, "Source Statistics Review", summary)
+        else:
+            self.status_label.setText(summary)
 
     def _show_selected_detail(self):
         selected = self._selected_reconciliation_ids()
