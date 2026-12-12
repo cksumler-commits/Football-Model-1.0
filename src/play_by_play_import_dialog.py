@@ -28,6 +28,7 @@ from play_by_play_core import normalize_event
 from play_by_play_intelligence import (
     apply_confirmed_pbp_field_mappings,
     interpret_pbp_source_fields,
+    interpret_pbp_source_stats,
 )
 from play_by_play_import import (
     apply_reconciliation_decision,
@@ -104,13 +105,19 @@ class _PlayByPlayImportWorker(QObject):
                 organization_id=self.organization_id, batch_id=str(uuid4()),
             )
             apply_confirmed_pbp_field_mappings(records, intelligence_report)
-            if intelligence_report.get("status") == "unavailable":
-                self.progress.emit("Intelligence service unavailable; continuing without source-field learning.")
-            else:
-                self.progress.emit(
-                    f"Source intelligence: {intelligence_report.get('recognized_count', 0)} "
-                    f"recognized field(s), {intelligence_report.get('review_count', 0)} requiring review."
-                )
+            stat_intelligence_report = interpret_pbp_source_stats(
+                records, source_type=self.source_type, source_url=source_url,
+                organization_id=self.organization_id,
+                batch_id=intelligence_report.get("intelligence_batch_id"),
+            )
+            intelligence_report["stat_intelligence"] = stat_intelligence_report
+            self.progress.emit(
+                f"PBP intelligence: {intelligence_report.get('recognized_count', 0)} "
+                f"source field(s) and {stat_intelligence_report.get('recognized_count', 0)} "
+                f"stat label(s) recognized; "
+                f"{intelligence_report.get('review_count', 0) + stat_intelligence_report.get('review_count', 0)} "
+                "item(s) need review."
+            )
             self.progress.emit(
                 f"Extracted {len(records)} source records. Building player/team "
                 "matches and the game reconciliation plan..."
