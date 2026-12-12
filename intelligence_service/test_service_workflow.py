@@ -459,6 +459,55 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         self.assertEqual(reactivated_mapping.status, "recognized")
         self.assertEqual(reactivated_mapping.canonical_field, "pass_yards")
 
+        # A page rejection overrides a website mapping on that page only.
+        page_override_event = dict(evidence_event)
+        page_override_evidence = submit_roster_import_evidence(
+            RosterImportEvidenceRequest(
+                batch_id=uuid4(),
+                source_url=source_url,
+                events=[page_override_event],
+            )
+        )
+        page_override = decide_roster_import_evidence(
+            RosterImportDecisionRequest(
+                event_ids=page_override_evidence["event_ids"],
+                decision_type="reject",
+                scope="page",
+                source_path="/sports/football/boxscore/12345",
+                context="college_football_pbp",
+                reason="Test: this specific page uses the label differently.",
+                organization_id=organization_id,
+                stat_scope="player",
+                stat_group="passing",
+                provider_family=provider_family,
+                extraction_mode=extraction_mode,
+                header_signature="team|player|cmp|att|yds|td|int",
+            )
+        )
+        self.assertTrue(page_override["stat_mapping_deactivated"])
+        page_override_result = interpret_with()
+        self.assertEqual(page_override_result.status, "rejected")
+        other_page_still_mapped = interpret_field(
+            FieldInterpretationRequest(
+                source_label=label,
+                context="college_football_pbp",
+                source_url="https://stats.example.edu/sports/football/boxscore/99999",
+                organization_id=organization_id,
+                sample_values=["35"],
+                structural_context={
+                    "record_type": "source_stat_observation",
+                    "source_kind": "college_football_pbp",
+                    "provider_family": provider_family,
+                    "extraction_mode": extraction_mode,
+                    "stat_scope": "player",
+                    "stat_group": "passing",
+                    "header_signature": "team|player|cmp|att|yds|td|int",
+                },
+            )
+        )
+        self.assertEqual(other_page_still_mapped.status, "recognized")
+        self.assertEqual(other_page_still_mapped.canonical_field, "pass_yards")
+
         # A rejection with no earlier approved mapping is retained in the
         # append-only evidence/decision history and reused in the same context.
         never_approved_label = f"Rejected Passing Label {uuid4().hex[:8]}"
