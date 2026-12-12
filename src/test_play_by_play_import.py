@@ -372,6 +372,29 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(len(report["recognized_table_indices"]), 3)
         self.assertEqual(report["unrecognized_table_count"], 0)
 
+    def test_box_score_only_website_is_retained_without_playwright(self):
+        html = """
+        <html><body>
+          <h2>Team Statistics</h2>
+          <table><tr><th>Team</th><th>First Downs</th></tr>
+          <tr><td>UAPB</td><td>18</td></tr></table>
+        </body></html>
+        """
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.text = html
+        response.content = html.encode("utf-8")
+        response.headers = {"Content-Type": "text/html; charset=utf-8"}
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records(
+                    "https://athletics.example.edu/football/boxscore"
+                )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["record_kind"], "source_page_context")
+        self.assertTrue(records[0]["source_sections"])
+        self.assertIn("Playwright is not installed", records[0]["extraction_warning"])
+
     def test_sidearm_style_compound_down_distance_and_heading_rows_are_parsed(self):
         html = """
         <html><head>
