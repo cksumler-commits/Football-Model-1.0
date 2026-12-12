@@ -684,10 +684,10 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
         return "play_by_play"
     if re.search(r"drive chart|all drives|drive summary|drive details", combined):
         return "drive_summary"
-    if re.search(r"drive started.*drive ended|drive started drive ended", lower):
-        return "drive_summary", None
-    if re.search(r"participation report|players who participated", lower):
-        return "participation", None
+    if re.search(r"drive started.*drive ended|drive started drive ended", combined):
+        return "drive_summary"
+    if re.search(r"participation report|players who participated", combined):
+        return "participation"
     if re.search(r"participation|players who participated|participating players", combined):
         return "participation"
     if re.search(r"roster|depth chart", combined):
@@ -1036,9 +1036,21 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
         lower,
     ):
         return "team_statistics", None
-    if re.search(r"(?m)^\s*(?:drive chart|all drives|drive summary)\s*$", lower):
+    if re.search(r"(?m)^\\s*(?:drive chart|all drives|drive summary)\\s*$", lower):
         return "drive_summary", None
-    if re.search(r"(?m)^\s*(?:participation|players who participated)\s*$", lower):
+    # Some game books use a multi-row drive-chart header rather than a
+    # standalone section title. Require several structural labels so a
+    # chronological play description mentioning a drive is not misclassified.
+    drive_header_markers = (
+        r"\\bdrive\\s+started\\b",
+        r"\\bdrive\\s+ended\\b",
+        r"\\bconsumed\\b",
+        r"\\bobtained\\b",
+        r"\\bhow\\s+lost\\b",
+    )
+    if sum(bool(re.search(pattern, lower)) for pattern in drive_header_markers) >= 3:
+        return "drive_summary", None
+    if re.search(r"(?m)^\\s*(?:participation(?:\\s+report)?|players who participated)\\s*$", lower):
         return "participation", None
     if re.search(r"(?m)^\s*(?:roster|team roster)\s*$", lower):
         return "roster", None
