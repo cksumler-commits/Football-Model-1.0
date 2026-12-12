@@ -1,0 +1,104 @@
+import json
+import os
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from play_by_play_core import normalize_event
+from play_by_play_standalone import PbpWorkbenchWidget
+
+
+class PlayByPlayWorkbenchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.widget = PbpWorkbenchWidget()
+
+    def test_widget_has_layout_and_import_is_disabled_in_preview_mode(self):
+        self.assertIsNotNone(self.widget.layout())
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+    def test_source_context_records_are_not_normalized_as_unknown_plays(self):
+        context = {
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "drive_summary",
+                "headers": ["Team", "Plays-Yds."],
+                "rows": [{"values": ["Team A", "4-30"]}],
+            }],
+        }
+        event = {
+            "record_kind": "event",
+            "description": "Smith rushes left for 5 yards",
+            "quarter": 1,
+            "distance": 10,
+        }
+        self.widget._run_intelligence = lambda: None
+        self.widget._refresh_views = lambda: None
+        self.widget._load_preview("clipboard", "sample source", [context, event])
+        self.assertEqual(len(self.widget.records), 2)
+        self.assertEqual(len(self.widget.events), 1)
+        self.assertEqual(self.widget.events[0]["source_order"], 2)
+        self.assertEqual(self.widget.events[0]["event_type"], "scrimmage")
+
+    def test_drive_page_displays_source_chart_without_claiming_possession(self):
+        self.widget.records = [{
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "drive_summary",
+                "headers": ["Team", "Plays-Yds.", "How Lost"],
+                "rows": [{"values": ["Team A", "4-30", "Punt"]}],
+            }],
+        }]
+        summary = self.widget._drive_summary()
+        self.assertIn("Team: Team A", summary)
+        self.assertIn("How Lost: Punt", summary)
+        self.assertIn("not treated as verified team possession", summary)
+
+    def test_preview_correction_preserves_original_source_record(self):
+        source_record = {
+            "record_kind": "event",
+            "description": "Smith rushes left for 5 yards",
+            "quarter": 1,
+            "distance": 10,
+            "yards_gained": 5,
+        }
+        event = normalize_event(source_record, source_order=1).to_dict()
+        event["source_record"] = dict(source_record)
+        self.widget.records = [source_record]
+        self.widget.events = [event]
+        self.widget.selected_play = event
+        for field, editor in self.widget.review_fields.items():
+            value = event.get(field)
+            editor.setText("" if value is None else str(value))
+        self.widget.review_event_type.setCurrentText(event["event_type"])
+        self.widget.review_fields["distance"].setText("7")
+
+        self.widget._apply_play_review()
+
+        self.assertEqual(event["distance"], 7)
+        self.assertEqual(event["source_record"]["distance"], 10)
+        self.assertEqual(event["review_status"], "corrected_in_preview")
+        self.assertEqual(event["review_changes"][-1]["distance"]["before"], 10)
+        self.assertEqual(event["review_changes"][-1]["distance"]["after"], 7)
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+    def test_system_preview_keeps_non_play_source_context(self):
+        context = {
+            "record_kind": "source_page_context",
+            "source_sections": [{"section_type": "team_statistics", "rows": []}],
+        }
+        self.widget.records = [context]
+        payload = json.loads(self.widget._system_preview())
+        self.assertFalse(payload["database_writes"])
+        self.assertEqual(payload["source_record_count"], 1)
+        self.assertEqual(payload["event_record_count"], 0)
+        self.assertEqual(payload["source_context_records"], [context])
+
+
+if __name__ == "__main__":
+    unittest.main()
