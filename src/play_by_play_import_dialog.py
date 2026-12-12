@@ -117,7 +117,13 @@ class PbpIntelligenceReviewDialog(QDialog):
 
         self._populate_rows()
         has_central_evidence = any(row["event_ids"] for row in self.review_rows)
-        self.save_button.setEnabled(has_central_evidence)
+        has_local_stat_review = any(
+            row["kind"] == "stat"
+            and self.connection_factory is not None
+            and self.batch_id is not None
+            for row in self.review_rows
+        )
+        self.save_button.setEnabled(has_central_evidence or has_local_stat_review)
         self.reject_button.setEnabled(has_central_evidence)
 
     def _append_review_row(self, kind, review, evidence_items):
@@ -241,7 +247,11 @@ class PbpIntelligenceReviewDialog(QDialog):
             )
             return None
         row = self.review_rows[row_index]
-        if not row["event_ids"]:
+        if not row["event_ids"] and not (
+            row["kind"] == "stat"
+            and self.connection_factory is not None
+            and self.batch_id is not None
+        ):
             QMessageBox.warning(
                 self, "Evidence Not Available",
                 "The shared service did not return central evidence IDs for this label. "
@@ -308,6 +318,14 @@ class PbpIntelligenceReviewDialog(QDialog):
                 )
                 return
 
+        if not row["event_ids"]:
+            row["status_item"].setText(
+                f"Mapped in this import ({local_mapping['mapped_count']} row(s)); "
+                "shared evidence unavailable."
+            )
+            row["combo"].setEnabled(False)
+            return
+
         try:
             self.provider.decide_import_evidence(
                 row["event_ids"], "map", selected_field=target,
@@ -347,6 +365,13 @@ class PbpIntelligenceReviewDialog(QDialog):
     def _reject_selected(self):
         row = self._selected_review()
         if row is None:
+            return
+        if not row["event_ids"]:
+            QMessageBox.warning(
+                self, "Evidence Not Available",
+                "This label has no shared evidence ID, so a central rejection "
+                "cannot be recorded.",
+            )
             return
         try:
             self.provider.decide_import_evidence(
