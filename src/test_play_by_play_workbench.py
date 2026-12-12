@@ -48,6 +48,52 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIsNotNone(self.widget.layout())
         self.assertFalse(self.widget.import_button.isEnabled())
 
+    def test_host_game_roster_enriches_participant_interpretation(self):
+        self.widget.set_game_context(
+            "Game #12 · Team A vs Team B",
+            participants=[
+                {
+                    "player_id": 101, "full_name": "Deuce Bailey",
+                    "first_name": "Deuce", "last_name": "Bailey",
+                    "team_name": "Team A", "jersey_number_snapshot": "7",
+                },
+                {
+                    "player_id": 102, "full_name": "Clayton Coppock",
+                    "first_name": "Clayton", "last_name": "Coppock",
+                    "team_name": "Team A", "jersey_number_snapshot": "21",
+                },
+            ],
+            teams=[
+                {"id": 1, "name": "Team A", "abbreviation": "TMA", "aliases": ["A"]},
+                {"id": 2, "name": "Team B", "abbreviation": "TMB", "aliases": ["B"]},
+            ],
+        )
+        source_record = {
+            "record_kind": "event",
+            "description": "Deuce Bailey pass complete short right to Clayton Coppock for 12 yards",
+            "quarter": 2,
+            "clock": "08:14",
+            "down": 2,
+            "distance": 7,
+            "yards_gained": 12,
+        }
+        self.widget._load_preview("clipboard", "sample source", [source_record])
+
+        headers = [
+            self.widget.plays_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.plays_table.columnCount())
+        ]
+        row = 0
+        self.assertEqual(
+            self.widget.plays_table.item(row, headers.index("Passer")).text(),
+            "Deuce Bailey",
+        )
+        self.assertEqual(
+            self.widget.plays_table.item(row, headers.index("Receiver")).text(),
+            "Clayton Coppock",
+        )
+        self.assertEqual(self.widget.game_team_labels, ["Team A", "TMA", "A", "Team B", "TMB", "B"])
+
     def test_source_context_records_are_not_normalized_as_unknown_plays(self):
         context = {
             "record_kind": "source_page_context",
