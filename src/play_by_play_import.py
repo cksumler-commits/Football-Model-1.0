@@ -9049,20 +9049,27 @@ def apply_reconciliation_decision(
                             )
                             cur.execute(
                                 """
-                                SELECT game_player_participation_id, role_guess,
-                                       side_of_ball, participant_yards
-                                FROM play_import_participant_candidates
-                                WHERE organization_id = %s
-                                  AND source_record_id = %s
-                                  AND match_status IN ('matched', 'confirmed')
-                                  AND game_player_participation_id IS NOT NULL
-                                  AND role_guess IS NOT NULL
-                                ORDER BY id
+                                SELECT c.game_player_participation_id, c.role_guess,
+                                       c.side_of_ball, c.participant_yards,
+                                       COALESCE(p.needs_identity_review, TRUE)
+                                FROM play_import_participant_candidates c
+                                LEFT JOIN players p
+                                  ON p.id = c.player_id
+                                 AND p.organization_id = c.organization_id
+                                WHERE c.organization_id = %s
+                                  AND c.source_record_id = %s
+                                  AND c.match_status IN ('matched', 'confirmed')
+                                  AND c.game_player_participation_id IS NOT NULL
+                                  AND c.role_guess IS NOT NULL
+                                ORDER BY c.id
                                 """,
                                 (organization_id, source_record_id),
                             )
                             seed_global_stat_catalog(connection)
-                            for participation_id, role_guess, side, participant_yards in cur.fetchall():
+                            for (
+                                participation_id, role_guess, side,
+                                participant_yards, needs_identity_review,
+                            ) in cur.fetchall():
                                 save_play_participant(
                                     cur,
                                     organization_id,
@@ -9071,9 +9078,19 @@ def apply_reconciliation_decision(
                                     participation_id,
                                     role_guess,
                                     side_of_ball=side,
-                                    notes="Imported from reviewed play-by-play source.",
+                                    notes=(
+                                        "Imported from reviewed play-by-play source; "
+                                        "identity verification required."
+                                        if needs_identity_review
+                                        else "Imported from reviewed play-by-play source."
+                                    ),
                                     data_origin="play_by_play_import",
                                 )
+                                if needs_identity_review:
+                                    # Preserve the detected player/action for review,
+                                    # but do not turn a newly-created identity into
+                                    # accepted statistical credit before verification.
+                                    continue
                                 cur.execute(
                                     """
                                     UPDATE game_player_participation
