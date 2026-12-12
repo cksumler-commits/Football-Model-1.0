@@ -4519,6 +4519,10 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("interceptions", "Interceptions"),
         ("interception_return_yards", "Interception Return Yards"),
     ),
+    ("team", "penalties", "total yds"): (
+        ("penalties_team", "Penalties"),
+        ("penalty_yards_team", "Penalty Yards"),
+    ),
     ("team", "penalties", "total yards"): (
         ("penalties_team", "Penalties"),
         ("penalty_yards_team", "Penalty Yards"),
