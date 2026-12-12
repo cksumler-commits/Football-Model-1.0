@@ -7690,6 +7690,52 @@ def create_import_batch(
         return batch_id
 
 
+def stage_reviewed_pbp_preview(
+    connection_factory,
+    organization_id: int,
+    game_id: int,
+    preview_payload: Mapping[str, Any],
+    created_by_user_id: int | None = None,
+) -> int:
+    """Explicitly stage a reviewed workbench preview through normal reconciliation.
+
+    The workbench itself remains database-free. The host application calls this
+    only after the user requests import, passing the reviewed source records
+    rather than re-fetching or re-parsing the source.
+    """
+    if not isinstance(preview_payload, Mapping):
+        raise TypeError("The reviewed PBP preview payload must be a mapping.")
+    if preview_payload.get("mode") != "preview_only":
+        raise ValueError("Only a preview-only workbench payload can be staged.")
+    if preview_payload.get("database_writes") is not False:
+        raise ValueError("The preview payload has an invalid write-safety state.")
+
+    source_type = str(preview_payload.get("source_type") or "").strip().casefold()
+    if source_type not in {"website", "clipboard", "pdf"}:
+        raise ValueError("The preview payload has an unsupported source type.")
+
+    records = preview_payload.get("reviewed_source_records")
+    if not isinstance(records, list) or not records:
+        raise ValueError("The preview contains no source records to stage.")
+    expected_count = preview_payload.get("source_record_count")
+    if expected_count is not None and expected_count != len(records):
+        raise ValueError("The reviewed source record count does not match the preview.")
+
+    return create_import_batch(
+        connection_factory,
+        organization_id,
+        game_id,
+        source_type,
+        records,
+        source_reference=preview_payload.get("source_reference"),
+        source_url=preview_payload.get("source_url"),
+        source_file_name=preview_payload.get("source_file_name"),
+        created_by_user_id=created_by_user_id,
+        source_document_content=preview_payload.get("source_document_content"),
+        source_intelligence_metadata=preview_payload.get("source_intelligence_metadata"),
+    )
+
+
 def create_missing_player_from_candidate(
     connection_factory,
     organization_id: int,
