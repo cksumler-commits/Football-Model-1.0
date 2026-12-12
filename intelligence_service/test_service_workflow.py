@@ -376,5 +376,32 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         self.assertEqual(wrong_header_layout.status, "unrecognized")
 
 
+        rejection_evidence = submit_roster_import_evidence(
+            RosterImportEvidenceRequest(
+                batch_id=uuid4(),
+                source_url=source_url,
+                events=[evidence_event],
+            )
+        )
+        rejection = decide_roster_import_evidence(
+            RosterImportDecisionRequest(
+                event_ids=rejection_evidence["event_ids"],
+                decision_type="reject",
+                scope="website",
+                context="college_football_pbp",
+                reason="Test: disable a previously approved contextual stat mapping.",
+                organization_id=organization_id,
+                stat_scope="player",
+                stat_group="passing",
+                provider_family=provider_family,
+                extraction_mode=extraction_mode,
+                header_signature="team|player|cmp|att|yds|td|int",
+            )
+        )
+        self.assertTrue(rejection["stat_mapping_deactivated"])
+        rejected_mapping = interpret_with()
+        self.assertEqual(rejected_mapping.status, "unrecognized")
+
+
 if __name__ == "__main__":
     unittest.main()
