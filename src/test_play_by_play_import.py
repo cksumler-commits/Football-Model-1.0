@@ -1784,7 +1784,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "https://prestolivestats.com/game/123",
         )
         self.assertEqual(records[0]["source_frame_kind"], "embedded_frame")
-        self.assertIn("prestolivestats.com", records[0]["source_rendered_html"])
+        self.assertIn("J.Smith rush for 6 yards", records[0]["source_rendered_html"])
 
     def test_website_static_and_rendered_rows_merge_without_duplicates(self):
         static_records = [{
