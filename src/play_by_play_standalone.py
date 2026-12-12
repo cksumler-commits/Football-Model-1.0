@@ -633,7 +633,12 @@ class PbpWorkbenchWidget(QWidget):
         self.status.setText(
             f"Preview correction applied to source record #{event.get('source_order')}; source evidence retained · no database writes"
         )
-        self.detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
+        self.detail.setText(json.dumps({
+            key: event.get(key)
+            for key in ("source_order", "event_type", "quarter", "clock", "down",
+                        "distance", "yardline", "play_type", "possession_team_name",
+                        "yards_gained", "result", "review_status")
+        }, indent=2, ensure_ascii=False, default=str))
 
     def _apply_event_review(self):
         if not self.selected_event:
@@ -659,7 +664,12 @@ class PbpWorkbenchWidget(QWidget):
         self.status.setText(
             f"Timeline event #{event.get('source_order')} corrected in preview · original source retained · no database writes"
         )
-        self.event_detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
+        self.event_detail.setText(json.dumps({
+            key: event.get(key)
+            for key in ("source_order", "event_type", "quarter", "clock",
+                        "down", "distance", "yardline", "yards_gained",
+                        "result", "source_sequence", "review_status")
+        }, indent=2, ensure_ascii=False, default=str))
 
     def _drive_summary(self):
         # Only display drive/possession facts explicitly supplied by the source.
@@ -881,7 +891,7 @@ class PbpWorkbenchWidget(QWidget):
         for record in self.records:
             for section in record.get("source_sections") or []:
                 kind = str(section.get("section_type") or "").casefold()
-                if "player" not in kind and "participant" not in kind:
+                if "player" not in kind and "participant" not in kind and "participation" not in kind:
                     continue
                 headers = section.get("headers") or []
                 for row in section.get("rows") or []:
@@ -964,7 +974,7 @@ class PbpWorkbenchWidget(QWidget):
                     else:
                         mapped = {"Value": raw_values}
                     section_rows.append((record_index, record, section, source_row, kind, mapped))
-                    if any(token in kind for token in ("stat", "box", "scoring", "team", "player")):
+                    if any(token in kind for token in ("stat", "box", "scoring", "team", "player", "participation")):
                         for label in mapped:
                             if label and label not in stat_headers:
                                 stat_headers.append(label)
@@ -995,7 +1005,7 @@ class PbpWorkbenchWidget(QWidget):
                             "Source-reported · sequence verification required",
                         ], {"source_record": record, "section": section, "row": source_row, "values": mapped})
 
-                if "player" in kind or "participant" in kind:
+                if "player" in kind or "participant" in kind or "participation" in kind or "roster" in kind:
                     for source_row in section.get("rows") or []:
                         raw_values = source_row.get("values") if isinstance(source_row, dict) else source_row
                         if isinstance(raw_values, dict):
@@ -1033,7 +1043,7 @@ class PbpWorkbenchWidget(QWidget):
         self.stats_table.setHorizontalHeaderLabels(["Section", "Group"] + stat_headers)
         self.stats_table.setRowCount(0)
         for record_index, record, section, source_row, kind, mapped in section_rows:
-            if not any(token in kind for token in ("stat", "box", "scoring", "team", "player")):
+            if not any(token in kind for token in ("stat", "box", "scoring", "team", "player", "participation")):
                 continue
             values = [
                 section.get("source_table_heading") or section.get("title") or kind.replace("_", " ").title(),
