@@ -2624,6 +2624,12 @@ def _aggregate_website_source_coverage(
         "unclassified_tables": unclassified_tables[:10],
         "source_documents": source_documents,
         "source_frames": source_frames,
+        "frame_url": source_frames[0]["url"] if len(source_frames) == 1 else None,
+        "frame_kind": source_frames[0]["kind"] if len(source_frames) == 1 else None,
+        "parent_page_url": (
+            source_frames[0]["parent_page_url"]
+            if len(source_frames) == 1 else primary_url
+        ),
         "extraction_warnings": sorted(warnings),
         "source_retained": all(
             bool(item.get("source_retained"))
