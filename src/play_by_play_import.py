@@ -491,8 +491,11 @@ _WEBSITE_PROVIDER_FAMILIES = {
     "prestosports": {
         "label": "PrestoSports",
         "kind": "website_platform",
-        "domains": ("prestosports.com", "prestostats.com"),
-        "signatures": ("presto sports", "prestoweb", "prestosports"),
+        "domains": ("prestosports.com", "prestostats.com", "prestolivestats.com"),
+        "signatures": (
+            "presto sports", "prestoweb", "prestostats",
+            "prestolivestats.com", "presto stats", "statview",
+        ),
     },
     "wmt_digital": {
         "label": "WMT Digital",
@@ -520,8 +523,8 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
     url_text = _clean(url).casefold()
     asset_text = " ".join(
         _clean(tag.get(attribute))
-        for tag in soup.find_all(["script", "link"])
-        for attribute in ("src", "href")
+        for tag in soup.find_all(["script", "link", "iframe", "embed", "object"])
+        for attribute in ("src", "href", "data")
         if tag.get(attribute)
     ).casefold()
     metadata_text = " ".join(
