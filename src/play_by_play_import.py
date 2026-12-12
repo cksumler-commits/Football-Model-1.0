@@ -2958,12 +2958,14 @@ def build_reconciliation_plan(
     events: list[NormalizedPbpEvent],
     existing_plays: list[Mapping[str, Any]],
     team_labels: Iterable[str] | None = None,
+    non_play_source_indices: Iterable[int] | None = None,
 ) -> dict[str, Any]:
-    """Align source events to existing plays while retaining missing/extra issues."""
+    """Align actual play events while preserving source-context rows separately."""
+    non_play_indices = {int(index) for index in (non_play_source_indices or [])}
     candidates = [
         (index, event)
         for index, event in enumerate(events)
-        if event.event_type in _PLAY_CANDIDATES
+        if event.event_type in _PLAY_CANDIDATES and index not in non_play_indices
     ]
     n, m = len(candidates), len(existing_plays)
     insert_cost = 2.4
@@ -3054,6 +3056,8 @@ def build_reconciliation_plan(
     # Non-play timeline records remain preserved but never become play-log rows.
     timeline = []
     for index, event in enumerate(events):
+        if index in non_play_indices:
+            continue
         if event.event_type in _TIMELINE_ONLY:
             timeline.append({
                 "source_index": index,
@@ -4688,8 +4692,15 @@ def create_import_batch(
                     event_payload["possession_confidence"] = possession_confidence
                 event_payloads[index] = event_payload
 
+            non_play_source_indices = [
+                index for index, record in enumerate(records)
+                if record.get("record_kind") in {
+                    "source_page_context", "source_stat_row", "source_section_context",
+                }
+            ]
             plan = build_reconciliation_plan(
-                events, existing, team_labels=game_team_labels
+                events, existing, team_labels=game_team_labels,
+                non_play_source_indices=non_play_source_indices,
             )
             for proposal in plan["proposals"]:
                 proposal["proposed_payload"] = dict(
@@ -4723,7 +4734,13 @@ def create_import_batch(
                         event.event_type,
                         json.dumps(normalized, ensure_ascii=False),
                         event.fingerprint,
-                        "ignored" if event.event_type in _TIMELINE_ONLY else "pending",
+                        "ignored" if (
+                            event.event_type in _TIMELINE_ONLY
+                            or record.get("record_kind") in {
+                                "source_page_context", "source_stat_row",
+                                "source_section_context",
+                            }
+                        ) else "pending",
                         source_document_id,
                         json.dumps(locator, ensure_ascii=False),
                     ),
