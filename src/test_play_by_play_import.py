@@ -3467,6 +3467,30 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_sentence_structure_combines_subject_terminal_and_transition_context(self):
+        description = (
+            "2-7 ETA13 (13:08) No Huddle-Shotgun #12 M.Grant "
+            "sacked for loss of 9 yards to the ETA22 (#1 K.Miles), "
+            "fumble by #12 M.Grant recovered by ETA #98 P.Hamilton "
+            "at ETA22 #98 P.Hamilton return 25 yards to the ETA47 "
+            "(#79 L.Simmons; #65 A.Otto)."
+        )
+        event = normalize_events([{"description": description}])[0]
+        payload = _event_payload(event)
+        structure = payload["sentence_structure"]
+        self.assertEqual(
+            structure["primary_subject"]["jersey_number"], "12"
+        )
+        self.assertEqual(structure["terminal_field_position"], "ETA47")
+        self.assertEqual(structure["possession_transition"], "requires_team_comparison")
+        self.assertEqual(
+            [item["jersey_number"] for item in structure["terminal_defenders"]],
+            ["1", "79", "65"],
+        )
+        self.assertTrue(
+            any(item["type"] == "end_of_play" for item in structure["play_stoppers"])
+        )
+
     def test_sack_fumble_recovery_and_return_follow_sentence_roles(self):
         description = (
             "2-7 ETA13 (13:08) No Huddle-Shotgun #12 M.Grant "
