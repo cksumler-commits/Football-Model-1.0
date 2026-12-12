@@ -467,6 +467,13 @@ def _attach_source_coverage(records, report, extraction_mode=None):
     }
     for record in records:
         record["source_coverage"] = dict(summary)
+    if records:
+        # Keep the extracted non-play sections once at document scope, not
+        # duplicated across every event row.
+        if report.get("source_sections"):
+            records[0]["source_sections"] = report["source_sections"]
+        if report.get("table_inventory"):
+            records[0]["source_table_inventory"] = report["table_inventory"]
     return records
 
 
@@ -1512,6 +1519,8 @@ _SOURCE_DOCUMENT_FIELDS = (
 
 _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
     *_SOURCE_DOCUMENT_FIELDS,
+    "source_sections",
+    "source_table_inventory",
     "source_document_page_count",
     "source_pages_with_records",
     "source_pages_without_records",
@@ -1543,6 +1552,11 @@ def _prepare_source_document(
 ) -> tuple[bytes | None, str | None, dict[str, Any]]:
     """Build one source archive payload per import, never one per event."""
     metadata: dict[str, Any] = {"source_type": source_type}
+    if records:
+        if records[0].get("source_sections"):
+            metadata["extracted_sections"] = records[0]["source_sections"]
+        if records[0].get("source_table_inventory"):
+            metadata["table_inventory"] = records[0]["source_table_inventory"]
     if supplied_content is not None:
         raw = (
             supplied_content.encode("utf-8")
