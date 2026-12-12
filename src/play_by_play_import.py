@@ -718,6 +718,33 @@ def _extract_website_source_sections(soup, cancel_callback=None):
         classes = list(table.get("class") or [])[:12]
         table_id = _clean(table.get("id"))
         header_row, headers, header_index = _find_website_table_header(rows)
+        if header_row is None:
+            # Statistical tables do not necessarily have a "Play" column.
+            # Find their own header row without confusing it with PBP headers.
+            candidates = []
+            for candidate_index, candidate_row in enumerate(rows[:8]):
+                cells = candidate_row.find_all(["th", "td"], recursive=False)
+                candidate_headers = [
+                    _clean(cell.get_text(" ", strip=True)) for cell in cells
+                ]
+                if len(candidate_headers) < 2:
+                    continue
+                th_count = sum(cell.name == "th" for cell in cells)
+                tokens = " ".join(candidate_headers).casefold()
+                signal_count = sum(
+                    token in tokens for token in (
+                        "player", "team", "quarter", "score", "att",
+                        "yds", "yards", "tackles", "first downs",
+                        "drive", "result", "time",
+                    )
+                )
+                if th_count >= 2 or (candidate_index == 0 and th_count == len(cells)):
+                    candidates.append((
+                        th_count * 3 + signal_count, -candidate_index,
+                        candidate_index, candidate_row, candidate_headers,
+                    ))
+            if candidates:
+                _score, _negative_index, header_index, header_row, headers = max(candidates)
         if header_row is not None:
             values_rows = [
                 [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"], recursive=False)]
