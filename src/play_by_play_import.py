@@ -1141,17 +1141,23 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         f"--- Page {page_number} ---\n{page_text}"
         for page_number, page_text in page_texts
     )
-    pdf_sections = [
-        {
-            "source_page": record.get("source_page"),
-            "section_type": record.get("source_section_type", "play_by_play"),
-            "stat_group": record.get("source_stat_group"),
-            "record_kind": record.get("record_kind"),
-        }
-        for record in records
-        if record.get("record_kind") == "source_page_context"
-        or record.get("source_section_type") == "play_by_play"
-    ]
+    pdf_sections = []
+    seen_section_pages = set()
+    for record in records:
+        page_number = record.get("source_page")
+        if page_number in seen_section_pages:
+            continue
+        if (
+            record.get("record_kind") == "source_page_context"
+            or record.get("source_section_type") == "play_by_play"
+        ):
+            seen_section_pages.add(page_number)
+            pdf_sections.append({
+                "source_page": page_number,
+                "section_type": record.get("source_section_type", "play_by_play"),
+                "stat_group": record.get("source_stat_group"),
+                "record_kind": record.get("record_kind"),
+            })
     pages_with_records = sorted(set(pages_with_play_rows))
     pages_without_records = sorted(
         page_number for page_number, _page_text in page_texts
@@ -1282,6 +1288,23 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         f"--- Page {page_number} ---\n{page_text}"
         for page_number, page_text in page_texts
     )
+    pdf_sections = []
+    seen_section_pages = set()
+    for record in records:
+        page_number = record.get("source_page")
+        if page_number in seen_section_pages:
+            continue
+        if (
+            record.get("record_kind") == "source_page_context"
+            or record.get("source_section_type") == "play_by_play"
+        ):
+            seen_section_pages.add(page_number)
+            pdf_sections.append({
+                "source_page": page_number,
+                "section_type": record.get("source_section_type", "play_by_play"),
+                "stat_group": record.get("source_stat_group"),
+                "record_kind": record.get("record_kind"),
+            })
     pages_with_records = sorted(set(pages_with_play_rows))
     pages_without_records = sorted(
         page_number for page_number, _page_text in page_texts
@@ -1302,6 +1325,8 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
     }
+    if records and pdf_sections:
+        records[0]["source_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
