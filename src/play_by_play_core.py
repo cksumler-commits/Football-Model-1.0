@@ -137,12 +137,16 @@ def classify_event(description: Any, explicit_type: Any = None) -> str:
         "pat": EVENT_TRY,
         "period": EVENT_QUARTER_BREAK,
     }
+    text = _clean(description)
+    if (
+        explicit in {EVENT_KICKOFF, EVENT_PUNT, EVENT_FIELD_GOAL, EVENT_TRY}
+        and re.search(r"\bfake\s+(?:punt|field goal)\b", text, re.I)
+    ):
+        return EVENT_SCRIMMAGE
     if explicit in EVENT_TYPES:
         return explicit
     if explicit in aliases:
         return aliases[explicit]
-
-    text = _clean(description)
     for event_type, pattern in _EVENT_PATTERNS:
         if pattern.search(text):
             return event_type
