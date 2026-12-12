@@ -285,6 +285,244 @@ def _is_source_heading(line: str) -> bool:
     ))
 
 
+def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
+    """Extract multiple copied tables as typed source sections and PBP rows.
+
+    Clipboard exports frequently contain several tab/pipe-delimited blocks:
+    scoring, team stats, player stats, drives, and chronological plays. Each
+    block is classified independently so statistical rows never become plays.
+    """
+    nonempty = [
+        (index + 1, line.strip())
+        for index, line in enumerate(raw_lines) if line.strip()
+    ]
+    if not any("\t" in line or "|" in line for _line_number, line in nonempty):
+        return None
+
+    blocks = []
+    current = []
+    for line_number, line in nonempty:
+        if current and line_number > current[-1][0] + 1:
+            blocks.append(current)
+            current = []
+        current.append((line_number, line))
+    if current:
+        blocks.append(current)
+
+    records = []
+    source_sections = []
+    table_inventory = []
+    ignored_lines = []
+    consumed_lines = set()
+    table_index = 0
+    pending_heading = None
+
+    def parse_cells(line, delimiter):
+        try:
+            cells = [_clean(value) for value in next(csv.reader(
+                [line], delimiter=delimiter, skipinitialspace=True
+            ))]
+        except (csv.Error, StopIteration):
+            return []
+        if delimiter == "|":
+            if cells and not cells[0]:
+                cells = cells[1:]
+            if cells and not cells[-1]:
+                cells = cells[:-1]
+        return cells
+
+    def is_separator(cells):
+        return bool(cells) and all(
+            not value or re.fullmatch(r":?-{3,}:?", value)
+            for value in cells
+        )
+
+    for block_index, block in enumerate(blocks):
+        _check_import_cancelled(cancel_callback)
+        lines = [item[1] for item in block]
+        line_numbers = [item[0] for item in block]
+        header_position = next(
+            (
+                index for index, line in enumerate(lines[:3])
+                if "\t" in line or "|" in line
+            ),
+            None,
+        )
+        if header_position is None:
+            # A copied heading may be separated from its table by a blank line.
+            if len(lines) == 1 and block_index + 1 < len(blocks):
+                next_lines = [item[1] for item in blocks[block_index + 1]]
+                if next_lines and ("\t" in next_lines[0] or "|" in next_lines[0]):
+                    pending_heading = lines[0]
+                    consumed_lines.add(line_numbers[0])
+                    ignored_lines.append({
+                        "line": line_numbers[0], "text": lines[0],
+                        "reason": "recognized_table_heading",
+                    })
+                    continue
+            continue
+
+        delimiter = "\t" if "\t" in lines[header_position] else "|"
+        headers = parse_cells(lines[header_position], delimiter)
+        if len(headers) < 2 or not any(headers):
+            continue
+        heading = (
+            lines[header_position - 1]
+            if header_position > 0 else pending_heading or ""
+        )
+        pending_heading = None
+        data_rows = []
+        data_line_numbers = []
+        for offset in range(header_position + 1, len(lines)):
+            values = parse_cells(lines[offset], delimiter)
+            if not values or is_separator(values) or not any(values):
+                continue
+            data_rows.append(values)
+            data_line_numbers.append(line_numbers[offset])
+
+        if not data_rows:
+            continue
+
+        section_type = _classify_website_table_section(
+            headers, heading=heading
+        )
+        stat_group = _classify_website_stat_group(heading, "", headers)
+        table_inventory.append({
+            "source_table_index": table_index,
+            "source_table_heading": heading or None,
+            "section_type": section_type,
+            "row_count": len(data_rows),
+            "column_count": len(headers),
+            "header_detected": True,
+        })
+        for line_number in line_numbers:
+            consumed_lines.add(line_number)
+        if header_position > 0:
+            ignored_lines.append({
+                "line": line_numbers[header_position - 1],
+                "text": heading,
+                "reason": "recognized_table_heading",
+            })
+
+        if section_type == "play_by_play":
+            evidence = _build_source_field_evidence(headers, data_rows)
+            for row_index, (values, line_number) in enumerate(
+                zip(data_rows, data_line_numbers), start=1
+            ):
+                _check_import_cancelled(cancel_callback)
+                record = _mapped_row(headers, values)
+                record["source_sequence"] = (
+                    record.get("source_sequence") or str(row_index)
+                )
+                record["source_text"] = lines[
+                    line_numbers.index(line_number)
+                ]
+                record["source_line_start"] = line_number
+                record["source_line_end"] = line_number
+                record["source_table_index"] = table_index
+                record["source_row_index"] = row_index
+                record["record_kind"] = "event"
+                record["extraction_status"] = "extracted"
+                if not records:
+                    record["source_field_evidence"] = evidence
+                records.append(record)
+        else:
+            source_sections.append({
+                "section_type": section_type,
+                "stat_group": stat_group,
+                "source_table_index": table_index,
+                "source_table_heading": heading or None,
+                "headers": headers,
+                "rows": [
+                    {
+                        "source_row_index": row_index,
+                        "values": values,
+                        "source_field_values": {
+                            _clean(headers[index])[:150]: value[:500]
+                            for index, value in enumerate(values)
+                            if index < len(headers) and _clean(headers[index]) and value
+                        },
+                    }
+                    for row_index, values in enumerate(data_rows, start=1)
+                ],
+                "source_locator": {
+                    "source_line_start": line_numbers[0],
+                    "source_line_end": line_numbers[-1],
+                    "source_table_index": table_index,
+                },
+                "extraction_status": "raw_section_extracted",
+                "interpretation_status": "unreconciled",
+            })
+        table_index += 1
+
+    if not table_inventory:
+        return None
+
+    leftover = [
+        (line_number, line)
+        for line_number, line in nonempty
+        if line_number not in consumed_lines
+    ]
+    free_report = None
+    if leftover:
+        free_text = "\n".join(line for _line_number, line in leftover)
+        try:
+            free_report = parse_clipboard_text_with_report(
+                free_text, cancel_callback=cancel_callback
+            )
+        except ValueError:
+            free_report = None
+        if free_report:
+            line_map = [line_number for line_number, _line in leftover]
+            for record in free_report["records"]:
+                start = int(record.get("source_line_start") or 1)
+                end = int(record.get("source_line_end") or start)
+                if 1 <= start <= len(line_map):
+                    record["source_line_start"] = line_map[start - 1]
+                if 1 <= end <= len(line_map):
+                    record["source_line_end"] = line_map[end - 1]
+                records.append(record)
+            ignored_lines.extend(free_report.get("ignored_lines") or [])
+
+    records.sort(key=lambda item: int(item.get("source_line_start") or 0))
+    if not records:
+        records = [{
+            "description": "Clipboard source contained structured statistical sections.",
+            "source_sequence": "1",
+            "event_type": EVENT_UNKNOWN,
+            "record_kind": "source_page_context",
+            "extraction_status": "statistical_sections_only",
+            "source_line_start": min(consumed_lines) if consumed_lines else 1,
+            "source_line_end": max(consumed_lines) if consumed_lines else 1,
+        }]
+
+    for record in records:
+        record["source_document_text"] = source
+    if source_sections and records:
+        records[0]["source_sections"] = source_sections
+        records[0]["source_table_inventory"] = table_inventory
+
+    free_covered = (
+        int(free_report.get("covered_line_count") or 0)
+        if free_report else 0
+    )
+    covered = len(consumed_lines) + free_covered
+    return {
+        "records": records,
+        "source_sections": source_sections,
+        "table_inventory": table_inventory,
+        "source_line_count": len(nonempty),
+        "covered_line_count": min(covered, len(nonempty)),
+        "ignored_lines": ignored_lines,
+        "unclassified_record_count": (
+            int(free_report.get("unclassified_record_count") or 0)
+            if free_report else 0
+        ),
+        "coverage_complete": covered >= len(nonempty),
+        "extraction_mode": "clipboard_structured_sections",
+    }
+
+
 def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[str, Any]:
     """
     Parse the complete supplied text and return an auditable coverage report.
@@ -302,6 +540,12 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
     nonempty = [(index + 1, line.strip()) for index, line in enumerate(raw_lines) if line.strip()]
     if not nonempty:
         raise ValueError("The supplied play-by-play text is empty.")
+
+    structured_report = _parse_clipboard_structured_blocks(
+        source, raw_lines, cancel_callback=cancel_callback
+    )
+    if structured_report is not None:
+        return structured_report
 
     first_line = nonempty[0][1]
     delimiter = "\t" if "\t" in first_line else "|" if "|" in first_line else None
