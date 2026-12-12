@@ -1131,23 +1131,53 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _source_archive_maintenance_completed(self, totals):
-        self.archive_status_label.setText(
+        reclaimed_bytes = int(totals.get("storage_bytes_reclaimed") or 0)
+        rewritten_tables = totals.get("storage_tables_rewritten") or []
+        skipped_reason = clean_text(
+            totals.get("storage_reclamation_skipped_reason", "")
+        )
+        summary = (
             f"Compacted {totals['records_compacted']:,} event records across "
             f"{totals['batches_processed']:,} imports. "
             f"Archived {totals['documents_archived']:,} source documents. "
             f"Skipped {totals.get('batches_skipped_no_source_document', 0):,} "
             "imports without a recoverable document snapshot; their evidence was left untouched."
         )
+        if rewritten_tables:
+            summary += (
+                f" Rewrote {len(rewritten_tables)} PostgreSQL tables and "
+                f"reclaimed approximately {reclaimed_bytes / (1024 ** 3):.2f} GB."
+            )
+        elif skipped_reason:
+            summary += " Physical storage reclamation was not run: " + skipped_reason
+        self.archive_status_label.setText(summary)
         if totals.get("cancelled"):
             QMessageBox.information(
                 self, "Source Compaction Paused",
-                "Completed batches were safely committed. Run compaction again to continue.",
+                "Completed batches and any completed table rewrites remain committed. "
+                "Run compaction again to continue. " + (
+                    f"Tables already rewritten: {', '.join(rewritten_tables)}."
+                    if rewritten_tables else ""
+                ),
+            )
+        elif skipped_reason:
+            QMessageBox.warning(
+                self, "Logical Compaction Complete — Storage Reclamation Skipped",
+                "Legacy source payloads were compacted and original source snapshots "
+                "remain archived. PostgreSQL did not rewrite its tables.\n\n"
+                + skipped_reason,
             )
         else:
             QMessageBox.information(
                 self, "Source Compaction Complete",
                 "Legacy source payloads have been compacted. Original source snapshots "
-                "remain available in the compressed archive.",
+                "remain available in the compressed archive. "
+                + (
+                    f"PostgreSQL reclaimed approximately {reclaimed_bytes / (1024 ** 3):.2f} GB "
+                    f"across {len(rewritten_tables)} tables."
+                    if rewritten_tables else
+                    "No physical storage rewrite was necessary."
+                ),
             )
 
     def _source_archive_maintenance_failed(self, message):
