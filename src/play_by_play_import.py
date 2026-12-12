@@ -5785,41 +5785,64 @@ def backfill_legacy_source_documents(
 
                     cur.execute(
                         """
-                        UPDATE play_import_reconciliations r
-                        SET proposed_payload =
-                            (COALESCE(r.proposed_payload, '{}'::jsonb)
-                                - 'raw_payload'
-                                - %s::text[])
-                            || jsonb_build_object(
-                                'source_locator',
-                                COALESCE((
-                                    SELECT sr.source_locator
-                                    FROM play_import_source_records sr
-                                    WHERE sr.id = r.source_record_id
-                                      AND sr.import_batch_id = r.import_batch_id
-                                ), '{}'::jsonb)
-                            )
+                        SELECT r.id, r.proposed_payload, sr.source_locator
+                        FROM play_import_reconciliations r
+                        LEFT JOIN play_import_source_records sr
+                          ON sr.id = r.source_record_id
+                         AND sr.import_batch_id = r.import_batch_id
                         WHERE r.import_batch_id = %s
                           AND r.organization_id = %s
                         """,
-                        (
-                            list(_SOURCE_DOCUMENT_RECORD_FIELDS),
-                            batch_id, organization_id,
-                        ),
+                        (batch_id, organization_id),
                     )
+                    for reconciliation_id, proposed_payload, source_locator in cur.fetchall():
+                        compact_proposal = _strip_source_document_fields(
+                            proposed_payload or {}
+                        )
+                        compact_proposal["source_locator"] = source_locator or {}
+                        cur.execute(
+                            """
+                            UPDATE play_import_reconciliations
+                            SET proposed_payload = %s::jsonb
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                json.dumps(compact_proposal, ensure_ascii=False, default=str),
+                                reconciliation_id, organization_id,
+                            ),
+                        )
+
                     cur.execute(
                         """
-                        UPDATE play_actions a
-                        SET source_payload = COALESCE(a.source_payload, '{}'::jsonb)
-                            - 'raw_payload'
-                            - %s::text[]
-                        WHERE a.source_record_id IN (
+                        SELECT id, source_payload
+                        FROM play_actions
+                        WHERE source_record_id IN (
                             SELECT id FROM play_import_source_records
                             WHERE import_batch_id = %s
                         )
+                          AND organization_id = %s
                         """,
-                        (list(_SOURCE_DOCUMENT_RECORD_FIELDS), batch_id),
+                        (batch_id, organization_id),
                     )
+                    for action_id, source_payload in cur.fetchall():
+                        compact_action_payload = _strip_source_document_fields(
+                            source_payload or {}
+                        )
+                        cur.execute(
+                            """
+                            UPDATE play_actions
+                            SET source_payload = %s::jsonb
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                json.dumps(
+                                    compact_action_payload,
+                                    ensure_ascii=False,
+                                    default=str,
+                                ),
+                                action_id, organization_id,
+                            ),
+                        )
                     cur.execute(
                         """
                         UPDATE play_import_batches
