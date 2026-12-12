@@ -32,6 +32,7 @@ from play_by_play_import import (
     _persist_play_action_sequence,
     _resolve_candidate_team_context,
     _event_payload,
+    _event_to_play_values,
     _prepare_source_document,
     _strip_source_document_fields,
     _source_stat_header_code,
@@ -886,6 +887,43 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["quarter"], "1")
         self.assertEqual(records[0]["clock"], "12:00")
         self.assertEqual(records[0]["yards_gained"], "5")
+
+    def test_sacks_and_spikes_are_not_misclassified_as_runs(self):
+        sack = parse_clipboard_text(
+            "1st and 10 at UAPB35 Q1 12:00 Sacked by #54 D.Williams for loss of 7 yards"
+        )[0]
+        spike = parse_clipboard_text(
+            "2nd and 17 at UAPB28 Q1 11:20 QB spikes the ball"
+        )[0]
+        self.assertEqual(sack["play_type"], "pass")
+        self.assertEqual(spike["play_type"], "pass")
+        self.assertEqual(
+            _event_to_play_values({
+                "event_type": EVENT_SCRIMMAGE,
+                "description": sack["description"],
+                "play_type": sack.get("play_type"),
+            }, "Test Game")["rpn"],
+            "P",
+        )
+
+    def test_explicit_rpn_values_are_respected_and_ambiguous_scrimmage_stays_unknown(self):
+        explicit_pass = _event_to_play_values({
+            "event_type": EVENT_SCRIMMAGE,
+            "description": "Sack for loss of 7 yards",
+            "play_type": "P",
+        }, "Test Game")
+        explicit_run = _event_to_play_values({
+            "event_type": EVENT_SCRIMMAGE,
+            "description": "Fumble after rush",
+            "play_type": "R",
+        }, "Test Game")
+        ambiguous = _event_to_play_values({
+            "event_type": EVENT_SCRIMMAGE,
+            "description": "Ball loose after the snap; recovered by defense",
+        }, "Test Game")
+        self.assertEqual(explicit_pass["rpn"], "P")
+        self.assertEqual(explicit_run["rpn"], "R")
+        self.assertIsNone(ambiguous["rpn"])
 
     def test_wrapped_multi_action_play_stays_one_source_record(self):
         records = parse_clipboard_text(
