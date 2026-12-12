@@ -5487,9 +5487,10 @@ def _participant_candidates(
                 "source_jersey_number": jersey,
                 "source_player_name": source_name,
                 "participant_yards": (
-                    None if candidate_role == "post_catch_carrier"
+                    None if role_action.get("action_type") == "post_catch_advance"
                     else participant_yards
                 ),
+                "action_type": role_action.get("action_type"),
                 "role_guess": candidate_role,
                 "side_of_ball": candidate_side,
                 "role_evidence": role_evidence,
@@ -8415,7 +8416,11 @@ def create_import_batch(
                         and candidate.get("match_status") in {"unmatched", "matched"}
                         and (
                             bool(_stat_values_for_participant(
-                                event_payloads[index], candidate["role_guess"]
+                                {
+                                    **event_payloads[index],
+                                    "participant_action_type": candidate.get("action_type"),
+                                },
+                                candidate["role_guess"],
                             ))
                             or candidate["role_guess"] == "lateral_passer"
                         )
@@ -9188,6 +9193,13 @@ def _stat_values_for_participant(
     event_type = _clean(event.get("event_type")).casefold()
     play_type = _clean(event.get("play_type")).casefold()
     yards = event.get("yards_gained")
+    # A post-catch advance is a distinct action, not a rushing attempt.
+    # Whole-play passing yards are not YAC and must not become rush yards.
+    if (
+        role == "ball_carrier"
+        and event.get("participant_action_type") == "post_catch_advance"
+    ):
+        return {}
     complete = bool(
         re.search(r"\b(?:complete|completed|caught|reception|touchdown)\b", description)
         or result in {"complete", "completion", "touchdown"}
@@ -10170,6 +10182,7 @@ def _apply_split_correction(
                 )
                 seed_global_stat_catalog(connection)
                 participant_event = dict(event)
+                participant_event["participant_action_type"] = candidate.get("action_type")
                 if candidate["participant_yards"] is not None:
                     participant_event["yards_gained"] = candidate["participant_yards"]
                 _persist_participant_stat_credits(
