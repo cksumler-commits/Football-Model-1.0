@@ -24,7 +24,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QFormLayout,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
+    QStackedWidget, QScrollArea, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
     QWidget, QHeaderView,
 )
 
@@ -182,14 +182,25 @@ class PbpWorkbenchWidget(QWidget):
 
         self.stack = QStackedWidget()
         self.page_widgets = []
-        for name, _ in self.PAGES:
+        for name, description in self.PAGES:
             page = QWidget()
             layout = QVBoxLayout(page)
+            layout.setContentsMargins(18, 16, 18, 18)
+            layout.setSpacing(12)
             heading = QLabel(name.upper())
-            heading.setStyleSheet("font-size: 17px; font-weight: 700;")
+            heading.setStyleSheet("font-size: 19px; font-weight: 700;")
+            heading.setMinimumHeight(28)
+            page_description = QLabel(description)
+            page_description.setWordWrap(True)
+            page_description.setStyleSheet("color: #64748b; padding-bottom: 6px;")
             layout.addWidget(heading)
+            layout.addWidget(page_description)
             self.page_widgets.append((page, layout))
-            self.stack.addWidget(page)
+            page_scroll = QScrollArea()
+            page_scroll.setWidgetResizable(True)
+            page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            page_scroll.setWidget(page)
+            self.stack.addWidget(page_scroll)
         body.addWidget(self.stack, 1)
         outer.addLayout(body, 1)
 
@@ -1126,6 +1137,7 @@ def main():
     app = QApplication(sys.argv)
     window = QMainWindow()
     window.setWindowTitle("Standalone PBP Testing Workbench")
+    window.setMinimumSize(1200, 760)
     window.resize(1440, 900)
     window.setCentralWidget(PbpWorkbenchWidget())
     window.show()
