@@ -119,6 +119,7 @@ class PbpWorkbenchWidget(QWidget):
         self._extract_worker = None
         self._pending_source = None
         self._source_document_content = None
+        self._host_import_enabled = False
         self._build_shell()
 
     def _build_shell(self):
@@ -291,6 +292,7 @@ class PbpWorkbenchWidget(QWidget):
             return
         self._pending_source = (kind, value)
         self.extract_button.setEnabled(False)
+        self.import_button.setEnabled(False)
         self.source_type.setEnabled(False)
         self.source_input.setEnabled(False)
         self.choose_pdf.setEnabled(False)
@@ -372,7 +374,7 @@ class PbpWorkbenchWidget(QWidget):
         self._run_intelligence()
         self._refresh_views()
         self.navigation.setCurrentRow(0)
-        self.import_button.setEnabled(False)
+        self.import_button.setEnabled(self._host_import_enabled and bool(self.records))
 
     def _run_intelligence(self):
         source_url = self.source_input.text().strip() if self.source_kind == "website" else None
@@ -436,12 +438,13 @@ class PbpWorkbenchWidget(QWidget):
 
     def set_import_enabled(self, enabled, tooltip=None):
         """Enable the host application's explicit import handoff when connected."""
-        self.import_button.setEnabled(bool(enabled))
+        self._host_import_enabled = bool(enabled)
+        self.import_button.setEnabled(self._host_import_enabled and bool(self.records))
         if tooltip:
             self.import_button.setToolTip(str(tooltip))
 
     def _request_import(self):
-        if self.import_button.isEnabled():
+        if self.import_button.isEnabled() and self.records:
             payload = self._system_preview_payload()
             payload["source_document_content"] = self._source_document_content
             self.import_requested.emit(payload)
