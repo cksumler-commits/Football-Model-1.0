@@ -817,6 +817,12 @@ jobs:
           python -m unittest test_football_play_language
           python -m unittest test_play_by_play_workbench
 
+      - name: Test live NCAA play-by-play website and PDF matrix
+        env:
+          PYTHONPATH: src
+          FOOTBALL_MODEL_LIVE_PBP_TESTS: "1"
+        run: python -m unittest test_live_pbp_sources
+
       - name: Test Play Log automatic calculations
         env:
           PYTHONPATH: src
