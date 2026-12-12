@@ -1460,6 +1460,11 @@ def _json_value_name(value):
 
 def _classify_embedded_json_section(key):
     normalized = re.sub(r"[^a-z0-9]+", "", str(key or "").casefold())
+    if normalized in {
+        "plays", "playbyplay", "playbyplays", "playevents",
+        "gameplays", "pbp", "events",
+    }:
+        return "play_by_play"
     if "drive" in normalized:
         return "drive_summary"
     if "scoring" in normalized or "scoreplay" in normalized:
@@ -1718,25 +1723,26 @@ def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
                                 ],
                                 "source_url": source_url,
                             })
-                            sections.append({
-                                "section_type": (
-                                    section_type if classified else "unclassified_embedded_data"
-                                ),
-                                "stat_group": (
-                                    _classify_website_stat_group(str(key), "", headers)
-                                    if classified else None
-                                ),
-                                "title": str(key),
-                                "source_json_script_index": script_index,
-                                "source_json_path": section_path,
-                                "headers": headers,
-                                "rows": preview_rows,
-                                "row_count": len(value),
-                                "extraction_status": "raw_section_extracted",
-                                "interpretation_status": (
-                                    "unreconciled" if classified else "unclassified"
-                                ),
-                            })
+                            if section_type != "play_by_play":
+                                sections.append({
+                                    "section_type": (
+                                        section_type if classified else "unclassified_embedded_data"
+                                    ),
+                                    "stat_group": (
+                                        _classify_website_stat_group(str(key), "", headers)
+                                        if classified else None
+                                    ),
+                                    "title": str(key),
+                                    "source_json_script_index": script_index,
+                                    "source_json_path": section_path,
+                                    "headers": headers,
+                                    "rows": preview_rows,
+                                    "row_count": len(value),
+                                    "extraction_status": "raw_section_extracted",
+                                    "interpretation_status": (
+                                        "unreconciled" if classified else "unclassified"
+                                    ),
+                                })
                     if isinstance(value, (Mapping, list)):
                         walk(value, path + (str(key),), depth + 1)
             elif isinstance(node, list):
