@@ -2942,8 +2942,13 @@ class PbpStatIntelligenceTests(unittest.TestCase):
             source_url="https://athletics.example.edu/football/boxscore",
             organization_id=7, batch_id="pbp-stat-test", provider=provider,
         )
-        self.assertEqual(report["recognized_count"], 1)
-        mapping = report["recognized_mappings"][0]
+        self.assertEqual(report["recognized_count"], 3)
+        self.assertEqual(report["local_recognized_count"], 2)
+        self.assertEqual(report["service_recognized_count"], 1)
+        mapping = next(
+            item for item in report["recognized_mappings"]
+            if item["source_label"] == "Air Yards"
+        )
         self.assertEqual(mapping["canonical_stat_code"], "pass_yards")
         self.assertEqual(mapping["stat_scope"], "player")
         self.assertEqual(mapping["stat_group"], "passing")
@@ -2956,9 +2961,13 @@ class PbpStatIntelligenceTests(unittest.TestCase):
             provider.interpret_calls[0][1]["structural_context"]["stat_group"],
             "passing",
         )
-        self.assertEqual(report["evidence_submission"]["count"], 2)
-        self.assertEqual(provider.evidence[0]["proposed_field"], "pass_yards")
-        self.assertEqual(provider.evidence[0]["record_type"], "source_stat_observation")
+        self.assertEqual(report["evidence_submission"]["count"], 6)
+        air_yards_evidence = next(
+            item for item in provider.evidence
+            if item["source_label"] == "Air Yards"
+        )
+        self.assertEqual(air_yards_evidence["proposed_field"], "pass_yards")
+        self.assertEqual(air_yards_evidence["record_type"], "source_stat_observation")
 
     def test_stat_mapping_with_wrong_scope_is_sent_to_review(self):
         from play_by_play_intelligence import interpret_pbp_source_stats
