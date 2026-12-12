@@ -2836,6 +2836,39 @@ class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
         self.assertEqual(provider.submitted["events"][0]["status"], "accepted")
         self.assertEqual(provider.submitted["events"][0]["proposed_field"], "quarter")
 
+    def test_incomplete_field_evidence_ids_are_not_attached_to_review_rows(self):
+        from play_by_play_intelligence import interpret_pbp_source_fields
+
+        class PartialEvidenceProvider:
+            def interpret_field(self, *_args, **_kwargs):
+                return {
+                    "status": "unrecognized",
+                    "confidence": 0.0,
+                    "alternatives": [],
+                }
+
+            def submit_candidate(self, **_kwargs):
+                return {"result": "recorded"}
+
+            def submit_import_evidence(self, batch_id, source_url, events):
+                return {"count": 1, "event_ids": [901]}
+
+        report = interpret_pbp_source_fields(
+            [{
+                "source_field_evidence": [{
+                    "source_label": "Mystery Clock Column",
+                    "sample_values": ["12:00", "11:52"],
+                    "nearby_headers": ["Quarter", "Down"],
+                }],
+            }],
+            source_type="website",
+            source_url="https://athletics.example.edu/football/stats",
+            provider=PartialEvidenceProvider(),
+        )
+        self.assertEqual(report["evidence_submission"]["status"], "failed")
+        self.assertEqual(report["evidence_items"], [])
+        self.assertTrue(any("incomplete evidence-ID list" in item for item in report["errors"]))
+
     def test_remote_mapping_must_match_observed_value_shape(self):
         from play_by_play_intelligence import interpret_pbp_source_fields
         provider = self.RecognizingProvider(canonical="yards_gained")
@@ -2991,6 +3024,32 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         self.assertEqual(review_item["stat_scope"], "player")
         self.assertEqual(review_item["stat_group"], "passing")
         self.assertIn("event_id", review_item)
+
+    def test_incomplete_stat_evidence_ids_are_not_attached_to_review_rows(self):
+        from play_by_play_intelligence import interpret_pbp_source_stats
+
+        class PartialEvidenceProvider(self.Provider):
+            def submit_import_evidence(self, batch_id, source_url, events):
+                return {"count": 1, "event_ids": [902]}
+
+        provider = PartialEvidenceProvider()
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "headers": ["Player", "Total Passing Yards"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["T. Carter", "35"]},
+                    {"source_row_index": 2, "values": ["D. Williams", "21"]},
+                ],
+            }],
+        }]
+        report = interpret_pbp_source_stats(
+            records, source_type="website", provider=provider,
+        )
+        self.assertEqual(report["evidence_submission"]["status"], "failed")
+        self.assertEqual(report["evidence_items"], [])
+        self.assertTrue(any("incomplete evidence-ID list" in item for item in report["errors"]))
 
     def test_stat_mapping_with_wrong_scope_is_sent_to_review(self):
         from play_by_play_intelligence import interpret_pbp_source_stats
