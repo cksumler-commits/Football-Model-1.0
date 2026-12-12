@@ -246,6 +246,23 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 ("third_down_attempts", 11.0, "Third-Down Conversions — Third Down Attempts"),
             ],
         )
+        # Real Linfield/Harding SIDEARM box scores label this compound
+        # "Comp.-Att.-Int." and use "Red-Zone: Scores - Chances".
+        self.assertEqual(
+            _source_stat_components(None, "team", "Comp.-Att.-Int.", "21-33-1"),
+            [
+                ("team_pass_completions", 21.0, "Comp.-Att.-Int. — Completions"),
+                ("team_pass_attempts", 33.0, "Comp.-Att.-Int. — Attempts"),
+                ("team_interceptions_thrown", 1.0, "Comp.-Att.-Int. — Interceptions"),
+            ],
+        )
+        self.assertEqual(
+            _source_stat_components(None, "team", "Red-Zone: Scores - Chances", "3-4"),
+            [
+                ("red_zone_scores", 3.0, "Red-Zone: Scores - Chances — Red Zone Scores"),
+                ("red_zone_attempts", 4.0, "Red-Zone: Scores - Chances — Red Zone Chances"),
+            ],
+        )
 
     def test_compound_box_score_dash_and_malformed_values_are_not_zero(self):
         self.assertEqual(
