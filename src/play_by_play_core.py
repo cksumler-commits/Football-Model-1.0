@@ -140,6 +140,10 @@ def classify_event(description: Any, explicit_type: Any = None) -> str:
         "period": EVENT_QUARTER_BREAK,
     }
     text = _clean(description)
+    # A no-play ruling invalidates the apparent action even if the provider
+    # supplied a broad event label such as "punt" or "field goal".
+    if re.match(r"^\s*no play\b", text, re.I):
+        return EVENT_NO_PLAY
     if (
         explicit in {EVENT_KICKOFF, EVENT_PUNT, EVENT_FIELD_GOAL, EVENT_TRY}
         and re.search(r"\bfake\s+(?:punt|field goal)\b", text, re.I)
