@@ -371,6 +371,10 @@ class PbpWorkbenchWidget(QWidget):
         self.raw_source = value if kind == "clipboard" else ""
         self.records = [dict(item) for item in extracted]
         self.events = []
+        self.selected_play = None
+        self.selected_event = None
+        self.apply_review_button.setEnabled(False)
+        self.apply_event_review_button.setEnabled(False)
         self.normalization_errors = []
         for index, record in enumerate(self.records, start=1):
             # Preserve statistics/drive-chart context for source intelligence,
