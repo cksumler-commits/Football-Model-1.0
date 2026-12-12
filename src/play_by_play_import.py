@@ -4404,6 +4404,10 @@ _TEAM_STAT_GROUP_HEADER_CODES = {
         "plays": "team_plays",
         "avg play": "team_yards_per_play",
     },
+    "miscellaneous": {
+        "poss time": "time_of_possession_seconds",
+        "time of possession": "time_of_possession_seconds",
+    },
 }
 
 
@@ -4464,6 +4468,9 @@ def _source_stat_numeric_value(value):
     text = _clean(value)
     if not text or text.casefold() in {"-", "—", "–", "n/a", "na", "none", "null"}:
         return None
+    time_match = re.fullmatch(r"(\d{1,3}):([0-5]\d)", text)
+    if time_match:
+        return float(int(time_match.group(1)) * 60 + int(time_match.group(2)))
     text = text.replace(",", "").replace("%", "").strip()
     text = re.sub(r"(?i)\s*(?:yards?|yds?)$", "", text).strip()
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
@@ -4523,6 +4530,26 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
     ("team", "kickoffs", "total yards"): (
         ("kickoffs_team", "Kickoffs"),
         ("kickoff_yards_team", "Kickoff Yards"),
+    ),
+    ("team", None, "punt total yds tds"): (
+        ("punt_returns_team", "Punt Returns"),
+        ("punt_return_yards_team", "Punt Return Yards"),
+        ("punt_return_touchdowns_team", "Punt Return Touchdowns"),
+    ),
+    ("team", None, "kickoff total yds tds"): (
+        ("kickoff_returns_team", "Kickoff Returns"),
+        ("kickoff_return_yards_team", "Kickoff Return Yards"),
+        ("kickoff_return_touchdowns_team", "Kickoff Return Touchdowns"),
+    ),
+    ("team", None, "int total yds tds"): (
+        ("interceptions_team", "Interceptions"),
+        ("interception_return_yards_team", "Interception Return Yards"),
+        ("interception_return_touchdowns_team", "Interception Return Touchdowns"),
+    ),
+    ("team", None, "fumble total yds tds"): (
+        ("fumble_returns_team", "Fumble Returns"),
+        ("fumble_return_yards_team", "Fumble Return Yards"),
+        ("fumble_return_touchdowns_team", "Fumble Return Touchdowns"),
     ),
     ("team", None, "compattint"): (
         ("team_pass_completions", "Completions"),
