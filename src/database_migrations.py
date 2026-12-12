@@ -135,6 +135,75 @@ INLINE_MIGRATIONS = (
             WHERE source_document_id IS NOT NULL;
         """
     ),
+
+    (
+        "011_source_reported_stat_observations.inline",
+        r"""
+        CREATE TABLE IF NOT EXISTS play_import_stat_observations (
+            id BIGSERIAL PRIMARY KEY,
+            organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            import_batch_id BIGINT NOT NULL REFERENCES play_import_batches(id) ON DELETE CASCADE,
+            source_document_id BIGINT REFERENCES source_documents(id) ON DELETE SET NULL,
+            source_section_type VARCHAR(32) NOT NULL,
+            stat_group VARCHAR(32),
+            stat_scope VARCHAR(16) NOT NULL CHECK (stat_scope IN ('player', 'team', 'unknown')),
+            source_table_index INTEGER,
+            source_row_index INTEGER NOT NULL,
+            source_team_label TEXT,
+            team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+            source_player_name TEXT,
+            source_jersey_number VARCHAR(12),
+            player_id INTEGER REFERENCES players(id) ON DELETE SET NULL,
+            game_player_participation_id BIGINT
+                REFERENCES game_player_participation(id) ON DELETE SET NULL,
+            source_stat_label TEXT NOT NULL,
+            stat_code VARCHAR(64),
+            stat_definition_id BIGINT REFERENCES stat_definitions(id) ON DELETE SET NULL,
+            raw_value TEXT NOT NULL,
+            numeric_value NUMERIC(14, 3),
+            identity_status VARCHAR(20) NOT NULL DEFAULT 'unresolved'
+                CHECK (identity_status IN (
+                    'not_applicable', 'matched', 'ambiguous', 'unmatched', 'unresolved'
+                )),
+            mapping_status VARCHAR(20) NOT NULL DEFAULT 'unmapped'
+                CHECK (mapping_status IN ('mapped', 'unmapped', 'unsupported', 'ambiguous')),
+            review_status VARCHAR(20) NOT NULL DEFAULT 'pending'
+                CHECK (review_status IN ('pending', 'accepted', 'rejected')),
+            accepted_stat_record_id BIGINT,
+            source_row_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+            source_locator JSONB NOT NULL DEFAULT '{}'::jsonb,
+            reviewer_user_id INTEGER,
+            reviewed_at TIMESTAMPTZ,
+            notes TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT play_import_stat_observation_unique
+                UNIQUE (
+                    import_batch_id, source_table_index,
+                    source_row_index, source_stat_label
+                )
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_play_import_stat_observations_review
+            ON play_import_stat_observations (
+                organization_id, import_batch_id, review_status, stat_scope
+            );
+
+        CREATE INDEX IF NOT EXISTS idx_play_import_stat_observations_player
+            ON play_import_stat_observations (
+                organization_id, game_player_participation_id, stat_code
+            )
+            WHERE game_player_participation_id IS NOT NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_play_import_stat_observations_team
+            ON play_import_stat_observations (
+                organization_id, game_id, team_id, stat_code
+            )
+            WHERE team_id IS NOT NULL;
+        """
+    ),
+
 )
 
  
