@@ -119,7 +119,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(
             _source_stat_components("passing", "player", "C-A-I", "18-27"),
-            [(None, None, "C-A-I")],
+            [
+                ("pass_completions", None, "C-A-I — Completions"),
+                ("pass_attempts", None, "C-A-I — Attempts"),
+                ("interceptions_thrown", None, "C-A-I — Interceptions"),
+            ],
+        )
+        self.assertEqual(
+            _source_stat_components("team", "team", "Third-Down Conversions", "4 of 11 (36%)"),
+            [
+                ("third_down_conversions", 4.0, "Third-Down Conversions — Third Down Conversions"),
+                ("third_down_attempts", 11.0, "Third-Down Conversions — Third Down Attempts"),
+            ],
         )
         self.assertEqual(
             _source_stat_components(None, "team", "Time of Possession", "32:29"),
