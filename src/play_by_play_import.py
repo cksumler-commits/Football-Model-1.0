@@ -2838,43 +2838,46 @@ def _infer_participant_role(
         if prior_mentions else raw_prefix
     )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
-    # Explicit actor phrases take precedence over later actions in the same
-    # play. Otherwise a forced-fumble actor can be mislabeled as a returner
-    # merely because the recovered ball is returned later in the description.
-    # Determine the latest recovery/fumble marker anywhere before this
-    # player mention. The role-specific prefix above starts after the prior
-    # player's name, which can hide a preceding "fumbled by" when the next
-    # player is the recovery actor (for example, a blocked punt recovered,
-    # then fumbled, then recovered again).
+    # Resolve the action associated with this specific player mention.
+    # A player can appear multiple times in one play (carrier, recovery,
+    # returner, lateral passer), so later actions must take precedence over
+    # older recovery markers elsewhere in the description.
+    if "return" in suffix and (
+        "fumble" in description.casefold() or "intercept" in description.casefold()
+    ):
+        return "defensive_returner", "defense"
+    if "lateral to" in prefix:
+        lateral_side = (
+            "unknown"
+            if "fumble" in description.casefold() and "return" in description.casefold()
+            else "offense"
+        )
+        return "lateral_receiver", lateral_side
+
+    # The role-specific prefix starts after the previous player mention and
+    # can therefore hide "forced by"/"fumbled by"/"recovered by". Inspect the
+    # full preceding text, but choose the latest explicit actor marker.
     actor_context = description[:start].casefold()
-    recovered_by_position = actor_context.rfind("recovered by")
-    fumbled_by_position = actor_context.rfind("fumbled by")
-    if max(recovered_by_position, fumbled_by_position) >= 0:
-        # The most recent actor marker before this name determines the role.
-        # A player can recover a blocked kick and later fumble it on the same
-        # play, so checking only whether either phrase exists is insufficient.
-        if fumbled_by_position > recovered_by_position:
+    actor_markers = (
+        ("forced by", actor_context.rfind("forced by")),
+        ("fumbled by", actor_context.rfind("fumbled by")),
+        ("recovered by", actor_context.rfind("recovered by")),
+    )
+    latest_marker, latest_position = max(actor_markers, key=lambda item: item[1])
+    if latest_position >= 0:
+        if latest_marker == "forced by":
+            return "forced_fumble", "defense"
+        if latest_marker == "fumbled by":
             return "ball_carrier", "offense"
-        if fumbled_by_position >= 0:
-            return "fumble_recovery", "unknown"
         if (
             "blocked" in description.casefold()
             and re.search(
-                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
+                r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b",
                 description, re.I,
             )
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
-    if "forced by" in prefix:
-        return "forced_fumble", "defense"
-    if re.search(r"\bblocked by\b", prefix):
-        if re.search(
-            r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
-            description, re.I,
-        ):
-            return "kick_blocker", "defense"
-        return "blocker", "unknown"
     if "return" in suffix and (
         "fumble" in description.casefold() or "intercept" in description.casefold()
     ):
