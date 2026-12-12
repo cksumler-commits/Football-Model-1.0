@@ -38,6 +38,7 @@ from play_by_play_import import (
     _extract_pdf_source_sections,
     _extract_pdf_text_layout_sections,
     _classify_pdf_page_section,
+    _extract_pdf_team_statistics_layout,
     decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
@@ -149,6 +150,34 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(
             sections[0]["rows"][0]["values"][0], "Mark Fletcher Jr."
         )
+
+    def test_pdf_team_statistics_layout_extracts_two_team_columns(self):
+        words = [
+            (50, 100, 90, 112, "FULL"),
+            (100, 100, 140, 112, "GAME"),
+            (650, 100, 690, 112, "MIA"),
+            (900, 100, 930, 112, "CLE"),
+            (50, 130, 110, 142, "FIRST"),
+            (115, 130, 160, 142, "DOWNS"),
+            (650, 130, 670, 142, "25"),
+            (900, 130, 920, 142, "22"),
+            (50, 160, 130, 172, "TOTAL"),
+            (135, 160, 190, 172, "OFFENSE"),
+            (650, 160, 680, 172, "419"),
+            (900, 160, 930, 172, "350"),
+        ]
+        page = SimpleNamespace(get_text=lambda mode: words)
+        section = _extract_pdf_team_statistics_layout(page, 2, 2000)
+        self.assertIsNotNone(section)
+        self.assertEqual(section["section_type"], "team_statistics")
+        self.assertEqual(section["headers"], ["Statistic", "MIA", "CLE"])
+        self.assertEqual(
+            section["rows"][0]["values"], ["FIRST DOWNS", "25", "22"]
+        )
+        self.assertEqual(
+            section["rows"][1]["values"], ["TOTAL OFFENSE", "419", "350"]
+        )
+        self.assertEqual(section["source_locator"]["kind"], "pdf_text_layout")
 
     def test_compact_pdf_team_statistics_report_is_not_misclassified_as_player_stats(self):
         section_type, stat_group = _classify_pdf_page_section(
