@@ -178,18 +178,35 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
         "extraction_status": "extracted",
     }
 
-    prefix = re.match(r"^(?:play\s*)?#?(\d{1,4})[.): -]+(.+)$", text, re.I)
+    compact_down_distance = re.match(
+        r"^\s*([1-4])\s*[-–]\s*(\d{1,2})\s+([A-Z]{2,5}\d{1,2})\b",
+        text,
+        re.I,
+    )
+    prefix = None if compact_down_distance else re.match(
+        r"^(?:play\s*)?#?(\d{1,4})[.): -]+(.+)$", text, re.I
+    )
     if prefix:
         record["source_sequence"] = prefix.group(1)
         text = prefix.group(2)
         record["description"] = text
 
     quarter = re.search(
-        r"\b(?:q(?:tr|uarter)?\s*)?([1-4])(?:st|nd|rd|th)?\s+quarter\b|\bQ([1-4])\b",
+        r"\b(?:q(?:tr|uarter)?\s*)?([1-4])(?:st|nd|rd|th)?\s+quarter\b"
+        r"|\bQ([1-4])\b"
+        r"|\b(first|second|third|fourth)\s+quarter\b",
         text, re.I,
     )
     if quarter:
-        record["quarter"] = quarter.group(1) or quarter.group(2)
+        word_quarters = {"first": "1", "second": "2", "third": "3", "fourth": "4"}
+        record["quarter"] = (
+            quarter.group(1) or quarter.group(2)
+            or word_quarters.get((quarter.group(3) or "").casefold())
+        )
+    if compact_down_distance:
+        record["down"] = compact_down_distance.group(1)
+        record["distance"] = compact_down_distance.group(2)
+        record["yardline"] = compact_down_distance.group(3).upper()
 
     clock = re.search(r"\b([0-9]{1,2}:[0-5][0-9])\b", text)
     if clock:
@@ -236,13 +253,28 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
     return record
 
 
+def _quarter_heading_number(line: str) -> str | None:
+    value = _clean(line).casefold()
+    word_match = re.search(r"\b(first|second|third|fourth)\s+quarter\b", value)
+    if word_match:
+        return {"first": "1", "second": "2", "third": "3", "fourth": "4"}[word_match.group(1)]
+    numeric_match = re.search(
+        r"\b(?:start of\s+)?(?:quarter\s*#?\s*([1-4])|([1-4])(?:st|nd|rd|th)\s+quarter)\b",
+        value,
+    )
+    if numeric_match:
+        return numeric_match.group(1) or numeric_match.group(2)
+    return None
+
+
 def _is_source_heading(line: str) -> bool:
     value = _header_key(line)
     return value in {
         "play by play", "scoring summary", "drive summary", "team",
         "quarter", "period", "game summary", "statistics", "box score",
+        "first quarter", "second quarter", "third quarter", "fourth quarter",
     } or bool(re.fullmatch(
-        r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter|first half|second half)",
+        r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter|first quarter|second quarter|third quarter|fourth quarter|first half|second half)",
         line.strip(), re.I,
     ))
 
@@ -305,8 +337,12 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
 
     records: list[dict[str, Any]] = []
     ignored_lines: list[dict[str, Any]] = []
+    current_quarter = None
     for line_number, line in nonempty:
         _check_import_cancelled(cancel_callback)
+        heading_quarter = _quarter_heading_number(line)
+        if heading_quarter:
+            current_quarter = heading_quarter
         if _is_source_heading(line):
             ignored_lines.append({"line": line_number, "text": line, "reason": "recognized_source_heading"})
             continue
@@ -316,6 +352,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
         previous_lower = previous_description.casefold()
         has_sequence_context = bool(
             re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
+            or re.match(r"^\s*[1-4]\s*[-–]\s*\d{1,2}\s+[A-Z]{2,5}\d{1,2}\b", line, re.I)
             or re.search(r"\b\d{1,2}:[0-5]\d\b", line)
             or re.search(r"\bQ[1-4]\b|\b[1-4](?:st|nd|rd|th)\s+quarter\b", line, re.I)
         )
@@ -361,6 +398,8 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
 
         if starts_new_record:
             record = _parse_free_text_line(line, len(records) + 1)
+            if current_quarter and not record.get("quarter"):
+                record["quarter"] = current_quarter
             record["source_line_start"] = line_number
             record["source_line_end"] = line_number
             records.append(record)
