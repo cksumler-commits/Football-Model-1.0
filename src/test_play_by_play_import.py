@@ -15,6 +15,7 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    normalize_import_event_records,
     _stat_values_for_participant,
     build_reconciliation_plan,
     parse_clipboard_text,
@@ -80,6 +81,39 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_source_page_context_is_not_normalized_as_a_play(self):
+        records = [
+            {
+                "record_kind": "source_page_context",
+                "source_sections": [{
+                    "section_type": "drive_summary",
+                    "headers": ["Team", "Plays-Yds."],
+                    "rows": [{"values": ["Team A", "4-30"]}],
+                }],
+            },
+            {
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+            },
+            {
+                "record_kind": "event",
+                "description": "Jones pass complete for 12 yards",
+                "quarter": 1,
+            },
+        ]
+        events = normalize_import_event_records(records)
+        self.assertEqual(len(events), 2)
+        self.assertEqual([event.source_order for event in events], [2, 3])
+        self.assertTrue(all(event.event_type != "unknown" for event in events))
+
+    def test_context_only_source_has_no_fake_unknown_event(self):
+        events = normalize_import_event_records([{
+            "record_kind": "source_page_context",
+            "source_sections": [{"section_type": "team_statistics", "rows": []}],
+        }])
+        self.assertEqual(events, [])
+
     def test_clipboard_stats_only_tables_preserve_multiple_sections_and_line_locators(self):
         source = (
             "Team Statistics\n"
