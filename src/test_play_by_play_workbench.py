@@ -94,6 +94,68 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         )
         self.assertEqual(self.widget.game_team_labels, ["Team A", "TMA", "A", "Team B", "TMB", "B"])
 
+    def test_host_handoff_stages_only_after_explicit_import_click(self):
+        class FakeCursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, *args):
+                return None
+
+            def fetchone(self):
+                return ("Test Game", "Opponent", 2026, "2026-09-05")
+
+        class FakeConnection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def cursor(self):
+                return FakeCursor()
+
+        with (
+            unittest.mock.patch.object(
+                standalone, "_load_game_participants", return_value=[]
+            ),
+            unittest.mock.patch.object(
+                standalone, "_load_game_team_context", return_value=[]
+            ),
+            unittest.mock.patch.object(
+                standalone, "stage_reviewed_pbp_preview", return_value=123
+            ) as stage_preview,
+        ):
+            dialog = standalone.PbpWorkbenchHostDialog(
+                organization_id=1,
+                game_id=99,
+                connection_factory=FakeConnection,
+                user_id=7,
+            )
+            self.assertFalse(dialog.workbench.import_button.isEnabled())
+            stage_preview.assert_not_called()
+
+            dialog.workbench._load_preview(
+                "clipboard",
+                "sample source",
+                [{
+                    "record_kind": "event",
+                    "description": "Smith rushes left for 5 yards",
+                    "quarter": 1,
+                }],
+            )
+            self.assertTrue(dialog.workbench.import_button.isEnabled())
+            stage_preview.assert_not_called()
+
+            dialog.workbench.import_button.click()
+
+            self.assertEqual(dialog.staged_batch_id, 123)
+            stage_preview.assert_called_once()
+            self.assertEqual(stage_preview.call_args.args[1:3], (1, 99))
+
     def test_source_context_records_are_not_normalized_as_unknown_plays(self):
         context = {
             "record_kind": "source_page_context",
