@@ -3791,12 +3791,12 @@ def _extract_action_sequence(
             text, start, end, next_start, participants=participants
         )
         # These are relationships to the preceding action, not the next verb.
-        if re.search(r"\\bpass\\s+incomplete\\s+intended\\s+for\\s*$", action_prefix, re.I):
+        if re.search(r"\bpass\s+incomplete\s+intended\s+for\s*$", action_prefix, re.I):
             role, side = "target", "offense"
         if (
             role == "interceptor"
-            and re.search(r"\\bintercept(?:ed|ion)\\s+by\\s*$", action_prefix, re.I)
-            and re.search(r"\\breturn(?:s|ed)?\\b", segment, re.I)
+            and re.search(r"\bintercept(?:ed|ion)\s+by\s*$", action_prefix, re.I)
+            and re.search(r"\breturn(?:s|ed)?\b", segment, re.I)
         ):
             role, side = "defensive_returner", "defense"
         intended_target_match = list(re.finditer(
@@ -4227,7 +4227,7 @@ def _infer_participant_role(
     # A completed pass explicitly directed to this player establishes the
     # receiver role even when the same clause also describes a later run.
     if re.search(
-        r"\\b(?:complete(?:d)?\\s+to|caught\\s+by|reception\\s+by)\\s*$",
+        r"\b(?:complete(?:d)?\s+to|caught\s+by|reception\s+by)\s*$",
         prefix,
         re.I,
     ):
