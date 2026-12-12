@@ -910,6 +910,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             [{
                 "description": "Box-score statistical sections; no chronological PBP.",
                 "event_type": "unknown",
+                "record_kind": "source_page_context",
                 "source_sections": sections,
             }],
             source_url="https://athletics.example.edu/football/boxscore",
