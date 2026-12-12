@@ -1027,7 +1027,7 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     if re.search(r"(?m)^\s*(?:team statistics|team stats)\s*$", lower):
         return "team_statistics", None
     if re.search(
-        r"team statistics report|total offense plays|penalties:?\\s*number[- ]yards|"
+        r"team statistics report|total offense plays|penalties:?\s*number[- ]yards|"
         r"third[- ]down conversions|fourth[- ]down conversions",
         lower,
     ):
