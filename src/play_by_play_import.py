@@ -24,7 +24,7 @@ from player_identity import (
 )
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
-from football_stat_catalog import STAT_BY_CODE
+from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 
 from play_by_play_core import (
     EVENT_ADMIN,
@@ -5385,22 +5385,10 @@ def map_source_stat_observations(
             f"{stat.label} is calculated from other statistics and cannot be imported as a direct credit."
         )
 
-    group_categories = {
-        "passing": {"Passing"},
-        "rushing": {"Rushing"},
-        "receiving": {"Receiving"},
-        "defense": {"Defense", "Coverage"},
-        "punting": {"Punting"},
-        "kick_returns": {"Returns"},
-        "punt_returns": {"Returns"},
-        "kicking": {"Kicking"},
-        "scoring": {"Scoring"},
-    }
-    expected_categories = group_categories.get(group)
-    if expected_categories and stat.category not in expected_categories:
+    if not stat_matches_scope_group(stat, scope, group):
         raise ValueError(
-            f"{stat.label} belongs to {stat.category}, which does not match "
-            f"the source's {group} stat group."
+            f"{stat.label} does not match the {scope}-scope {group or 'unspecified'} "
+            "source-stat group or is not a direct statistic."
         )
 
     with connection_factory() as connection:
