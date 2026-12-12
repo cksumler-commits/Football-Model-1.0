@@ -27,6 +27,8 @@ from roster_page_intelligence import RosterPageAnalyzer
 
 from bs4 import BeautifulSoup
 
+from roster_field_mapping import classify_player_fields
+
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -243,6 +245,7 @@ def normalize_position(position):
         "TE": "TE",
 
         "OFFENSIVE LINE": "OL",
+        "OFFENSIVE LINEMAN": "OL",
         "OL": "OL",
         "OFFENSIVE TACKLE": "OT",
         "OT": "OT",
@@ -253,6 +256,7 @@ def normalize_position(position):
         "C": "C",
 
         "DEFENSIVE LINE": "DL",
+        "DEFENSIVE LINEMAN": "DL",
         "DL": "DL",
         "DEFENSIVE END": "DE",
         "DE": "DE",
@@ -319,8 +323,17 @@ def normalize_position(position):
         "JACK": "JACK",
     }
 
+    if position in aliases:
+        return aliases[position]
+
+    # Some roster sources append abbreviations or measurements after
+    # the descriptive position label. Prefer the longest known prefix.
+    for label in sorted(aliases, key=len, reverse=True):
+        if position.startswith(label + " "):
+            return aliases[label]
+
     # Keep unfamiliar position labels rather than discarding them.
-    return aliases.get(position, position)
+    return position
     
 
 
@@ -584,8 +597,8 @@ def source_field_type(label):
             "playerweight", "wt", "playerwt",
         },
         "class_year": {
-            "yr", "academicstanding", "eligibilityyear",
-            "rosterclass", "studentclass", "academicclass",
+            "yr", "eligibilityyear", "rosterclass",
+            "studentclass", "academicclass",
             "yearincollege", "collegiateyear",
         },
         "experience": {
@@ -839,8 +852,9 @@ def store_source_field(
     )
     if getattr(interpretation, "status", "unrecognized") == "recognized":
         field = getattr(interpretation, "canonical_field", "") or field
-    else:
-        field = ""
+    # A direct, built-in source label remains authoritative when the
+    # contextual intelligence layer has no additional opinion. Only truly
+    # unknown labels should fall through to custom-field handling.
 
     if field:
         # Website-approved custom destinations are stored in custom_fields,
@@ -892,17 +906,28 @@ def store_source_field(
         elif field in {"first_name", "last_name"}:
             normalized_value = clean_text(value)
         elif field == "class_year":
-            normalized_value = clean_text(value).replace(".", "").strip()
-            aliases = {
-                "fr": "Freshman", "so": "Sophomore", "jr": "Junior",
-                "sr": "Senior", "gr": "Graduate", "5th": "Fifth Year", "5th year": "Fifth Year",
-                "rfr": "Redshirt Freshman",
-                "rso": "Redshirt Sophomore", "rjr": "Redshirt Junior",
-                "rsr": "Redshirt Senior",
-            }
-            normalized_value = aliases.get(normalized_value.casefold(), normalized_value)
+            normalized_value = normalize_class_year(value)
+            class_match = re.match(
+                r"^(?:R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)(.*)$",
+                value,
+                re.IGNORECASE,
+            )
+            if class_match and class_match.group(1).strip():
+                raw_fields["Class Metadata Remainder"] = class_match.group(1).strip()
         elif field == "position":
             normalized_value = normalize_position(value)
+            embedded_height = normalize_height(value)
+            if embedded_height != value and not clean_text(player.get("height", "")):
+                player["height"] = embedded_height
+                raw_fields["Embedded Height from Position"] = value
+            embedded_weight = re.search(
+                r"\b(\d{2,3})\s*(?:lbs?|pounds)\b",
+                value,
+                re.IGNORECASE,
+            )
+            if embedded_weight and not clean_text(player.get("weight", "")):
+                player["weight"] = embedded_weight.group(1)
+                raw_fields["Embedded Weight from Position"] = value
 
         raw_fields[label] = original_value
         current = clean_text(player.get(field, ""))
@@ -1133,6 +1158,83 @@ def normalize_height(value):
     return value
 
 
+def split_roster_name_and_number(value):
+    """Separate a leading jersey number from a player's displayed name."""
+    value = clean_text(value)
+    match = re.match(
+        r"^#?(\d{1,2})\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
+        value,
+    )
+    if match:
+        return clean_text(match.group(2)), match.group(1)
+    return value, ""
+
+
+def is_plausible_player_name(value):
+    """Reject table headings, navigation labels, and non-name row content."""
+    value = clean_text(value)
+    if not value or len(value) > 65 or any(char.isdigit() for char in value):
+        return False
+    if normalize_source_label(value) in {
+        "name", "player", "playername", "athlete", "roster",
+        "footballroster", "football", "rostername", "teamroster",
+        "number", "jersey", "position", "class", "height", "weight",
+    }:
+        return False
+    if ":" in value or "@" in value:
+        return False
+    return bool(re.fullmatch(
+        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
+        value,
+    ))
+
+
+def normalize_class_year(value):
+    """Normalize common football class-year labels."""
+    value = clean_text(value)
+    if not value:
+        return ""
+
+    labels = {
+        "fr": "Freshman", "fr.": "Freshman",
+        "r-fr": "Redshirt Freshman", "r-fr.": "Redshirt Freshman",
+        "rfr": "Redshirt Freshman", "rfr.": "Redshirt Freshman",
+        "so": "Sophomore", "so.": "Sophomore",
+        "r-so": "Redshirt Sophomore", "r-so.": "Redshirt Sophomore",
+        "rso": "Redshirt Sophomore", "rso.": "Redshirt Sophomore",
+        "jr": "Junior", "jr.": "Junior",
+        "r-jr": "Redshirt Junior", "r-jr.": "Redshirt Junior",
+        "rjr": "Redshirt Junior", "rjr.": "Redshirt Junior",
+        "sr": "Senior", "sr.": "Senior",
+        "r-sr": "Redshirt Senior", "r-sr.": "Redshirt Senior",
+        "rsr": "Redshirt Senior", "rsr.": "Redshirt Senior",
+        "gr": "Graduate", "gr.": "Graduate",
+        "graduate": "Graduate",
+        "5th": "Fifth Year", "5th year": "Fifth Year",
+        "fifth year": "Fifth Year",
+        "freshman": "Freshman", "sophomore": "Sophomore",
+        "junior": "Junior", "senior": "Senior",
+        "redshirt freshman": "Redshirt Freshman",
+        "redshirt sophomore": "Redshirt Sophomore",
+        "redshirt junior": "Redshirt Junior",
+        "redshirt senior": "Redshirt Senior",
+    }
+    normalized = value.casefold()
+    if normalized in labels:
+        return labels[normalized]
+
+    match = re.match(
+        r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?=\s|$)",
+        value,
+        re.IGNORECASE,
+    )
+    if match:
+        key = match.group(1).casefold()
+        return labels.get(key, labels.get(key.rstrip("."), match.group(1)))
+
+    return value
+
+
 def initialize_extracted_player(name=""):
     player = empty_player()
     player["name"] = clean_text(name)
@@ -1161,12 +1263,16 @@ def finalize_extracted_player(player):
 
     player.setdefault("raw_fields", {})
     player.setdefault("custom_fields", {})
+    player.setdefault("archived_fields", {})
+    player.setdefault("field_mappings", {})
     player.setdefault("source_headers", [])
     player.setdefault("raw_source_row", [])
     player.setdefault("warnings", [])
     player.setdefault("extraction_methods", [])
     player.setdefault("source_candidates", [])
     player.setdefault("source_conflicts", {})
+
+    classify_player_fields(player)
 
     if player.get("height"):
         player["height"] = normalize_height(player["height"])
@@ -1421,6 +1527,7 @@ class TableExtractor:
                         else values[name_index]
                     )
 
+                    name, leading_number = split_roster_name_and_number(name)
                     if not TableExtractor._valid_name(name):
                         continue
 
@@ -1468,6 +1575,17 @@ class TableExtractor:
                                 or None
                             ),
                         )
+
+                    # A jersey number may be embedded in the displayed
+                    # name by some roster layouts. Preserve the raw source row,
+                    # but keep the player-facing name and number separate.
+                    if leading_number:
+                        player["name"] = name
+                        first_name, last_name = split_name(name)
+                        player["first_name"] = first_name
+                        player["last_name"] = last_name
+                        if not clean_text(player.get("jersey_number", "")):
+                            player["jersey_number"] = leading_number
 
                     # Use a link in the row only if the name cell
                     # did not contain a profile link.
@@ -2799,7 +2917,7 @@ class PatternExtractor:
         "weight": ["weight", "wt"],
         "class_year": [
             "class", "year", "academic year",
-            "eligibility", "academic standing"
+            "eligibility"
         ],
         "experience": ["experience", "years played"],
         "hometown": ["hometown", "home town"],
@@ -2880,6 +2998,7 @@ class PatternExtractor:
         name = clean_text(
             anchor.get_text(" ", strip=True)
         )
+        name, leading_number = split_roster_name_and_number(name)
 
         if not cls.is_likely_name(name):
             return None
@@ -2915,6 +3034,8 @@ class PatternExtractor:
 
         if number:
             player["jersey_number"] = number.group(1)
+        elif leading_number:
+            player["jersey_number"] = leading_number
 
         for label, field in (
             (label, field)
@@ -2970,6 +3091,7 @@ class PatternExtractor:
             name = clean_text(
                 anchor.get_text(" ", strip=True)
             )
+            name, _leading_number = split_roster_name_and_number(name)
 
             if not cls.is_likely_name(name):
                 continue
@@ -3289,6 +3411,18 @@ class RosterEngine:
         )).rstrip("/")
 
     @staticmethod
+    def _name_only_identity_key(player):
+        """Name-level key used only for unique, incomplete cross-strategy matches."""
+        name = clean_text(player.get("name")).casefold()
+        name_key = re.sub(r"[^a-z0-9]", "", name)
+        record_type = clean_text(
+            player.get("record_type", "player")
+        ).casefold() or "player"
+        if not name_key:
+            return ""
+        return f"{record_type}|{name_key}"
+
+    @staticmethod
     def _no_profile_identity_key(player):
         """
         Conservative fallback identity for cross-strategy observations.
@@ -3384,6 +3518,7 @@ class RosterEngine:
         records = []
         profile_index = {}
         identity_index = {}
+        name_index = {}
 
         for candidate in candidates:
             method = candidate.get("method", "Unknown")
@@ -3410,6 +3545,7 @@ class RosterEngine:
 
                 profile = RosterEngine._profile_key(incoming)
                 identity = RosterEngine._no_profile_identity_key(incoming)
+                name_identity = RosterEngine._name_only_identity_key(incoming)
 
                 match_index = None
 
@@ -3445,6 +3581,33 @@ class RosterEngine:
                             match_index = existing_index
                             break
 
+                # Name-only matching is permitted only when the name is
+                # unique on this source page across all existing candidates
+                # and at least one observation omitted its jersey number.
+                # Ambiguous duplicate names and conflicting jersey numbers
+                # remain separate records for manual review.
+                if (
+                    match_index is None
+                    and name_identity
+                    and identity_scope
+                ):
+                    name_key = f"{identity_scope}|{name_identity}"
+                    same_name_indexes = name_index.get(name_key, [])
+                    if len(same_name_indexes) == 1:
+                        existing_index = same_name_indexes[0]
+                        existing = records[existing_index]
+                        existing_jersey = clean_text(
+                            existing.get("jersey_number", "")
+                        ).lstrip("#")
+                        incoming_jersey = clean_text(
+                            incoming.get("jersey_number", "")
+                        ).lstrip("#")
+                        if (
+                            existing.get("_candidate_id") != candidate_id
+                            and (not existing_jersey or not incoming_jersey)
+                        ):
+                            match_index = existing_index
+
                 if match_index is None:
                     incoming["_candidate_id"] = candidate_id
                     records.append(incoming)
@@ -3458,11 +3621,33 @@ class RosterEngine:
                         identity_index.setdefault(identity_key, []).append(
                             record_index
                         )
+
+                    if name_identity and identity_scope:
+                        name_key = f"{identity_scope}|{name_identity}"
+                        name_index.setdefault(name_key, []).append(record_index)
                 else:
                     RosterEngine._merge_observation(
                         records[match_index],
                         incoming,
                     )
+                    merged_record = records[match_index]
+                    merged_profile = RosterEngine._profile_key(merged_record)
+                    merged_identity = RosterEngine._no_profile_identity_key(
+                        merged_record
+                    )
+                    if merged_profile:
+                        profile_indexes = profile_index.setdefault(
+                            merged_profile, []
+                        )
+                        if match_index not in profile_indexes:
+                            profile_indexes.append(match_index)
+                    if merged_identity and identity_scope:
+                        merged_key = f"{identity_scope}|{merged_identity}"
+                        identity_indexes = identity_index.setdefault(
+                            merged_key, []
+                        )
+                        if match_index not in identity_indexes:
+                            identity_indexes.append(match_index)
 
         return records
 
@@ -3812,6 +3997,8 @@ class RosterDatabase:
         "warnings",
         "raw_fields",
         "custom_fields",
+        "field_mappings",
+        "archived_fields",
         "source_headers",
         "raw_source_row",
         "extraction_methods",
@@ -3827,6 +4014,8 @@ class RosterDatabase:
         "warnings": [],
         "raw_fields": {},
         "custom_fields": {},
+        "field_mappings": {},
+        "archived_fields": {},
         "source_headers": [],
         "raw_source_row": [],
         "extraction_methods": [],
@@ -3867,6 +4056,8 @@ class RosterDatabase:
         "source_row_index",
         "raw_fields",
         "custom_fields",
+        "field_mappings",
+        "archived_fields",
         "source_headers",
         "raw_source_row",
         "extraction_methods",
@@ -3949,6 +4140,8 @@ class RosterDatabase:
             source_row_index INTEGER,
             raw_fields TEXT,
             custom_fields TEXT,
+            field_mappings TEXT,
+            archived_fields TEXT,
             source_headers TEXT,
             raw_source_row TEXT,
             extraction_methods TEXT,
@@ -3992,6 +4185,8 @@ class RosterDatabase:
                 "source_row_index": "INTEGER",
                 "raw_fields": "TEXT",
                 "custom_fields": "TEXT",
+                "field_mappings": "TEXT",
+                "archived_fields": "TEXT",
                 "source_headers": "TEXT",
                 "raw_source_row": "TEXT",
                 "extraction_methods": "TEXT",
@@ -5141,6 +5336,9 @@ class RosterExtractorWindow(QMainWindow):
                         record[field] = default.copy()
 
                 record["record_type"] = record_type
+                record.setdefault("archived_fields", {})
+                record.setdefault("field_mappings", {})
+                classify_player_fields(record)
                 record.setdefault("staff_role", "")
                 record.setdefault("profile_url", "")
                 record.setdefault("source_row_index", None)

@@ -1,6 +1,7 @@
 """Desktop UI for importing and reconciling play-by-play sources."""
 
 import json
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -50,6 +51,8 @@ from play_by_play_import import (
     resolve_source_stat_observation_identity,
     ImportCancelledError,
     backfill_legacy_source_documents,
+    preview_legacy_source_document_compaction,
+    reclaim_compacted_source_storage,
 )
 
 
@@ -661,15 +664,178 @@ class _PlayByPlayReconciliationWorker(QObject):
         self.completed.emit(applied, errors)
 
 
+class _LegacyCompactionPreviewDialog(QDialog):
+    """Display a read-only compaction estimate with clipboard-friendly output."""
+
+    HEADERS = [
+        "Batch ID", "Source", "Created", "Records", "Reviews",
+        "Raw MB", "Normalized MB", "Proposed MB", "Total MB",
+        "Source Document ID",
+    ]
+
+    def __init__(self, candidates, parent=None):
+        super().__init__(parent)
+        self.candidates = list(candidates or [])
+        self.setWindowTitle("Eligible Legacy Imports — Read-only Preview")
+        self.resize(1260, 560)
+
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "This is a read-only estimate. No batches are selected and no data "
+            "is changed by viewing or copying this preview. Review the estimates, "
+            "then close this window to enter exact batch IDs."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        self.table = QTableWidget(len(self.candidates), len(self.HEADERS))
+        self.table.setHorizontalHeaderLabels(self.HEADERS)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSortingEnabled(False)
+        for row_index, item in enumerate(self.candidates):
+            values = [
+                item.get("batch_id"),
+                item.get("source_type"),
+                item.get("created_at"),
+                f'{int(item.get("record_count") or 0):,}',
+                f'{int(item.get("reconciliation_count") or 0):,}',
+                self._mb(item.get("raw_payload_bytes")),
+                self._mb(item.get("normalized_payload_bytes")),
+                self._mb(item.get("proposed_payload_bytes")),
+                self._mb(item.get("estimated_payload_bytes")),
+                item.get("source_document_id") if item.get("source_document_id") is not None else "—",
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value if value is not None else "—"))
+                if column in (0, 3, 4, 5, 6, 7, 8):
+                    cell.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                self.table.setItem(row_index, column, cell)
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table, 1)
+
+        total_bytes = sum(
+            int(item.get("estimated_payload_bytes") or 0)
+            for item in self.candidates
+        )
+        total_records = sum(
+            int(item.get("record_count") or 0)
+            for item in self.candidates
+        )
+        total_reviews = sum(
+            int(item.get("reconciliation_count") or 0)
+            for item in self.candidates
+        )
+        self.total_label = QLabel(
+            f"{len(self.candidates):,} eligible batches | "
+            f"{total_records:,} source records | {total_reviews:,} reviews | "
+            f"{self._mb(total_bytes)} MB estimated duplicated payload "
+            f"({total_bytes:,} bytes)"
+        )
+        self.total_label.setWordWrap(True)
+        layout.addWidget(self.total_label)
+
+        actions = QHBoxLayout()
+        copy_table = QPushButton("Copy Table (TSV)")
+        copy_table.setToolTip(
+            "Copy all rows and columns in a tab-separated format for pasting into a spreadsheet or chat."
+        )
+        copy_table.clicked.connect(self._copy_table)
+        actions.addWidget(copy_table)
+        copy_summary = QPushButton("Copy Summary")
+        copy_summary.clicked.connect(self._copy_summary)
+        actions.addWidget(copy_summary)
+        copy_image = QPushButton("Copy Preview Image")
+        copy_image.setToolTip(
+            "Copy an image of the preview window as currently displayed, ready to paste into chat."
+        )
+        copy_image.clicked.connect(self._copy_preview_image)
+        actions.addWidget(copy_image)
+        actions.addStretch()
+        close_button = QPushButton("Close Preview")
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        layout.addLayout(actions)
+
+    @staticmethod
+    def _mb(value):
+        return f"{int(value or 0) / (1024 * 1024):,.2f}"
+
+    def _table_text(self):
+        lines = ["\t".join(self.HEADERS)]
+        for item in self.candidates:
+            values = [
+                item.get("batch_id", ""),
+                item.get("source_type", ""),
+                item.get("created_at", ""),
+                item.get("record_count", 0),
+                item.get("reconciliation_count", 0),
+                f'{int(item.get("raw_payload_bytes") or 0):,}',
+                f'{int(item.get("normalized_payload_bytes") or 0):,}',
+                f'{int(item.get("proposed_payload_bytes") or 0):,}',
+                f'{int(item.get("estimated_payload_bytes") or 0):,}',
+                item.get("source_document_id") if item.get("source_document_id") is not None else "",
+            ]
+            lines.append("\t".join(str(value if value is not None else "") for value in values))
+        return "\n".join(lines)
+
+    def _copy_table(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self._table_text())
+        QMessageBox.information(
+            self, "Preview Copied",
+            "The complete preview table has been copied as tab-separated text. "
+            "You can paste it into a spreadsheet, document, or chat.",
+        )
+
+    def _copy_preview_image(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setPixmap(self.grab())
+        QMessageBox.information(
+            self, "Preview Image Copied",
+            "An image of the preview window has been copied. Paste it into your message. "
+            "For the complete dataset, use Copy Table (TSV).",
+        )
+
+
+    def _copy_summary(self):
+        from PySide6.QtWidgets import QApplication
+        total_bytes = sum(
+            int(item.get("estimated_payload_bytes") or 0)
+            for item in self.candidates
+        )
+        lines = [
+            "Eligible legacy PBP import preview (read-only)",
+            f"Batches: {len(self.candidates):,}",
+            f"Estimated duplicated payload: {self._mb(total_bytes)} MB ({total_bytes:,} bytes)",
+            "",
+            self._table_text(),
+            "",
+            "No batches were selected or modified by generating this preview.",
+        ]
+        QApplication.clipboard().setText("\n".join(lines))
+        QMessageBox.information(
+            self, "Preview Summary Copied",
+            "The summary and full batch breakdown have been copied to your clipboard.",
+        )
+
+
 class _SourceArchiveMaintenanceWorker(QObject):
     progress = Signal(str)
     completed = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, connection_factory, organization_id):
+    def __init__(self, connection_factory, organization_id, batch_ids):
         super().__init__()
         self.connection_factory = connection_factory
         self.organization_id = organization_id
+        self.batch_ids = list(batch_ids)
+        self.cancel_event = threading.Event()
 
     def _report_progress(self, totals, batch_id):
         self.progress.emit(
@@ -685,13 +851,20 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "original_bytes": 0,
             "compressed_bytes": 0,
             "batches_skipped_no_source_document": 0,
+            "storage_tables_rewritten": [],
+            "storage_bytes_reclaimed": 0,
+            "storage_reclamation_skipped_reason": "",
             "cancelled": False,
         }
         try:
             self.progress.emit(
                 "Creating and verifying a fresh database backup before compaction..."
             )
-            backup_success, backup_message = create_backup()
+            backup_success, backup_message = create_backup(self.cancel_event)
+            if self.cancel_event.is_set():
+                totals["cancelled"] = True
+                self.completed.emit(totals)
+                return
             if not backup_success:
                 raise RuntimeError(
                     "Source compaction was not started because the required "
@@ -699,28 +872,74 @@ class _SourceArchiveMaintenanceWorker(QObject):
                     + str(backup_message or "Backup verification failed.")
                 )
             self.progress.emit(
-                "Database backup verified. Starting bounded source compaction..."
+                "Database backup verified. Compacting only the batches you selected..."
             )
-            while True:
-                result = backfill_legacy_source_documents(
-                    self.connection_factory,
-                    batch_limit=5,
-                    record_page_size=50,
-                    progress_callback=self._report_progress,
-                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
-                    organization_id=self.organization_id,
-                )
-                for key in (
-                    "batches_processed", "records_compacted",
-                    "documents_archived", "original_bytes", "compressed_bytes",
-                    "batches_skipped_no_source_document",
-                ):
-                    totals[key] += int(result.get(key) or 0)
-                if result.get("cancelled"):
-                    totals["cancelled"] = True
-                    break
-                if result.get("batches_processed", 0) < 5:
-                    break
+            result = backfill_legacy_source_documents(
+                self.connection_factory,
+                batch_limit=min(len(self.batch_ids), 25),
+                record_page_size=50,
+                progress_callback=self._report_progress,
+                cancel_callback=lambda: (
+                    self.cancel_event.is_set()
+                    or QThread.currentThread().isInterruptionRequested()
+                ),
+                organization_id=self.organization_id,
+                batch_ids=self.batch_ids,
+            )
+            for key in (
+                "batches_processed", "records_compacted",
+                "documents_archived", "original_bytes", "compressed_bytes",
+                "batches_skipped_no_source_document",
+            ):
+                totals[key] += int(result.get(key) or 0)
+            totals["cancelled"] = bool(result.get("cancelled"))
+            if not totals["cancelled"]:
+                try:
+                    remaining = preview_legacy_source_document_compaction(
+                        self.connection_factory,
+                        self.organization_id,
+                        limit=1,
+                    )
+                    if remaining:
+                        totals["storage_reclamation_skipped_reason"] = (
+                            "More eligible legacy batches remain. Complete their "
+                            "logical compaction before reclaiming PostgreSQL storage."
+                        )
+                    else:
+                        self.progress.emit(
+                            "All eligible legacy batches are compacted. Verifying "
+                            "remaining source fields and available disk space before "
+                            "reclaiming PostgreSQL storage..."
+                        )
+                        storage_result = reclaim_compacted_source_storage(
+                            self.connection_factory,
+                            organization_id=self.organization_id,
+                            progress_callback=self.progress.emit,
+                            cancel_callback=lambda: (
+                                self.cancel_event.is_set()
+                                or QThread.currentThread().isInterruptionRequested()
+                            ),
+                        )
+                        totals["storage_tables_rewritten"] = (
+                            storage_result.get("tables_rewritten", [])
+                        )
+                        totals["storage_bytes_reclaimed"] = int(
+                            storage_result.get("bytes_reclaimed") or 0
+                        )
+                        totals["cancelled"] = bool(
+                            storage_result.get("cancelled")
+                        )
+                        if storage_result.get("error"):
+                            totals["storage_reclamation_skipped_reason"] = str(
+                                storage_result["error"]
+                            )
+                except Exception as storage_error:
+                    # Logical compaction is already committed. A failed or
+                    # unsafe physical rewrite must not misreport that work
+                    # as failed or roll it back.
+                    totals["storage_reclamation_skipped_reason"] = str(
+                        storage_error
+                    )
             self.completed.emit(totals)
         except Exception as error:
             self.failed.emit(str(error))
@@ -811,14 +1030,70 @@ class PlayByPlayImportDialog(QDialog):
                 "before compacting older sources.",
             )
             return
+        try:
+            candidates = preview_legacy_source_document_compaction(
+                self.get_connection, self.organization_id, limit=100,
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Could Not Preview Compaction",
+                f"No data was changed. The eligible import list could not be read.\n\n{error}",
+            )
+            return
+        if not candidates:
+            QMessageBox.information(
+                self, "Nothing to Compact",
+                "No eligible legacy imports were found for this organization.",
+            )
+            return
+
+        preview_dialog = _LegacyCompactionPreviewDialog(candidates, self)
+        preview_dialog.exec()
+        selected_text, accepted = QInputDialog.getText(
+            self, "Select Import Batches",
+            "Batch IDs to compact (comma or space separated):",
+        )
+        if not accepted:
+            return
+        try:
+            selected_ids = sorted({
+                int(value) for value in selected_text.replace(",", " ").split()
+            })
+        except ValueError:
+            QMessageBox.warning(
+                self, "Invalid Batch IDs",
+                "Enter positive numeric batch IDs separated by commas or spaces.",
+            )
+            return
+        eligible_ids = {int(item["batch_id"]) for item in candidates}
+        if not selected_ids or any(value <= 0 or value not in eligible_ids for value in selected_ids):
+            QMessageBox.warning(
+                self, "Invalid Batch Selection",
+                "Choose one or more IDs from the eligible-batch preview. No data was changed.",
+            )
+            return
+        if len(selected_ids) > 25:
+            QMessageBox.warning(
+                self, "Too Many Batches",
+                "Select no more than 25 batches at a time.",
+            )
+            return
+
         answer = QMessageBox.question(
             self,
             "Confirm Source Compaction",
             "This operation first creates a fresh database backup and verifies "
-            "that the backup can be read. Compaction will not start if backup "
-            "creation or verification fails. Existing backups are never deleted.\n\n"
-            "Legacy imports are then processed in small, recoverable batches. "
-            "Continue?",
+            "that the backup can be read. Existing backups are never deleted.\n\n"
+            "Only these selected batches will be compacted: "
+            + ", ".join(str(value) for value in selected_ids)
+            + ". Original source documents are archived and verified before "
+            "duplicate event-level copies are removed. If this completes all "
+            "eligible legacy batches, PostgreSQL will then run VACUUM FULL on "
+            "the affected tables to reclaim disk space. That final step locks "
+            "each entire table (including other organizations' rows), needs "
+            "temporary free disk space, and may take several minutes. Do not "
+            "run another app instance or database work during that step. "
+            "Cancellation is checked between table rewrites. Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -832,7 +1107,7 @@ class PlayByPlayImportDialog(QDialog):
         )
         self._archive_thread = QThread(self)
         self._archive_worker = _SourceArchiveMaintenanceWorker(
-            self.get_connection, self.organization_id
+            self.get_connection, self.organization_id, selected_ids
         )
         self._archive_worker.moveToThread(self._archive_thread)
         self._archive_thread.started.connect(self._archive_worker.run)
@@ -852,29 +1127,61 @@ class PlayByPlayImportDialog(QDialog):
 
     def _cancel_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
+            if self._archive_worker is not None:
+                self._archive_worker.cancel_event.set()
             self._archive_thread.requestInterruption()
             self.archive_status_label.setText(
-                "Cancellation requested; the current import batch will finish safely first."
+                "Cancellation requested; the active batch or table rewrite will finish safely before stopping."
             )
 
     def _source_archive_maintenance_completed(self, totals):
-        self.archive_status_label.setText(
+        reclaimed_bytes = int(totals.get("storage_bytes_reclaimed") or 0)
+        rewritten_tables = totals.get("storage_tables_rewritten") or []
+        skipped_reason = str(
+            totals.get("storage_reclamation_skipped_reason") or ""
+        ).strip()
+        summary = (
             f"Compacted {totals['records_compacted']:,} event records across "
             f"{totals['batches_processed']:,} imports. "
             f"Archived {totals['documents_archived']:,} source documents. "
             f"Skipped {totals.get('batches_skipped_no_source_document', 0):,} "
             "imports without a recoverable document snapshot; their evidence was left untouched."
         )
+        if rewritten_tables:
+            summary += (
+                f" Rewrote {len(rewritten_tables)} PostgreSQL tables and "
+                f"reclaimed approximately {reclaimed_bytes / (1024 ** 3):.2f} GB."
+            )
+        if skipped_reason:
+            summary += " Physical storage reclamation stopped or was skipped: " + skipped_reason
+        self.archive_status_label.setText(summary)
         if totals.get("cancelled"):
             QMessageBox.information(
                 self, "Source Compaction Paused",
-                "Completed batches were safely committed. Run compaction again to continue.",
+                "Completed batches and any completed table rewrites remain committed. "
+                "Run compaction again to continue. " + (
+                    f"Tables already rewritten: {', '.join(rewritten_tables)}."
+                    if rewritten_tables else ""
+                ),
+            )
+        elif skipped_reason:
+            QMessageBox.warning(
+                self, "Logical Compaction Complete — Storage Reclamation Skipped",
+                "Legacy source payloads were compacted and original source snapshots "
+                "remain archived. PostgreSQL did not rewrite its tables.\n\n"
+                + skipped_reason,
             )
         else:
             QMessageBox.information(
                 self, "Source Compaction Complete",
                 "Legacy source payloads have been compacted. Original source snapshots "
-                "remain available in the compressed archive.",
+                "remain available in the compressed archive. "
+                + (
+                    f"PostgreSQL reclaimed approximately {reclaimed_bytes / (1024 ** 3):.2f} GB "
+                    f"across {len(rewritten_tables)} tables."
+                    if rewritten_tables else
+                    "No physical storage rewrite was necessary."
+                ),
             )
 
     def _source_archive_maintenance_failed(self, message):
@@ -900,15 +1207,15 @@ class PlayByPlayImportDialog(QDialog):
         ))
 
         archive_row = QHBoxLayout()
-        self.archive_maintenance_button = QPushButton("Compact Existing Source Imports")
+        self.archive_maintenance_button = QPushButton("Review / Compact Existing Imports")
         self.archive_maintenance_button.setToolTip(
-            "Safely archive and compact older PBP imports in small background batches."
+            "Preview eligible legacy imports, choose exact batch IDs, archive and compact them, then reclaim PostgreSQL storage only when all eligible batches are complete."
         )
         self.archive_maintenance_button.clicked.connect(
             self._start_source_archive_maintenance
         )
         archive_row.addWidget(self.archive_maintenance_button)
-        self.cancel_archive_button = QPushButton("Cancel Compaction")
+        self.cancel_archive_button = QPushButton("Cancel Maintenance")
         self.cancel_archive_button.setEnabled(False)
         self.cancel_archive_button.clicked.connect(
             self._cancel_source_archive_maintenance
@@ -1296,7 +1603,7 @@ class PlayByPlayImportDialog(QDialog):
         self.status_label.setText("Import failed; no review batch was completed.")
         QMessageBox.critical(
             self, "Play-by-Play Import Error",
-            f"Could not stage this source.\\n\\n{message}",
+            f"Could not stage this source.\n\n{message}",
         )
 
     def _on_import_cancelled(self):
@@ -1491,7 +1798,7 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(
                 self, "Review Error",
-                f"Could not load reconciliation items.\\n\\n{error}",
+                f"Could not load reconciliation items.\n\n{error}",
             )
 
     def _selected_source_stat_ids(self):
@@ -1655,7 +1962,7 @@ class PlayByPlayImportDialog(QDialog):
         self.refresh_review()
         summary = f"{applied} source-stat observation(s) {decision}."
         if errors:
-            summary += "\\n\\nNot applied:\\n" + "\\n".join(errors[:12])
+            summary += "\n\nNot applied:\n" + "\n".join(errors[:12])
             QMessageBox.warning(self, "Source Statistics Review", summary)
         else:
             self.status_label.setText(summary)
@@ -1847,7 +2154,7 @@ class PlayByPlayImportDialog(QDialog):
         if errors:
             QMessageBox.warning(
                 self, "Some Items Need More Review",
-                "\\n\\n".join(errors[:5]),
+                "\n\n".join(errors[:5]),
             )
 
     def _on_review_thread_finished(self):
@@ -2151,7 +2458,7 @@ class PlayByPlayImportDialog(QDialog):
             except Exception as error:
                 QMessageBox.warning(
                     self, "Split Correction Error",
-                    f"Could not parse the separate play rows.\\n\\n{error}",
+                    f"Could not parse the separate play rows.\n\n{error}",
                 )
                 return
             if len(corrected_event) < 2:
@@ -2229,5 +2536,5 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.warning(
                 self, "Correction Not Applied",
-                f"This item still needs a valid correction.\\n\\n{error}",
+                f"This item still needs a valid correction.\n\n{error}",
             )

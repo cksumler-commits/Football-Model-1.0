@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import re
+import shutil
 import zlib
 from pathlib import Path
 from typing import Any, Mapping
@@ -5352,6 +5353,84 @@ def _mark_source_document_preserved_if_batch_reviewed(cur, organization_id, batc
     return cur.rowcount == 1
 
 
+def preview_legacy_source_document_compaction(
+    connection_factory,
+    organization_id: int,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Return organization-scoped, read-only estimates for eligible legacy imports."""
+    safe_limit = max(1, min(int(limit), 500))
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                WITH eligible_batches AS (
+                    SELECT id, source_type, created_at, source_document_id
+                    FROM play_import_batches
+                    WHERE organization_id = %s
+                      AND source_document_id IS NULL
+                      AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                      AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
+                ),
+                source_sizes AS (
+                    SELECT
+                        sr.import_batch_id,
+                        COUNT(*) AS record_count,
+                        COALESCE(SUM(pg_column_size(sr.raw_payload)), 0) AS raw_bytes,
+                        COALESCE(SUM(pg_column_size(sr.normalized_payload)), 0) AS normalized_bytes
+                    FROM play_import_source_records sr
+                    JOIN eligible_batches eb ON eb.id = sr.import_batch_id
+                    GROUP BY sr.import_batch_id
+                ),
+                reconciliation_sizes AS (
+                    SELECT
+                        r.import_batch_id,
+                        COUNT(*) AS reconciliation_count,
+                        COALESCE(SUM(pg_column_size(r.proposed_payload)), 0) AS proposed_bytes
+                    FROM play_import_reconciliations r
+                    JOIN eligible_batches eb ON eb.id = r.import_batch_id
+                    GROUP BY r.import_batch_id
+                )
+                SELECT
+                    b.id,
+                    b.source_type,
+                    b.created_at,
+                    COALESCE(s.record_count, 0),
+                    COALESCE(r.reconciliation_count, 0),
+                    COALESCE(s.raw_bytes, 0),
+                    COALESCE(s.normalized_bytes, 0),
+                    COALESCE(r.proposed_bytes, 0),
+                    b.source_document_id
+                FROM eligible_batches b
+                LEFT JOIN source_sizes s ON s.import_batch_id = b.id
+                LEFT JOIN reconciliation_sizes r ON r.import_batch_id = b.id
+                ORDER BY
+                    COALESCE(s.raw_bytes, 0)
+                    + COALESCE(s.normalized_bytes, 0)
+                    + COALESCE(r.proposed_bytes, 0) DESC,
+                    b.id
+                LIMIT %s
+                """,
+                (organization_id, safe_limit),
+            )
+            rows = cur.fetchall()
+    return [
+        {
+            "batch_id": row[0],
+            "source_type": row[1],
+            "created_at": row[2],
+            "record_count": int(row[3] or 0),
+            "reconciliation_count": int(row[4] or 0),
+            "raw_payload_bytes": int(row[5] or 0),
+            "normalized_payload_bytes": int(row[6] or 0),
+            "proposed_payload_bytes": int(row[7] or 0),
+            "source_document_id": row[8],
+            "estimated_payload_bytes": sum(int(value or 0) for value in row[5:8]),
+        }
+        for row in rows
+    ]
+
+
 def backfill_legacy_source_documents(
     connection_factory,
     batch_limit: int = 5,
@@ -5359,8 +5438,12 @@ def backfill_legacy_source_documents(
     progress_callback=None,
     cancel_callback=None,
     organization_id: int | None = None,
+    batch_ids: Iterable[int] | None = None,
 ) -> dict[str, int | bool]:
-    """Compact legacy PBP payloads in bounded transactions, one import batch at a time.
+    """Compact selected legacy PBP batches in bounded transactions.
+
+    When batch_ids is supplied, only those organization-owned eligible batches
+    may be processed. The default remains available to existing maintenance callers.
 
     Legacy source records are scanned in bounded pages to reconstruct every
     distinct document-level representation. Event rows are then rewritten in
@@ -5369,6 +5452,17 @@ def backfill_legacy_source_documents(
     """
     safe_batch_limit = max(1, min(int(batch_limit), 25))
     safe_page_size = max(1, min(int(record_page_size), 200))
+    selected_batch_ids = None
+    if batch_ids is not None:
+        try:
+            selected_batch_ids = sorted({int(value) for value in batch_ids})
+        except (TypeError, ValueError) as error:
+            raise ValueError("Batch IDs must be positive integers.") from error
+        if not selected_batch_ids or any(value <= 0 for value in selected_batch_ids):
+            raise ValueError("Select at least one valid positive batch ID.")
+        if len(selected_batch_ids) > 25:
+            raise ValueError("Select no more than 25 import batches at a time.")
+        safe_batch_limit = len(selected_batch_ids)
     totals = {
         "batches_processed": 0,
         "records_compacted": 0,
@@ -5388,12 +5482,26 @@ def backfill_legacy_source_documents(
                   AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
                   AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
                   AND (%s::integer IS NULL OR organization_id = %s)
+                  AND (%s::integer[] IS NULL OR id = ANY(%s::integer[]))
                 ORDER BY id
                 LIMIT %s
                 """,
-                (organization_id, organization_id, safe_batch_limit),
+                (
+                    organization_id, organization_id,
+                    selected_batch_ids, selected_batch_ids,
+                    safe_batch_limit,
+                ),
             )
             batches = cur.fetchall()
+            if selected_batch_ids is not None:
+                eligible_ids = {int(row[0]) for row in batches}
+                missing_or_ineligible = sorted(set(selected_batch_ids) - eligible_ids)
+                if missing_or_ineligible:
+                    raise ValueError(
+                        "These selected batches are not eligible for compaction "
+                        "in the active organization: "
+                        + ", ".join(str(value) for value in missing_or_ineligible)
+                    )
 
     for batch_id, organization_id, source_type in batches:
         if callable(cancel_callback) and cancel_callback():
@@ -5707,6 +5815,200 @@ def backfill_legacy_source_documents(
             totals["cancelled"] = True
             break
     return totals
+
+
+
+def reclaim_compacted_source_storage(
+    connection_factory,
+    organization_id: int | None = None,
+    progress_callback=None,
+    cancel_callback=None,
+) -> dict[str, Any]:
+    """Physically reclaim PostgreSQL space after source payload compaction.
+
+    This operation is intentionally separate from logical compaction. VACUUM
+    FULL rewrites each affected table, takes an ACCESS EXCLUSIVE lock, and
+    needs additional free disk space. It is only started after the selected
+    organization's legacy source fields have been removed and a fresh backup
+    has already been verified by the maintenance workflow.
+    """
+    document_fields = list(_SOURCE_DOCUMENT_RECORD_FIELDS)
+    totals: dict[str, Any] = {
+        "tables_rewritten": [],
+        "bytes_before": 0,
+        "bytes_after": 0,
+        "bytes_reclaimed": 0,
+        "cancelled": False,
+    }
+    table_names = (
+        "play_import_source_records",
+        "play_import_reconciliations",
+        "play_actions",
+    )
+
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_import_batches
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND source_document_id IS NULL
+                  AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                  AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
+                """,
+                (organization_id, organization_id),
+            )
+            pending_batches = int(cur.fetchone()[0] or 0)
+            if pending_batches:
+                raise RuntimeError(
+                    f"Storage reclamation was stopped: {pending_batches:,} "
+                    "legacy import batch(es) still need source compaction."
+                )
+
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_import_source_records
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND (
+                      COALESCE(raw_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(normalized_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(raw_payload, '{}'::jsonb) ? 'raw_payload'
+                      OR COALESCE(normalized_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
+                """,
+                (organization_id, organization_id, document_fields, document_fields),
+            )
+            remaining_source_records = int(cur.fetchone()[0] or 0)
+
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_import_reconciliations
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND (
+                      COALESCE(proposed_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(proposed_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
+                """,
+                (organization_id, organization_id, document_fields),
+            )
+            remaining_reconciliations = int(cur.fetchone()[0] or 0)
+
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_actions
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND (
+                      COALESCE(source_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(source_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
+                """,
+                (organization_id, organization_id, document_fields),
+            )
+            remaining_actions = int(cur.fetchone()[0] or 0)
+
+            if any((
+                remaining_source_records,
+                remaining_reconciliations,
+                remaining_actions,
+            )):
+                raise RuntimeError(
+                    "Storage reclamation was stopped because oversized source "
+                    "fields remain in legacy records "
+                    f"(source records: {remaining_source_records:,}; "
+                    f"reconciliation proposals: {remaining_reconciliations:,}; "
+                    f"play actions: {remaining_actions:,}). "
+                    "The source archive compaction must finish first."
+                )
+
+            cur.execute(
+                """
+                SELECT c.relname,
+                       pg_total_relation_size(c.oid),
+                       CASE
+                           WHEN c.reltablespace = 0
+                           THEN current_setting('data_directory')
+                           ELSE pg_tablespace_location(c.reltablespace)
+                       END AS storage_path
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relname = ANY(%s::text[])
+                  AND c.relkind = 'r'
+                ORDER BY pg_total_relation_size(c.oid) DESC
+                """,
+                (list(table_names),),
+            )
+            relation_rows = cur.fetchall()
+
+    found_tables = {row[0] for row in relation_rows}
+    missing_tables = set(table_names) - found_tables
+    if missing_tables:
+        raise RuntimeError(
+            "Storage reclamation could not verify required tables: "
+            + ", ".join(sorted(missing_tables))
+        )
+
+    # VACUUM FULL rewrites one relation at a time. Require enough free space
+    # on each relation's actual tablespace volume for its largest rewrite.
+    for table_name, relation_bytes, storage_path in relation_rows:
+        disk = shutil.disk_usage(storage_path)
+        safety_margin = max(256 * 1024 * 1024, int(relation_bytes * 0.15))
+        required_free = int(relation_bytes) + safety_margin
+        if disk.free < required_free:
+            raise RuntimeError(
+                f"Storage reclamation was not started: {table_name} is "
+                f"{relation_bytes / (1024 ** 3):.2f} GB and its storage volume "
+                f"has only {disk.free / (1024 ** 3):.2f} GB free. "
+                f"At least {required_free / (1024 ** 3):.2f} GB free is "
+                "required for a safe table rewrite."
+            )
+        totals["bytes_before"] += int(relation_bytes)
+
+    for table_name, _relation_bytes, _storage_path in relation_rows:
+        if callable(cancel_callback) and cancel_callback():
+            totals["cancelled"] = True
+            break
+        if callable(progress_callback):
+            progress_callback(
+                f"Reclaiming PostgreSQL storage: rewriting {table_name}. "
+                "This table is temporarily locked; do not close the application."
+            )
+        try:
+            # VACUUM cannot run inside a transaction block. Use a dedicated,
+            # autocommit connection and fixed allow-listed identifiers.
+            with connection_factory() as connection:
+                connection.autocommit = True
+                with connection.cursor() as cur:
+                    # Fail rather than wait indefinitely behind another open view.
+                    cur.execute("SET lock_timeout = '30s'")
+                    cur.execute(f"VACUUM (FULL, ANALYZE) public.{table_name}")
+                    cur.execute(
+                        "SELECT pg_total_relation_size(%s::regclass)",
+                        (f"public.{table_name}",),
+                    )
+                    after_bytes = int(cur.fetchone()[0] or 0)
+            totals["tables_rewritten"].append(table_name)
+            totals["bytes_after"] += after_bytes
+        except Exception as error:
+            totals["error"] = (
+                f"Storage reclamation stopped while rewriting {table_name}: {error}"
+            )
+            break
+
+    if (
+        not totals["cancelled"]
+        and not totals.get("error")
+        and len(totals["tables_rewritten"]) == len(relation_rows)
+    ):
+        totals["bytes_reclaimed"] = max(
+            0, totals["bytes_before"] - totals["bytes_after"]
+        )
+    return totals
+
 
 
 def purge_expired_source_documents(

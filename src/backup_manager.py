@@ -1,5 +1,6 @@
 import os
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -14,9 +15,14 @@ PG_RESTORE = PG_BIN / "pg_restore.exe"
 
 # Store backups outside the project
 BACKUP_FOLDER = Path.home() / "FootballIntelligenceBackups"
+BACKUP_TIMEOUT_SECONDS = max(
+    300, int(os.getenv("FOOTBALL_MODEL_BACKUP_TIMEOUT_SECONDS", "1800"))
+)
 
 
-def _create_verified_database_backup(database_settings, filename_prefix, timestamp):
+def _create_verified_database_backup(
+    database_settings, filename_prefix, timestamp, cancel_event=None
+):
     temporary_file = None
     try:
         BACKUP_FOLDER.mkdir(parents=True, exist_ok=True)
@@ -36,15 +42,42 @@ def _create_verified_database_backup(database_settings, filename_prefix, timesta
             "-f", str(temporary_file),
             "-w",
         ]
-        dump_result = subprocess.run(
+        dump_process = subprocess.Popen(
             dump_command,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=1800,
             env=process_environment,
         )
-        if dump_result.returncode != 0:
-            raise RuntimeError(dump_result.stderr or "pg_dump failed.")
+        deadline = time.monotonic() + BACKUP_TIMEOUT_SECONDS
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                dump_process.kill()
+                _stdout, stderr = dump_process.communicate()
+                raise RuntimeError(
+                    "Backup cancelled because the application is closing."
+                    + (f"\\n{stderr.strip()}" if stderr and stderr.strip() else "")
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                dump_process.kill()
+                _stdout, stderr = dump_process.communicate()
+                raise RuntimeError(
+                    f"pg_dump exceeded its {BACKUP_TIMEOUT_SECONDS}-second time limit."
+                    + (f"\\n{stderr.strip()}" if stderr and stderr.strip() else "")
+                )
+            try:
+                _stdout, dump_stderr = dump_process.communicate(
+                    timeout=min(0.1, remaining)
+                )
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if dump_process.returncode != 0:
+            raise RuntimeError(
+                dump_stderr.strip()
+                or f"pg_dump exited with code {dump_process.returncode}."
+            )
 
         if not temporary_file.exists() or temporary_file.stat().st_size == 0:
             raise RuntimeError("The backup file is missing or empty.")
@@ -67,10 +100,11 @@ def _create_verified_database_backup(database_settings, filename_prefix, timesta
         message = f"Verified {database_settings['dbname']} backup created:\n{final_file}"
         return True, message
     except Exception as error:
-        record_exception(
-            f"PostgreSQL backup failed for {database_settings.get('dbname', 'unknown database')}",
-            error,
-        )
+        if cancel_event is None or not cancel_event.is_set():
+            record_exception(
+                f"PostgreSQL backup failed for {database_settings.get('dbname', 'unknown database')}",
+                error,
+            )
         if temporary_file is not None:
             try:
                 temporary_file.unlink(missing_ok=True)
@@ -95,7 +129,7 @@ def _intelligence_database_settings():
     }
 
 
-def create_backup():
+def create_backup(cancel_event=None):
     try:
         if not PG_DUMP.exists():
             return False, f"pg_dump was not found:\n{PG_DUMP}"
@@ -108,7 +142,7 @@ def create_backup():
 
         results = [
             _create_verified_database_backup(
-                desktop_settings, "football_model", timestamp
+                desktop_settings, "football_model", timestamp, cancel_event
             )
         ]
         if intelligence_settings:
@@ -124,6 +158,7 @@ def create_backup():
                         intelligence_settings,
                         "roster_intelligence",
                         timestamp,
+                        cancel_event,
                     )
                 )
 
