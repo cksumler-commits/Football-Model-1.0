@@ -436,21 +436,30 @@ def parse_clipboard_text(text: str, cancel_callback=None) -> list[dict[str, Any]
 _WEBSITE_PROVIDER_FAMILIES = {
     "sidearm": {
         "label": "SIDEARM Sports",
+        "kind": "website_platform",
         "domains": ("sidearmsports.com",),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
             "statcollector.sidearmsports.com", "sidearm sports",
         ),
     },
+    "prestosports": {
+        "label": "PrestoSports",
+        "kind": "website_platform",
+        "domains": ("prestosports.com", "prestostats.com"),
+        "signatures": ("presto sports", "prestoweb", "prestosports"),
+    },
+    "wmt_digital": {
+        "label": "WMT Digital",
+        "kind": "website_platform",
+        "domains": ("wmt.digital",),
+        "signatures": ("wmt digital", "astra cms", "wmt.digital"),
+    },
     "statbroadcast": {
         "label": "StatBroadcast",
+        "kind": "live_stats_feed",
         "domains": ("statbroadcast.com",),
         "signatures": ("statbroadcast", "stat broadcast", "statbroadcast.php"),
-    },
-    "genius_sports": {
-        "label": "Genius Sports",
-        "domains": ("geniussports.com",),
-        "signatures": ("genius sports", "geniussports", "geniuslive"),
     },
 }
 
@@ -506,6 +515,7 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
         return {
             "provider_family": "unknown",
             "provider_label": "Unknown website provider",
+            "provider_kind": "unknown",
             "confidence": 0.0,
             "evidence": [],
             "candidate_scores": scores,
@@ -517,6 +527,7 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
     return {
         "provider_family": best_family,
         "provider_label": _WEBSITE_PROVIDER_FAMILIES[best_family]["label"],
+        "provider_kind": _WEBSITE_PROVIDER_FAMILIES[best_family]["kind"],
         "confidence": round(confidence, 2),
         "evidence": evidence[best_family],
         "candidate_scores": scores,
@@ -649,6 +660,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             record["extraction_status"] = "extracted"
             record["source_provider_family"] = provider["provider_family"]
             record["source_provider_label"] = provider["provider_label"]
+            record["source_provider_kind"] = provider["provider_kind"]
             record["source_provider_confidence"] = provider["confidence"]
             record.update(context)
             if len(records) == table_record_start:
@@ -698,6 +710,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         record["source_html"] = html or ""
         record["source_provider_family"] = provider["provider_family"]
         record["source_provider_label"] = provider["provider_label"]
+        record["source_provider_kind"] = provider["provider_kind"]
         record["source_provider_confidence"] = provider["confidence"]
     return report
 
