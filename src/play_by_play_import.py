@@ -3222,7 +3222,7 @@ def _analyze_pbp_sentence(
     )
 
     spots = list(re.finditer(
-        r"\b(?:at|to)\s+(?:the\s+)?([A-Z]{2,5}\s*\\d{1,2})\b",
+        r"\b(?:at|to)\s+(?:the\s+)?([A-Z]{2,5}\s*\d{1,2})\b",
         text,
         re.I,
     ))
