@@ -83,6 +83,9 @@ class _PbpPreviewExtractionWorker(QObject):
 
 
 class PbpWorkbenchWidget(QWidget):
+    preview_updated = Signal(object)
+    import_requested = Signal(object)
+
     PAGES = [
         ("Overview", "Overview"),
         ("Plays", "Plays"),
@@ -173,6 +176,7 @@ class PbpWorkbenchWidget(QWidget):
         footer.addStretch()
         self.import_button = QPushButton("Connect / Import to Football Model")
         self.import_button.setEnabled(False)
+        self.import_button.clicked.connect(self._request_import)
         self.import_button.setToolTip(
             "System import is intentionally disabled until the reviewed preview is connected "
             "to the existing reconciliation workflow."
@@ -418,7 +422,17 @@ class PbpWorkbenchWidget(QWidget):
         self._populate_intelligence()
         self.source_text.setPlainText(self._source_summary())
         self.system_text.setPlainText(self._system_preview())
+        self.preview_updated.emit(self._system_preview_payload())
 
+    def set_import_enabled(self, enabled, tooltip=None):
+        """Enable the host application's explicit import handoff when connected."""
+        self.import_button.setEnabled(bool(enabled))
+        if tooltip:
+            self.import_button.setToolTip(str(tooltip))
+
+    def _request_import(self):
+        if self.import_button.isEnabled():
+            self.import_requested.emit(self._system_preview_payload())
     def _add_row(self, table, values, payload):
         row = table.rowCount()
         table.insertRow(row)
