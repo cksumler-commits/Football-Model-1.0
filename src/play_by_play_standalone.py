@@ -18,6 +18,8 @@ from pathlib import Path
 
 from error_reporting import install_exception_reporting, record_exception, show_exception_dialog
 
+install_exception_reporting("Standalone PBP Workbench")
+
 from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
