@@ -5424,7 +5424,7 @@ def map_source_stat_observations(
                         reviewer_user_id = COALESCE(%s, reviewer_user_id),
                         notes = CASE
                             WHEN COALESCE(notes, '') LIKE %s THEN notes
-                            ELSE CONCAT_WS(' | ', NULLIF(notes, ''), %s)
+                            ELSE CONCAT_WS(' | ', NULLIF(notes, ''), %s::text)
                         END,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE organization_id = %s
