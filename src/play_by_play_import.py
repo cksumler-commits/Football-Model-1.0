@@ -5295,6 +5295,159 @@ def _persist_source_stat_observations(
 
 
 
+def map_source_stat_observations(
+    connection_factory, organization_id, batch_id, source_stat_label,
+    stat_scope, stat_group, stat_code, reviewer_user_id=None,
+):
+    """Apply a reviewed canonical mapping to matching pending observations in one import.
+
+    This deliberately does not accept or credit the observations. The coach must
+    still use the separate source-stat acceptance workflow after the mapping and
+    player/team identity have been verified.
+    """
+    from football_stat_catalog import validate_stat_value
+
+    stat = STAT_BY_CODE.get(_clean(stat_code))
+    if stat is None:
+        raise ValueError("Choose a statistic from the canonical football stat catalog.")
+    scope = _clean(stat_scope).casefold()
+    group = _clean(stat_group).casefold()
+    label = _clean(source_stat_label)
+    if not label:
+        raise ValueError("A source statistic label is required.")
+    if stat.scope != scope:
+        raise ValueError(
+            f"{stat.label} is a {stat.scope}-scope statistic, not a {scope}-scope statistic."
+        )
+    if stat.derived:
+        raise ValueError(
+            f"{stat.label} is calculated from other statistics and cannot be imported as a direct credit."
+        )
+
+    group_categories = {
+        "passing": {"Passing"},
+        "rushing": {"Rushing"},
+        "receiving": {"Receiving"},
+        "defense": {"Defense", "Coverage"},
+        "punting": {"Punting"},
+        "kick_returns": {"Returns"},
+        "punt_returns": {"Returns"},
+        "kicking": {"Kicking"},
+        "scoring": {"Scoring"},
+    }
+    expected_categories = group_categories.get(group)
+    if expected_categories and stat.category not in expected_categories:
+        raise ValueError(
+            f"{stat.label} belongs to {stat.category}, which does not match "
+            f"the source's {group} stat group."
+        )
+
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id
+                    FROM stat_definitions
+                    WHERE stat_code = %s
+                      AND (organization_id = %s OR organization_id IS NULL)
+                      AND scope = %s AND is_active = TRUE
+                    ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
+                    LIMIT 1
+                    """,
+                    (stat.code, organization_id, scope, organization_id),
+                )
+                definition = cur.fetchone()
+                if definition is None:
+                    raise ValueError(
+                        "The selected statistic is not available in the active stat catalog."
+                    )
+                definition_id = definition[0]
+                cur.execute(
+                    """
+                    SELECT id, numeric_value, stat_code, stat_definition_id,
+                           mapping_status, review_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s
+                      AND import_batch_id = %s
+                      AND stat_scope = %s
+                      AND COALESCE(LOWER(stat_group), '') = %s
+                      AND LOWER(BTRIM(source_stat_label)) = LOWER(BTRIM(%s))
+                    ORDER BY id
+                    FOR UPDATE
+                    """,
+                    (organization_id, batch_id, scope, group, label),
+                )
+                observations = cur.fetchall()
+                if not observations:
+                    raise ValueError(
+                        "No matching source-stat observations were found in this import."
+                    )
+
+                for observation_id, numeric_value, existing_code, existing_definition, mapping_status, review_status in observations:
+                    if review_status != "pending":
+                        raise ValueError(
+                            "A matching source-stat observation has already been reviewed; "
+                            "its mapping cannot be changed."
+                        )
+                    if numeric_value is None:
+                        raise ValueError(
+                            f"Observation #{observation_id} has no numeric value and cannot be mapped as a scalar statistic."
+                        )
+                    try:
+                        validate_stat_value(stat.code, float(numeric_value))
+                    except (KeyError, TypeError, ValueError) as error:
+                        raise ValueError(
+                            f"Observation #{observation_id} has a value that is invalid for "
+                            f"{stat.label}: {error}"
+                        ) from error
+                    if existing_code and existing_code != stat.code:
+                        raise ValueError(
+                            f"Observation #{observation_id} already has a conflicting mapping "
+                            f"({existing_code})."
+                        )
+                    if existing_definition and existing_definition != definition_id:
+                        raise ValueError(
+                            f"Observation #{observation_id} is linked to a different stat definition."
+                        )
+
+                note = (
+                    f"Reviewed source-label mapping: {label} -> {stat.code} "
+                    f"(scope={scope}, group={group or 'unspecified'})."
+                )
+                cur.execute(
+                    """
+                    UPDATE play_import_stat_observations
+                    SET stat_code = %s,
+                        stat_definition_id = %s,
+                        mapping_status = 'mapped',
+                        reviewer_user_id = COALESCE(%s, reviewer_user_id),
+                        notes = CASE
+                            WHEN COALESCE(notes, '') LIKE %s THEN notes
+                            ELSE CONCAT_WS(E'\\n', NULLIF(notes, ''), %s)
+                        END,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND import_batch_id = %s
+                      AND stat_scope = %s
+                      AND COALESCE(LOWER(stat_group), '') = %s
+                      AND LOWER(BTRIM(source_stat_label)) = LOWER(BTRIM(%s))
+                      AND review_status = 'pending'
+                    """,
+                    (
+                        stat.code, definition_id, reviewer_user_id,
+                        "%" + note + "%", note,
+                        organization_id, batch_id, scope, group, label,
+                    ),
+                )
+                return {
+                    "mapped_count": cur.rowcount,
+                    "stat_code": stat.code,
+                    "stat_label": stat.label,
+                    "observation_ids": [row[0] for row in observations],
+                }
+
+
 def apply_source_stat_observation_decision(
     connection_factory, organization_id, observation_id, decision,
     reviewer_user_id=None,
