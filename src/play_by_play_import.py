@@ -3976,7 +3976,7 @@ def _collect_player_mentions(
     # Match these only against one unique roster identity; otherwise preserve
     # the source text for review rather than guessing.
     reversed_name_pattern = re.compile(
-        r"(?<![A-Za-z])(?P<name>[A-Z][A-Za-z'’-]+,\\s*[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
+        r"(?<![A-Za-z])(?P<name>[A-Z][A-Za-z'’-]+,\s*[A-Z][A-Za-z'’-]+)(?![A-Za-z])"
     )
     for match in reversed_name_pattern.finditer(text):
         matches = [
