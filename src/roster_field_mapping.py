@@ -81,6 +81,15 @@ def classify_player_fields(player):
         if target and _valid_core_value(target, value):
             current = str(player.get(target) or "").strip()
             incoming = str(value).strip()
+            if target == "name":
+                prefixed_number = re.match(
+                    r"^#?(\\d{1,2})\\s+(.+)$",
+                    incoming,
+                )
+                if prefixed_number:
+                    if not str(player.get("jersey_number") or "").strip():
+                        player["jersey_number"] = prefixed_number.group(1)
+                    incoming = prefixed_number.group(2).strip()
             if not current:
                 player[target] = incoming
             elif current.casefold() != incoming.casefold():
