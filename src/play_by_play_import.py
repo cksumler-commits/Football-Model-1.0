@@ -4746,9 +4746,14 @@ def create_import_batch(
                             ),
                         )
 
+            source_section_ids = _persist_source_sections(
+                cur, organization_id, game_id, batch_id,
+                source_document_id, records,
+            )
             source_stat_observation_count = _persist_source_stat_observations(
                 cur, connection, organization_id, game_id, batch_id,
                 source_document_id, records, participants, game_teams,
+                source_section_ids=source_section_ids,
             )
             if source_stat_observation_count:
                 cur.execute(
