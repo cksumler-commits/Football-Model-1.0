@@ -881,7 +881,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
         ))
         wrapped = parse_website_html(html)
         self.assertTrue(wrapped[0]["source_coverage"]["source_retained"])
-        self.assertFalse(wrapped[0]["source_coverage"]["record_coverage_complete"])
+        # Both recognized PBP tables were fully extracted; this does not
+        # imply that every other page section was understood.
+        self.assertTrue(wrapped[0]["source_coverage"]["record_coverage_complete"])
+        self.assertFalse(wrapped[0]["source_coverage"]["page_section_coverage_complete"])
 
     def test_pdf_parser_reads_every_text_page_and_keeps_page_provenance(self):
         try:
