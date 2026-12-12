@@ -1324,6 +1324,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(result["provider_family"], "unknown")
         self.assertEqual(result["confidence"], 0.0)
 
+    def test_provider_domain_matching_rejects_lookalike_hosts(self):
+        html = "<html><body><h1>Football Statistics</h1></body></html>"
+        for url in (
+            "https://not-sidearmsports.com/football/stats",
+            "https://sidearmsports.com.attacker.example/football/stats",
+            "https://attacker.example/?next=sidearmsports.com",
+        ):
+            with self.subTest(url=url):
+                result = detect_website_provider(html, url)
+                self.assertEqual(result["provider_family"], "unknown")
+
+    def test_provider_domain_matching_accepts_legitimate_subdomains(self):
+        result = detect_website_provider(
+            "<html><body><h1>Football Statistics</h1></body></html>",
+            "https://stats.sidearmsports.com/sports/football/stats",
+        )
+        self.assertEqual(result["provider_family"], "sidearm")
+        self.assertGreaterEqual(result["confidence"], 0.95)
+
     def test_box_score_only_website_does_not_turn_stat_rows_into_plays(self):
         html = """
         <html><body>
