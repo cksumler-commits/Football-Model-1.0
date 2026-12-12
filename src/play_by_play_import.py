@@ -2685,7 +2685,7 @@ def _latest_pbp_action_term(text: str, categories) -> str | None:
     latest_start = -1
     for category in categories:
         for phrase in _PBP_ACTION_TERMS.get(category, ()):
-            for match in re.finditer(r"\\b(?:" + phrase + r")\\b", text, re.I):
+            for match in re.finditer(r"\b(?:" + phrase + r")\\b", text, re.I):
                 if match.start() >= latest_start:
                     latest = category
                     latest_start = match.start()
@@ -2919,7 +2919,7 @@ def _infer_participant_role(
     if latest_actor_action == "recovery":
         if (
             "blocked" in description.casefold()
-            and re.search(r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
+            and re.search(r"\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
