@@ -762,6 +762,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ("participation", None),
         )
 
+    def test_website_metadata_table_is_classified_from_headers_without_heading(self):
+        self.assertEqual(
+            _classify_website_table_section(
+                ["Date", "Kickoff Time", "Venue", "Attendance", "Weather"]
+            ),
+            "game_metadata",
+        )
+
     def test_website_drive_and_participation_tables_use_consistent_section_types(self):
         self.assertEqual(
             _classify_website_table_section(
