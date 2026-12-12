@@ -3142,16 +3142,39 @@ def _analyze_pbp_sentence(
             })
     stoppers.sort(key=lambda item: item["source_offset"])
 
+    terminal_defender_roles = {"tackler", "assisted_tackler"}
+    terminal_indices = [
+        index for index, item in enumerate(player_actions)
+        if item.get("participant_role") in terminal_defender_roles
+    ]
+    if terminal_indices:
+        # Prefer the final tackle group over earlier action defenders such as
+        # a sack participant when a play continues into a fumble/return.
+        last_terminal_index = terminal_indices[-1]
+        first_terminal_index = last_terminal_index
+        while (
+            first_terminal_index > 0
+            and player_actions[first_terminal_index - 1].get("participant_role")
+            in terminal_defender_roles
+        ):
+            first_terminal_index -= 1
+        terminal_group = player_actions[first_terminal_index:last_terminal_index + 1]
+    else:
+        sack_indices = [
+            index for index, item in enumerate(player_actions)
+            if item.get("participant_role") == "sack_player"
+        ]
+        terminal_group = (
+            [player_actions[sack_indices[-1]]]
+            if sack_indices else []
+        )
     terminal_defenders = [
         {
             "jersey_number": item.get("jersey_number"),
             "source_player_name": item.get("source_player_name"),
             "role": item.get("participant_role"),
         }
-        for item in player_actions
-        if item.get("participant_role") in {
-            "tackler", "assisted_tackler", "sack_player",
-        }
+        for item in terminal_group
     ]
     possession_change = (
         "explicit"
