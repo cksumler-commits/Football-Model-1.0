@@ -2634,6 +2634,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             "website",
             records,
             source_url=source_url,
+            source_document_content=html,
         )
         with get_connection() as connection:
             with connection.cursor() as cursor:
