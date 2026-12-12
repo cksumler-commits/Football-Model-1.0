@@ -3439,6 +3439,36 @@ def _extract_action_sequence(
         role, side = _infer_participant_role(
             text, start, end, next_start, participants=participants
         )
+        intended_target_match = list(re.finditer(
+            r"\bintended for\b",
+            text[max(0, start - 180):start],
+            re.I,
+        ))
+        intended_target_match = intended_target_match[-1] if intended_target_match else None
+        ambiguous_target = False
+        target_group_id = None
+        if intended_target_match and re.search(
+            r"\bincomplete\b",
+            text[max(0, start - 180):max(0, start - 180) + intended_target_match.start()],
+            re.I,
+        ):
+            target_phrase_start = max(0, start - 180) + intended_target_match.end()
+            clause_end_match = re.search(r"[.;)]", text[target_phrase_start:])
+            target_clause_end = (
+                target_phrase_start + clause_end_match.start()
+                if clause_end_match else len(text)
+            )
+            target_mentions = [
+                item for item in mentions
+                if target_phrase_start <= item["start"] < target_clause_end
+            ]
+            if mention in target_mentions:
+                role, side = "target", "offense"
+                if len(target_mentions) > 1:
+                    target_span = text[target_mentions[0]["end"]:target_mentions[-1]["start"]]
+                    ambiguous_target = bool(re.search(r"\bor\b", target_span, re.I))
+                    if ambiguous_target:
+                        target_group_id = f"intended-target-{target_phrase_start}"
         if role is None:
             continue
         subject_action = _first_pbp_subject_action(segment)
@@ -3456,6 +3486,7 @@ def _extract_action_sequence(
                 "passer": "pass",
                 "ball_carrier": "rush_or_ball_advance",
                 "returner": "return",
+                "target": "intended_target",
             }.get(subject_action, {
                 "ball_carrier": "rush_or_ball_advance",
                 "passer": "pass",
@@ -3557,21 +3588,54 @@ def _extract_action_sequence(
             "participant_role": role,
             "side_of_ball": side,
             "role_evidence": (
-                "trailing_parenthetical_defender_group"
+                "source_intended_target_phrase"
+                if role == "target"
+                else "trailing_parenthetical_defender_group"
                 if _is_parenthetical_tackle_inference(text, start, end, role)
                 else "source_action_phrase_or_subject_predicate"
             ),
             "role_confidence": (
-                "inferred"
+                "ambiguous"
+                if ambiguous_target
+                else "explicit"
+                if role == "target"
+                else "inferred"
                 if _is_parenthetical_tackle_inference(text, start, end, role)
                 else "explicit_or_contextual"
             ),
+            "ambiguity_group_id": target_group_id,
             "yards": int(yards) if yards is not None else None,
             "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
             "source_context_before": _clean(prefix),
             "source_context_after": _clean(segment[:240]),
             "_source_offset": start,
         })
+        post_catch_match = (
+            re.search(
+                r"\b(?:after the catch|after reception|and then runs?|and runs?|"
+                r"then runs?|turns? upfield|races? after the catch)\b",
+                segment,
+                re.I,
+            )
+            if role == "receiver" else None
+        )
+        if post_catch_match:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "post_catch_advance",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_role": "ball_carrier",
+                "side_of_ball": "offense",
+                "role_evidence": "receiver_post_catch_action_phrase",
+                "role_confidence": "explicit",
+                "yards": int(yards) if yards is not None else None,
+                "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[post_catch_match.start():post_catch_match.start()+180]),
+                "_source_offset": end + post_catch_match.start(),
+            })
         lateral_match = re.search(r"\blateral\s+to\b", segment, re.I)
         if lateral_match and role in {"defensive_returner", "returner"}:
             actions.append({
