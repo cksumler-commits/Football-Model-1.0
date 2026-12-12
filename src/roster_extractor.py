@@ -1133,6 +1133,77 @@ def normalize_height(value):
     return value
 
 
+def split_roster_name_and_number(value):
+    """Separate a leading jersey number from a player's displayed name."""
+    value = clean_text(value)
+    match = re.match(
+        r"^#?(\\d{1,2})\\s+([A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4})$",
+        value,
+    )
+    if match:
+        return clean_text(match.group(2)), match.group(1)
+    return value, ""
+
+
+def is_plausible_player_name(value):
+    """Reject table headings, navigation labels, and non-name row content."""
+    value = clean_text(value)
+    if not value or len(value) > 65 or any(char.isdigit() for char in value):
+        return False
+    if normalize_source_label(value) in {
+        "name", "player", "playername", "athlete", "roster",
+        "footballroster", "football", "rostername", "teamroster",
+        "number", "jersey", "position", "class", "height", "weight",
+    }:
+        return False
+    if ":" in value or "@" in value:
+        return False
+    return bool(re.fullmatch(
+        r"[A-Z][A-Za-zÀ-ÿ'’.-]+(?:\\s+[A-Z][A-Za-zÀ-ÿ'’.-]+){1,4}",
+        value,
+    ))
+
+
+def normalize_class_year(value):
+    """Normalize common football class-year labels."""
+    value = clean_text(value)
+    if not value:
+        return ""
+
+    labels = {
+        "fr": "Freshman", "fr.": "Freshman",
+        "r-fr": "Redshirt Freshman", "r-fr.": "Redshirt Freshman",
+        "so": "Sophomore", "so.": "Sophomore",
+        "r-so": "Redshirt Sophomore", "r-so.": "Redshirt Sophomore",
+        "jr": "Junior", "jr.": "Junior",
+        "r-jr": "Redshirt Junior", "r-jr.": "Redshirt Junior",
+        "sr": "Senior", "sr.": "Senior",
+        "r-sr": "Redshirt Senior", "r-sr.": "Redshirt Senior",
+        "gr": "Graduate", "gr.": "Graduate",
+        "graduate": "Graduate",
+        "freshman": "Freshman", "sophomore": "Sophomore",
+        "junior": "Junior", "senior": "Senior",
+        "redshirt freshman": "Redshirt Freshman",
+        "redshirt sophomore": "Redshirt Sophomore",
+        "redshirt junior": "Redshirt Junior",
+        "redshirt senior": "Redshirt Senior",
+    }
+    normalized = value.casefold()
+    if normalized in labels:
+        return labels[normalized]
+
+    match = re.match(
+        r"^(R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)(?=\\s|$)",
+        value,
+        re.IGNORECASE,
+    )
+    if match:
+        key = match.group(1).casefold()
+        return labels.get(key, labels.get(key.rstrip("."), match.group(1)))
+
+    return value
+
+
 def initialize_extracted_player(name=""):
     player = empty_player()
     player["name"] = clean_text(name)
