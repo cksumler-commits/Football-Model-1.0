@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtWidgets import (
@@ -23,6 +24,10 @@ from PySide6.QtWidgets import (
 
 from backup_manager import create_backup
 from play_by_play_core import normalize_event
+from play_by_play_intelligence import (
+    apply_confirmed_pbp_field_mappings,
+    interpret_pbp_source_fields,
+)
 from play_by_play_import import (
     apply_reconciliation_decision,
     create_import_batch,
@@ -30,6 +35,7 @@ from play_by_play_import import (
     resolve_existing_player_candidate,
     parse_source,
     parse_clipboard_text,
+    ImportCancelledError,
     backfill_legacy_source_documents,
 )
 
@@ -58,18 +64,27 @@ class _PlayByPlayImportWorker(QObject):
             self.progress.emit("Extracting source records; the window remains responsive...")
             source_document_content = None
             if self.source_type == "website":
-                records = parse_source("website", url=self.source_value)
+                records = parse_source(
+                    "website", url=self.source_value,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
                 source_reference = self.source_value
                 source_url = self.source_value
                 source_file_name = None
             elif self.source_type == "clipboard":
-                records = parse_source("clipboard", text=self.source_value)
+                records = parse_source(
+                    "clipboard", text=self.source_value,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
                 source_reference = "clipboard paste"
                 source_url = None
                 source_file_name = None
                 source_document_content = self.source_value
             else:
-                records = parse_source("pdf", pdf_path=self.source_value)
+                records = parse_source(
+                    "pdf", pdf_path=self.source_value,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
                 source_reference = self.source_value
                 source_url = None
                 source_file_name = Path(self.source_value).name
@@ -81,6 +96,18 @@ class _PlayByPlayImportWorker(QObject):
             if not records:
                 raise ValueError("The selected source did not produce any records.")
 
+            intelligence_report = interpret_pbp_source_fields(
+                records, source_type=self.source_type, source_url=source_url,
+                organization_id=self.organization_id, batch_id=str(uuid4()),
+            )
+            apply_confirmed_pbp_field_mappings(records, intelligence_report)
+            if intelligence_report.get("status") == "unavailable":
+                self.progress.emit("Intelligence service unavailable; continuing without source-field learning.")
+            else:
+                self.progress.emit(
+                    f"Source intelligence: {intelligence_report.get('recognized_count', 0)} "
+                    f"recognized field(s), {intelligence_report.get('review_count', 0)} requiring review."
+                )
             self.progress.emit(
                 f"Extracted {len(records)} source records. Building player/team "
                 "matches and the game reconciliation plan..."
@@ -96,6 +123,7 @@ class _PlayByPlayImportWorker(QObject):
                 source_file_name=source_file_name,
                 created_by_user_id=self.user_id,
                 source_document_content=source_document_content,
+                source_intelligence_metadata=intelligence_report,
             )
             with self.connection_factory() as connection:
                 with connection.cursor() as cursor:
@@ -112,6 +140,8 @@ class _PlayByPlayImportWorker(QObject):
             if isinstance(metadata, str):
                 metadata = json.loads(metadata)
             self.completed.emit(batch_id, len(records), metadata)
+        except ImportCancelledError:
+            self.cancelled.emit()
         except Exception as error:
             self.failed.emit(str(error))
 

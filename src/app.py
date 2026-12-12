@@ -6527,10 +6527,26 @@ class FootballApp(QMainWindow):
                         SELECT
                             a.action_sequence,
                             a.action_type,
-                            COALESCE(NULLIF(p.full_name, ''),
-                                     NULLIF(ap.source_player_name, ''),
-                                     'Unassigned') AS participant_name,
-                            COALESCE(ap.participant_role, '') AS participant_role,
+                            COALESCE(
+                                STRING_AGG(
+                                    DISTINCT COALESCE(
+                                        NULLIF(p.full_name, ''),
+                                        NULLIF(ap.source_player_name, '')
+                                    ),
+                                    ', '
+                                ),
+                                'Unassigned'
+                            ) AS participant_name,
+                            COALESCE(
+                                STRING_AGG(
+                                    DISTINCT NULLIF(
+                                        REPLACE(ap.participant_role, '_', ' '),
+                                        ''
+                                    ),
+                                    ', '
+                                ),
+                                ''
+                            ) AS participant_role,
                             a.yards,
                             COALESCE(a.field_position_after,
                                      a.field_position_before, ''),
@@ -6559,7 +6575,12 @@ class FootballApp(QMainWindow):
                         WHERE a.organization_id = %s
                           AND a.game_id = %s
                           AND a.play_id = %s
-                        ORDER BY a.action_sequence, ap.id
+                        GROUP BY
+                            a.id, a.action_sequence, a.action_type, a.yards,
+                            a.field_position_after, a.field_position_before,
+                            a.possession_transition_reason, before_team.name,
+                            after_team.name, a.action_detail
+                        ORDER BY a.action_sequence, a.id
                         """,
                         (self.organization_id, self.get_selected_game_id(), play_id),
                     )

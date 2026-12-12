@@ -94,6 +94,14 @@ class RosterIntelligenceReviewDialog(QDialog):
         self.type_filter.currentIndexChanged.connect(self.apply_filters)
         toolbar.addWidget(self.type_filter)
 
+        self.context_filter = QComboBox()
+        self.context_filter.addItem("All contexts", "all")
+        self.context_filter.addItem("Player roster", "college_roster")
+        self.context_filter.addItem("Staff directory", "staff_directory")
+        self.context_filter.addItem("College Football PBP", "college_football_pbp")
+        self.context_filter.currentIndexChanged.connect(self.apply_filters)
+        toolbar.addWidget(self.context_filter)
+
         self.domain_filter = QComboBox()
         self.domain_filter.addItem("All websites")
         self.domain_filter.currentIndexChanged.connect(self.apply_filters)
@@ -316,10 +324,14 @@ class RosterIntelligenceReviewDialog(QDialog):
     def apply_filters(self):
         query = self.search_input.text().strip().casefold()
         selected_type = self.type_filter.currentText()
+        selected_context = self.context_filter.currentData() or "all"
         selected_domain = self.domain_filter.currentText()
         filtered = []
         for candidate in self.all_candidates:
             candidate_type = candidate.get("candidate_type", "alias")
+            candidate_context = candidate.get("context") or ""
+            if selected_context != "all" and candidate_context != selected_context:
+                continue
             if selected_type == "Aliases" and candidate_type != "alias":
                 continue
             if selected_type == "Concepts" and candidate_type != "concept":
@@ -758,6 +770,7 @@ class WebsiteMappingsDialog(QDialog):
         self.context_combo = QComboBox()
         self.context_combo.addItem("Player roster", "college_roster")
         self.context_combo.addItem("Staff directory", "staff_directory")
+        self.context_combo.addItem("College Football PBP", "college_football_pbp")
         form.addRow("Semantic context:", self.context_combo)
 
         self.concept_combo = QComboBox()
