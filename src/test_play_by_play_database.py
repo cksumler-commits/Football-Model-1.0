@@ -3598,6 +3598,18 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 source_table_index=1,
             )
 
+        with self.assertRaisesRegex(ValueError, "source table could not be uniquely identified"):
+            map_source_stat_observations(
+                get_connection,
+                organization_id,
+                batch_id,
+                "Net Passing Yardage",
+                "player",
+                "passing",
+                "pass_yards",
+                header_signature="player|total passing yards|net passing yardage",
+            )
+
         mapping_result = map_source_stat_observations(
             get_connection,
             organization_id,
