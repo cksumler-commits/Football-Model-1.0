@@ -361,6 +361,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(
             report["extraction_mode"], "html_statistical_sections_without_pbp"
         )
+        self.assertEqual(len(report["recognized_table_indices"]), 3)
+        self.assertEqual(report["unrecognized_table_count"], 0)
 
     def test_sidearm_style_compound_down_distance_and_heading_rows_are_parsed(self):
         html = """
