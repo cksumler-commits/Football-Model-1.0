@@ -548,8 +548,8 @@ def interpret_field(request: FieldInterpretationRequest):
                         confidence = 1.0
                         explanation = (
                             "Applied an approved PBP stat mapping for the exact "
-                            "organization, provider, extraction mode, page, "
-                            "player/team scope, and stat group."
+                            "organization, source domain, provider, extraction mode, "
+                            "table-header layout, player/team scope, and stat group."
                         )
                         website_mapping_found = True
             if source_domain and not website_mapping_found:
