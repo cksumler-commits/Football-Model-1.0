@@ -14,6 +14,8 @@ from typing import Any
 # occur in penalty names, ordinary prose, or player descriptions.
 _RULES = (
     ("offensive_action", "offense", "pass", r"\\b(pass(?:es|ed)?(?!\\s+(?:interference|defended|broken up))|throw(?:s|ing)?|threw)\\b"),
+    ("pass_outcome", "offense", "completion", r"\\b(completion|complete(?:d)? pass|pass complete)\\b"),
+    ("pass_outcome", "offense", "incompletion", r"\\b(incomplete(?:d)? pass|pass incomplete|incompletion)\\b"),
     ("offensive_action", "offense", "rush", r"\\b(rush(?:es|ed|ing)?|run(?:s|ning)?|ran|scrambl(?:e|ed|ing)|kneel(?:s|ed|ing)?|spik(?:e|es|ed|ing))\\b"),
     ("defensive_action", "defense", "tackle", r"\\b(tackl(?:e|ed|ing))\\b"),
     ("defensive_action", "defense", "sack", r"\\b(sack(?:s|ed|ing))\\b"),
@@ -42,12 +44,19 @@ _NEGATION = re.compile(
 )
 
 
-def _negated(text: str, start: int) -> bool:
+def _negated(text: str, start: int, end: int) -> bool:
     # Punctuation ends the scope, preventing "no penalty; touchdown" from
-    # suppressing the touchdown. Keep the exact matched source span below.
+    # suppressing the touchdown. Also recognize postposed ruling reversals.
     prefix = text[max(0, start - 64):start]
     clause = re.split(r"[;,.!?]", prefix)[-1]
-    return bool(_NEGATION.search(clause))
+    if _NEGATION.search(clause):
+        return True
+    suffix = re.split(r"[;,.!?]", text[end:end + 40])[0]
+    return bool(re.match(
+        r"\\s*(?:(?:was|is|has been)\\s+)?(?:overturned|ruled out|wiped out|negated)\\b",
+        suffix,
+        re.I,
+    ))
 
 
 def _named_actor_after(text: str, start: int) -> bool:
@@ -67,7 +76,7 @@ def interpret_football_language(description: Any) -> dict:
     evidence = []
     for category, phase, code, pattern in _RULES:
         for match in re.finditer(pattern, text, re.I):
-            negated = _negated(text, match.start())
+            negated = _negated(text, match.start(), match.end())
             evidence.append({
                 "category": category,
                 "phase": phase,
