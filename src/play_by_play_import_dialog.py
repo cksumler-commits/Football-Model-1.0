@@ -2161,17 +2161,57 @@ class PlayByPlayImportDialog(QDialog):
                 )
                 return
         else:
-            corrected, accepted = QInputDialog.getMultiLineText(
-                self,
-                "Correct Source Event",
-                "Edit the event description. The original source text remains preserved:",
-                original,
+            correction_dialog = QDialog(self)
+            correction_dialog.setWindowTitle("Correct Structured Play Fields")
+            correction_dialog.setMinimumWidth(480)
+            correction_layout = QVBoxLayout(correction_dialog)
+            correction_layout.addWidget(QLabel(
+                "Correct the interpreted football fields below. The original provider wording "
+                "is preserved separately and is not edited here."
+            ))
+            correction_form = QFormLayout()
+            editors = {}
+            for field, label in (
+                ("quarter", "Quarter"), ("clock", "Game Clock"),
+                ("down", "Down"), ("distance", "To Go"),
+                ("yardline", "Ball Spot"), ("play_type", "Play Type"),
+                ("yards_gained", "Yards Gained"), ("result", "Outcome"),
+            ):
+                editor = QLineEdit(str(payload.get(field) or ""))
+                editors[field] = editor
+                correction_form.addRow(label, editor)
+            event_type_editor = QComboBox()
+            event_type_editor.addItems(sorted(EVENT_TYPES))
+            event_type_editor.setCurrentText(payload.get("event_type") or "unknown")
+            correction_form.addRow("Event Classification", event_type_editor)
+            correction_layout.addLayout(correction_form)
+            buttons = QDialogButtonBox(
+                QDialogButtonBox.StandardButton.Ok
+                | QDialogButtonBox.StandardButton.Cancel
             )
-            if not accepted or not corrected.strip():
+            buttons.accepted.connect(correction_dialog.accept)
+            buttons.rejected.connect(correction_dialog.reject)
+            correction_layout.addWidget(buttons)
+            if correction_dialog.exec() != QDialog.DialogCode.Accepted:
                 return
+            corrections = {}
+            try:
+                for field, editor in editors.items():
+                    value = editor.text().strip()
+                    if field in {"quarter", "down", "distance", "yards_gained"}:
+                        corrections[field] = int(value) if value else None
+                    else:
+                        corrections[field] = value or None
+            except ValueError:
+                QMessageBox.warning(
+                    self, "Invalid Structured Correction",
+                    "Quarter, down, distance, and yards gained must be whole numbers or blank.",
+                )
+                return
+            corrections["event_type"] = event_type_editor.currentText()
             corrected_event = normalize_event({
                 **payload,
-                "description": corrected.strip(),
+                **corrections,
             }).to_dict()
         try:
             apply_reconciliation_decision(
