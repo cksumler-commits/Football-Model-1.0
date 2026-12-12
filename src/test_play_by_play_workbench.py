@@ -291,7 +291,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 "description": "Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards",
             },
         }
-        self.widget.records = [source_context]
+        source_record = {
+            **event,
+            "record_kind": "event",
+            "source_sections": source_context["source_sections"],
+        }
+        self.widget.records = [source_record]
         self.widget.events = [event]
         self.widget._refresh_views()
 
@@ -309,6 +314,27 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Bailey,Deuce", self.widget.source_table.item(0, 0).data(
             standalone.Qt.ItemDataRole.UserRole
         )["source_sections"][0]["rows"][0]["values"][0])
+
+        passer_row = next(
+            row for row in range(self.widget.participants_table.rowCount())
+            if self.widget.participants_table.item(row, 3).text() == "Passer"
+        )
+        self.widget.participants_table.setCurrentCell(passer_row, 0)
+        self.widget._show_structured_detail(
+            self.widget.participants_table, self.widget.participants_detail
+        )
+        self.assertNotIn(
+            "Bailey,Deuce pass complete",
+            self.widget.participants_detail.toPlainText(),
+        )
+        self.widget.source_table.setCurrentCell(0, 0)
+        self.widget._show_structured_detail(
+            self.widget.source_table, self.widget.source_detail
+        )
+        self.assertIn(
+            "Bailey,Deuce pass complete",
+            self.widget.source_detail.toPlainText(),
+        )
 
     def test_no_play_penalty_and_timeout_records_are_not_mixed_into_play_table(self):
         self.widget.records = []
