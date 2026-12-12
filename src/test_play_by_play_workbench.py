@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 import play_by_play_standalone as standalone
 from play_by_play_core import normalize_event
 from play_by_play_standalone import PbpWorkbenchWidget
+from play_by_play_import_dialog import PlayByPlayImportDialog
 
 
 class PlayByPlayWorkbenchTests(unittest.TestCase):
@@ -20,6 +21,28 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
 
     def setUp(self):
         self.widget = PbpWorkbenchWidget()
+
+    def test_main_import_dialog_uses_structured_review_tabs(self):
+        dialog = PlayByPlayImportDialog(
+            organization_id=1,
+            game_id=1,
+            get_connection=lambda: None,
+        )
+        headers = [
+            dialog.table.horizontalHeaderItem(index).text()
+            for index in range(dialog.table.columnCount())
+        ]
+        self.assertNotIn("Description", headers)
+        self.assertIn("Ball Carrier", headers)
+        self.assertIn("Passer", headers)
+        self.assertIn("Receiver", headers)
+        self.assertEqual(
+            [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())],
+            ["Plays & Events", "Statistics", "Source Evidence"],
+        )
+        self.assertIsNotNone(dialog.source_evidence_preview)
+        self.assertIsNotNone(dialog.stat_detail_preview)
+        dialog.close()
 
     def test_widget_has_layout_and_import_is_disabled_in_preview_mode(self):
         self.assertIsNotNone(self.widget.layout())
