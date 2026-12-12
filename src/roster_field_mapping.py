@@ -83,7 +83,7 @@ def classify_player_fields(player):
             incoming = str(value).strip()
             if target == "class_year":
                 class_match = re.match(
-                    r"^(R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)(?:\\s+|$)",
+                    r"^(R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)",
                     incoming,
                     re.IGNORECASE,
                 )
