@@ -2358,7 +2358,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                             request.header_signature,
                         ),
                     )
-                    stat_mapping_deactivated = cur.rowcount > 0
+                    stat_mapping_deactivated = cursor.rowcount > 0
             elif request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
                 labels = {normalize_label(row[2]) for row in events}
