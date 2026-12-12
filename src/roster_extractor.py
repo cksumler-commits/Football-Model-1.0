@@ -597,8 +597,8 @@ def source_field_type(label):
             "playerweight", "wt", "playerwt",
         },
         "class_year": {
-            "yr", "academicstanding", "eligibilityyear",
-            "rosterclass", "studentclass", "academicclass",
+            "yr", "eligibilityyear", "rosterclass",
+            "studentclass", "academicclass",
             "yearincollege", "collegiateyear",
         },
         "experience": {
@@ -2911,7 +2911,7 @@ class PatternExtractor:
         "weight": ["weight", "wt"],
         "class_year": [
             "class", "year", "academic year",
-            "eligibility", "academic standing"
+            "eligibility"
         ],
         "experience": ["experience", "years played"],
         "hometown": ["hometown", "home town"],
