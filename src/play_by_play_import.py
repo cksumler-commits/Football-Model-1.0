@@ -3135,7 +3135,7 @@ def _infer_participant_role(
             and last_blocked > last_fumble
             and re.search(
                 r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
-                recovery_context[last_blocked:],
+                recovery_context[:last_blocked],
                 re.I,
             )
         ):
