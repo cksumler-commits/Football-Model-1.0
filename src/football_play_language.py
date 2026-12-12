@@ -25,8 +25,8 @@ _RULES = (
     ("special_teams_action", "special_teams", "extra_point", r"\b(extra point|point after touchdown|PAT)\b"),
     ("return_action", "contextual", "return", r"\b(return(?:s|ed|ing)|fair catch)\b"),
     ("penalty", "contextual", "penalty", r"\b(penalty|holding|false start|offside|offsides|pass interference|personal foul|roughing|delay of game|encroachment|illegal formation|targeting)\b"),
-    ("scoring_evidence", "contextual", "touchdown", r"\b(touchdown|\bTD\b)\b"),
-    ("scoring_evidence", "contextual", "safety", r"\b(safety)\b"),
+    ("scoring_evidence", "contextual", "touchdown", r"(?<!after )\b(touchdown|\bTD\b)\b"),
+    ("scoring_evidence", "contextual", "safety", r"\b(?:safety(?=$|[.,;])|safety (?:is scored|awarded)|two points awarded)\b"),
     ("scoring_evidence", "contextual", "made_kick", r"\b(field goal is good|extra point is good|PAT is good)\b"),
 )
 
