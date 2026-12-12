@@ -1181,7 +1181,6 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     pdf_source_sections: list[dict[str, Any]] = []
-    next_pdf_table_index = 0
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
@@ -1208,15 +1207,10 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
             page_texts.append((page_number, page_text))
             extracted_sections = _extract_pdf_source_sections(
                 page, page_text, page_number,
-                table_index_start=next_pdf_table_index,
+                table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
             pdf_source_sections.extend(extracted_sections)
-            try:
-                page_table_count = len(page.find_tables().tables)
-            except Exception:
-                page_table_count = 0
-            next_pdf_table_index += max(page_table_count, 1)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
                 # A box-score/statistics page is source evidence, not a stream
