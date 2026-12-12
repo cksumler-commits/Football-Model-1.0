@@ -70,6 +70,7 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from primary_team_roster_page import PlayersWorkspacePage
 from play_by_play_import_dialog import PlayByPlayImportDialog
+from play_by_play_standalone import PbpWorkbenchHostDialog
 from play_log_calculations import (
     calculate_play_log_updates,
     find_yardline_gain_conflicts,
@@ -2784,6 +2785,10 @@ class FootballApp(QMainWindow):
         import_pbp_button = QPushButton("Import Play-by-Play")
         import_pbp_button.clicked.connect(self.open_play_by_play_import)
         game_layout.addWidget(import_pbp_button)
+
+        pbp_workbench_button = QPushButton("PBP Workbench")
+        pbp_workbench_button.clicked.connect(self.open_pbp_workbench)
+        game_layout.addWidget(pbp_workbench_button)
 
         create_game_button = QPushButton("Create Game")
         create_game_button.clicked.connect(self.create_game)
@@ -6372,6 +6377,56 @@ class FootballApp(QMainWindow):
                 self,
                 "Play-by-Play Import Error",
                 f"Could not open the import workflow.\\n\\n{error}",
+            )
+
+
+    def open_pbp_workbench(self):
+        game_id = self.get_selected_game_id()
+        if game_id is None:
+            QMessageBox.warning(
+                self,
+                "No Game Selected",
+                "Select a game before opening the PBP Workbench.",
+            )
+            return
+
+        user_id = (
+            self.current_user.get("user_id")
+            or self.current_user.get("id")
+        )
+        try:
+            workbench = PbpWorkbenchHostDialog(
+                self.organization_id,
+                game_id,
+                get_connection,
+                user_id=user_id,
+                parent=self,
+            )
+            if (
+                workbench.exec() == QDialog.DialogCode.Accepted
+                and workbench.staged_batch_id is not None
+            ):
+                review = PlayByPlayImportDialog(
+                    self.organization_id,
+                    game_id,
+                    get_connection,
+                    self,
+                    user_id=user_id,
+                    initial_batch_id=workbench.staged_batch_id,
+                )
+                review.exec()
+                self.load_game()
+                self.update_game_analytics()
+                if hasattr(self, "players_page") and hasattr(self.players_page, "refresh_all"):
+                    self.players_page.refresh_all()
+                if hasattr(self, "team_statistics_page") and hasattr(self.team_statistics_page, "refresh_all"):
+                    self.team_statistics_page.refresh_all()
+        except Exception as error:
+            traceback.print_exc()
+            QMessageBox.critical(
+                self,
+                "PBP Workbench Error",
+                f"Could not open or hand off the PBP Workbench.\n\n{error}",
             )
 
 
