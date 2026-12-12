@@ -50,6 +50,7 @@ from play_by_play_import import (
     resolve_source_stat_observation_identity,
     ImportCancelledError,
     backfill_legacy_source_documents,
+    preview_legacy_source_document_compaction,
 )
 
 
@@ -666,10 +667,11 @@ class _SourceArchiveMaintenanceWorker(QObject):
     completed = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, connection_factory, organization_id):
+    def __init__(self, connection_factory, organization_id, batch_ids):
         super().__init__()
         self.connection_factory = connection_factory
         self.organization_id = organization_id
+        self.batch_ids = list(batch_ids)
 
     def _report_progress(self, totals, batch_id):
         self.progress.emit(
@@ -699,28 +701,24 @@ class _SourceArchiveMaintenanceWorker(QObject):
                     + str(backup_message or "Backup verification failed.")
                 )
             self.progress.emit(
-                "Database backup verified. Starting bounded source compaction..."
+                "Database backup verified. Compacting only the batches you selected..."
             )
-            while True:
-                result = backfill_legacy_source_documents(
-                    self.connection_factory,
-                    batch_limit=5,
-                    record_page_size=50,
-                    progress_callback=self._report_progress,
-                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
-                    organization_id=self.organization_id,
-                )
-                for key in (
-                    "batches_processed", "records_compacted",
-                    "documents_archived", "original_bytes", "compressed_bytes",
-                    "batches_skipped_no_source_document",
-                ):
-                    totals[key] += int(result.get(key) or 0)
-                if result.get("cancelled"):
-                    totals["cancelled"] = True
-                    break
-                if result.get("batches_processed", 0) < 5:
-                    break
+            result = backfill_legacy_source_documents(
+                self.connection_factory,
+                batch_limit=min(len(self.batch_ids), 25),
+                record_page_size=50,
+                progress_callback=self._report_progress,
+                cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                organization_id=self.organization_id,
+                batch_ids=self.batch_ids,
+            )
+            for key in (
+                "batches_processed", "records_compacted",
+                "documents_archived", "original_bytes", "compressed_bytes",
+                "batches_skipped_no_source_document",
+            ):
+                totals[key] += int(result.get(key) or 0)
+            totals["cancelled"] = bool(result.get("cancelled"))
             self.completed.emit(totals)
         except Exception as error:
             self.failed.emit(str(error))
@@ -811,14 +809,78 @@ class PlayByPlayImportDialog(QDialog):
                 "before compacting older sources.",
             )
             return
+        try:
+            candidates = preview_legacy_source_document_compaction(
+                self.get_connection, self.organization_id, limit=100,
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Could Not Preview Compaction",
+                f"No data was changed. The eligible import list could not be read.\n\n{error}",
+            )
+            return
+        if not candidates:
+            QMessageBox.information(
+                self, "Nothing to Compact",
+                "No eligible legacy imports were found for this organization.",
+            )
+            return
+
+        candidate_lines = []
+        for item in candidates:
+            size_mb = item["estimated_payload_bytes"] / (1024 * 1024)
+            candidate_lines.append(
+                f"Batch {item['batch_id']} | {item['source_type']} | "
+                f"{item['record_count']:,} records | "
+                f"{item['reconciliation_count']:,} reviews | "
+                f"about {size_mb:.1f} MB duplicated payload"
+            )
+        QMessageBox.information(
+            self, "Eligible Legacy Imports",
+            "These are the eligible batches in the active organization. "
+            "Preview only — nothing has been changed.\n\n"
+            + "\n".join(candidate_lines)
+            + "\n\nEnter only the batch IDs you want to compact in the next step.",
+        )
+        selected_text, accepted = QInputDialog.getText(
+            self, "Select Import Batches",
+            "Batch IDs to compact (comma or space separated):",
+        )
+        if not accepted:
+            return
+        try:
+            selected_ids = sorted({
+                int(value) for value in selected_text.replace(",", " ").split()
+            })
+        except ValueError:
+            QMessageBox.warning(
+                self, "Invalid Batch IDs",
+                "Enter positive numeric batch IDs separated by commas or spaces.",
+            )
+            return
+        eligible_ids = {int(item["batch_id"]) for item in candidates}
+        if not selected_ids or any(value <= 0 or value not in eligible_ids for value in selected_ids):
+            QMessageBox.warning(
+                self, "Invalid Batch Selection",
+                "Choose one or more IDs from the eligible-batch preview. No data was changed.",
+            )
+            return
+        if len(selected_ids) > 25:
+            QMessageBox.warning(
+                self, "Too Many Batches",
+                "Select no more than 25 batches at a time.",
+            )
+            return
+
         answer = QMessageBox.question(
             self,
             "Confirm Source Compaction",
             "This operation first creates a fresh database backup and verifies "
-            "that the backup can be read. Compaction will not start if backup "
-            "creation or verification fails. Existing backups are never deleted.\n\n"
-            "Legacy imports are then processed in small, recoverable batches. "
-            "Continue?",
+            "that the backup can be read. Existing backups are never deleted.\n\n"
+            "Only these selected batches will be compacted: "
+            + ", ".join(str(value) for value in selected_ids)
+            + ". Original source documents are archived and verified before "
+            "duplicate event-level copies are removed. Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -832,7 +894,7 @@ class PlayByPlayImportDialog(QDialog):
         )
         self._archive_thread = QThread(self)
         self._archive_worker = _SourceArchiveMaintenanceWorker(
-            self.get_connection, self.organization_id
+            self.get_connection, self.organization_id, selected_ids
         )
         self._archive_worker.moveToThread(self._archive_thread)
         self._archive_thread.started.connect(self._archive_worker.run)
@@ -900,9 +962,9 @@ class PlayByPlayImportDialog(QDialog):
         ))
 
         archive_row = QHBoxLayout()
-        self.archive_maintenance_button = QPushButton("Compact Existing Source Imports")
+        self.archive_maintenance_button = QPushButton("Review / Compact Existing Imports")
         self.archive_maintenance_button.setToolTip(
-            "Safely archive and compact older PBP imports in small background batches."
+            "Preview eligible legacy imports, choose exact batch IDs, then archive and compact only those imports."
         )
         self.archive_maintenance_button.clicked.connect(
             self._start_source_archive_maintenance
@@ -1296,7 +1358,7 @@ class PlayByPlayImportDialog(QDialog):
         self.status_label.setText("Import failed; no review batch was completed.")
         QMessageBox.critical(
             self, "Play-by-Play Import Error",
-            f"Could not stage this source.\\n\\n{message}",
+            f"Could not stage this source.\n\n{message}",
         )
 
     def _on_import_cancelled(self):
@@ -1491,7 +1553,7 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(
                 self, "Review Error",
-                f"Could not load reconciliation items.\\n\\n{error}",
+                f"Could not load reconciliation items.\n\n{error}",
             )
 
     def _selected_source_stat_ids(self):
@@ -1655,7 +1717,7 @@ class PlayByPlayImportDialog(QDialog):
         self.refresh_review()
         summary = f"{applied} source-stat observation(s) {decision}."
         if errors:
-            summary += "\\n\\nNot applied:\\n" + "\\n".join(errors[:12])
+            summary += "\n\nNot applied:\n" + "\n".join(errors[:12])
             QMessageBox.warning(self, "Source Statistics Review", summary)
         else:
             self.status_label.setText(summary)
@@ -1847,7 +1909,7 @@ class PlayByPlayImportDialog(QDialog):
         if errors:
             QMessageBox.warning(
                 self, "Some Items Need More Review",
-                "\\n\\n".join(errors[:5]),
+                "\n\n".join(errors[:5]),
             )
 
     def _on_review_thread_finished(self):
@@ -2151,7 +2213,7 @@ class PlayByPlayImportDialog(QDialog):
             except Exception as error:
                 QMessageBox.warning(
                     self, "Split Correction Error",
-                    f"Could not parse the separate play rows.\\n\\n{error}",
+                    f"Could not parse the separate play rows.\n\n{error}",
                 )
                 return
             if len(corrected_event) < 2:
@@ -2229,5 +2291,5 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.warning(
                 self, "Correction Not Applied",
-                f"This item still needs a valid correction.\\n\\n{error}",
+                f"This item still needs a valid correction.\n\n{error}",
             )
