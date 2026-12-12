@@ -33,6 +33,7 @@ from play_by_play_import import (
     _prepare_source_document,
     _strip_source_document_fields,
     _source_stat_header_code,
+    _source_stat_components,
     _team_stat_label_column,
     _source_stat_numeric_value,
     _source_section_player_identity,
@@ -76,6 +77,55 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_compound_box_score_values_expand_only_with_contextual_headers(self):
+        self.assertEqual(
+            _source_stat_components("passing", "player", "C-A-I", "18-27-0"),
+            [
+                ("pass_completions", 18.0, "C-A-I — Completions"),
+                ("pass_attempts", 27.0, "C-A-I — Attempts"),
+                ("interceptions_thrown", 0.0, "C-A-I — Interceptions"),
+            ],
+        )
+        self.assertEqual(
+            _source_stat_components("defense", "player", "Sacks-Yds", "1.0-5"),
+            [
+                ("sacks", 1.0, "Sacks-Yds — Sacks"),
+                ("sack_yards", 5.0, "Sacks-Yds — Sack Yards"),
+            ],
+        )
+        self.assertEqual(
+            _source_stat_components(None, "team", "Penalties: Number-Yards", "6-58"),
+            [
+                ("penalties_team", 6.0, "Penalties: Number-Yards — Penalties"),
+                ("penalty_yards_team", 58.0, "Penalties: Number-Yards — Penalty Yards"),
+            ],
+        )
+        self.assertEqual(
+            _source_stat_components(None, "team", "Third-Down Conversions", "4-11"),
+            [
+                ("third_down_conversions", 4.0, "Third-Down Conversions — Third Down Conversions"),
+                ("third_down_attempts", 11.0, "Third-Down Conversions — Third Down Attempts"),
+            ],
+        )
+
+    def test_compound_box_score_dash_and_malformed_values_are_not_zero(self):
+        self.assertEqual(
+            _source_stat_components("passing", "player", "C-A-I", "-"),
+            [
+                ("pass_completions", None, "C-A-I — Completions"),
+                ("pass_attempts", None, "C-A-I — Attempts"),
+                ("interceptions_thrown", None, "C-A-I — Interceptions"),
+            ],
+        )
+        self.assertEqual(
+            _source_stat_components("passing", "player", "C-A-I", "18-27"),
+            [(None, None, "C-A-I")],
+        )
+        self.assertEqual(
+            _source_stat_components(None, "team", "Time of Possession", "32:29"),
+            [("time_of_possession_seconds", 1949.0, "Time of Possession")],
+        )
+
     def test_source_stat_header_mapping_is_context_specific(self):
         self.assertEqual(_source_stat_header_code("passing", "YDS", "player"), "pass_yards")
         self.assertEqual(_source_stat_header_code("rushing", "YDS", "player"), "rush_yards")
