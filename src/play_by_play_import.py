@@ -917,7 +917,32 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     if not source_text.strip():
         raise ValueError("The supplied webpage contains no readable text.")
 
-    report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
+    if source_sections:
+        # A box score may publish scoring/team/player/drive summaries without
+        # publishing chronological PBP. Do not turn every stat row into a
+        # fake play merely because the page contains readable text.
+        records = [{
+            "description": "Website statistical sections were extracted; no chronological play-by-play table was recognized.",
+            "source_text": source_text,
+            "source_sequence": "1",
+            "event_type": EVENT_UNKNOWN,
+            "record_kind": "source_page_context",
+            "extraction_status": "statistical_sections_only",
+        }]
+        report = {
+            "records": records,
+            "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
+            "covered_line_count": 0,
+            "ignored_lines": [],
+            "unclassified_record_count": 1,
+            "coverage_complete": False,
+            "record_coverage_complete": False,
+            "page_section_coverage_complete": False,
+            "source_retained": True,
+            "extraction_mode": "html_statistical_sections_without_pbp",
+        }
+    else:
+        report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
     report["source_text"] = source_text
     report["provider"] = provider
     report["table_count"] = table_count
