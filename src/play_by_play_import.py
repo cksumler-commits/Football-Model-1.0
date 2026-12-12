@@ -2897,6 +2897,18 @@ def _infer_participant_role(
     # The role-specific prefix is bounded by the prior player mention. This
     # prevents old recovery markers from leaking into later return/tackle
     # participants while retaining the marker immediately before this player.
+    # Plain-language equivalents should be understood when they name
+    # the actor directly, not merely because the phrase appears elsewhere.
+    if _has_pbp_action_term("fumble", prefix):
+        return "ball_carrier", "offense"
+    if _has_pbp_action_term("recovery", prefix):
+        if (
+            "blocked" in description.casefold()
+            and re.search(r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
+        ):
+            return "kick_recovery", "special_teams"
+        return "fumble_recovery", "unknown"
+
     actor_context = prefix
     actor_markers = (
         ("forced by", actor_context.rfind("forced by")),
