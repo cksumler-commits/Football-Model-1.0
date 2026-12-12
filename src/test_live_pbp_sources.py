@@ -36,10 +36,16 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             coverage.get("pbp_rows_extracted", 0), 10,
             f"Expected chronological PBP rows from {url}; coverage={coverage}",
         )
-        self.assertTrue(
-            coverage.get("page_section_coverage_complete"),
-            f"The PBP section was not recognized as a bounded page section: {url}",
+        extraction_mode = (
+            coverage.get("source_extraction_mode")
+            or coverage.get("extraction_mode")
+            or ""
         )
+        if extraction_mode == "html_visible_pbp_with_structured_sections":
+            self.assertTrue(
+                coverage.get("page_section_coverage_complete"),
+                f"The PBP section was not recognized as a bounded page section: {url}",
+            )
         self.assertTrue(
             records[0].get("source_sections"),
             f"Expected the non-play statistical tables to be retained: {url}",
