@@ -707,6 +707,28 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
     return "unknown"
 
 
+def _classify_website_stat_group(heading="", caption="", headers=None):
+    text = " ".join([
+        _clean(heading), _clean(caption),
+        " ".join(_clean(value) for value in (headers or [])),
+    ]).casefold()
+    patterns = (
+        ("passing", r"passing|passer|completion"),
+        ("rushing", r"rushing|rusher|rush attempts"),
+        ("receiving", r"receiving|receiver|receptions"),
+        ("defense", r"defensive|tackles|sacks|interceptions|pass break"),
+        ("punting", r"punting|punter"),
+        ("kick_returns", r"kickoff returns|kick returns"),
+        ("punt_returns", r"punt returns"),
+        ("kicking", r"kicking|place.?kicking|field goals|extra points"),
+        ("scoring", r"scoring|touchdowns"),
+    )
+    for group, pattern in patterns:
+        if re.search(pattern, text, re.I):
+            return group
+    return None
+
+
 def _extract_website_source_sections(soup, cancel_callback=None):
     """Capture non-play statistical tables as typed, provenance-bearing sections.
 
@@ -789,6 +811,9 @@ def _extract_website_source_sections(soup, cancel_callback=None):
             continue
         sections.append({
             "section_type": section_type,
+            "stat_group": _classify_website_stat_group(
+                heading, caption, headers
+            ),
             "source_table_index": table_index,
             "source_table_id": table_id or None,
             "source_table_caption": caption or None,
