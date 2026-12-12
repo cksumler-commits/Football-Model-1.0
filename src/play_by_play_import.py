@@ -652,6 +652,136 @@ def _table_context(table, table_index: int) -> dict[str, Any]:
     }
 
 
+def _classify_website_table_section(headers, heading="", caption="", table_id="", classes=None):
+    """Classify a table by its own labels and nearby section context."""
+    header_text = " ".join(_clean(value) for value in (headers or []))
+    context = " ".join([
+        _clean(heading), _clean(caption), _clean(table_id),
+        " ".join(_clean(value) for value in (classes or [])),
+    ])
+    combined = f"{context} {header_text}".casefold()
+    normalized_headers = {_header_key(value) for value in (headers or [])}
+    has_player = bool(normalized_headers & {
+        "player", "player name", "name", "athlete", "individual",
+    })
+    has_team = bool(normalized_headers & {"team", "teams", "team name"})
+    has_play = any(
+        _HEADER_ALIASES.get(_header_key(value)) == "description"
+        for value in (headers or [])
+    )
+
+    if has_play or re.search(r"play[- ]by[- ]play|game events|play log", context, re.I):
+        return "play_by_play"
+    if re.search(r"scoring summary|scoring plays|score by quarter", combined):
+        return "scoring_summary"
+    if re.search(r"drive chart|all drives|drive summary|drive details", combined):
+        return "drive_summary"
+    if re.search(r"participation|players who participated|participating players", combined):
+        return "participation"
+    if re.search(r"roster|depth chart", combined):
+        return "roster"
+    if re.search(r"team statistics|team stats|game statistics", combined):
+        return "team_statistics"
+    if has_player and re.search(
+        r"passing|rushing|receiving|defensive|tackles|interceptions|"
+        r"punting|kicking|returns|individual statistics|player stats",
+        combined, re.I,
+    ):
+        return "player_statistics"
+    if has_player and len(normalized_headers) >= 2:
+        return "player_statistics"
+    if has_team and re.search(r"score|points|quarter|period", combined):
+        return "scoring_summary"
+    if re.search(r"game information|game notes|venue|attendance|weather", context, re.I):
+        return "game_metadata"
+    if re.search(r"team statistics|first downs|total offense|turnovers", combined):
+        return "team_statistics"
+    return "unknown"
+
+
+def _extract_website_source_sections(soup, cancel_callback=None):
+    """Capture non-play statistical tables as typed, provenance-bearing sections.
+
+    The source HTML remains the archival authority. These bounded structured
+    rows make common game-book sections independently reviewable without
+    treating their totals as play events or stat credits.
+    """
+    sections = []
+    inventory = []
+    for table_index, table in enumerate(soup.find_all("table")):
+        _check_import_cancelled(cancel_callback)
+        rows = table.find_all("tr")
+        caption_node = table.find("caption")
+        heading_node = table.find_previous(["h1", "h2", "h3", "h4", "h5", "h6"])
+        caption = _clean(caption_node.get_text(" ", strip=True)) if caption_node else ""
+        heading = _clean(heading_node.get_text(" ", strip=True)) if heading_node else ""
+        classes = list(table.get("class") or [])[:12]
+        table_id = _clean(table.get("id"))
+        header_row, headers, header_index = _find_website_table_header(rows)
+        if header_row is not None:
+            values_rows = [
+                [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"], recursive=False)]
+                for row in rows[header_index + 1:]
+            ]
+            values_rows = [
+                values for values in values_rows
+                if values and any(values) and values != headers
+            ]
+        else:
+            headers = []
+            values_rows = [
+                [_clean(cell.get_text(" ", strip=True)) for cell in row.find_all(["th", "td"], recursive=False)]
+                for row in rows
+            ]
+            values_rows = [values for values in values_rows if values and any(values)]
+        section_type = _classify_website_table_section(
+            headers, heading, caption, table_id, classes
+        )
+        nonempty_cells = sum(bool(value) for row in values_rows for value in row)
+        inventory.append({
+            "source_table_index": table_index,
+            "source_table_id": table_id or None,
+            "source_table_caption": caption or None,
+            "source_table_heading": heading or None,
+            "source_table_classes": classes,
+            "section_type": section_type,
+            "row_count": len(values_rows),
+            "column_count": max((len(row) for row in values_rows), default=len(headers)),
+            "nonempty_cell_count": nonempty_cells,
+            "header_detected": header_row is not None,
+        })
+        if section_type in {"unknown", "play_by_play"} or not values_rows:
+            continue
+        sections.append({
+            "section_type": section_type,
+            "source_table_index": table_index,
+            "source_table_id": table_id or None,
+            "source_table_caption": caption or None,
+            "source_table_heading": heading or None,
+            "source_table_classes": classes,
+            "headers": list(headers),
+            "rows": [
+                {
+                    "source_row_index": row_index,
+                    "values": values,
+                    "source_field_values": {
+                        _clean(headers[index])[:150]: value[:500]
+                        for index, value in enumerate(values)
+                        if index < len(headers) and _clean(headers[index]) and value
+                    },
+                }
+                for row_index, values in enumerate(values_rows, start=1)
+            ],
+            "source_field_evidence": _build_source_field_evidence(
+                headers, values_rows, element_tag="table",
+                element_classes=classes,
+            ) if headers else [],
+            "extraction_status": "raw_section_extracted",
+            "interpretation_status": "unreconciled",
+        })
+    return sections, inventory
+
+
 def parse_website_html_with_report(html: str, cancel_callback=None, source_url: str | None = None) -> dict[str, Any]:
     """Extract structured PBP tables and report provider/page coverage honestly."""
     _check_import_cancelled(cancel_callback)
@@ -660,6 +790,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     source_text = soup.get_text("\n", strip=True)
     provider = detect_website_provider(html or "", source_url)
     recognized_tables = []
+    source_sections, table_inventory = _extract_website_source_sections(
+        soup, cancel_callback=cancel_callback
+    )
     table_count = len(soup.find_all("table"))
 
     for table_index, table in enumerate(soup.find_all("table")):
@@ -731,6 +864,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "source_text": source_text,
             "provider": provider,
             "table_count": table_count,
+            "source_sections": source_sections,
+            "table_inventory": table_inventory,
             "recognized_table_indices": recognized_tables,
             "unrecognized_table_count": max(0, table_count - len(recognized_tables)),
             "source_line_count": nonempty_lines,
@@ -751,6 +886,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["source_text"] = source_text
     report["provider"] = provider
     report["table_count"] = table_count
+    report["source_sections"] = source_sections
+    report["table_inventory"] = table_inventory
     report["recognized_table_indices"] = []
     report["unrecognized_table_count"] = table_count
     report["record_coverage_complete"] = False
