@@ -15,6 +15,7 @@ on:
       - feature/pbp-intelligence-hardening
       - feature/source-archive-retention
       - fix/player-directory-query-and-analysis-refresh
+      - feature/pbp-standalone-launcher
   pull_request:
     branches:
       - main
@@ -28,6 +29,7 @@ on:
       - feature/play-log-workflow-completion
       - feature/presentation-readiness-fixes
       - feature/game-lifecycle-statistics-analysis
+      - fix/backup-shutdown-reliability
   workflow_dispatch:
 
 permissions:
@@ -92,7 +94,7 @@ jobs:
         env:
           PYTHONPATH: src
           QT_QPA_PLATFORM: offscreen
-        run: python -c "import app; print('Desktop application imports passed')"
+        run: python -c "import app; import play_by_play_standalone; print('Desktop application and standalone PBP launcher imports passed')"
 
       # Run the game lifecycle cascade check before unrelated UI regression suites.
       - name: Test desktop database migrations
