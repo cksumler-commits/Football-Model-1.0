@@ -264,6 +264,8 @@ class PbpWorkbenchWidget(QWidget):
             self.source_input.setText(Path(path).name)
 
     def _extract(self):
+        if self._extract_thread is not None and self._extract_thread.isRunning():
+            return
         kind = self.source_type.currentData()
         value = self.source_input.text().strip()
         if kind == "pdf":
@@ -274,23 +276,65 @@ class PbpWorkbenchWidget(QWidget):
         elif not value:
             QMessageBox.warning(self, "Source required", "Enter a URL or paste play-by-play text.")
             return
+        self._pending_source = (kind, value)
         self.extract_button.setEnabled(False)
-        self.status.setText("Extracting source…")
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            kwargs = {"text": value} if kind == "clipboard" else (
-                {"url": value} if kind == "website" else {"pdf_path": value}
-            )
-            extracted = parse_source(kind, **kwargs)
-            self._load_preview(kind, value, extracted)
-            self.status.setText(f"Testing mode · {len(self.events)} records analyzed · no database writes")
-        except Exception as error:
-            self.status.setText("Extraction failed")
-            QMessageBox.critical(self, "PBP extraction failed", str(error))
-        finally:
-            QApplication.restoreOverrideCursor()
-            self.extract_button.setEnabled(True)
+        self.source_type.setEnabled(False)
+        self.source_input.setEnabled(False)
+        self.choose_pdf.setEnabled(False)
+        self.cancel_extract_button.setEnabled(True)
+        self.status.setText("Extracting source in the background…")
+        self._extract_thread = QThread(self)
+        self._extract_worker = _PbpPreviewExtractionWorker(kind, value)
+        self._extract_worker.moveToThread(self._extract_thread)
+        self._extract_thread.started.connect(self._extract_worker.run)
+        self._extract_worker.completed.connect(self._on_extraction_completed)
+        self._extract_worker.failed.connect(self._on_extraction_failed)
+        self._extract_worker.cancelled.connect(self._on_extraction_cancelled)
+        self._extract_worker.completed.connect(self._extract_thread.quit)
+        self._extract_worker.failed.connect(self._extract_thread.quit)
+        self._extract_worker.cancelled.connect(self._extract_thread.quit)
+        self._extract_worker.completed.connect(self._extract_worker.deleteLater)
+        self._extract_worker.failed.connect(self._extract_worker.deleteLater)
+        self._extract_worker.cancelled.connect(self._extract_worker.deleteLater)
+        self._extract_thread.finished.connect(self._on_extraction_thread_finished)
+        self._extract_thread.finished.connect(self._extract_thread.deleteLater)
+        self._extract_thread.start()
 
+    def _cancel_extract(self):
+        if self._extract_thread is None or not self._extract_thread.isRunning():
+            return
+        self.cancel_extract_button.setEnabled(False)
+        self.status.setText("Cancellation requested; waiting for extraction to stop…")
+        self._extract_thread.requestInterruption()
+
+    def _on_extraction_completed(self, extracted):
+        kind, value = self._pending_source
+        try:
+            self._load_preview(kind, value, extracted)
+            self.status.setText(
+                f"Testing mode · {len(self.events)} records analyzed · no database writes"
+            )
+        except Exception as error:
+            self.status.setText("Preview analysis failed")
+            QMessageBox.critical(self, "PBP analysis failed", str(error))
+
+    def _on_extraction_failed(self, message):
+        self.status.setText("Extraction failed")
+        QMessageBox.critical(self, "PBP extraction failed", message)
+
+    def _on_extraction_cancelled(self):
+        self.status.setText("Extraction cancelled · no database writes")
+
+    def _on_extraction_thread_finished(self):
+        self._extract_thread = None
+        self._extract_worker = None
+        self._pending_source = None
+        self.extract_button.setEnabled(True)
+        self.source_type.setEnabled(True)
+        self.source_input.setEnabled(True)
+        self.choose_pdf.setEnabled(True)
+        self.cancel_extract_button.setEnabled(False)
+        self._source_changed()
     def _load_preview(self, kind, value, extracted):
         self.source_kind = kind
         self.raw_source = value if kind == "clipboard" else ""
