@@ -1878,6 +1878,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "description": "QB rush for 4 yards",
             "source_sequence": "1",
             "source_document_text": "static page",
+            "source_url": "https://school.example/football/stats",
         }]
         rendered_records = [{
             "quarter": 1,
@@ -1888,6 +1889,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "description": "QB rush for 4 yards",
             "source_sequence": "1",
             "source_document_text": "rendered full page with complete source context",
+            "source_url": "https://school.example/football/stats",
+            "source_frame_url": "https://school.example/football/stats",
+            "source_frame_kind": "main_document",
+            "source_parent_page_url": "https://school.example/football/stats",
         }, {
             "quarter": 1,
             "clock": "11:20",
@@ -1897,6 +1902,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "description": "Pass incomplete",
             "source_sequence": "2",
             "source_document_text": "rendered full page with complete source context",
+            "source_url": "https://school.example/football/stats",
+            "source_frame_url": "https://school.example/football/stats",
+            "source_frame_kind": "main_document",
+            "source_parent_page_url": "https://school.example/football/stats",
         }]
         merged = _merge_website_record_sets(static_records, rendered_records)
         self.assertEqual(len(merged), 2)
@@ -1905,6 +1914,40 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ["QB rush for 4 yards", "Pass incomplete"],
         )
         self.assertIn("rendered full page", merged[0]["source_document_text"])
+
+    def test_website_merge_does_not_deduplicate_identical_rows_from_distinct_frames(self):
+        shared = {
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "description": "QB rush for 4 yards",
+            "source_sequence": "1",
+            "source_table_index": 0,
+            "source_row_index": 1,
+            "source_document_text": "same-looking frame row",
+            "source_parent_page_url": "https://school.example/football/stats",
+            "source_frame_kind": "embedded_frame",
+        }
+        first = {
+            **shared,
+            "source_frame_url": "https://prestolivestats.com/game/one",
+            "source_url": "https://prestolivestats.com/game/one",
+        }
+        second = {
+            **shared,
+            "source_frame_url": "https://stats.example.edu/game/two",
+            "source_url": "https://stats.example.edu/game/two",
+        }
+        merged = _merge_website_record_sets([], [first, second])
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            {record["source_frame_url"] for record in merged},
+            {
+                "https://prestolivestats.com/game/one",
+                "https://stats.example.edu/game/two",
+            },
+        )
 
     def test_source_team_prefix_recognizes_uapb_and_golden_lions_aliases(self):
         teams = [{
