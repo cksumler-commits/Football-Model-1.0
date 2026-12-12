@@ -1437,6 +1437,43 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertFalse(report["coverage_complete"])
         self.assertTrue(report["record_coverage_complete"])
         self.assertFalse(report["page_section_coverage_complete"])
+        self.assertEqual(report["source_url"], "https://uapblionsroar.com/football/boxscore")
+        self.assertEqual(report["tables_discovered"], 1)
+        self.assertEqual(report["tables_recognized"], 1)
+        self.assertEqual(report["pbp_tables_recognized"], 1)
+        self.assertEqual(report["pbp_rows_extracted"], 1)
+        self.assertEqual(report["non_play_sections_extracted"], 0)
+        self.assertEqual(report["unclassified_table_count"], 0)
+
+    def test_website_coverage_report_counts_unclassified_tables_without_dropping_plays(self):
+        html = """
+        <html><body>
+          <table id="unrecognized">
+            <tr><td>Special event notes</td></tr>
+            <tr><td>Unmapped content</td></tr>
+          </table>
+          <table id="pbp">
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+          </table>
+        </body></html>
+        """
+        source_url = "https://athletics.example.edu/football/stats"
+        report = parse_website_html_with_report(html, source_url=source_url)
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["tables_discovered"], 2)
+        self.assertEqual(report["tables_recognized"], 1)
+        self.assertEqual(report["pbp_tables_recognized"], 1)
+        self.assertEqual(report["pbp_rows_extracted"], 1)
+        self.assertEqual(report["unclassified_table_count"], 1)
+        self.assertEqual(report["unclassified_table_indices"], [0])
+
+        records = parse_website_html(html, source_url=source_url)
+        coverage = records[0]["source_coverage"]
+        self.assertEqual(coverage["provider_family"], "unknown")
+        self.assertEqual(coverage["source_url"], source_url)
+        self.assertEqual(coverage["tables_discovered"], 2)
+        self.assertEqual(coverage["unclassified_table_count"], 1)
 
     def test_html_table_maps_columns(self):
         html = """
@@ -1785,6 +1822,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(records[0]["source_frame_kind"], "embedded_frame")
         self.assertIn("J.Smith rush for 6 yards", records[0]["source_rendered_html"])
+        self.assertEqual(records[0]["source_extraction_mode"], "rendered_html_tables")
+        coverage = records[0]["source_coverage"]
+        self.assertEqual(coverage["source_extraction_mode"], "rendered_html_tables")
+        self.assertEqual(coverage["frame_kind"], "embedded_frame")
+        self.assertEqual(coverage["frame_url"], "https://prestolivestats.com/game/123")
+        self.assertEqual(coverage["parent_page_url"], "https://school.example/football/stats")
+        self.assertEqual(coverage["pbp_rows_extracted"], 2)
+        self.assertTrue(coverage["source_retained"])
 
     def test_website_static_and_rendered_rows_merge_without_duplicates(self):
         static_records = [{
