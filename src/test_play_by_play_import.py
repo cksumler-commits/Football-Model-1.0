@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from play_by_play_core import (
     EVENT_ADMIN,
+    EVENT_PENALTY_ONLY,
     EVENT_NO_PLAY,
     EVENT_SCRIMMAGE,
     EVENT_TIMEOUT,
