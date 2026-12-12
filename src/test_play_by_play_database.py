@@ -2530,6 +2530,197 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(batch_status, "accepted")
 
 
+    def test_prestosports_html_flows_through_sections_and_stat_observations(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-prestosports-html-database-integration-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "UAPB", "UAPB"),
+                )
+                uapb_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                pvu_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_aliases (
+                        organization_id, team_id, alias, alias_key
+                    ) VALUES (%s, %s, %s, %s)
+                    """,
+                    (organization_id, pvu_id, "PVU", "pvu"),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    ) VALUES (%s, %s, 2026, 'active') RETURNING id
+                    """,
+                    (organization_id, pvu_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    ) VALUES (%s, %s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Trey Carter", "Trey", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    ) VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "PrestoSports HTML integration game",
+                        uapb_id, pvu_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        html = """
+        <html><head><title>Football Box Score</title></head><body>
+          <h2>Play-by-Play</h2>
+          <table id="pbp">
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th>
+                <th>Yards</th><th>Team</th><th>Play</th></tr>
+            <tr><td>1</td><td>12:34</td><td>1</td><td>10</td><td>5</td>
+                <td>Prairie View A&amp;M</td>
+                <td>Shotgun #21 Trey Carter rush middle for 5 yard gain</td></tr>
+          </table>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Statistic</th><th>UAPB</th><th>PVU</th></tr>
+            <tr><td>FIRST DOWNS</td><td>18</td><td>17</td></tr>
+            <tr><td>PENALTIES: NUMBER-YARDS</td><td>6-58</td><td>8-91</td></tr>
+            <tr><td>THIRD-DOWN CONVERSIONS</td><td>4-11</td><td>3-12</td></tr>
+          </table>
+          <h2>Passing</h2>
+          <table id="player-passing">
+            <tr><th>Team</th><th>Player</th><th>Comp</th><th>Att</th>
+                <th>YDS</th><th>TD</th><th>INT</th></tr>
+            <tr><td>Prairie View A&amp;M</td><td>Trey Carter</td>
+                <td>2</td><td>3</td><td>35</td><td>1</td><td>0</td></tr>
+          </table>
+          <footer><a href="https://www.prestosports.com/">Powered by PrestoSports</a></footer>
+        </body></html>
+        """
+        source_url = (
+            "https://prestolivestats.com/trsxf0cbff3yjwgx/"
+            "wc44999hn4kqia3y"
+        )
+        report = parse_website_html_with_report(html, source_url=source_url)
+        self.assertEqual(report["provider"]["provider_family"], "prestosports")
+        self.assertIn(
+            "team_statistics",
+            {section["section_type"] for section in report["source_sections"]},
+        )
+        self.assertIn(
+            "player_statistics",
+            {section["section_type"] for section in report["source_sections"]},
+        )
+
+        records = parse_website_html(html, source_url=source_url)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["source_provider_family"], "prestosports")
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            records,
+            source_url=source_url,
+            source_document_content=html,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT section_type, COUNT(*)
+                    FROM play_import_source_sections
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    GROUP BY section_type
+                    """,
+                    (organization_id, batch_id),
+                )
+                stored_sections = dict(cursor.fetchall())
+                cursor.execute(
+                    """
+                    SELECT stat_scope, stat_code, numeric_value, raw_value,
+                           team_id, player_id, mapping_status, identity_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                observations = cursor.fetchall()
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                pending_plays = cursor.fetchone()[0]
+
+        self.assertEqual(
+            stored_sections,
+            {"team_statistics": 1, "player_statistics": 1},
+        )
+        self.assertEqual(pending_plays, 1)
+        by_stat = {
+            (scope, code, team, player): (float(value), raw, mapping, identity)
+            for scope, code, value, raw, team, player, mapping, identity in observations
+        }
+        self.assertEqual(
+            by_stat[("team", "team_first_downs", uapb_id, None)],
+            (18.0, "18", "mapped", "not_applicable"),
+        )
+        self.assertEqual(
+            by_stat[("team", "team_first_downs", pvu_id, None)],
+            (17.0, "17", "mapped", "not_applicable"),
+        )
+        self.assertEqual(
+            by_stat[("player", "pass_yards", pvu_id, player_id)],
+            (35.0, "35", "mapped", "matched"),
+        )
+        self.assertEqual(
+            by_stat[("player", "pass_completions", pvu_id, player_id)][0],
+            2.0,
+        )
+        self.assertEqual(
+            by_stat[("player", "pass_attempts", pvu_id, player_id)][0],
+            3.0,
+        )
+
     def test_sidearm_website_html_flows_through_reconciliation_and_player_credits(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
