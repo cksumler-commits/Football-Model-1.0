@@ -814,6 +814,7 @@ jobs:
         run: |
           python -m unittest test_play_by_play_core
           python -m unittest test_play_by_play_import
+          python -m unittest test_football_play_language
 
       - name: Test Play Log automatic calculations
         env:
