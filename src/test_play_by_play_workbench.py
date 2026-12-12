@@ -288,6 +288,45 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             standalone.Qt.ItemDataRole.UserRole
         )["source_sections"][0]["rows"][0]["values"][0])
 
+    def test_statistics_are_separated_into_team_scoring_and_player_group_tables(self):
+        self.widget.records = [{
+            "record_kind": "source_page_context",
+            "source_sections": [
+                {"section_type": "team_statistics",
+                 "headers": ["Statistic", "TEAM A", "TEAM B"],
+                 "rows": [{"values": ["First Downs", "18", "12"]}]},
+                {"section_type": "scoring_summary",
+                 "headers": ["Quarter", "Time", "Scoring Play", "TEAM A", "TEAM B"],
+                 "rows": [{"values": ["1st", "10:00", "Smith 5 yd run", "7", "0"]}]},
+                {"section_type": "player_statistics", "stat_group": "rushing",
+                 "headers": ["Player", "ATT", "YDS"],
+                 "rows": [{"values": ["John Smith", "8", "42"]}]},
+                {"section_type": "player_statistics", "stat_group": "passing",
+                 "headers": ["Player", "CMP", "ATT", "YDS"],
+                 "rows": [{"values": ["Mike Jones", "12", "18", "145"]}]},
+            ],
+        }]
+        self.widget.events = []
+        self.widget._populate_structured_tables()
+
+        labels = [
+            self.widget.stats_tabs.tabText(index)
+            for index in range(self.widget.stats_tabs.count())
+        ]
+        self.assertEqual(labels, ["Team", "Scoring", "Rushing", "Passing"])
+        team_table = self.widget.stats_tabs.widget(0)
+        self.assertEqual(team_table.item(0, 1).text(), "First Downs")
+        self.assertEqual(team_table.item(0, 2).text(), "18")
+        self.assertEqual(team_table.item(0, 3).text(), "12")
+        passing_table = self.widget.stats_tabs.widget(3)
+        passing_headers = [
+            passing_table.horizontalHeaderItem(index).text()
+            for index in range(passing_table.columnCount())
+        ]
+        self.assertIn("CMP", passing_headers)
+        self.assertIn("YDS", passing_headers)
+        self.assertEqual(passing_table.item(0, passing_headers.index("YDS")).text(), "145")
+
     def test_structured_row_detail_keeps_original_source_payload_available(self):
         source_record = {
             "record_kind": "source_page_context",
