@@ -835,7 +835,10 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             previous is not None
             and previous_has_sequence_context
             and not previous_has_action
-            and not has_sequence_context
+            and not (
+                re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
+                or re.match(r"^\s*[1-4]\s*[-–]\s*\d{1,2}\s+[A-Z]{2,5}\d{1,2}\b", line, re.I)
+            )
             and action_line
         ):
             previous["description"] = _clean(previous_description + " " + line)
