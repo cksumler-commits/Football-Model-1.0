@@ -858,8 +858,12 @@ class _SourceArchiveMaintenanceWorker(QObject):
         }
         try:
             self.progress.emit(
-                "Creating and verifying a fresh database backup before compaction..."
+                "Creating and verifying a fresh recovery backup before compaction..."
             )
+            # A previously verified dump may predate newer imports, edits, or
+            # reconciliation decisions. Compaction removes recoverable source
+            # copies, so only a fresh backup of the current database state is
+            # an acceptable recovery point for this operation.
             backup_success, backup_message = create_backup(self.cancel_event)
             if self.cancel_event.is_set():
                 totals["cancelled"] = True
@@ -867,12 +871,12 @@ class _SourceArchiveMaintenanceWorker(QObject):
                 return
             if not backup_success:
                 raise RuntimeError(
-                    "Source compaction was not started because the required "
-                    "database backup could not be verified.\n\n"
+                    "Source compaction was not started because a fresh recovery "
+                    "backup could not be created and verified.\n\n"
                     + str(backup_message or "Backup verification failed.")
                 )
             self.progress.emit(
-                "Database backup verified. Compacting only the batches you selected..."
+                "Recovery backup verified. Compacting only the batches you selected..."
             )
             result = backfill_legacy_source_documents(
                 self.connection_factory,

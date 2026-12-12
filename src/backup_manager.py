@@ -95,8 +95,9 @@ def _create_verified_database_backup(
 
         temporary_file.replace(final_file)
 
-        # Never prune existing recovery points automatically. The user explicitly
-        # controls backup retention, and compaction must not delete older backups.
+        # The newly written archive is verified before it is promoted.
+        # Older recovery points are retained until all configured database
+        # backups have completed successfully in create_backup().
         message = f"Verified {database_settings['dbname']} backup created:\n{final_file}"
         return True, message
     except Exception as error:
@@ -114,6 +115,70 @@ def _create_verified_database_backup(
             f"{database_settings['dbname']} backup failed:\n{error}\n\n"
             f"Full traceback saved to: {error_log_path()}"
         )
+
+
+
+def _verified_backup_files(filename_prefix):
+    """Return recovery dumps that pass pg_restore's archive-directory check."""
+    if not PG_RESTORE.exists() or not BACKUP_FOLDER.exists():
+        return []
+    verified = []
+    for path in sorted(
+        BACKUP_FOLDER.glob(f"{filename_prefix}_*.dump"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    ):
+        try:
+            result = subprocess.run(
+                [str(PG_RESTORE), "--list", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if result.returncode == 0 and path.is_file() and path.stat().st_size:
+                verified.append(path)
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return verified
+
+
+def has_verified_recovery_backup():
+    """Check that every configured database has at least one verified dump."""
+    if not PG_RESTORE.exists():
+        return False
+    desktop_settings = get_database_settings()
+    intelligence_settings = _intelligence_database_settings()
+    required_prefixes = ["football_model"]
+    if intelligence_settings and not _same_database_target(
+        intelligence_settings, desktop_settings
+    ):
+        required_prefixes.append("roster_intelligence")
+    return all(_verified_backup_files(prefix) for prefix in required_prefixes)
+
+
+def _prune_recovery_backups(filename_prefix, keep=2):
+    """Retain the newest verified recovery points; never prune before replacement."""
+    verified = _verified_backup_files(filename_prefix)
+    for obsolete in verified[max(1, int(keep)):]:
+        try:
+            obsolete.unlink()
+        except OSError as error:
+            record_exception(
+                f"Could not prune obsolete verified backup {obsolete}", error
+            )
+
+
+def _same_database_target(first, second):
+    """Return whether two settings identify the same PostgreSQL endpoint/database."""
+    return (
+        str(first.get("host") or "localhost").strip().casefold(),
+        int(first.get("port") or 5432),
+        str(first.get("dbname") or "").strip(),
+    ) == (
+        str(second.get("host") or "localhost").strip().casefold(),
+        int(second.get("port") or 5432),
+        str(second.get("dbname") or "").strip(),
+    )
 
 
 def _intelligence_database_settings():
@@ -146,7 +211,7 @@ def create_backup(cancel_event=None):
             )
         ]
         if intelligence_settings:
-            if intelligence_settings["dbname"] == desktop_settings["dbname"]:
+            if _same_database_target(intelligence_settings, desktop_settings):
                 results.append((
                     True,
                     "Intelligence database backup skipped because it points "
@@ -165,6 +230,16 @@ def create_backup(cancel_event=None):
         messages = [message for _success, message in results]
         if not all(success for success, _message in results):
             return False, "\n\n".join(messages)
+
+        # Retention runs only after every configured database has a newly
+        # created and verified recovery point. Keep one previous verified
+        # recovery point as rollback protection.
+        _prune_recovery_backups("football_model", keep=2)
+        if intelligence_settings and not _same_database_target(
+            intelligence_settings, desktop_settings
+        ):
+            _prune_recovery_backups("roster_intelligence", keep=2)
+
         if not intelligence_settings:
             messages.append(
                 "Roster intelligence backup skipped: "
