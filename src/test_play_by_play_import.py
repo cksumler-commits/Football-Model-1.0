@@ -258,6 +258,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {"pdf_table_extracted", "pdf_text_layout_extracted"},
         )
 
+    def test_pdf_drive_chart_and_participation_reports_are_not_play_streams(self):
+        self.assertEqual(
+            _classify_pdf_page_section(
+                "Drive Started Drive Ended Consumed\\nTeam Qtr Spot Time Obtained Spot Time How lost"
+            ),
+            ("drive_summary", None),
+        )
+        self.assertEqual(
+            _classify_pdf_page_section("Participation report\\nMiami (FL)"),
+            ("participation", None),
+        )
+
     def test_source_page_context_is_not_proposed_as_a_play(self):
         events = normalize_events([
             {
