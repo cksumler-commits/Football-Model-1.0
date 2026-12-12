@@ -1133,9 +1133,9 @@ class PlayByPlayImportDialog(QDialog):
     def _source_archive_maintenance_completed(self, totals):
         reclaimed_bytes = int(totals.get("storage_bytes_reclaimed") or 0)
         rewritten_tables = totals.get("storage_tables_rewritten") or []
-        skipped_reason = clean_text(
-            totals.get("storage_reclamation_skipped_reason", "")
-        )
+        skipped_reason = str(
+            totals.get("storage_reclamation_skipped_reason") or ""
+        ).strip()
         summary = (
             f"Compacted {totals['records_compacted']:,} event records across "
             f"{totals['batches_processed']:,} imports. "
