@@ -3467,6 +3467,22 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_kickoff_return_sentence_identifies_returner_and_final_defenders(self):
+        description = (
+            "#46 M.Lye kickoff 60 yards to the BUF05 "
+            "#25 T.Shelton, Jr. return 27 yards to the BUF32 "
+            "(#17 D.Elliott; #29 Z.Farris)."
+        )
+        actions = _extract_action_sequence(description)
+        roles = {
+            (item.get("jersey_number"), item.get("participant_role"))
+            for item in actions if item.get("jersey_number")
+        }
+        self.assertIn(("46", "kickoff_kicker"), roles)
+        self.assertIn(("25", "kick_returner"), roles)
+        self.assertIn(("17", "tackler"), roles)
+        self.assertIn(("29", "assisted_tackler"), roles)
+
     def test_active_voice_name_only_actions_use_game_roster_context(self):
         description = (
             "John Smith rushes for 8 yards. John Smith fumbles, "
