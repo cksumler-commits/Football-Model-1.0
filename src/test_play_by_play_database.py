@@ -3374,6 +3374,17 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(unknown_observation[2], "unmapped")
         self.assertEqual(unknown_observation[3], "pending")
 
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            map_source_stat_observations(
+                get_connection, organization_id, batch_id,
+                "Net Passing Yardage", "player", "passing", "rush_yards",
+            )
+        with self.assertRaisesRegex(ValueError, "not a player-scope"):
+            map_source_stat_observations(
+                get_connection, organization_id, batch_id,
+                "Net Passing Yardage", "player", "passing", "team_pass_yards",
+            )
+
         mapping_result = map_source_stat_observations(
             get_connection,
             organization_id,
