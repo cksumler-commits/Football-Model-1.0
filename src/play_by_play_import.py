@@ -1535,34 +1535,51 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             )
         ]
         pbp_report = None
+        pbp_text = ""
         if heading_matches:
             pbp_text = source_text[heading_matches[-1].end():].strip()
-            if pbp_text:
-                candidate_report = parse_clipboard_text_with_report(
-                    pbp_text, cancel_callback=cancel_callback
+        else:
+            # Some SIDEARM templates expose the PBP tab in a combined
+            # navigation line rather than a standalone heading. Locate the
+            # chronological sequence without parsing scoring/stat tables.
+            play_line_indexes = [
+                index for index, line in enumerate(source_lines)
+                if re.search(r"\b[1-4](?:st|nd|rd|th)\s*(?:and|&)\s*\d{1,2}\b", line, re.I)
+                and re.search(r"\b(?:rush|pass|punt|kickoff|field goal|sack|penalty|timeout|intercept|fumble)\b", line, re.I)
+            ]
+            if len(play_line_indexes) >= 2:
+                pbp_text = "\n".join(source_lines[max(0, play_line_indexes[0] - 4):]).strip()
+
+        if pbp_text:
+            candidate_report = parse_clipboard_text_with_report(
+                pbp_text, cancel_callback=cancel_callback
+            )
+            candidates = []
+            for record in candidate_report.get("records") or []:
+                if record.get("record_kind") == "source_page_context":
+                    continue
+                normalized = normalize_event(record)
+                description = _clean(record.get("description"))
+                has_down_distance = (
+                    record.get("down") not in (None, "")
+                    and record.get("distance") not in (None, "")
                 )
-                candidates = []
-                for record in candidate_report.get("records") or []:
-                    if record.get("record_kind") == "source_page_context":
-                        continue
-                    normalized = normalize_event(record)
-                    description = _clean(record.get("description"))
-                    has_down_distance = (
-                        record.get("down") not in (None, "")
-                        and record.get("distance") not in (None, "")
-                    )
-                    has_action = bool(re.search(
-                        r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
-                        r"field goal|return|returned|sack|scramble|kneel|spike|"
-                        r"intercept|interception|fumble|recovered|penalty|timeout|"
-                        r"touchdown|no play|quarter|half|end of game)\b",
-                        description, re.I,
-                    ))
-                    if has_down_distance or normalized.event_type != EVENT_UNKNOWN or has_action:
-                        candidates.append(record)
-                if candidates:
-                    pbp_report = dict(candidate_report)
-                    pbp_report["records"] = candidates
+                has_action = bool(re.search(
+                    r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+                    r"field goal|return|returned|sack|scramble|kneel|spike|"
+                    r"intercept|interception|fumble|recovered|penalty|timeout|"
+                    r"touchdown|no play|quarter|half|end of game)\b",
+                    description, re.I,
+                ))
+                timeline_type = normalized.event_type in {
+                    EVENT_ADMIN, EVENT_TIMEOUT, EVENT_REPLAY, EVENT_QUARTER_BREAK,
+                    EVENT_NO_PLAY, EVENT_PENALTY_ONLY,
+                }
+                if has_down_distance or timeline_type or has_action:
+                    candidates.append(record)
+            if candidates:
+                pbp_report = dict(candidate_report)
+                pbp_report["records"] = candidates
 
         if pbp_report is not None:
             report = pbp_report
@@ -1620,7 +1637,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     )
     report["record_coverage_complete"] = False
     report["coverage_complete"] = False
-    report["page_section_coverage_complete"] = False
+    report["page_section_coverage_complete"] = bool(
+        report.get("page_section_coverage_complete", False)
+    )
     if not source_sections:
         report["extraction_mode"] = "html_visible_text_unclassified"
     for record in report["records"]:
