@@ -2220,7 +2220,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
             ):
                 raise HTTPException(
                     status_code=422,
-                    detail="Contextual PBP stat mappings require a page-scoped map decision and complete stat/provider context.",
+                    detail="Contextual PBP stat mappings require a website/page-scoped map decision and complete stat/provider/layout context.",
                 )
 
             if has_stat_context:
@@ -2263,6 +2263,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         status_code=422,
                         detail="Only PBP source-stat evidence can create contextual PBP stat mappings.",
                     )
+                evidence_table_indices = set()
                 for event in events:
                     evidence = event[8]
                     if isinstance(evidence, str):
@@ -2280,8 +2281,14 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                     ):
                         raise HTTPException(
                             status_code=422,
-                            detail="The selected stat/provider context does not match the submitted evidence.",
+                            detail="The selected stat/provider/layout context does not match the submitted evidence.",
                         )
+                    evidence_table_indices.add(evidence.get("source_table_index"))
+                if len(evidence_table_indices) != 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="A reusable PBP stat mapping decision must refer to one source table.",
+                    )
                 cursor.execute(
                     """
                     INSERT INTO pbp_stat_mappings (
