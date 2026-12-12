@@ -66,7 +66,9 @@ class FootballPlayLanguageTests(unittest.TestCase):
 
     def test_interception_return_is_not_assumed_to_be_special_teams(self):
         result = interpret_football_language("Pass intercepted and returned 30 yards")
-        self.assertEqual(result["active_phases"], ["defense"])
+        # An interception is still an offensive pass attempt plus a defensive action.
+        self.assertEqual(result["active_phases"], ["defense", "offense"])
+        self.assertNotIn("special_teams", result["active_phases"])
 
 
 if ( __name__ == "__main__"):
