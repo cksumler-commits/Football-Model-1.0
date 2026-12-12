@@ -1419,8 +1419,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             <tr><th>Statistic</th><th>UL</th><th>CCU</th></tr>
             <tr><td>First Downs</td><td>18</td><td>14</td></tr>
           </table>
-          <div>1st and 10 at CCU25 - Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards to the CCU37.</div>
-          <div>2nd and 8 at CCU37 - Edwards,Kente rush middle for 4 yards gain to the CCU41 (Ashe,Priest).</div>
+          <div>1st and 10 at CCU25 14:56 1st Quarter - 00:04</div>
+          <div>Bailey,Deuce pass complete short right to Coppock,Clayton for 12 yards to the CCU37.</div>
+          <div>2nd and 8 at CCU37 14:10 1st Quarter - 00:04</div>
+          <div>Edwards,Kente rush middle for 4 yards gain to the CCU41 (Ashe,Priest).</div>
         </body></html>
         """
         report = parse_website_html_with_report(
