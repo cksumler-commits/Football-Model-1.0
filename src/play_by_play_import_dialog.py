@@ -752,7 +752,8 @@ class PlayByPlayImportDialog(QDialog):
         self._archive_worker = None
 
         self.setWindowTitle("Import and Reconcile Play-by-Play")
-        self.resize(1180, 760)
+        self.setMinimumSize(1100, 700)
+        self.resize(1450, 900)
         self._build_ui()
         if self.batch_id is not None:
             self.setWindowTitle("Review Staged Play-by-Play")
@@ -1083,8 +1084,13 @@ class PlayByPlayImportDialog(QDialog):
         evidence_layout.addWidget(self.source_evidence_preview, 1)
         self.tabs.addTab(self.evidence_tab, "Source Evidence")
 
+        footer = QHBoxLayout()
         self.status_label = QLabel("Ready.")
-        layout.addWidget(self.status_label)
+        footer.addWidget(self.status_label, 1)
+        self.close_button = QPushButton("Close")
+        self.close_button.clicked.connect(self.accept)
+        footer.addWidget(self.close_button)
+        layout.addLayout(footer)
         self._update_source_controls()
 
     def _update_source_controls(self, *_):
