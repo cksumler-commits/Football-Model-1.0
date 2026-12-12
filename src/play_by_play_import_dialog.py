@@ -855,6 +855,10 @@ class _SourceArchiveMaintenanceWorker(QObject):
         )
         self._log(f"PHASE: {self.current_phase}{batch_text}")
 
+    def _report_storage_progress(self, message):
+        self.progress.emit(str(message))
+        self._log(str(message))
+
     def _report_progress(self, totals, batch_id):
         phase = totals.get("phase")
         if phase:
@@ -897,6 +901,9 @@ class _SourceArchiveMaintenanceWorker(QObject):
                 totals["cancelled"] = True
                 self.completed.emit(totals)
                 return
+            if backup_success:
+                self._log("Fresh recovery backup completed and passed archive readability verification.")
+                self._log(str(backup_message or "Backup verification succeeded."))
             if not backup_success:
                 raise RuntimeError(
                     "Source compaction was not started because a fresh recovery "
@@ -954,7 +961,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         storage_result = reclaim_compacted_source_storage(
                             self.connection_factory,
                             organization_id=self.organization_id,
-                            progress_callback=self.progress.emit,
+                            progress_callback=self._report_storage_progress,
                             cancel_callback=lambda: (
                                 self.cancel_event.is_set()
                                 or QThread.currentThread().isInterruptionRequested()
@@ -1202,6 +1209,18 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _source_archive_maintenance_completed(self, totals):
+        self._append_archive_diagnostic(
+            "FINAL SUMMARY: "
+            f"batches={totals.get('batches_processed', 0)}; "
+            f"records_compacted={totals.get('records_compacted', 0)}; "
+            f"documents_archived={totals.get('documents_archived', 0)}; "
+            f"original_bytes={totals.get('original_bytes', 0)}; "
+            f"compressed_bytes={totals.get('compressed_bytes', 0)}; "
+            f"batches_skipped_no_snapshot={totals.get('batches_skipped_no_source_document', 0)}; "
+            f"tables_rewritten={', '.join(totals.get('storage_tables_rewritten') or []) or 'none'}; "
+            f"bytes_reclaimed={totals.get('storage_bytes_reclaimed', 0)}; "
+            f"cancelled={bool(totals.get('cancelled'))}"
+        )
         reclaimed_bytes = int(totals.get("storage_bytes_reclaimed") or 0)
         rewritten_tables = totals.get("storage_tables_rewritten") or []
         skipped_reason = str(
