@@ -1,5 +1,6 @@
 """Provider-neutral adapter between PBP source evidence and shared intelligence."""
 
+import re
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -79,17 +80,17 @@ def _sample_values_fit_field(canonical_field, sample_values):
         )
     if canonical_field == "clock":
         return all(
-            __import__("re").fullmatch(r"\d{1,2}:[0-5]\d", value) is not None
+            re.fullmatch(r"\d{1,2}:[0-5]\d", value) is not None
             for value in values
         )
     if canonical_field == "down":
         return all(
-            __import__("re").fullmatch(r"[1-4](?:st|nd|rd|th)?", value, __import__("re").I)
+            re.fullmatch(r"[1-4](?:st|nd|rd|th)?", value, re.I)
             is not None for value in values
         )
     if canonical_field in {"distance", "yards_gained"}:
         return all(
-            __import__("re").fullmatch(r"-?\d+(?:\.\d+)?\s*(?:yds?|yards?)?", value, __import__("re").I)
+            re.fullmatch(r"-?\d+(?:\.\d+)?\s*(?:yds?|yards?)?", value, re.I)
             is not None or (
                 canonical_field == "distance" and value.casefold() in {"goal", "g"}
             )
@@ -97,11 +98,11 @@ def _sample_values_fit_field(canonical_field, sample_values):
         )
     if canonical_field == "yardline":
         return all(
-            __import__("re").fullmatch(
+            re.fullmatch(
                 r"(?:(?:[A-Za-z]{2,5})\s*)?\d{1,2}", value
             ) is not None
-            or __import__("re").fullmatch(
-                r"(?:own|opp|opponent)\s+\d{1,2}", value, __import__("re").I
+            or re.fullmatch(
+                r"(?:own|opp|opponent)\s+\d{1,2}", value, re.I
             ) is not None
             for value in values
         )
