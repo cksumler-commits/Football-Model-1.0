@@ -88,6 +88,9 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(event["review_status"], "corrected_in_preview")
         self.assertEqual(event["review_changes"][-1]["distance"]["before"], 10)
         self.assertEqual(event["review_changes"][-1]["distance"]["after"], 7)
+        reviewed = self.widget._system_preview_payload()["reviewed_source_records"]
+        self.assertEqual(reviewed[0]["distance"], 7)
+        self.assertEqual(source_record["distance"], 10)
         self.assertFalse(self.widget.import_button.isEnabled())
 
     def test_system_preview_keeps_non_play_source_context(self):
@@ -101,6 +104,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(payload["source_record_count"], 1)
         self.assertEqual(payload["event_record_count"], 0)
         self.assertEqual(payload["source_context_records"], [context])
+        self.assertEqual(payload["reviewed_source_records"], [context])
+        self.assertIn("stat_intelligence", payload["source_intelligence_metadata"])
 
 
     def test_extract_runs_parser_off_the_ui_thread(self):
@@ -130,6 +135,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             self.assertIsNotNone(observed.get("thread"))
             self.assertIsNot(observed["thread"], main_thread)
             self.assertEqual(len(self.widget.events), 1)
+            self.assertEqual(self.widget._source_document_content, "sample clipboard text")
             self.assertTrue(self.widget.extract_button.isEnabled())
         finally:
             standalone.parse_source = original
@@ -139,6 +145,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         payloads = []
         self.widget.import_requested.connect(payloads.append)
         self.widget.records = [{"record_kind": "source_page_context"}]
+        self.widget._source_document_content = "raw clipboard"
         self.widget.set_import_enabled(
             True,
             "The host application is responsible for reviewed reconciliation.",
@@ -147,6 +154,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(len(payloads), 1)
         self.assertFalse(payloads[0]["database_writes"])
         self.assertEqual(payloads[0]["commit_status"], "not_connected")
+        self.assertEqual(payloads[0]["source_document_content"], "raw clipboard")
 
 
 if __name__ == "__main__":
