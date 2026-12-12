@@ -3180,12 +3180,6 @@ def _strip_source_document_fields(record: Mapping[str, Any]) -> dict[str, Any]:
     """
     def clean(value):
         if isinstance(value, str):
-            try:
-                decoded = json.loads(value)
-            except (TypeError, ValueError):
-                return value
-            if isinstance(decoded, (dict, list)):
-                return clean(decoded)
             return value
         if isinstance(value, list):
             return [clean(item) for item in value]
@@ -3200,7 +3194,17 @@ def _strip_source_document_fields(record: Mapping[str, Any]) -> dict[str, Any]:
             cleaned[key] = clean(item)
 
         # Preserve legacy wrapper fields without retaining the wrapper itself.
-        if isinstance(nested_payload, (Mapping, list, str)):
+        if isinstance(nested_payload, str):
+            try:
+                decoded_nested = json.loads(nested_payload)
+            except (TypeError, ValueError):
+                decoded_nested = None
+            if isinstance(decoded_nested, (Mapping, list)):
+                nested_payload = decoded_nested
+            else:
+                cleaned.setdefault("legacy_raw_payload_text", nested_payload)
+                nested_payload = None
+        if isinstance(nested_payload, (Mapping, list)):
             nested = clean(nested_payload)
             if isinstance(nested, Mapping):
                 for key, item in nested.items():
