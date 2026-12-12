@@ -254,6 +254,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertGreaterEqual(result["confidence"], 0.55)
                 self.assertTrue(result["evidence"])
 
+    def test_prestosports_is_detected_from_embedded_statview_iframe(self):
+        result = detect_website_provider(
+            '<html><body><iframe src="https://prestolivestats.com/abc123/game456"></iframe></body></html>',
+            "https://athletics.example.edu/sports/football/stats/2026/game",
+        )
+        self.assertEqual(result["provider_family"], "prestosports")
+        self.assertEqual(result["provider_kind"], "website_platform")
+
     def test_statbroadcast_is_classified_as_a_live_stats_feed_not_website_platform(self):
         result = detect_website_provider(
             "<html><body><div>StatBroadcast event feed</div></body></html>",
