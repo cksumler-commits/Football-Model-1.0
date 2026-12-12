@@ -4040,9 +4040,11 @@ _SOURCE_STAT_HEADER_CODES = {
         "long": "rush_long", "longest": "rush_long",
         "fum": "rush_fumbles", "fumbles": "rush_fumbles",
         "first downs": "rush_first_downs",
+        "no": "rush_attempts", "net": "rush_yards",
     },
     "receiving": {
         "rec": "receptions", "receptions": "receptions",
+        "no": "receptions", "tar": "targets",
         "yds": "receiving_yards", "yards": "receiving_yards",
         "td": "receiving_touchdowns", "tds": "receiving_touchdowns",
         "long": "receiving_long", "longest": "receiving_long",
@@ -4071,6 +4073,7 @@ _SOURCE_STAT_HEADER_CODES = {
     },
     "punting": {
         "att": "punt_attempts", "punts": "punt_attempts",
+        "no": "punt_attempts",
         "yds": "punt_yards", "yards": "punt_yards",
         "net": "punt_net_yards", "net yds": "punt_net_yards",
         "long": "punt_long", "in20": "punts_inside_20",
@@ -4114,6 +4117,36 @@ _TEAM_STAT_HEADER_CODES = {
     "fourth down attempts": "fourth_down_attempts",
     "fourth down conversions": "fourth_down_conversions",
 }
+
+
+def _team_stat_label_column(headers, rows, team_columns):
+    """Find the statistic-label column in two-team transposed box-score tables.
+
+    PrestoSports StatView can place the statistic label between the two team
+    columns (Team A | Statistic | Team B), while other providers put it first.
+    Only choose a column when its row values contain recognizable stat labels.
+    """
+    team_indices = {item[0] for item in team_columns}
+    recognized_labels = set(_TEAM_STAT_HEADER_CODES) | {
+        "net yards rushing", "net yards passing", "rushing attempts",
+        "third down efficiency", "fourth down efficiency",
+        "third down conversions", "fourth down conversions",
+    }
+    candidates = []
+    for index, _header in enumerate(headers):
+        if index in team_indices:
+            continue
+        score = 0
+        for row_item in rows:
+            values = list(row_item.get("values") or [])
+            if index < len(values) and _header_key(values[index]) in recognized_labels:
+                score += 1
+        if score:
+            candidates.append((score, index))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], -item[1]), reverse=True)
+    return candidates[0][1]
 
 
 def _source_stat_numeric_value(value):
@@ -4174,7 +4207,7 @@ def _source_section_player_identity(section, row, headers, participants, team_id
     jersey_index = next(
         (
             index for index, header in enumerate(headers)
-            if _header_key(header) in {"no", "number", "jersey"}
+            if _header_key(header) in {"jersey", "jersey number", "player number"}
             or _clean(header) == "#"
         ),
         None,
@@ -4313,8 +4346,8 @@ def _persist_source_stat_observations(
         keys = [_header_key(header) for header in headers]
         identity_headers = {
             "team", "team name", "school", "player", "player name",
-            "name", "athlete", "#", "no", "number", "jersey",
-            "pos", "position", "class", "year",
+            "name", "athlete", "#", "jersey", "jersey number",
+            "player number", "pos", "position", "class", "year",
         }
         team_label_header = next(
             (index for index, key in enumerate(keys)
@@ -4331,10 +4364,11 @@ def _persist_source_stat_observations(
                 team_id, team_status = resolve_source_team(header)
                 if team_id is not None:
                     team_columns.append((index, _clean(header), team_id))
-        transposed = (
-            stat_scope == "team" and bool(team_columns)
-            and not any(key in identity_headers for key in keys[1:])
+        team_stat_label_column = (
+            _team_stat_label_column(headers, rows, team_columns)
+            if stat_scope == "team" and team_columns else None
         )
+        transposed = team_stat_label_column is not None
         for row_item in rows:
             row_index = int(row_item.get("source_row_index") or 0)
             values = list(row_item.get("values") or [])
@@ -4349,7 +4383,11 @@ def _persist_source_stat_observations(
                 "source_row_index": row_index,
             }
             if transposed:
-                row_stat_label = _clean(values[0]) if values else ""
+                row_stat_label = (
+                    _clean(values[team_stat_label_column])
+                    if team_stat_label_column is not None
+                    and team_stat_label_column < len(values) else ""
+                )
                 stat_code = _TEAM_STAT_HEADER_CODES.get(_header_key(row_stat_label))
                 for column_index, team_label, team_id in team_columns:
                     if column_index >= len(values):
