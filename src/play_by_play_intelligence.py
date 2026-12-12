@@ -496,7 +496,11 @@ def _collect_pbp_stat_observations(records):
         if not sample_values:
             return
         local_code = _source_stat_header_code(normalized_group, label, scope)
-        observation_key = (scope, normalized_group, key)
+        source_table_index = section.get("source_table_index")
+        header_signature = _stat_header_signature(nearby_headers)
+        observation_key = (
+            scope, normalized_group, key, header_signature, source_table_index,
+        )
         item = observations.setdefault(observation_key, {
             "source_label": label,
             "stat_scope": scope,
@@ -504,7 +508,8 @@ def _collect_pbp_stat_observations(records):
             "sample_values": [],
             "nearby_headers": [],
             "occurrence_count": 0,
-            "source_table_index": section.get("source_table_index"),
+            "source_table_index": source_table_index,
+            "header_signature": header_signature,
             "local_stat_code": local_code,
         })
         item["occurrence_count"] += 1
@@ -645,6 +650,8 @@ def interpret_pbp_source_stats(
                 "source_label": label, "stat_scope": scope, "stat_group": group,
                 "status": "service_unavailable", "sample_values": item["sample_values"],
                 "nearby_headers": item["nearby_headers"],
+                "source_table_index": item.get("source_table_index"),
+                "header_signature": item["header_signature"],
                 "explanation": "No safe local stat mapping matched; shared intelligence was unavailable.",
             })
             continue
@@ -687,6 +694,8 @@ def interpret_pbp_source_stats(
                     "explanation": str(result.get("explanation") or ""),
                     "sample_values": item["sample_values"],
                     "nearby_headers": item["nearby_headers"],
+                    "source_table_index": item.get("source_table_index"),
+                    "header_signature": item["header_signature"],
                 })
                 continue
             if status == "recognized":
@@ -701,6 +710,8 @@ def interpret_pbp_source_stats(
                 "source_label": label, "stat_scope": scope, "stat_group": group,
                 "status": status, "sample_values": item["sample_values"],
                 "nearby_headers": item["nearby_headers"],
+                "source_table_index": item.get("source_table_index"),
+                "header_signature": item["header_signature"],
                 "alternatives": list(result.get("alternatives") or []),
                 "explanation": str(result.get("explanation") or ""),
             })
@@ -713,6 +724,8 @@ def interpret_pbp_source_stats(
                 "source_label": label, "stat_scope": scope, "stat_group": group,
                 "status": "service_unavailable", "sample_values": item["sample_values"],
                 "nearby_headers": item["nearby_headers"],
+                "source_table_index": item.get("source_table_index"),
+                "header_signature": item["header_signature"],
                 "explanation": "No safe local stat mapping matched; shared intelligence was unavailable.",
             })
 
@@ -722,15 +735,27 @@ def interpret_pbp_source_stats(
     evidence_events = []
     evidence_metadata = []
     recognized_by_key = {
-        (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"])): item
+        (
+            item["stat_scope"], item.get("stat_group"),
+            _normalized_label(item["source_label"]),
+            item.get("header_signature"), item.get("source_table_index"),
+        ): item
         for item in report["recognized_mappings"]
     }
     review_by_key = {
-        (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"])): item
+        (
+            item["stat_scope"], item.get("stat_group"),
+            _normalized_label(item["source_label"]),
+            item.get("header_signature"), item.get("source_table_index"),
+        ): item
         for item in report["review_labels"]
     }
     for item in observations[:120]:
-        key = (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"]))
+        key = (
+            item["stat_scope"], item.get("stat_group"),
+            _normalized_label(item["source_label"]),
+            item.get("header_signature"), item.get("source_table_index"),
+        )
         interpretation = recognized_by_key.get(key)
         review = review_by_key.get(key) or {}
         for sample in item["sample_values"] or [""]:
@@ -771,7 +796,8 @@ def interpret_pbp_source_stats(
                 "stat_group": item.get("stat_group"),
                 "provider_family": provider_context["provider_family"],
                 "extraction_mode": provider_context["extraction_mode"],
-                "header_signature": _stat_header_signature(item["nearby_headers"]),
+                "header_signature": item["header_signature"],
+                "source_table_index": item.get("source_table_index"),
                 "captured_at": datetime.now(timezone.utc).isoformat(),
             })
             evidence_metadata.append({
@@ -784,7 +810,8 @@ def interpret_pbp_source_stats(
                 "record_type": "source_stat_observation",
                 "provider_family": provider_context["provider_family"],
                 "extraction_mode": provider_context["extraction_mode"],
-                "header_signature": _stat_header_signature(item["nearby_headers"]),
+                "header_signature": item["header_signature"],
+                "source_table_index": item.get("source_table_index"),
             })
     submit_evidence = getattr(intelligence, "submit_import_evidence", None)
     if callable(submit_evidence):
