@@ -3467,6 +3467,28 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn(("12", "defensive_returner"), roles)
         self.assertIn(("80", "tackler"), roles)
 
+    def test_sack_fumble_recovery_and_return_follow_sentence_roles(self):
+        description = (
+            "2-7 ETA13 (13:08) No Huddle-Shotgun #12 M.Grant "
+            "sacked for loss of 9 yards to the ETA22 (#1 K.Miles), "
+            "fumble by #12 M.Grant recovered by ETA #98 P.Hamilton "
+            "at ETA22 #98 P.Hamilton return 25 yards to the ETA47 "
+            "(#79 L.Simmons; #65 A.Otto)."
+        )
+        actions = _extract_action_sequence(description)
+        roles = {}
+        for action in actions:
+            jersey = action.get("jersey_number")
+            if jersey:
+                roles.setdefault(jersey, set()).add(action["participant_role"])
+        self.assertIn("passer", roles["12"])
+        self.assertIn("sack_player", roles["1"])
+        self.assertIn("ball_carrier", roles["12"])
+        self.assertIn("fumble_recovery", roles["98"])
+        self.assertIn("defensive_returner", roles["98"])
+        self.assertIn("tackler", roles["79"])
+        self.assertIn("assisted_tackler", roles["65"])
+
     def test_tackle_lists_assign_all_defenders_without_repeating_the_verb(self):
         description = (
             "#7 J.Smith rush right for 8 yards "
