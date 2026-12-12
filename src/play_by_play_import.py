@@ -4497,6 +4497,79 @@ def _persist_source_stat_observations(
             return resolution.get("team_id"), "matched"
         return None, "ambiguous" if resolution.get("status") == "ambiguous" else "unmatched"
 
+    def persist_observation(
+        *, section_id, section, section_type, group, stat_scope,
+        row_index, row_payload, team_label, team_id, player_name, jersey,
+        player_match, identity_status, source_stat_label, stat_code,
+        raw_value, numeric_value, column_index, component_index, notes=None,
+    ):
+        nonlocal inserted
+        definition_id = None
+        if stat_code:
+            cur.execute(
+                """
+                SELECT id FROM stat_definitions
+                WHERE stat_code = %s
+                  AND (organization_id = %s OR organization_id IS NULL)
+                  AND scope = %s AND is_active = TRUE
+                ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
+                LIMIT 1
+                """,
+                (stat_code, organization_id, stat_scope, organization_id),
+            )
+            found = cur.fetchone()
+            definition_id = found[0] if found else None
+        mapping_status = (
+            "mapped" if stat_code and definition_id else
+            "unsupported" if stat_code else "unmapped"
+        )
+        if notes is None and numeric_value is None:
+            notes = (
+                "Compound source value did not match its expected structure; "
+                "original value retained for review."
+                if stat_code is None and source_stat_label != _clean(source_stat_label)
+                else "Value is not a single numeric scalar; retained for review."
+            )
+        match = player_match or {}
+        cur.execute(
+            """
+            INSERT INTO play_import_stat_observations (
+                organization_id, game_id, import_batch_id,
+                source_document_id, source_section_id,
+                source_section_type, stat_group, stat_scope,
+                source_table_index, source_row_index,
+                source_team_label, team_id, source_player_name,
+                source_jersey_number, player_id,
+                game_player_participation_id, source_stat_label,
+                stat_code, stat_definition_id, raw_value, numeric_value,
+                identity_status, mapping_status, source_row_payload,
+                source_locator, notes
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s::jsonb, %s::jsonb, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (
+                organization_id, game_id, batch_id, source_document_id,
+                section_id, section_type, group, stat_scope,
+                section.get("source_table_index"), row_index,
+                team_label, team_id, player_name, jersey,
+                match.get("player_id"), match.get("participation_id"),
+                source_stat_label, stat_code, definition_id, raw_value,
+                numeric_value, identity_status, mapping_status,
+                json.dumps(row_payload, ensure_ascii=False),
+                json.dumps({
+                    "source_table_index": section.get("source_table_index"),
+                    "source_row_index": row_index,
+                    "source_column_index": column_index,
+                    "source_component_index": component_index,
+                }),
+                notes,
+            ),
+        )
+        inserted += max(cur.rowcount, 0)
+
     for section_index, section in enumerate(sections):
         section_id = (source_section_ids or {}).get(section_index)
         section_type = _clean(section.get("section_type"))
@@ -4512,19 +4585,10 @@ def _persist_source_stat_observations(
             "name", "athlete", "#", "jersey", "jersey number",
             "player number", "pos", "position", "class", "year",
         }
-        team_label_header = next(
-            (index for index, key in enumerate(keys)
-             if key in {"team", "team name", "school"}), None
-        )
-        player_header = any(
-            key in {"player", "player name", "name", "athlete"} for key in keys
-        )
-        # Some providers publish team stats transposed: statistic labels down
-        # the first column, with one column per team.
         team_columns = []
         if stat_scope == "team":
             for index, header in enumerate(headers):
-                team_id, team_status = resolve_source_team(header)
+                team_id, _team_status = resolve_source_team(header)
                 if team_id is not None:
                     team_columns.append((index, _clean(header), team_id))
         team_stat_label_column = (
@@ -4532,6 +4596,7 @@ def _persist_source_stat_observations(
             if stat_scope == "team" and team_columns else None
         )
         transposed = team_stat_label_column is not None
+
         for row_item in rows:
             row_index = int(row_item.get("source_row_index") or 0)
             values = list(row_item.get("values") or [])
@@ -4545,71 +4610,36 @@ def _persist_source_stat_observations(
                 "source_table_index": section.get("source_table_index"),
                 "source_row_index": row_index,
             }
+
             if transposed:
                 row_stat_label = (
                     _clean(values[team_stat_label_column])
                     if team_stat_label_column is not None
                     and team_stat_label_column < len(values) else ""
                 )
-                stat_code = _TEAM_STAT_HEADER_CODES.get(_header_key(row_stat_label))
                 for column_index, team_label, team_id in team_columns:
                     if column_index >= len(values):
                         continue
                     raw_value = _clean(values[column_index])
                     if not raw_value:
                         continue
-                    numeric_value = _source_stat_numeric_value(raw_value)
-                    definition_id = None
-                    if stat_code:
-                        cur.execute(
-                            """
-                            SELECT id FROM stat_definitions
-                            WHERE stat_code = %s
-                              AND (organization_id = %s OR organization_id IS NULL)
-                              AND scope = 'team' AND is_active = TRUE
-                            ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
-                            LIMIT 1
-                            """,
-                            (stat_code, organization_id, organization_id),
-                        )
-                        found = cur.fetchone()
-                        definition_id = found[0] if found else None
-                    cur.execute(
-                        """
-                        INSERT INTO play_import_stat_observations (
-                            organization_id, game_id, import_batch_id,
-                            source_document_id, source_section_id,
-                            source_section_type, stat_group, stat_scope,
-                            source_table_index, source_row_index,
-                            source_team_label, team_id, source_stat_label,
-                            stat_code, stat_definition_id, raw_value, numeric_value,
-                            identity_status, mapping_status, source_row_payload,
-                            source_locator, notes
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, 'team',
-                                %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                'matched', %s, %s::jsonb, %s::jsonb, %s)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        (
-                            organization_id, game_id, batch_id, source_document_id,
-                            section_id, section_type, group, section.get("source_table_index"),
-                            row_index, team_label, team_id, row_stat_label,
-                            stat_code, definition_id, raw_value, numeric_value,
-                            "mapped" if stat_code and definition_id else (
-                                "unsupported" if stat_code else "unmapped"
-                            ),
-                            json.dumps(row_payload, ensure_ascii=False),
-                            json.dumps({
-                                "source_table_index": section.get("source_table_index"),
-                                "source_row_index": row_index,
-                                "source_column_index": column_index,
-                            }),
-                            None if numeric_value is not None else
-                            "Value is not a single numeric scalar; retained for review.",
-                        ),
+                    components = _source_stat_components(
+                        group, "team", row_stat_label, raw_value
                     )
-                    inserted += max(cur.rowcount, 0)
+                    for component_index, (stat_code, numeric_value, component_label) in enumerate(components):
+                        persist_observation(
+                            section_id=section_id, section=section,
+                            section_type=section_type, group=group,
+                            stat_scope="team", row_index=row_index,
+                            row_payload=row_payload, team_label=team_label,
+                            team_id=team_id, player_name=None, jersey=None,
+                            player_match=None, identity_status="matched",
+                            source_stat_label=component_label,
+                            stat_code=stat_code, raw_value=raw_value,
+                            numeric_value=numeric_value,
+                            column_index=column_index,
+                            component_index=component_index,
+                        )
                 continue
 
             team_label = _source_section_team_label(section, values, headers)
@@ -4636,7 +4666,7 @@ def _persist_source_stat_observations(
                     if matched_alias:
                         team_label = matched_alias
                         break
-            team_id, team_status = resolve_source_team(team_label)
+            team_id, _team_status = resolve_source_team(team_label)
             player_name = jersey = None
             player_match = None
             identity_status = "not_applicable"
@@ -4648,7 +4678,6 @@ def _persist_source_stat_observations(
                 )
                 if player_match and team_id is None:
                     team_id = player_match.get("team_id")
-                    team_status = "matched" if team_id is not None else team_status
                 if (
                     player_match is None and team_id is not None
                     and player_name
@@ -4669,73 +4698,33 @@ def _persist_source_stat_observations(
             for column_index, (header, raw_value) in enumerate(zip(headers, values)):
                 label = _clean(header)
                 if (
-                    not label or _clean(label) == "#"
+                    not label or label == "#"
                     or _header_key(label) in identity_headers
                 ):
                     continue
                 raw_value = _clean(raw_value)
                 if not raw_value:
                     continue
-                stat_code = _source_stat_header_code(group, label, stat_scope)
-                numeric_value = _source_stat_numeric_value(raw_value)
-                definition_id = None
-                if stat_code:
-                    cur.execute(
-                        """
-                        SELECT id FROM stat_definitions
-                        WHERE stat_code = %s
-                          AND (organization_id = %s OR organization_id IS NULL)
-                          AND scope = %s AND is_active = TRUE
-                        ORDER BY CASE WHEN organization_id = %s THEN 0 ELSE 1 END
-                        LIMIT 1
-                        """,
-                        (stat_code, organization_id, stat_scope, organization_id),
-                    )
-                    found = cur.fetchone()
-                    definition_id = found[0] if found else None
-                match = player_match or {}
-                cur.execute(
-                    """
-                    INSERT INTO play_import_stat_observations (
-                        organization_id, game_id, import_batch_id,
-                        source_document_id, source_section_id,
-                        source_section_type, stat_group, stat_scope,
-                        source_table_index, source_row_index,
-                        source_team_label, team_id, source_player_name,
-                        source_jersey_number, player_id,
-                        game_player_participation_id, source_stat_label,
-                        stat_code, stat_definition_id, raw_value, numeric_value,
-                        identity_status, mapping_status, source_row_payload,
-                        source_locator, notes
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s::jsonb, %s::jsonb, %s)
-                    ON CONFLICT DO NOTHING
-                    """,
-                    (
-                        organization_id, game_id, batch_id, source_document_id,
-                        section_id, section_type, group, stat_scope,
-                        section.get("source_table_index"), row_index,
-                        team_label, team_id, player_name, jersey,
-                        match.get("player_id"), match.get("participation_id"),
-                        label, stat_code, definition_id, raw_value, numeric_value,
-                        identity_status,
-                        "mapped" if stat_code and definition_id else (
-                            "unsupported" if stat_code else "unmapped"
-                        ),
-                        json.dumps(row_payload, ensure_ascii=False),
-                        json.dumps({
-                            "source_table_index": section.get("source_table_index"),
-                            "source_row_index": row_index,
-                            "source_column_index": column_index,
-                        }),
-                        None if numeric_value is not None else
-                        "Value is not a single numeric scalar; retained for review.",
-                    ),
+                components = _source_stat_components(
+                    group, stat_scope, label, raw_value
                 )
-                inserted += max(cur.rowcount, 0)
+                for component_index, (stat_code, numeric_value, component_label) in enumerate(components):
+                    persist_observation(
+                        section_id=section_id, section=section,
+                        section_type=section_type, group=group,
+                        stat_scope=stat_scope, row_index=row_index,
+                        row_payload=row_payload, team_label=team_label,
+                        team_id=team_id, player_name=player_name,
+                        jersey=jersey, player_match=player_match,
+                        identity_status=identity_status,
+                        source_stat_label=component_label,
+                        stat_code=stat_code, raw_value=raw_value,
+                        numeric_value=numeric_value,
+                        column_index=column_index,
+                        component_index=component_index,
+                    )
     return inserted
+
 
 
 def apply_source_stat_observation_decision(
