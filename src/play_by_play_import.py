@@ -2880,6 +2880,13 @@ def _infer_participant_role(
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
+    if re.search(r"\\bblocked by\\b", prefix):
+        if re.search(
+            r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b",
+            description, re.I,
+        ):
+            return "kick_blocker", "defense"
+        return "blocker", "unknown"
     if "intercepted by" in prefix or "interception by" in prefix:
         return "interceptor", "defense"
     if "sacked by" in prefix:
