@@ -274,7 +274,7 @@ def _is_source_heading(line: str) -> bool:
         "quarter", "period", "game summary", "statistics", "box score",
         "first quarter", "second quarter", "third quarter", "fourth quarter",
     } or bool(re.fullmatch(
-        r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter|first quarter|second quarter|third quarter|fourth quarter|first half|second half)",
+        r"(?:Q[1-4]|[1-4](?:st|nd|rd|th)\s+quarter|(?:first|second|third|fourth) quarter(?:\s+[A-Z]{2,5}){0,2}|first half|second half)",
         line.strip(), re.I,
     ))
 
