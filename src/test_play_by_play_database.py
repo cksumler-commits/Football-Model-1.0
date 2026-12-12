@@ -2609,11 +2609,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
           <h2>Play-by-Play</h2>
           <table class="sidearm-table" id="pbp">
             <tr>
-              <th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th>
+              <th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Yards</th>
               <th>Team</th><th>Play</th>
             </tr>
             <tr>
-              <td>4</td><td>00:42</td><td>1</td><td>10</td>
+              <td>4</td><td>00:42</td><td>1</td><td>10</td><td>1</td>
               <td>Prairie View A&amp;M</td>
               <td>No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 (#54 D.Williams)</td>
             </tr>
