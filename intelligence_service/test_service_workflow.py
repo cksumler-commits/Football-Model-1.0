@@ -400,7 +400,8 @@ class ContextualPbpStatMappingTests(unittest.TestCase):
         )
         self.assertTrue(rejection["stat_mapping_deactivated"])
         rejected_mapping = interpret_with()
-        self.assertEqual(rejected_mapping.status, "unrecognized")
+        self.assertEqual(rejected_mapping.status, "rejected")
+        self.assertIsNone(rejected_mapping.canonical_field)
 
 
 if __name__ == "__main__":
