@@ -2998,6 +2998,7 @@ class PatternExtractor:
         name = clean_text(
             anchor.get_text(" ", strip=True)
         )
+        name, leading_number = split_roster_name_and_number(name)
 
         if not cls.is_likely_name(name):
             return None
@@ -3033,6 +3034,8 @@ class PatternExtractor:
 
         if number:
             player["jersey_number"] = number.group(1)
+        elif leading_number:
+            player["jersey_number"] = leading_number
 
         for label, field in (
             (label, field)
@@ -3088,6 +3091,7 @@ class PatternExtractor:
             name = clean_text(
                 anchor.get_text(" ", strip=True)
             )
+            name, _leading_number = split_roster_name_and_number(name)
 
             if not cls.is_likely_name(name):
                 continue
