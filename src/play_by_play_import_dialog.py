@@ -1152,8 +1152,8 @@ class PlayByPlayImportDialog(QDialog):
                 f" Rewrote {len(rewritten_tables)} PostgreSQL tables and "
                 f"reclaimed approximately {reclaimed_bytes / (1024 ** 3):.2f} GB."
             )
-        elif skipped_reason:
-            summary += " Physical storage reclamation was not run: " + skipped_reason
+        if skipped_reason:
+            summary += " Physical storage reclamation stopped or was skipped: " + skipped_reason
         self.archive_status_label.setText(summary)
         if totals.get("cancelled"):
             QMessageBox.information(
