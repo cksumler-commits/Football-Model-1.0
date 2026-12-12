@@ -5357,6 +5357,52 @@ def create_import_batch(
         with connection.cursor() as cur:
             source_document_id = None
             if archive_content is not None and archive_hash is not None:
+                # An identical archived document imported into the same game
+                # must not create a second batch of pending observations. Reuse
+                # the existing batch so accepting the same box score twice
+                # cannot duplicate team/player statistical credits.
+                cur.execute(
+                    """
+                    SELECT sd.id, b.id
+                    FROM source_documents sd
+                    JOIN play_import_batches b
+                      ON b.source_document_id = sd.id
+                     AND b.organization_id = sd.organization_id
+                    WHERE sd.organization_id = %s
+                      AND sd.content_sha256 = %s
+                      AND b.game_id = %s
+                    ORDER BY b.id DESC
+                    LIMIT 1
+                    """,
+                    (organization_id, archive_hash, game_id),
+                )
+                existing_archive_batch = cur.fetchone()
+                if existing_archive_batch:
+                    source_document_id, existing_batch_id = existing_archive_batch
+                    cur.execute(
+                        """
+                        UPDATE source_documents
+                        SET content_encoding = 'zlib',
+                            content_bytes = %s,
+                            original_size_bytes = %s,
+                            compressed_size_bytes = %s,
+                            source_metadata = %s::jsonb,
+                            last_seen_at = CURRENT_TIMESTAMP,
+                            expires_at = GREATEST(
+                                expires_at,
+                                CURRENT_TIMESTAMP + INTERVAL '1 year'
+                            ),
+                            deleted_at = NULL
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (
+                            compressed_archive, len(archive_content),
+                            len(compressed_archive),
+                            json.dumps(archive_metadata, ensure_ascii=False),
+                            source_document_id, organization_id,
+                        ),
+                    )
+                    return existing_batch_id
                 cur.execute(
                     """
                     INSERT INTO source_documents (
