@@ -1,9 +1,8 @@
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
 from types import ModuleType, SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from play_by_play_core import (
     EVENT_ADMIN,
@@ -52,6 +51,7 @@ from play_by_play_import import (
     decode_source_document,
     preview_legacy_source_document_compaction,
     backfill_legacy_source_documents,
+    reclaim_compacted_source_storage,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
@@ -86,6 +86,28 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_storage_reclamation_refuses_to_run_before_logical_compaction(self):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = (1,)
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_factory = MagicMock()
+        connection_factory.return_value.__enter__.return_value = connection
+
+        with self.assertRaisesRegex(
+            RuntimeError, "still need source compaction"
+        ):
+            reclaim_compacted_source_storage(
+                connection_factory, organization_id=7
+            )
+
+        executed_sql = [
+            str(call.args[0]) for call in cursor.execute.call_args_list
+        ]
+        self.assertFalse(
+            any("VACUUM" in statement for statement in executed_sql)
+        )
+
     def test_stage_reviewed_preview_passes_reviewed_records_to_existing_importer(self):
         records = [
             {"record_kind": "source_page_context", "source_sections": []},
