@@ -69,10 +69,10 @@ def _build_source_field_audit(records):
         for evidence in record.get("source_field_evidence") or []:
             observe(
                 evidence.get("source_label"), "play_by_play",
-                evidence.get("source_table_index"),
+                evidence.get("source_table_index", record.get("source_table_index")),
             )
             key = (
-                evidence.get("source_table_index"), "play_by_play",
+                evidence.get("source_table_index", record.get("source_table_index")), "play_by_play",
                 str(evidence.get("source_label") or "").strip().casefold(),
             )
             if key in fields:
