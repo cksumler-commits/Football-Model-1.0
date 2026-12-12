@@ -51,12 +51,14 @@ _EVENT_PATTERNS = (
     (EVENT_TIMEOUT, re.compile(r"\b(?:team\s+)?timeout\b|\bcharged timeout\b", re.I)),
     (EVENT_REPLAY, re.compile(r"\b(?:replay review|under review|call stands|call is confirmed|call overturned)\b", re.I)),
     (EVENT_QUARTER_BREAK, re.compile(r"\b(?:end of (?:the )?(?:1st|2nd|3rd|4th|first|second|third|fourth|quarter|half)|quarter ends|halftime|end of game|game over)\b", re.I)),
+    # A no-play ruling takes precedence over action words in the penalty text.
+    # For example, "No play - holding on the punt" is not a punt event.
+    (EVENT_NO_PLAY, re.compile(r"^\s*no play\b", re.I)),
+    (EVENT_PENALTY_ONLY, re.compile(r"^\s*(?:penalty|flag on the play|officials timeout for penalty)\b", re.I)),
     (EVENT_FIELD_GOAL, re.compile(r"\b(?:field goal attempt|field goal is good|field goal no good|field goal blocked|field goal)\b", re.I)),
     (EVENT_KICKOFF, re.compile(r"\b(?:kickoff|kicks off|kicked off)\b", re.I)),
     (EVENT_PUNT, re.compile(r"\b(?:punt|punts|punted)\b", re.I)),
     (EVENT_TRY, re.compile(r"\b(?:two[- ]point conversion|extra point|point after touchdown|PAT attempt|conversion attempt)\b", re.I)),
-    (EVENT_NO_PLAY, re.compile(r"^\s*no play\b", re.I)),
-    (EVENT_PENALTY_ONLY, re.compile(r"^\s*(?:penalty|flag on the play|officials timeout for penalty)\b", re.I)),
 )
 
 _SCRIMMAGE_PATTERNS = (
