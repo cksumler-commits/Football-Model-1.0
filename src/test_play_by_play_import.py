@@ -2772,6 +2772,47 @@ class PbpStatGroupInferenceTests(unittest.TestCase):
         )
 
 
+    def test_reviewed_stat_decision_sends_full_reuse_context(self):
+        from roster_intelligence import ServiceIntelligenceProvider
+
+        provider = ServiceIntelligenceProvider(organization_id="org-123")
+        captured = {}
+
+        def fake_request(method, endpoint, payload=None):
+            captured.update({
+                "method": method,
+                "endpoint": endpoint,
+                "payload": payload,
+            })
+            return {"result": "recorded", "stat_mapping_saved": True}
+
+        provider._request_json = fake_request
+        result = provider.decide_import_evidence(
+            [101, 102],
+            "map",
+            selected_field="pass_yards",
+            scope="website",
+            context="college_football_pbp",
+            stat_scope="player",
+            stat_group="passing",
+            provider_family="sidearm",
+            extraction_mode="html_tables_sidearm",
+            header_signature="team|player|cmp|att|yds|td|int",
+        )
+        self.assertTrue(result["stat_mapping_saved"])
+        self.assertEqual(captured["method"], "POST")
+        self.assertEqual(captured["endpoint"], "/v1/imports/evidence/decisions")
+        self.assertEqual(captured["payload"]["organization_id"], "org-123")
+        self.assertEqual(captured["payload"]["stat_scope"], "player")
+        self.assertEqual(captured["payload"]["stat_group"], "passing")
+        self.assertEqual(captured["payload"]["provider_family"], "sidearm")
+        self.assertEqual(captured["payload"]["extraction_mode"], "html_tables_sidearm")
+        self.assertEqual(
+            captured["payload"]["header_signature"],
+            "team|player|cmp|att|yds|td|int",
+        )
+
+
 class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
     class OfflineProvider:
         def interpret_field(self, *_args, **_kwargs):
