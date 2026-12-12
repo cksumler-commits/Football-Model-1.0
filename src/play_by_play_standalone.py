@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from play_by_play_core import EVENT_TYPES, normalize_event
-from play_by_play_import import parse_source, _collect_player_mentions, _infer_participant_role
+from play_by_play_import import parse_source, _event_payload
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
 
@@ -41,6 +41,23 @@ class _LocalOnlyIntelligenceProvider:
 
     def submit_candidate(self, *args, **kwargs):
         return None
+
+
+def _aggregate_football_signals(events) -> Counter:
+    """Count football signal evidence without treating lists as numeric counts."""
+    totals = Counter()
+    for event in events:
+        signals = event.get("football_signals") or {}
+        if not isinstance(signals, dict):
+            continue
+        for category, evidence in signals.items():
+            if isinstance(evidence, (list, tuple, set, frozenset)):
+                totals[category] += len(evidence)
+            elif isinstance(evidence, (int, float)) and not isinstance(evidence, bool):
+                totals[category] += evidence
+            elif evidence is not None:
+                totals[category] += 1
+    return totals
 
 
 def _football_signals(description: str) -> dict:
@@ -451,13 +468,20 @@ class PbpWorkbenchWidget(QWidget):
         self.apply_review_button.setEnabled(False)
         self.apply_event_review_button.setEnabled(False)
         self.normalization_errors = []
+        participant_candidates = self._source_player_candidates()
         for index, record in enumerate(self.records, start=1):
             # Preserve statistics/drive-chart context for source intelligence,
             # but do not turn a non-play context record into an UNKNOWN play.
             if record.get("record_kind") == "source_page_context":
                 continue
             try:
-                normalized = normalize_event(record, source_order=index).to_dict()
+                normalized_event = normalize_event(record, source_order=index)
+                shared_payload = _event_payload(
+                    normalized_event, participants=participant_candidates
+                )
+                normalized = normalized_event.to_dict()
+                for field in ("fingerprint", "combined_event_suspected", "action_sequence", "sentence_structure"):
+                    normalized[field] = shared_payload.get(field)
                 normalized["football_language"] = interpret_football_language(normalized.get("description", ""))
                 normalized["football_signals"] = _football_signals(normalized.get("description", ""))
                 normalized["source_record"] = record
@@ -521,9 +545,7 @@ class PbpWorkbenchWidget(QWidget):
             ], event)
 
         types = Counter(event["event_type"] for event in self.events)
-        signals = Counter()
-        for event in self.events:
-            signals.update(event.get("football_signals") or {})
+        signals = _aggregate_football_signals(self.events)
         self.overview_text.setPlainText(
             "GAME / SOURCE OVERVIEW\n\n"
             f"Source type: {self.source_kind}\n"
@@ -939,8 +961,8 @@ class PbpWorkbenchWidget(QWidget):
         return candidates
 
     def _participant_roles_for_event(self, event, candidates):
+        """Render participant roles from the shared import action interpretation."""
         source = event.get("source_record") or {}
-        description = event.get("description") or ""
         explicit = {
             "passer": source.get("passer"),
             "ball_carrier": source.get("rusher") or source.get("ball_carrier"),
@@ -952,19 +974,25 @@ class PbpWorkbenchWidget(QWidget):
             "punter": source.get("punter"),
         }
         roles = {key: [str(value)] if value not in (None, "") else [] for key, value in explicit.items()}
-        for role in ("assisted_tackler", "sack_player", "pass_defender",
-                     "punt_returner", "kick_returner", "returner",
-                     "fumble_recovery", "forced_fumble"):
+        for role in (
+            "target", "assisted_tackler", "sack_player", "pass_defender",
+            "punt_returner", "kick_returner", "returner", "fumble_recovery",
+            "forced_fumble", "lateral_passer", "lateral_receiver", "kickoff_kicker",
+            "kick_blocker", "kick_recovery", "holder", "long_snapper", "punter",
+        ):
             roles.setdefault(role, [])
-        for mention in _collect_player_mentions(description, candidates):
-            role, _side = _infer_participant_role(
-                description, mention["start"], mention["end"], participants=candidates
-            )
-            if not role:
+        for action in event.get("action_sequence") or []:
+            role = action.get("participant_role")
+            name = action.get("source_player_name") or action.get("participant_reference")
+            if not role or not name:
                 continue
-            name = mention.get("source_name")
-            if name and name not in roles.setdefault(role, []):
+            name = str(name)
+            if name not in roles.setdefault(role, []):
                 roles[role].append(name)
+            # Incomplete-pass targets belong in the familiar Receiver column,
+            # while retaining their distinct target role in the action payload.
+            if role == "target" and name not in roles.setdefault("receiver", []):
+                roles["receiver"].append(name)
         return roles
 
     def _populate_structured_tables(self):
