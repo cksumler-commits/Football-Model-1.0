@@ -907,7 +907,7 @@ def store_source_field(
         elif field == "class_year":
             normalized_value = normalize_class_year(value)
             class_match = re.match(
-                r"^(?:R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)(?:\\s+|$)(.*)$",
+                r"^(?:R-?Fr\.?|R-?So\.?|R-?Jr\.?|R-?Sr\.?|Fr\.?|So\.?|Jr\.?|Sr\.?|Gr\.?|Graduate)(?:\s+|$)(.*)$",
                 value,
                 re.IGNORECASE,
             )
@@ -920,7 +920,7 @@ def store_source_field(
                 player["height"] = embedded_height
                 raw_fields["Embedded Height from Position"] = value
             embedded_weight = re.search(
-                r"\\b(\\d{2,3})\\s*(?:lbs?|pounds)\\b",
+                r"\b(\d{2,3})\s*(?:lbs?|pounds)\b",
                 value,
                 re.IGNORECASE,
             )
