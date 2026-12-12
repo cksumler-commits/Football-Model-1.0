@@ -223,6 +223,43 @@ def interpret_pbp_source_fields(
         "source_type": str(source_type or "unknown"),
         "extraction_stage": "source_column_detection",
     }
+
+    # Preserve structured observations in the shared evidence/review workflow.
+    # Evidence submission is best-effort: it must never block a football import.
+    evidence_events = [{
+        "source_label": item["source_label"],
+        "sample_values": list(item["sample_values"]),
+        "nearby_headers": list(item["nearby_headers"]),
+        "occurrence_count": item["occurrence_count"],
+        "context": PBP_INTELLIGENCE_CONTEXT,
+        "stage": "source_column_detection",
+        "source_type": str(source_type or "unknown"),
+        "record_type": "source_field_observation",
+        "structural_context": structural_context,
+        "element_tag": item.get("element_tag"),
+        "element_classes": list(item.get("element_classes") or []),
+    } for item in observations[:60]]
+    submit_evidence = getattr(intelligence, "submit_import_evidence", None)
+    if callable(submit_evidence):
+        try:
+            evidence_result = submit_evidence(
+                batch_id=batch_id, source_url=source_url, events=evidence_events,
+            )
+            report["evidence_submission"] = {
+                "status": "submitted",
+                "count": int(evidence_result.get("count") or 0),
+                "event_ids": list(evidence_result.get("event_ids") or []),
+            }
+        except Exception as error:
+            report["evidence_submission"] = {
+                "status": "failed", "count": len(evidence_events),
+            }
+            report["errors"].append(
+                f"Evidence submission failed: {type(error).__name__}: {error}"
+            )
+    else:
+        report["evidence_submission"] = {"status": "unsupported", "count": 0}
+
     service_unavailable = False
 
     for observation in observations[:60]:
