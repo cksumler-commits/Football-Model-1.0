@@ -720,6 +720,16 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["clock"], "12:00")
         self.assertEqual(records[0]["description"], "QB pass complete for 8 yards")
 
+    def test_pipe_separated_free_text_plays_are_not_mistaken_for_tables(self):
+        report = parse_clipboard_text_with_report(
+            "1st and 10 at PVU35 | QB rush for 5 yards\\n"
+            "2nd and 5 at PVU40 | QB pass complete for 8 yards"
+        )
+        self.assertEqual(len(report["records"]), 2)
+        self.assertEqual(report["source_sections"], [])
+        self.assertIn("QB rush", report["records"][0]["description"])
+        self.assertIn("QB pass", report["records"][1]["description"])
+
     def test_clipboard_import_extracts_multiple_typed_sections_and_play_rows(self):
         source = (
             "Team Statistics\n"
