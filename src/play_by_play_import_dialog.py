@@ -283,7 +283,10 @@ class PbpIntelligenceReviewDialog(QDialog):
             if (
                 parsed.hostname
                 and row.get("scope") in {"player", "team"}
-                and row.get("group")
+                and str(row.get("group") or "").casefold() in {
+                    "passing", "rushing", "receiving", "defense", "punting",
+                    "kick_returns", "punt_returns", "kicking", "scoring",
+                }
                 and row.get("provider_family") not in {None, "", "unknown"}
                 and row.get("extraction_mode") not in {None, "", "unknown"}
                 and row.get("header_signature")
