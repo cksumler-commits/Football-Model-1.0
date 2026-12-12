@@ -252,6 +252,51 @@ class PlayByPlayParsingTests(unittest.TestCase):
         }])
         self.assertEqual(events, [])
 
+    def test_embedded_json_website_extracts_plays_and_non_play_sections(self):
+        html = """
+        <html><head>
+          <script id="__NEXT_DATA__" type="application/json">
+          {
+            "game": {
+              "plays": [{
+                "id": "play-1",
+                "sequence": 1,
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+                "yardline": "A35",
+                "description": "#7 J.Smith pass incomplete intended for #21 A.Brown",
+                "possessionTeam": {"name": "Alpha"}
+              }],
+              "driveSummaries": [{
+                "driveNumber": 1, "offense": "Alpha",
+                "playCount": 1, "yards": 0, "result": "Punt"
+              }],
+              "teamStats": [{
+                "team": "Alpha", "firstDowns": 4, "totalYards": 12
+              }]
+            }
+          }
+          </script>
+        </head><body></body></html>
+        """
+        report = parse_website_html_with_report(
+            html, source_url="https://example.edu/game/1"
+        )
+        self.assertEqual(len(report["records"]), 1)
+        event = report["records"][0]
+        self.assertEqual(event["description"], "#7 J.Smith pass incomplete intended for #21 A.Brown")
+        self.assertEqual(event["possession_team_name"], "Alpha")
+        self.assertEqual(event["source_extraction_method"], "embedded_json")
+        self.assertEqual(event["source_provider_family"], "unknown")
+        self.assertEqual(
+            {section["section_type"] for section in event["source_sections"]},
+            {"drive_summary", "team_statistics"},
+        )
+        self.assertEqual(report["embedded_json_play_rows_extracted"], 1)
+        self.assertEqual(report["embedded_data_inventory"][0]["status"], "json_parsed")
+
     def test_clipboard_stats_only_tables_preserve_multiple_sections_and_line_locators(self):
         source = (
             "Team Statistics\n"
