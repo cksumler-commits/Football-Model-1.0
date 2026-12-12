@@ -47,7 +47,10 @@ from user_store import authenticate_user, create_user
 from database import get_connection
 from database_migrations import apply_database_migrations
 from backup_manager import create_backup
-from play_by_play_import import purge_expired_source_documents
+from play_by_play_import import (
+    purge_expired_source_documents,
+    stage_reviewed_pbp_preview,
+)
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from team_statistics_page import TeamStatisticsDialog
@@ -63,6 +66,7 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from primary_team_roster_page import PlayersWorkspacePage
 from play_by_play_import_dialog import PlayByPlayImportDialog
+from play_by_play_standalone import PbpWorkbenchWidget
 from play_log_calculations import (
     calculate_play_log_updates,
     find_yardline_gain_conflicts,
@@ -72,6 +76,31 @@ from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
 from player_identity import normalize_team_name, resolve_team, save_team_alias
 
+
+
+class _PbpWorkbenchStageWorker(QObject):
+    completed = Signal(int)
+    failed = Signal(str)
+
+    def __init__(self, organization_id, game_id, preview_payload, user_id):
+        super().__init__()
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.preview_payload = preview_payload
+        self.user_id = user_id
+
+    def run(self):
+        try:
+            batch_id = stage_reviewed_pbp_preview(
+                get_connection,
+                self.organization_id,
+                self.game_id,
+                self.preview_payload,
+                created_by_user_id=self.user_id,
+            )
+            self.completed.emit(int(batch_id))
+        except Exception as error:
+            self.failed.emit(str(error))
 
 
 class _StartupBackupWorker(QObject):
