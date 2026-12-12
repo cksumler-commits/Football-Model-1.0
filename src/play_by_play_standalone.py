@@ -830,7 +830,7 @@ class PbpWorkbenchWidget(QWidget):
                         result = next((v for k, v in mapped.items()
                                        if any(t in str(k).casefold() for t in ("result", "how", "obtained"))), None)
                         self._add_row(self.drives_table,
-                            [f"Record {record_index}", len(self.drives_table)+1, start, end, result,
+                            [f"Record {record_index}", self.drives_table.rowCount()+1, start, end, result,
                              "Source-reported · sequence verification required"],
                             {"source_record": record, "section": section, "row": source_row, "values": mapped})
                     if any(t in kind for t in ("player", "participant")):
