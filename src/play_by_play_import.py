@@ -2923,6 +2923,20 @@ def _extract_action_sequence(
                     )
                 ):
                     marker_action_type = "blocked_kick_recovery"
+            nearby_recovery_actions = [
+                item for item in actions
+                if abs(item.get("_source_offset", len(text)) - match.start()) <= 100
+                and item.get("participant_role") in {
+                    "fumble_recovery", "kick_recovery",
+                }
+            ]
+            if nearby_recovery_actions:
+                # The player mention is the attributed recovery. Upgrade its
+                # event type when the source makes clear this was a blocked
+                # kick; do not add a second unattributed recovery event.
+                if marker_action_type == "blocked_kick_recovery":
+                    nearby_recovery_actions[0]["action_type"] = marker_action_type
+                continue
             if not any(
                 item["action_type"] == marker_action_type
                 and abs(item.get("_source_offset", len(text)) - match.start()) <= 100
