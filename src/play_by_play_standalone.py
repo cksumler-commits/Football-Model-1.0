@@ -596,7 +596,7 @@ class PbpWorkbenchWidget(QWidget):
             )
         lines.extend([
             "",
-            "Source drive charts and possession labels are displayed as reported evidence, not independently verified facts.",
+            "Source drive charts and possession labels are displayed as reported evidence, not treated as verified team possession or independently verified facts.",
             "The workbench does not create drive boundaries, identify a recovering team, or switch possession from play keywords.",
             "Sequence-level reconciliation is required before these facts can become system game state.",
         ])
