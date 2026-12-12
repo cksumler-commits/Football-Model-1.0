@@ -2939,6 +2939,7 @@ def _infer_participant_role(
                     prior_mentions[-1]["start"],
                     prior_mentions[-1]["end"],
                     start,
+                    participants=participants,
                 )
                 if prior_role in {"sack_player", "assisted_tackler"}:
                     return "assisted_tackler", "defense"
@@ -2957,6 +2958,7 @@ def _infer_participant_role(
                     prior_mentions[-1]["start"],
                     prior_mentions[-1]["end"],
                     start,
+                    participants=participants,
                 )
                 if prior_role in {"tackler", "assisted_tackler"}:
                     return "assisted_tackler", "defense"
@@ -2972,7 +2974,8 @@ def _infer_participant_role(
         separator = description[prior["end"]:start]
         if re.fullmatch(r"[\s,;/&]*(?:and)?[\s,;/&]*", separator, re.I):
             prior_role, _prior_side = _infer_participant_role(
-                description, prior["start"], prior["end"], start
+                description, prior["start"], prior["end"], start,
+                participants=participants,
             )
             if prior_role in {"tackler", "assisted_tackler"}:
                 return "assisted_tackler", "defense"
@@ -6540,7 +6543,8 @@ def create_import_batch(
 
                 participant_cache[index] = candidates
                 event_payload = _event_payload(
-                    event, team_labels=game_team_labels
+                    event, team_labels=game_team_labels,
+                    participants=participants,
                 )
                 event_payload["source_locator"] = _source_locator(records[index])
                 if not event.possession_team_name:
