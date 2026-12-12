@@ -1469,6 +1469,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(classify_event("No play, holding on offense"), EVENT_NO_PLAY)
         self.assertEqual(
+            classify_event("No play - holding on the punt", "punt"),
+            EVENT_NO_PLAY,
+        )
+        self.assertEqual(
             classify_event("No play - holding on the punt"),
             EVENT_NO_PLAY,
         )
