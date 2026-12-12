@@ -2628,6 +2628,52 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(credits["receptions"], 1)
         self.assertEqual(credits["receiving_yards"], 12)
 
+    def test_incomplete_pass_preserves_intended_receiver_as_target(self):
+        actions = _extract_action_sequence(
+            "#7 J.Smith pass incomplete intended for #21 A.Brown"
+        )
+        targets = [
+            item for item in actions
+            if item.get("participant_role") == "target"
+        ]
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0]["source_player_name"], "A.Brown")
+        self.assertEqual(targets[0]["action_type"], "intended_target")
+        self.assertEqual(targets[0]["role_confidence"], "explicit")
+
+    def test_ambiguous_incomplete_pass_targets_remain_ambiguous(self):
+        actions = _extract_action_sequence(
+            "#7 J.Smith pass incomplete intended for "
+            "#21 A.Brown or #11 C.Green"
+        )
+        targets = [
+            item for item in actions
+            if item.get("participant_role") == "target"
+        ]
+        self.assertEqual(
+            {item["source_player_name"] for item in targets},
+            {"A.Brown", "C.Green"},
+        )
+        self.assertTrue(all(item["role_confidence"] == "ambiguous" for item in targets))
+        self.assertEqual(len({item["ambiguity_group_id"] for item in targets}), 1)
+
+    def test_completed_pass_can_represent_receiver_and_post_catch_carrier(self):
+        actions = _extract_action_sequence(
+            "#7 J.Smith pass complete to #21 A.Brown "
+            "and runs after the catch for 8 yards"
+        )
+        brown_actions = [
+            item for item in actions
+            if item.get("source_player_name") == "A.Brown"
+        ]
+        self.assertIn("receiver", {item["participant_role"] for item in brown_actions})
+        carrier = next(
+            item for item in brown_actions
+            if item["action_type"] == "post_catch_advance"
+        )
+        self.assertEqual(carrier["participant_role"], "ball_carrier")
+        self.assertIsNone(carrier["yards"])
+
     def test_combined_description_is_flagged_for_human_review(self):
         events = normalize_events([{
             "description": (
