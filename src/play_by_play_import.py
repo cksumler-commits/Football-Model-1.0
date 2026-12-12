@@ -602,6 +602,63 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
     }
 
 
+def _drive_context_from_line(line: str, quarter: int | None = None):
+    """Extract a provider's explicit 'Team drive starts at 14:32' heading."""
+    text = _clean(line).strip(" *#>\\t")
+    match = re.search(
+        r"(?P<prefix>.+?)\\s+drive\\s+starts?\\s+at\\s+(?P<clock>\\d{1,2}:[0-5]\\d)",
+        text,
+        re.I,
+    )
+    if not match:
+        return None
+    team_name = match.group("prefix").split("|")[-1].strip(" .:—-")
+    team_name = re.sub(
+        r"^(?:[1-4](?:st|nd|rd|th)\\s+and\\s+\\d{1,2}\\s+at\\s+\\S+\\s*)",
+        "",
+        team_name,
+        flags=re.I,
+    ).strip(" .:—-")
+    if not team_name:
+        return None
+    return {
+        "team_name": team_name,
+        "clock": match.group("clock"),
+        "quarter": quarter,
+    }
+
+
+def _attach_drive_context_to_records(records, raw_lines):
+    """Attach the latest explicit drive-start team to source-ordered records."""
+    if not records:
+        return records
+    ordered = sorted(
+        records,
+        key=lambda item: int(item.get("source_line_start") or 0),
+    )
+    current_drive = None
+    current_quarter = None
+    record_index = 0
+    for line_number, line in enumerate(raw_lines, start=1):
+        heading_quarter = _quarter_heading_number(line)
+        if heading_quarter:
+            current_quarter = heading_quarter
+            if current_drive:
+                current_drive = {**current_drive, "quarter": current_quarter}
+        marker = _drive_context_from_line(line, current_quarter)
+        if marker:
+            current_drive = {**marker, "source_line": line_number}
+        while record_index < len(ordered):
+            record = ordered[record_index]
+            record_line = int(record.get("source_line_start") or 0)
+            if not record_line or record_line > line_number:
+                break
+            if current_drive and not record.get("drive_context"):
+                record["drive_context"] = dict(current_drive)
+            record_index += 1
+    return records
+
+
 def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[str, Any]:
     """
     Parse the complete supplied text and return an auditable coverage report.
@@ -624,6 +681,9 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
         source, raw_lines, cancel_callback=cancel_callback
     )
     if structured_report is not None:
+        structured_report["records"] = _attach_drive_context_to_records(
+            structured_report.get("records") or [], raw_lines
+        )
         return structured_report
 
     first_line = nonempty[0][1]
@@ -652,6 +712,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             records.append(record)
         if not records:
             raise ValueError("A table header was found, but it contained no data rows.")
+        records = _attach_drive_context_to_records(records, raw_lines)
         return {
             "records": records,
             "source_line_count": len(nonempty),
@@ -672,6 +733,20 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
         heading_quarter = _quarter_heading_number(line)
         if heading_quarter:
             current_quarter = heading_quarter
+        drive_marker = _drive_context_from_line(line, current_quarter)
+        if drive_marker and not re.search(
+            r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"field goal|return|sack|scramble|kneel|spike|intercept|fumble|"
+            r"penalty|timeout)\\b",
+            line,
+            re.I,
+        ):
+            ignored_lines.append({
+                "line": line_number,
+                "text": line,
+                "reason": "drive_start_context",
+            })
+            continue
         if _is_source_heading(line):
             ignored_lines.append({"line": line_number, "text": line, "reason": "recognized_source_heading"})
             continue
@@ -750,6 +825,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
     if not records:
         raise ValueError("No play-by-play records could be read from the text.")
 
+    records = _attach_drive_context_to_records(records, raw_lines)
     for record in records:
         record["source_document_text"] = source
 
