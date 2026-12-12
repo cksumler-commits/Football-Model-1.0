@@ -44,12 +44,13 @@ from play_by_play_import import (
 class _PlayByPlayImportWorker(QObject):
     progress = Signal(str)
     completed = Signal(int, int, object)
+    preview_completed = Signal(object)
     failed = Signal(str)
     cancelled = Signal()
 
     def __init__(
         self, source_type, source_value, connection_factory,
-        organization_id, game_id, user_id,
+        organization_id, game_id, user_id, preview_only=False,
     ):
         super().__init__()
         self.source_type = source_type
@@ -58,6 +59,7 @@ class _PlayByPlayImportWorker(QObject):
         self.organization_id = organization_id
         self.game_id = game_id
         self.user_id = user_id
+        self.preview_only = bool(preview_only)
 
     def run(self):
         try:
@@ -88,13 +90,58 @@ class _PlayByPlayImportWorker(QObject):
                 source_reference = self.source_value
                 source_url = None
                 source_file_name = Path(self.source_value).name
-                source_document_content = Path(self.source_value).read_bytes()
+                if not self.preview_only:
+                    source_document_content = Path(self.source_value).read_bytes()
 
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
                 return
             if not records:
                 raise ValueError("The selected source did not produce any records.")
+
+            if self.preview_only:
+                # Preview mode is intentionally read-only: no intelligence
+                # learning, import batch, source archive, or reconciliation
+                # payload is written to either database.
+                omitted_source_fields = {
+                    "source_document_text", "document_text", "source_html",
+                    "source_visible_text", "raw_html", "source_file_bytes",
+                    "source_document_content", "raw_payload",
+                }
+                preview_records = []
+                for index, record in enumerate(records, start=1):
+                    try:
+                        normalized = normalize_event(
+                            record, source_order=index
+                        ).to_dict()
+                        normalized["raw_payload"] = None
+                        normalization_error = None
+                    except Exception as error:
+                        normalized = {}
+                        normalization_error = str(error)
+
+                    source_fields = {}
+                    for key, value in record.items():
+                        if key in omitted_source_fields:
+                            continue
+                        if isinstance(value, str) and len(value) > 1200:
+                            value = value[:1200] + " … [truncated in preview]"
+                        elif isinstance(value, (dict, list)) and len(str(value)) > 3000:
+                            value = str(value)[:3000] + " … [truncated in preview]"
+                        source_fields[key] = value
+
+                    preview_records.append({
+                        "source_fields": source_fields,
+                        "normalized": normalized,
+                        "normalization_error": normalization_error,
+                    })
+
+                self.progress.emit(
+                    f"Preview extracted {len(preview_records)} record(s). "
+                    "No database changes were made."
+                )
+                self.preview_completed.emit(preview_records)
+                return
 
             intelligence_report = interpret_pbp_source_fields(
                 records, source_type=self.source_type, source_url=source_url,
@@ -267,12 +314,15 @@ class PlayByPlayImportDialog(QDialog):
         parent=None,
         user_id=None,
         enable_archive_maintenance=True,
+        preview_only=False,
     ):
         super().__init__(parent)
         self.organization_id = organization_id
         self.game_id = game_id
         self.get_connection = get_connection
         self.user_id = user_id
+        self.preview_only = bool(preview_only)
+        self._preview_records = []
         self.batch_id = None
         self.pdf_path = None
         self._import_thread = None
@@ -282,10 +332,26 @@ class PlayByPlayImportDialog(QDialog):
         self._archive_thread = None
         self._archive_worker = None
 
-        self.setWindowTitle("Import and Reconcile Play-by-Play")
+        self.setWindowTitle(
+            "Play-by-Play Extraction Preview"
+            if self.preview_only
+            else "Import and Reconcile Play-by-Play"
+        )
         self.resize(1180, 760)
         self._build_ui()
-        if not enable_archive_maintenance:
+        if self.preview_only:
+            self.parse_button.setText("Preview Parsed Records")
+            for widget in (
+                self.apply_participants_check,
+                self.overwrite_check,
+                self.accept_button,
+                self.reject_button,
+                self.correct_button,
+                self.refresh_button,
+                self.resolve_player_button,
+            ):
+                widget.hide()
+        if not enable_archive_maintenance or self.preview_only:
             # The standalone parser launcher is for extraction/review testing.
             # Keep backup-dependent source compaction disabled until the
             # application's backup path has been verified.
@@ -392,10 +458,15 @@ class PlayByPlayImportDialog(QDialog):
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(
+        intro_text = (
+            "Read-only preview: extract website, clipboard, or PDF play-by-play "
+            "and inspect normalized records. Nothing is staged or saved."
+            if self.preview_only
+            else
             "Import website, clipboard, or PDF play-by-play. Original source "
             "documents are archived once; proposed changes are not applied until reviewed."
-        ))
+        )
+        layout.addWidget(QLabel(intro_text))
 
         archive_row = QHBoxLayout()
         self.archive_maintenance_button = QPushButton("Compact Existing Source Imports")
@@ -461,10 +532,17 @@ class PlayByPlayImportDialog(QDialog):
         layout.addLayout(action_row)
 
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels([
-            "Source #", "Event", "Description", "Proposed Action",
-            "Issue", "Existing Play", "Decision",
-        ])
+        self.table.setHorizontalHeaderLabels(
+            [
+                "Source #", "Normalized Event", "Description", "Mode",
+                "Normalization", "Game Match", "Database",
+            ]
+            if self.preview_only
+            else [
+                "Source #", "Event", "Description", "Proposed Action",
+                "Issue", "Existing Play", "Decision",
+            ]
+        )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -576,17 +654,29 @@ class PlayByPlayImportDialog(QDialog):
             self.organization_id,
             self.game_id,
             self.user_id,
+            preview_only=self.preview_only,
         )
         self._import_worker.moveToThread(self._import_thread)
         self._import_thread.started.connect(self._import_worker.run)
         self._import_worker.progress.connect(self.status_label.setText)
-        self._import_worker.completed.connect(self._on_import_completed)
+        if self.preview_only:
+            self._import_worker.preview_completed.connect(
+                self._on_preview_completed
+            )
+            self._import_worker.preview_completed.connect(
+                self._import_thread.quit
+            )
+            self._import_worker.preview_completed.connect(
+                self._import_worker.deleteLater
+            )
+        else:
+            self._import_worker.completed.connect(self._on_import_completed)
+            self._import_worker.completed.connect(self._import_thread.quit)
+            self._import_worker.completed.connect(self._import_worker.deleteLater)
         self._import_worker.failed.connect(self._on_import_failed)
         self._import_worker.cancelled.connect(self._on_import_cancelled)
-        self._import_worker.completed.connect(self._import_thread.quit)
         self._import_worker.failed.connect(self._import_thread.quit)
         self._import_worker.cancelled.connect(self._import_thread.quit)
-        self._import_worker.completed.connect(self._import_worker.deleteLater)
         self._import_worker.failed.connect(self._import_worker.deleteLater)
         self._import_worker.cancelled.connect(self._import_worker.deleteLater)
         self._import_thread.finished.connect(self._on_import_thread_finished)
@@ -643,6 +733,48 @@ class PlayByPlayImportDialog(QDialog):
         )
         self.refresh_review()
         self.status_label.setText("Extraction and staging completed.")
+
+    def _on_preview_completed(self, records):
+        self._preview_records = list(records or [])
+        self.batch_id = None
+        self.table.setRowCount(len(self._preview_records))
+        for row_index, record in enumerate(self._preview_records):
+            source_fields = record.get("source_fields") or {}
+            normalized = record.get("normalized") or {}
+            normalization_error = record.get("normalization_error")
+            values = [
+                str(
+                    normalized.get("source_sequence")
+                    or source_fields.get("source_sequence")
+                    or row_index + 1
+                ),
+                str(normalized.get("event_type") or "unknown"),
+                str(
+                    normalized.get("description")
+                    or source_fields.get("description")
+                    or source_fields.get("source_text")
+                    or ""
+                ),
+                "Preview only",
+                str(normalization_error or "Normalized"),
+                "Not reconciled",
+                "Not saved",
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, row_index)
+                if column == 2:
+                    item.setToolTip(value)
+                self.table.setItem(row_index, column, item)
+
+        self.batch_label.setText(
+            f"Read-only preview — {len(self._preview_records)} extracted record(s); "
+            "nothing staged or saved"
+        )
+        self.status_label.setText(
+            "Extraction and normalization preview completed. Database unchanged."
+        )
 
     def _on_import_failed(self, message):
         self.status_label.setText("Import failed; no review batch was completed.")
@@ -765,6 +897,21 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _show_selected_detail(self):
+        if self.preview_only:
+            row = self.table.currentRow()
+            if row < 0 or row >= len(self._preview_records):
+                self.detail_preview.clear()
+                return
+            self.detail_preview.setPlainText(
+                json.dumps(
+                    self._preview_records[row],
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                )
+            )
+            return
+
         selected = self._selected_reconciliation_ids()
         if len(selected) != 1:
             self.detail_preview.clear()
