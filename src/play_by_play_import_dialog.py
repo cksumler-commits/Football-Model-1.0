@@ -216,7 +216,11 @@ class PbpIntelligenceReviewDialog(QDialog):
             ),
             "combo": combo, "status_item": status_item,
         })
-        if not event_ids:
+        if not event_ids and not (
+            kind == "stat"
+            and self.connection_factory is not None
+            and self.batch_id is not None
+        ):
             combo.setEnabled(False)
 
     def _populate_rows(self):
