@@ -317,6 +317,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(unknown_inventory["source_json_path"][-1], "coachInsights")
         self.assertEqual(unknown_inventory["sample_rows"][0]["values"][1], "Boundary adjustment")
+        self.assertEqual(
+            event["source_embedded_data_inventory"],
+            report["embedded_data_inventory"],
+        )
         self.assertEqual(report["embedded_json_play_rows_extracted"], 1)
         self.assertEqual(report["embedded_data_inventory"][0]["status"], "json_parsed")
 
@@ -1084,6 +1088,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {
                 "source_sections": [{"page": 1, "section_type": "play_by_play"}],
                 "source_table_inventory": [{"source_table_index": 0, "row_count": 12}],
+                "source_embedded_data_inventory": [{
+                    "script_index": 0,
+                    "status": "structured_section_unclassified",
+                    "source_json_path": ["__NEXT_DATA__", "game", "coachInsights"],
+                }],
                 "source_document_page_count": 1,
             },
         ]
@@ -1091,7 +1100,13 @@ class PlayByPlayParsingTests(unittest.TestCase):
         archived = json.loads(content.decode("utf-8"))
         self.assertIn("extracted_sections", archived)
         self.assertIn("table_inventory", archived)
+        self.assertIn("embedded_data_inventory", archived)
         self.assertIn("extracted_sections", metadata.get("representations", []))
+        self.assertIn("embedded_data_inventory", metadata.get("representations", []))
+        self.assertEqual(
+            json.loads(archived["embedded_data_inventory"])[0]["status"],
+            "structured_section_unclassified",
+        )
 
     def test_normalized_event_payload_does_not_embed_raw_source_document(self):
         event = normalize_events([{
