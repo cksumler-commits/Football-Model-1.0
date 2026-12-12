@@ -1430,6 +1430,8 @@ class PbpWorkbenchWidget(QWidget):
             f"Tables discovered: {discovered if discovered is not None else 'Not reported'}",
             f"Tables recognized: {recognized if recognized is not None else 'Not reported'}",
             f"Unclassified tables: {unclassified if unclassified is not None else 'Not reported'}",
+            f"Embedded structured-data scripts discovered: {coverage.get('embedded_data_discovered', len(first.get('embedded_data_inventory') or []))}",
+            f"Plays extracted from embedded JSON: {coverage.get('embedded_json_play_rows_extracted', 0)}",
             f"PBP rows extracted: {pbp_rows if pbp_rows is not None else 'Not reported'}",
             f"Non-play sections extracted: {coverage.get('non_play_sections_extracted', sum(sections_by_type.values()))}",
             f"Source lines covered: {coverage.get('covered_line_count', 'Not reported')} / {coverage.get('source_line_count', 'Not reported')}",
@@ -1497,7 +1499,7 @@ class PbpWorkbenchWidget(QWidget):
         for record in self.records[:1]:
             for key in ("source_url", "source_provider_family", "source_provider_label",
                         "source_extraction_mode", "source_coverage", "source_sections",
-                        "source_table_inventory"):
+                        "source_table_inventory", "embedded_data_inventory"):
                 if record.get(key) is not None:
                     details.append(f"{key}:\n{json.dumps(record[key], indent=2, ensure_ascii=False, default=str)}")
         details += ["", "ORIGINAL SOURCE / FIRST RECORD SAMPLES"]
