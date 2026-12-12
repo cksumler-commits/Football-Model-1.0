@@ -5,6 +5,7 @@ project database or backup directory. The module does not install OS-wide hooks.
 """
 from __future__ import annotations
 
+import faulthandler
 import logging
 import os
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 _LOGGER = logging.getLogger("football_model.errors")
 _INSTALLED = False
 _ACTIVE_LOG_PATH: Path | None = None
+_FAULT_LOG_HANDLE = None
 
 
 def error_log_directory() -> Path:
@@ -56,6 +58,14 @@ def install_exception_reporting(application_name: str = "Football Model") -> Pat
         _LOGGER.propagate = False
 
     if not _INSTALLED:
+        global _FAULT_LOG_HANDLE
+        if _ACTIVE_LOG_PATH is not None:
+            try:
+                _FAULT_LOG_HANDLE = _ACTIVE_LOG_PATH.open("a", encoding="utf-8")
+                faulthandler.enable(file=_FAULT_LOG_HANDLE, all_threads=True)
+            except (OSError, RuntimeError, ValueError):
+                _FAULT_LOG_HANDLE = None
+
         previous_hook = sys.excepthook
 
         def handle_uncaught(exc_type, exc_value, exc_tb):
