@@ -2533,11 +2533,16 @@ def fetch_website_records(
             for document in rendered_documents:
                 document_html = document["html"]
                 document_url = document["url"]
-                document_records = parse_website_html(
-                    document_html,
-                    cancel_callback=cancel_callback,
-                    source_url=document_url,
-                )
+                try:
+                    document_records = parse_website_html(
+                        document_html,
+                        cancel_callback=cancel_callback,
+                        source_url=document_url,
+                    )
+                except ValueError:
+                    # An iframe shell or parent page can legitimately contain
+                    # no visible text while its child frame holds the PBP.
+                    document_records = []
                 if not document_records:
                     document_records = _parse_website_text_fallback(
                         document_html,
