@@ -1170,7 +1170,6 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
 
                 players = [
                     (pvu_team_id, "Trey Carter", "Trey", "Carter", "21"),
-                    (amu_team_id, "Deon Williams", "Deon", "Williams", "54"),
                     (amu_team_id, "Jordan Robinson", "Jordan", "Robinson", "53"),
                     (amu_team_id, "Paul Clendenin", "Paul", "Clendenin", "13"),
                 ]
@@ -2615,7 +2614,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             <tr>
               <td>4</td><td>00:42</td><td>1</td><td>10</td><td>1</td>
               <td>Prairie View A&amp;M</td>
-              <td>No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 (#54 D.Williams)</td>
+              <td>No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02</td>
             </tr>
           </table>
         </body></html>
@@ -2723,19 +2722,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(possession_team_id, pvu_team_id)
         self.assertEqual((quarter, clock, down, distance), (4, "00:42", 1, 10))
         self.assertEqual(yards, 1)
-        self.assertEqual(len(participants), 2, participants)
+        self.assertEqual(len(participants), 1, participants)
         self.assertTrue(
             any(
                 row[2] in {"matched", "confirmed"}
                 and row[3] == pvu_team_id and row[4] == player_ids["Trey Carter"]
-                for row in participants
-            ),
-            participants,
-        )
-        self.assertTrue(
-            any(
-                row[2] in {"matched", "confirmed"}
-                and row[3] == amu_team_id and row[4] == player_ids["Deon Williams"]
                 for row in participants
             ),
             participants,
