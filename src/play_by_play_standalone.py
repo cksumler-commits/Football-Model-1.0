@@ -1,10 +1,11 @@
-"""Standalone, database-free PBP extraction and review workbench.
+"""Standalone, database-free PBP data-preparation and review workbench.
 
 Run with: python src/play_by_play_standalone.py
 
-This application deliberately does not import the database layer, authenticate a
-user, create import batches, or write to Football Model. It is the preview UI
-that will become the shared PBP experience inside the main application.
+The workbench preserves source evidence, structures extracted football data,
+and supports pre-import review. It never writes to Football Model directly;
+an authenticated host application must explicitly stage the reviewed payload
+through the shared import and reconciliation workflow.
 """
 from __future__ import annotations
 
