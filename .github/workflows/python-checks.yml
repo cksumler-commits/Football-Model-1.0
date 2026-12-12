@@ -808,6 +808,12 @@ jobs:
           PYTHONPATH: src
         run: python -m unittest test_stat_entry_grid
 
+      - name: Verify read-only PBP extraction preview
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python src/test_pbp_preview_mode.py
+
       - name: Test play-by-play source parsing and reconciliation
         env:
           PYTHONPATH: src
