@@ -824,10 +824,12 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     records: list[dict[str, Any]] = []
     source_text = soup.get_text("\n", strip=True)
     provider = detect_website_provider(html or "", source_url)
-    recognized_tables = []
     source_sections, table_inventory = _extract_website_source_sections(
         soup, cancel_callback=cancel_callback
     )
+    recognized_tables = [
+        section["source_table_index"] for section in source_sections
+    ]
     table_count = len(soup.find_all("table"))
 
     for table_index, table in enumerate(soup.find_all("table")):
@@ -948,8 +950,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["table_count"] = table_count
     report["source_sections"] = source_sections
     report["table_inventory"] = table_inventory
-    report["recognized_table_indices"] = []
-    report["unrecognized_table_count"] = table_count
+    report["recognized_table_indices"] = list(recognized_tables)
+    report["unrecognized_table_count"] = max(
+        0, table_count - len(recognized_tables)
+    )
     report["record_coverage_complete"] = False
     report["coverage_complete"] = False
     report["page_section_coverage_complete"] = False
