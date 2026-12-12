@@ -1571,11 +1571,23 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                     r"touchdown|no play|quarter|half|end of game)\b",
                     description, re.I,
                 ))
+                has_time = bool(re.search(
+                    r"(?:\\(\\d{1,2}:\\d{2}\\)|\\b\\d{1,2}:\\d{2}\\b)",
+                    description,
+                ))
+                scoring_summary_row = bool(re.match(
+                    r"^\\s*(?:1st|2nd|3rd|4th)\\s+\\d{1,2}:\\d{2}\\s+[A-Z]{2,5}\\s*[-–]",
+                    description, re.I,
+                ))
                 timeline_type = normalized.event_type in {
                     EVENT_ADMIN, EVENT_TIMEOUT, EVENT_REPLAY, EVENT_QUARTER_BREAK,
                     EVENT_NO_PLAY, EVENT_PENALTY_ONLY,
                 }
-                if has_down_distance or timeline_type or has_action:
+                if (
+                    has_down_distance
+                    or timeline_type
+                    or (has_action and has_time and not scoring_summary_row)
+                ):
                     candidates.append(record)
             if candidates:
                 pbp_report = dict(candidate_report)
