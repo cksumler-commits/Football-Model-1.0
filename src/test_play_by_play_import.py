@@ -66,6 +66,52 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_website_parser_extracts_typed_non_play_sections_without_creating_events(self):
+        html = """
+        <html><body>
+          <h2>Scoring Summary</h2>
+          <table id="scoring">
+            <tr><th>Quarter</th><th>Time</th><th>Team</th><th>Play</th><th>Score</th></tr>
+            <tr><td>1</td><td>10:20</td><td>UAPB</td><td>Smith 12 yd pass</td><td>7-0</td></tr>
+          </table>
+          <h2>Team Statistics</h2>
+          <table id="team-stats">
+            <tr><th>Team</th><th>First Downs</th><th>Total Offense</th><th>Turnovers</th></tr>
+            <tr><td>UAPB</td><td>18</td><td>342</td><td>1</td></tr>
+          </table>
+          <h2>Passing</h2>
+          <table id="passing">
+            <tr><th>Player</th><th>C-A</th><th>YDS</th><th>TD</th></tr>
+            <tr><td>John Smith</td><td>12-20</td><td>180</td><td>2</td></tr>
+          </table>
+          <h2>All Drives</h2>
+          <table id="drives">
+            <tr><th>Drive</th><th>Plays</th><th>Yards</th><th>Result</th></tr>
+            <tr><td>1</td><td>6</td><td>65</td><td>Touchdown</td></tr>
+          </table>
+          <h2>Play-by-Play</h2>
+          <table id="pbp">
+            <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+            <tr><td>1</td><td>10:20</td><td>1</td><td>10</td><td>QB pass complete for 12 yards</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        sections = {item["section_type"]: item for item in report["source_sections"]}
+        self.assertEqual(
+            set(sections),
+            {"scoring_summary", "team_statistics", "player_statistics", "drive_summary"},
+        )
+        self.assertEqual(sections["scoring_summary"]["rows"][0]["values"][2], "UAPB")
+        self.assertEqual(sections["team_statistics"]["rows"][0]["values"][2], "342")
+        self.assertEqual(sections["player_statistics"]["rows"][0]["values"][0], "John Smith")
+        self.assertEqual(sections["drive_summary"]["rows"][0]["values"][3], "Touchdown")
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["description"], "QB pass complete for 12 yards")
+        self.assertEqual(
+            report["table_inventory"][0]["section_type"], "scoring_summary"
+        )
+
     def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
         no_good = _stat_values_for_participant(
             {"event_type": "field_goal", "description": "Field goal no good"},
