@@ -43,6 +43,7 @@ from play_by_play_import import (
     _team_stat_label_column,
     _source_stat_numeric_value,
     _source_section_player_identity,
+    _classify_embedded_json_section,
     _extract_pdf_source_sections,
     _build_pdf_table_inventory,
     _extract_pdf_text_layout_sections,
@@ -329,6 +330,34 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(report["embedded_json_play_rows_extracted"], 1)
         self.assertEqual(report["embedded_data_inventory"][0]["status"], "json_parsed")
+
+    def test_generic_events_classifier_handles_scalar_and_mixed_payloads(self):
+        # Some Sidearm pages expose "events" as a numeric count or another
+        # scalar. These are not iterable play rows and must remain game events.
+        for payload in (0, 1, 24, "24", {"count": 24}, None):
+            self.assertEqual(
+                _classify_embedded_json_section("events", payload),
+                "game_events",
+            )
+
+        self.assertEqual(
+            _classify_embedded_json_section("events", [{
+                "description": "Smith rushes for 5 yards",
+                "quarter": 1,
+                "clock": "10:00",
+                "down": 1,
+                "distance": 10,
+            }]),
+            "play_by_play",
+        )
+        self.assertEqual(
+            _classify_embedded_json_section("events", [{
+                "description": "Timeout Team A",
+                "quarter": 1,
+                "clock": "10:00",
+            }]),
+            "game_events",
+        )
 
     def test_clipboard_stats_only_tables_preserve_multiple_sections_and_line_locators(self):
         source = (
