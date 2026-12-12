@@ -920,7 +920,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """
                     SELECT id, stat_scope, stat_code, numeric_value,
                            team_id, game_player_participation_id,
-                           mapping_status, identity_status
+                           mapping_status, identity_status, source_section_id
                     FROM play_import_stat_observations
                     WHERE organization_id = %s AND import_batch_id = %s
                     ORDER BY id
@@ -945,6 +945,23 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertIsNotNone(player_observation[5])
         self.assertEqual(player_observation[6], "mapped")
         self.assertEqual(player_observation[7], "matched")
+        self.assertIsNotNone(team_observation[8])
+        self.assertIsNotNone(player_observation[8])
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT section_type, COUNT(*)
+                    FROM play_import_source_sections
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    GROUP BY section_type
+                    """,
+                    (organization_id, batch_id),
+                )
+                stored_sections = dict(cursor.fetchall())
+        self.assertEqual(stored_sections, {
+            "team_statistics": 1, "player_statistics": 1,
+        })
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
