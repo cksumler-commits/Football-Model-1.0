@@ -247,7 +247,8 @@ class PbpWorkbenchWidget(QWidget):
         self.overview_text = self._text(self.page_widgets[0][1], "Extract a source to see the game summary.")
         self.plays_table = self._table(self.page_widgets[1][1],
             ["Play #", "Qtr", "Clock", "Down", "To Go", "Ball Spot", "Play Type",
-             "Possession", "Ball Carrier", "Passer", "Receiver", "Yards", "Result", "Review"])
+             "Possession", "Ball Carrier", "Passer", "Receiver", "Tacklers",
+             "Defensive Playmaker", "Returner", "Yards", "Result", "Review"])
         self.events_table = self._table(self.page_widgets[2][1],
             ["Event #", "Event", "Qtr", "Clock", "Team", "Status", "Source Seq", "Review"])
         self.event_detail = QLabel("Select a timeline event to inspect its source evidence.")
@@ -486,13 +487,15 @@ class PbpWorkbenchWidget(QWidget):
 
     def _refresh_views(self):
         plays = [event for event in self.events if event["event_type"] in {
-            "scrimmage", "kickoff", "punt", "field_goal", "try", "no_play",
-            "penalty_only", "unknown",
+            "scrimmage", "kickoff", "punt", "field_goal", "try",
         }]
         timeline = [event for event in self.events if event not in plays]
         self.plays_table.setRowCount(0)
         for event in plays:
             roles = self._participant_roles_for_event(event, participant_candidates)
+            tacklers = roles.get("tackler", []) + roles.get("assisted_tackler", []) + roles.get("sack_player", [])
+            defensive_playmakers = roles.get("interceptor", []) + roles.get("forced_fumble", []) + roles.get("pass_defender", [])
+            returners = roles.get("defensive_returner", []) + roles.get("punt_returner", []) + roles.get("kick_returner", []) + roles.get("returner", [])
             self._add_row(self.plays_table, [
                 event.get("source_order"), event.get("quarter"), event.get("clock"),
                 event.get("down"), event.get("distance"), event.get("yardline"),
@@ -501,6 +504,9 @@ class PbpWorkbenchWidget(QWidget):
                 "; ".join(roles.get("ball_carrier", [])),
                 "; ".join(roles.get("passer", [])),
                 "; ".join(roles.get("receiver", [])),
+                "; ".join(tacklers),
+                "; ".join(defensive_playmakers),
+                "; ".join(returners),
                 event.get("yards_gained"), event.get("result"),
                 event.get("review_status") or "Needs review",
             ], event)
@@ -1274,7 +1280,6 @@ class PbpWorkbenchWidget(QWidget):
             event for event in self.events
             if event.get("event_type") in {
                 "scrimmage", "kickoff", "punt", "field_goal", "try",
-                "no_play", "penalty_only", "unknown",
             }
         ]
         timeline = len(self.events) - len(plays)
