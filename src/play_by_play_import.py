@@ -484,12 +484,16 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
         for tag in soup.find_all("meta")
         if tag.get("content")
     ).casefold()
+    anchor_text = " ".join(
+        _clean(anchor.get("href")) + " " + _clean(anchor.get_text(" ", strip=True))
+        for anchor in soup.find_all("a")
+    ).casefold()
     class_text = " ".join(
         " ".join(tag.get("class") or []) + " " + _clean(tag.get("id"))
         for tag in soup.find_all(True)
     ).casefold()
     title_text = _clean(soup.title.get_text(" ", strip=True)) if soup.title else ""
-    evidence_text = " ".join((asset_text, metadata_text, class_text, title_text.casefold()))
+    evidence_text = " ".join((asset_text, metadata_text, anchor_text, class_text, title_text.casefold()))
 
     scores: dict[str, float] = {}
     evidence: dict[str, list[str]] = {}
