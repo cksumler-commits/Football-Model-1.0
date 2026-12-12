@@ -246,6 +246,27 @@ INLINE_MIGRATIONS = (
         """
     ),
 
+    (
+        "013_source_stat_observation_column_identity.inline",
+        r"""
+        ALTER TABLE play_import_stat_observations
+            ADD COLUMN IF NOT EXISTS source_column_index INTEGER;
+
+        ALTER TABLE play_import_stat_observations
+            DROP CONSTRAINT IF EXISTS play_import_stat_observation_unique;
+
+        CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_play_import_stat_observations_source_cell
+        ON play_import_stat_observations (
+            import_batch_id,
+            COALESCE(source_table_index, -1),
+            source_row_index,
+            source_column_index,
+            source_stat_label
+        );
+        """
+    ),
+
 )
 
  
