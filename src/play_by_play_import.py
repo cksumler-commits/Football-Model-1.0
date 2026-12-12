@@ -2875,6 +2875,16 @@ def _extract_action_sequence(
             "source_player_name": source_name,
             "participant_role": role,
             "side_of_ball": side,
+            "role_evidence": (
+                "trailing_parenthetical_defender_group"
+                if _is_parenthetical_tackle_inference(text, start, end, role)
+                else "source_action_phrase_or_subject_predicate"
+            ),
+            "role_confidence": (
+                "inferred"
+                if _is_parenthetical_tackle_inference(text, start, end, role)
+                else "explicit_or_contextual"
+            ),
             "yards": int(yards) if yards is not None else None,
             "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
             "source_context_before": _clean(prefix),
@@ -2961,6 +2971,19 @@ def _extract_action_sequence(
         action["action_sequence"] = sequence
     return actions
 
+
+
+def _is_parenthetical_tackle_inference(
+    description: str, start: int, end: int, role: str | None
+) -> bool:
+    if role not in {"tackler", "assisted_tackler"}:
+        return False
+    prefix = description[max(0, start - 140):start]
+    if _has_pbp_action_term("tackle", prefix):
+        return False
+    opening = description.rfind("(", 0, start)
+    closing = description.find(")", opening) if opening >= 0 else -1
+    return opening >= 0 and closing >= end
 
 
 def _infer_participant_role(
@@ -4262,6 +4285,18 @@ def _participant_candidates(
         ]
 
         for candidate_role, candidate_side in roles:
+            role_inferred_from_parenthetical = _is_parenthetical_tackle_inference(
+                text, start, end, candidate_role
+            )
+            candidate_notes = notes
+            role_evidence = "source_action_phrase_or_subject_predicate"
+            if role_inferred_from_parenthetical:
+                role_evidence = "trailing_parenthetical_defender_group"
+                candidate_notes = (
+                    (candidate_notes + " " if candidate_notes else "")
+                    + "Role inferred from trailing parenthetical defender group; "
+                      "verify before statistical credit."
+                )
             key = (jersey_key, source_name.casefold(), candidate_role)
             if key in seen:
                 continue
@@ -4272,6 +4307,7 @@ def _participant_candidates(
                 "participant_yards": participant_yards,
                 "role_guess": candidate_role,
                 "side_of_ball": candidate_side,
+                "role_evidence": role_evidence,
                 "match_status": status,
                 "confidence": confidence,
                 "game_player_participation_id": (
@@ -4282,7 +4318,7 @@ def _participant_candidates(
                 "team_name": selected.get("team_name") if selected else None,
                 "team_reference": team_reference,
                 "possible_matches": possible_payload,
-                "notes": notes,
+                "notes": candidate_notes,
             })
     return candidates
 
@@ -9049,26 +9085,22 @@ def apply_reconciliation_decision(
                             )
                             cur.execute(
                                 """
-                                SELECT c.game_player_participation_id, c.role_guess,
-                                       c.side_of_ball, c.participant_yards,
-                                       COALESCE(p.needs_identity_review, TRUE)
-                                FROM play_import_participant_candidates c
-                                LEFT JOIN players p
-                                  ON p.id = c.player_id
-                                 AND p.organization_id = c.organization_id
-                                WHERE c.organization_id = %s
-                                  AND c.source_record_id = %s
-                                  AND c.match_status IN ('matched', 'confirmed')
-                                  AND c.game_player_participation_id IS NOT NULL
-                                  AND c.role_guess IS NOT NULL
-                                ORDER BY c.id
+                                SELECT game_player_participation_id, role_guess,
+                                       side_of_ball, participant_yards, notes
+                                FROM play_import_participant_candidates
+                                WHERE organization_id = %s
+                                  AND source_record_id = %s
+                                  AND match_status IN ('matched', 'confirmed')
+                                  AND game_player_participation_id IS NOT NULL
+                                  AND role_guess IS NOT NULL
+                                ORDER BY id
                                 """,
                                 (organization_id, source_record_id),
                             )
                             seed_global_stat_catalog(connection)
                             for (
                                 participation_id, role_guess, side,
-                                participant_yards, needs_identity_review,
+                                participant_yards, candidate_notes,
                             ) in cur.fetchall():
                                 save_play_participant(
                                     cur,
@@ -9078,19 +9110,9 @@ def apply_reconciliation_decision(
                                     participation_id,
                                     role_guess,
                                     side_of_ball=side,
-                                    notes=(
-                                        "Imported from reviewed play-by-play source; "
-                                        "identity verification required."
-                                        if needs_identity_review
-                                        else "Imported from reviewed play-by-play source."
-                                    ),
+                                    notes=candidate_notes or "Imported from reviewed play-by-play source.",
                                     data_origin="play_by_play_import",
                                 )
-                                if needs_identity_review:
-                                    # Preserve the detected player/action for review,
-                                    # but do not turn a newly-created identity into
-                                    # accepted statistical credit before verification.
-                                    continue
                                 cur.execute(
                                     """
                                     UPDATE game_player_participation
@@ -9100,6 +9122,11 @@ def apply_reconciliation_decision(
                                     """,
                                     (organization_id, game_id, participation_id),
                                 )
+                                if "role inferred from trailing parenthetical defender group" in (candidate_notes or "").casefold():
+                                    # Keep the inferred defender/action visible and
+                                    # reviewable, but do not award a tackle credit
+                                    # until the role is explicitly confirmed.
+                                    continue
                                 participant_event = dict(event)
                                 if participant_yards is not None:
                                     participant_event["yards_gained"] = participant_yards
