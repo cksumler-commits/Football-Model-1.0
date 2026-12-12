@@ -37,6 +37,7 @@ from play_by_play_import import (
     parse_clipboard_text,
     ImportCancelledError,
     backfill_legacy_source_documents,
+    reclaim_compacted_source_storage,
 )
 
 
@@ -215,6 +216,8 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "original_bytes": 0,
             "compressed_bytes": 0,
             "batches_skipped_no_source_document": 0,
+            "storage_tables_rewritten": [],
+            "storage_bytes_reclaimed": 0,
             "cancelled": False,
         }
         try:
@@ -251,6 +254,24 @@ class _SourceArchiveMaintenanceWorker(QObject):
                     break
                 if result.get("batches_processed", 0) < 5:
                     break
+            if not totals["cancelled"]:
+                self.progress.emit(
+                    "Logical compaction is complete. Checking that no oversized "
+                    "source copies remain before reclaiming PostgreSQL disk space..."
+                )
+                storage_result = reclaim_compacted_source_storage(
+                    self.connection_factory,
+                    organization_id=self.organization_id,
+                    progress_callback=self.progress.emit,
+                    cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                )
+                totals["storage_tables_rewritten"] = storage_result.get(
+                    "tables_rewritten", []
+                )
+                totals["storage_bytes_reclaimed"] = int(
+                    storage_result.get("bytes_reclaimed") or 0
+                )
+                totals["cancelled"] = bool(storage_result.get("cancelled"))
             self.completed.emit(totals)
         except Exception as error:
             self.failed.emit(str(error))
@@ -308,6 +329,11 @@ class PlayByPlayImportDialog(QDialog):
             "that the backup can be read. Compaction will not start if backup "
             "creation or verification fails. Existing backups are never deleted.\n\n"
             "Legacy imports are then processed in small, recoverable batches. "
+            "Afterward, PostgreSQL will rewrite the affected tables to return "
+            "unused disk space to Windows. This final step takes exclusive locks "
+            "on those tables, may take several minutes, and requires enough free "
+            "disk space for a temporary rewrite. Do not run other app instances "
+            "or database work during this operation. "
             "Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -348,10 +374,14 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _source_archive_maintenance_completed(self, totals):
+        reclaimed_gb = totals.get("storage_bytes_reclaimed", 0) / (1024 ** 3)
+        rewritten = totals.get("storage_tables_rewritten", [])
         self.archive_status_label.setText(
             f"Compacted {totals['records_compacted']:,} event records across "
             f"{totals['batches_processed']:,} imports. "
             f"Archived {totals['documents_archived']:,} source documents. "
+            f"Reclaimed approximately {reclaimed_gb:.2f} GB from PostgreSQL "
+            f"across {len(rewritten)} tables. "
             f"Skipped {totals.get('batches_skipped_no_source_document', 0):,} "
             "imports without a recoverable document snapshot; their evidence was left untouched."
         )
@@ -363,8 +393,9 @@ class PlayByPlayImportDialog(QDialog):
         else:
             QMessageBox.information(
                 self, "Source Compaction Complete",
-                "Legacy source payloads have been compacted. Original source snapshots "
-                "remain available in the compressed archive.",
+                "Legacy source payloads have been compacted, and PostgreSQL has "
+                "rewritten the affected tables to reclaim unused disk space. Original "
+                "source snapshots remain available in the compressed archive.",
             )
 
     def _source_archive_maintenance_failed(self, message):
