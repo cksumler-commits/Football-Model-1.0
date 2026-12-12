@@ -1724,7 +1724,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     )
     source_sections.extend(json_sections)
     recognized_tables = [
-        section["source_table_index"] for section in source_sections
+        section["source_table_index"]
+        for section in source_sections
+        if section.get("source_table_index") is not None
     ]
     pbp_table_indices = []
     table_count = len(soup.find_all("table"))
@@ -3288,7 +3290,10 @@ def fetch_website_records(
             _check_import_cancelled(cancel_callback)
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
-            page.on("response", capture_json_response)
+            # Test doubles and alternate browser adapters may not expose
+            # Playwright's response event API. DOM extraction must still work.
+            if callable(getattr(page, "on", None)):
+                page.on("response", capture_json_response)
             page.goto(
                 normalized_url,
                 wait_until="domcontentloaded",
@@ -3936,6 +3941,7 @@ def _extract_action_sequence(
             "participant_reference": reference,
             "jersey_number": jersey,
             "source_player_name": source_name,
+            "source_mention_start": start,
             "participant_role": role,
             "side_of_ball": side,
             "role_evidence": (
@@ -3977,6 +3983,7 @@ def _extract_action_sequence(
                 "participant_reference": reference,
                 "jersey_number": jersey,
                 "source_player_name": source_name,
+                "source_mention_start": start,
                 "participant_role": "post_catch_carrier",
                 "side_of_ball": "offense",
                 "role_evidence": "receiver_post_catch_action_phrase",
@@ -3997,6 +4004,7 @@ def _extract_action_sequence(
                 "participant_reference": reference,
                 "jersey_number": jersey,
                 "source_player_name": source_name,
+                "source_mention_start": start,
                 "participant_role": "lateral_passer",
                 "side_of_ball": side,
                 "yards": None,
