@@ -1065,7 +1065,9 @@ def _infer_website_stat_group_from_headers(headers, section_type=None):
     if not keys:
         return None
     has_player_identity = bool(keys & {"player", "player name", "name", "athlete"})
-    if section_type != "player_statistics" and not has_player_identity:
+    if section_type is not None and section_type != "player_statistics":
+        return None
+    if section_type is None and not has_player_identity:
         return None
 
     if keys & {"solo", "sol", "ast", "assists", "tfl", "pbu", "pd", "forced fumbles", "ff", "fumble recoveries", "fr"}:
