@@ -18,6 +18,7 @@ from play_by_play_import import (
     parse_clipboard_text_with_report,
     parse_website_html,
     parse_website_html_with_report,
+    detect_website_provider,
     parse_pdf_file,
     fetch_website_records,
     _detect_source_team_prefix,
@@ -225,6 +226,69 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["quarter"], "1")
         self.assertEqual(records[0]["clock"], "12:00")
         self.assertEqual(records[0]["description"], "QB pass complete for 8 yards")
+
+    def test_website_provider_detection_recognizes_three_provider_families(self):
+        cases = [
+            (
+                "https://uapblionsroar.com/sports/football/stats/2026/game/boxscore/1",
+                '<script src="https://dbukjj6eu5tsf.cloudfront.net/assets.sidearmsports.com/responsive/js/bundle.js"></script>',
+                "sidearm",
+            ),
+            (
+                "https://stats.statcrew.com/football/boxscore",
+                "<html><body><div>StatCrew statistics</div></body></html>",
+                "statcrew",
+            ),
+            (
+                "https://stats.example.edu/football",
+                '<script src="https://cdn.geniussports.com/live/football.js"></script>',
+                "genius_sports",
+            ),
+        ]
+        for url, html, expected in cases:
+            with self.subTest(provider=expected):
+                result = detect_website_provider(html, url)
+                self.assertEqual(result["provider_family"], expected)
+                self.assertGreaterEqual(result["confidence"], 0.55)
+                self.assertTrue(result["evidence"])
+
+    def test_website_provider_detection_does_not_guess_unknown_sites(self):
+        result = detect_website_provider(
+            "<html><body><h1>Football Statistics</h1></body></html>",
+            "https://athletics.example.edu/football/stats",
+        )
+        self.assertEqual(result["provider_family"], "unknown")
+        self.assertEqual(result["confidence"], 0.0)
+
+    def test_sidearm_style_compound_down_distance_and_heading_rows_are_parsed(self):
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/main.js"></script>
+        </head><body>
+          <h2>Florida A&M at 15:00</h2>
+          <table id="drive-1" class="sidearm-table">
+            <tr><th colspan="2">Florida A&M at 15:00</th></tr>
+            <tr><th>Down &amp; Distance</th><th>Play</th></tr>
+            <tr><td>1st and 10 at FAM25</td>
+                <td>Armond Parker rush for 4 yards</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(
+            html, source_url="https://uapblionsroar.com/football/boxscore"
+        )
+        self.assertEqual(len(report["records"]), 1)
+        event = report["records"][0]
+        self.assertEqual(event["down"], "1")
+        self.assertEqual(event["distance"], "10")
+        self.assertEqual(event["yardline"], "FAM25")
+        self.assertEqual(event["source_provider_family"], "sidearm")
+        self.assertEqual(event["source_table_id"], "drive-1")
+        self.assertEqual(event["source_row_index"], 1)
+        self.assertEqual(event["source_event_id"], "html-table-0-row-1")
+        self.assertFalse(report["coverage_complete"])
+        self.assertTrue(report["record_coverage_complete"])
+        self.assertFalse(report["page_section_coverage_complete"])
 
     def test_html_table_maps_columns(self):
         html = """
