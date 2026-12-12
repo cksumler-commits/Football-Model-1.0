@@ -2888,7 +2888,7 @@ def _infer_participant_role(
         if (
             re.search(
                 r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass complete|"
-                r"caught|reception)\\b",
+                r"caught|reception)\b",
                 play_text_before_group, re.I,
             )
             and not re.search(r"\b(?:incomplete|intercept(?:ed|ion))\\b", play_text_before_group, re.I)
@@ -2963,7 +2963,7 @@ def _infer_participant_role(
     if latest_actor_action == "recovery":
         if (
             "blocked" in description.casefold()
-            and re.search(r"\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
+            and re.search(r"\b(?:punt|field goal|kickoff|extra point|PAT)\b", description, re.I)
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
