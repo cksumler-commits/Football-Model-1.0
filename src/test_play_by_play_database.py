@@ -1801,6 +1801,122 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(source_status, "ignored")
 
 
+    def test_pre_sto_center_label_and_compound_team_stats_are_staged(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-presto-team-stat-layout-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "UAPB", "UAPB"),
+                )
+                home_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                away_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Home', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Presto center-label stats",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        sections = [{
+            "section_type": "team_statistics",
+            "stat_group": None,
+            "source_table_index": 2,
+            "source_table_heading": "Team Statistics",
+            "headers": ["UAPB", "", "PVU"],
+            "rows": [
+                {"source_row_index": 1, "values": ["18", "FIRST DOWNS", "17"]},
+                {
+                    "source_row_index": 2,
+                    "values": ["6-58", "PENALTIES: NUMBER-YARDS", "8-91"],
+                },
+                {
+                    "source_row_index": 3,
+                    "values": ["4-11", "THIRD-DOWN CONVERSIONS", "3-12"],
+                },
+            ],
+        }]
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            [{
+                "description": "Presto-style team statistics table.",
+                "event_type": "unknown",
+                "record_kind": "source_page_context",
+                "source_sections": sections,
+            }],
+            source_url="https://stats.example.edu/football/boxscore",
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT team_id, stat_code, numeric_value, raw_value,
+                           mapping_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    ORDER BY team_id, stat_code
+                    """,
+                    (organization_id, batch_id),
+                )
+                rows = cursor.fetchall()
+
+        actual = {
+            (team_id, stat_code): (numeric_value, raw_value, mapping_status)
+            for team_id, stat_code, numeric_value, raw_value, mapping_status in rows
+        }
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(
+            actual[(home_team_id, "team_first_downs")],
+            (18.0, "18", "mapped"),
+        )
+        self.assertEqual(
+            actual[(away_team_id, "team_first_downs")],
+            (17.0, "17", "mapped"),
+        )
+        self.assertEqual(
+            actual[(home_team_id, "penalties_team")],
+            (6.0, "6-58", "mapped"),
+        )
+        self.assertEqual(
+            actual[(home_team_id, "penalty_yards_team")],
+            (58.0, "6-58", "mapped"),
+        )
+        self.assertEqual(
+            actual[(away_team_id, "third_down_conversions")],
+            (3.0, "3-12", "mapped"),
+        )
+        self.assertEqual(
+            actual[(away_team_id, "third_down_attempts")],
+            (12.0, "3-12", "mapped"),
+        )
+
+
     def test_import_auto_creates_unmatched_player_and_adds_detected_team_roster(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
