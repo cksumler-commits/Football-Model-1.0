@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from roster_intelligence import ServiceIntelligenceProvider
+from football_stat_catalog import STAT_BY_CODE, validate_stat_value
 
 PBP_INTELLIGENCE_CONTEXT = "college_football_pbp"
 PBP_CANONICAL_FIELDS = frozenset({
@@ -386,6 +387,341 @@ def interpret_pbp_source_fields(
     if len(observations) > 60:
         report["errors"].append(
             f"Only the first 60 of {len(observations)} unique source labels were interpreted."
+        )
+    report["intelligence_batch_id"] = batch_id
+    report["source_domain"] = source_domain
+    return report
+
+
+def _collect_pbp_stat_observations(records):
+    """Collect unknown scalar stat labels with their player/team and group context."""
+    # Import lazily to keep the adapter independent from the PBP parser at
+    # module-import time while reusing its authoritative local stat catalog.
+    from play_by_play_import import (
+        _COMPOUND_SOURCE_STAT_COMPONENTS,
+        _header_key,
+        _source_stat_header_code,
+        _team_stat_group_from_heading,
+    )
+
+    sections = records[0].get("source_sections") if records else None
+    observations = {}
+    if not isinstance(sections, list):
+        return []
+
+    identity_headers = {
+        "team", "team name", "school", "opponent", "player", "player name",
+        "name", "athlete", "#", "jersey", "jersey number", "player number",
+        "pos", "position", "class", "year",
+    }
+
+    def add_observation(scope, group, label, samples, nearby_headers, section):
+        label = str(label or "").strip()
+        key = _header_key(label)
+        normalized_group = str(group or "").strip().casefold() or None
+        if not key or len(label) > 150:
+            return
+        # Compound headers already have explicit component definitions. Do not
+        # ask the service to collapse them into a single scalar statistic.
+        if (
+            (scope, normalized_group, key) in _COMPOUND_SOURCE_STAT_COMPONENTS
+            or (scope == "team" and ("team", None, key) in _COMPOUND_SOURCE_STAT_COMPONENTS)
+        ):
+            return
+        sample_values = []
+        for value in samples or []:
+            value = str(value or "").strip()
+            if value and value.casefold() not in {"-", "—", "–", "n/a", "na", "none", "null"}:
+                if value not in sample_values and len(sample_values) < 12:
+                    sample_values.append(value[:120])
+        if not sample_values:
+            return
+        local_code = _source_stat_header_code(normalized_group, label, scope)
+        observation_key = (scope, normalized_group, key)
+        item = observations.setdefault(observation_key, {
+            "source_label": label,
+            "stat_scope": scope,
+            "stat_group": normalized_group,
+            "sample_values": [],
+            "nearby_headers": [],
+            "occurrence_count": 0,
+            "source_table_index": section.get("source_table_index"),
+            "local_stat_code": local_code,
+        })
+        item["occurrence_count"] += 1
+        for value in sample_values:
+            if value not in item["sample_values"] and len(item["sample_values"]) < 12:
+                item["sample_values"].append(value)
+        for header in nearby_headers or []:
+            header = str(header or "").strip()
+            if header and header not in item["nearby_headers"] and len(item["nearby_headers"]) < 16:
+                item["nearby_headers"].append(header[:150])
+        if not item.get("local_stat_code") and local_code:
+            item["local_stat_code"] = local_code
+
+    for section in sections:
+        section_type = str(section.get("section_type") or "").strip()
+        if section_type not in {"player_statistics", "team_statistics"}:
+            continue
+        scope = "player" if section_type == "player_statistics" else "team"
+        headers = list(section.get("headers") or [])
+        rows = section.get("rows") or []
+        group = str(section.get("stat_group") or "").strip().casefold() or None
+
+        label_column = None
+        if scope == "team":
+            label_column = next((
+                index for index, header in enumerate(headers)
+                if _header_key(header) in {"statistic", "stat", "category"}
+            ), None)
+
+        if scope == "team" and label_column is not None:
+            active_group = group
+            for row in rows:
+                values = list(row.get("values") or [])
+                if label_column >= len(values):
+                    continue
+                label = str(values[label_column] or "").strip()
+                if not label:
+                    continue
+                heading_group = _team_stat_group_from_heading(label)
+                if heading_group:
+                    active_group = heading_group
+                    continue
+                samples = [
+                    value for index, value in enumerate(values)
+                    if index != label_column
+                ]
+                add_observation(
+                    scope, active_group, label, samples, headers, section,
+                )
+            continue
+
+        for column_index, header in enumerate(headers):
+            label = str(header or "").strip()
+            if not label or _header_key(label) in identity_headers:
+                continue
+            samples = [
+                (row.get("values") or [])[column_index]
+                for row in rows
+                if column_index < len(row.get("values") or [])
+            ]
+            add_observation(scope, group, label, samples, headers, section)
+
+    return list(observations.values())
+
+
+def _stat_samples_fit(canonical_stat_code, stat_scope, sample_values):
+    stat = STAT_BY_CODE.get(canonical_stat_code)
+    if stat is None or stat.scope != stat_scope or not sample_values:
+        return False
+    from play_by_play_import import _source_stat_numeric_value
+    valid_count = 0
+    for raw_value in sample_values:
+        numeric_value = _source_stat_numeric_value(raw_value)
+        if numeric_value is None:
+            return False
+        try:
+            validate_stat_value(canonical_stat_code, numeric_value)
+        except (KeyError, TypeError, ValueError):
+            return False
+        valid_count += 1
+    return valid_count > 0
+
+
+def interpret_pbp_source_stats(
+    records, *, source_type, source_url=None, organization_id=None,
+    batch_id=None, provider=None,
+):
+    """Interpret box-score stat labels using scope, stat group, and sample values.
+
+    Existing local catalog aliases always take precedence. The shared service
+    is consulted only for unfamiliar scalar labels, and its answer must resolve
+    to a real catalog stat with the correct player/team scope and valid samples.
+    """
+    observations = _collect_pbp_stat_observations(records)
+    report = {
+        "context": PBP_INTELLIGENCE_CONTEXT,
+        "status": "no_stat_sections" if not observations else "completed",
+        "observed_stat_label_count": len(observations),
+        "recognized_count": 0, "local_recognized_count": 0,
+        "service_recognized_count": 0, "review_count": 0,
+        "recognized_mappings": [], "review_labels": [], "errors": [],
+    }
+    if not observations:
+        return report
+
+    batch_id = str(batch_id or uuid4())
+    parsed_url = urlparse(str(source_url or ""))
+    source_domain = parsed_url.hostname.lower().rstrip(".") if parsed_url.hostname else None
+    intelligence = provider or ServiceIntelligenceProvider(
+        organization_id=organization_id, timeout=1.5,
+    )
+    service_unavailable = False
+
+    for item in observations[:120]:
+        label = item["source_label"]
+        scope = item["stat_scope"]
+        group = item["stat_group"]
+        local_code = item.get("local_stat_code")
+        if local_code in STAT_BY_CODE and STAT_BY_CODE[local_code].scope == scope:
+            report["recognized_count"] += 1
+            report["local_recognized_count"] += 1
+            report["recognized_mappings"].append({
+                "source_label": label, "stat_scope": scope, "stat_group": group,
+                "canonical_stat_code": local_code, "confidence": 0.99,
+                "source": "local_stat_catalog",
+                "sample_values": item["sample_values"],
+                "nearby_headers": item["nearby_headers"],
+            })
+            continue
+
+        if service_unavailable:
+            report["review_count"] += 1
+            report["review_labels"].append({
+                "source_label": label, "stat_scope": scope, "stat_group": group,
+                "status": "service_unavailable", "sample_values": item["sample_values"],
+                "nearby_headers": item["nearby_headers"],
+                "explanation": "No safe local stat mapping matched; shared intelligence was unavailable.",
+            })
+            continue
+
+        structural_context = {
+            "record_type": "source_stat_observation",
+            "source_kind": PBP_INTELLIGENCE_CONTEXT,
+            "source_type": str(source_type or "unknown"),
+            "extraction_stage": "source_stat_label_interpretation",
+            "stat_scope": scope,
+            "stat_group": group,
+            "source_table_index": item.get("source_table_index"),
+        }
+        try:
+            result = intelligence.interpret_field(
+                label, sample_values=item["sample_values"],
+                nearby_headers=item["nearby_headers"],
+                source_url=source_url, batch_id=batch_id,
+                context=PBP_INTELLIGENCE_CONTEXT,
+                structural_context=structural_context,
+            )
+            status = str(result.get("status") or "unrecognized")
+            canonical = result.get("canonical_field")
+            confidence = float(result.get("confidence") or 0.0)
+            if (
+                status == "recognized"
+                and canonical in STAT_BY_CODE
+                and _stat_samples_fit(canonical, scope, item["sample_values"])
+                and confidence >= 0.95
+            ):
+                report["recognized_count"] += 1
+                report["service_recognized_count"] += 1
+                report["recognized_mappings"].append({
+                    "source_label": label, "stat_scope": scope, "stat_group": group,
+                    "canonical_stat_code": canonical, "confidence": confidence,
+                    "source": "shared_intelligence",
+                    "explanation": str(result.get("explanation") or ""),
+                    "sample_values": item["sample_values"],
+                    "nearby_headers": item["nearby_headers"],
+                })
+                continue
+            if status == "recognized":
+                status = "ambiguous"
+            intelligence.submit_candidate(
+                label=label, batch_id=batch_id, source_domain=source_domain,
+                occurrence_count=item["occurrence_count"],
+                context=PBP_INTELLIGENCE_CONTEXT,
+            )
+            report["review_count"] += 1
+            report["review_labels"].append({
+                "source_label": label, "stat_scope": scope, "stat_group": group,
+                "status": status, "sample_values": item["sample_values"],
+                "nearby_headers": item["nearby_headers"],
+                "alternatives": list(result.get("alternatives") or []),
+                "explanation": str(result.get("explanation") or ""),
+            })
+        except Exception as error:
+            service_unavailable = True
+            report["status"] = "partial" if report["recognized_count"] else "unavailable"
+            report["errors"].append(f"{type(error).__name__}: {error}")
+            report["review_count"] += 1
+            report["review_labels"].append({
+                "source_label": label, "stat_scope": scope, "stat_group": group,
+                "status": "service_unavailable", "sample_values": item["sample_values"],
+                "nearby_headers": item["nearby_headers"],
+                "explanation": "No safe local stat mapping matched; shared intelligence was unavailable.",
+            })
+
+    if service_unavailable and report["recognized_count"]:
+        report["status"] = "partial"
+
+    evidence_events = []
+    recognized_by_key = {
+        (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"])): item
+        for item in report["recognized_mappings"]
+    }
+    review_by_key = {
+        (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"])): item
+        for item in report["review_labels"]
+    }
+    for item in observations[:120]:
+        key = (item["stat_scope"], item.get("stat_group"), _normalized_label(item["source_label"]))
+        interpretation = recognized_by_key.get(key)
+        review = review_by_key.get(key) or {}
+        for sample in item["sample_values"] or [""]:
+            context_reason = (
+                f"PBP stat evidence; scope={item['stat_scope']}; "
+                f"group={item.get('stat_group') or 'unspecified'}; "
+                f"nearby headers={', '.join(item['nearby_headers'])}"
+            )
+            evidence_events.append({
+                "source_label": item["source_label"],
+                "source_value": sample,
+                "source_url": str(source_url or ""),
+                "source_domain": source_domain or "",
+                "batch_id": batch_id,
+                "stage": "source_stat_label_interpretation",
+                "status": "accepted" if interpretation else "unresolved",
+                "reason": context_reason,
+                "proposed_field": (
+                    interpretation["canonical_stat_code"] if interpretation else None
+                ),
+                "interpretation_status": (
+                    "recognized" if interpretation else review.get("status", "unresolved")
+                ),
+                "interpretation_source": (
+                    interpretation.get("source") if interpretation else None
+                ),
+                "interpretation_explanation": (
+                    interpretation.get("explanation")
+                    if interpretation else review.get("explanation", "")
+                ),
+                "record_type": "source_stat_observation",
+                "context": PBP_INTELLIGENCE_CONTEXT,
+                "captured_at": datetime.now(timezone.utc).isoformat(),
+            })
+    submit_evidence = getattr(intelligence, "submit_import_evidence", None)
+    if callable(submit_evidence):
+        try:
+            evidence_result = submit_evidence(
+                batch_id=batch_id, source_url=source_url, events=evidence_events,
+            )
+            report["evidence_submission"] = {
+                "status": "submitted",
+                "count": int(evidence_result.get("count") or 0),
+                "event_ids": list(evidence_result.get("event_ids") or []),
+            }
+        except Exception as error:
+            report["evidence_submission"] = {
+                "status": "failed", "count": len(evidence_events),
+            }
+            report["errors"].append(
+                f"Evidence submission failed: {type(error).__name__}: {error}"
+            )
+    else:
+        report["evidence_submission"] = {"status": "unsupported", "count": 0}
+
+    if len(observations) > 120:
+        report["errors"].append(
+            f"Only the first 120 of {len(observations)} unique stat labels were interpreted."
         )
     report["intelligence_batch_id"] = batch_id
     report["source_domain"] = source_domain
