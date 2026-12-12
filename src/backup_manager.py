@@ -39,7 +39,7 @@ def _create_verified_database_backup(database_settings, filename_prefix, timesta
             dump_command,
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=1800,
             env=process_environment,
         )
         if dump_result.returncode != 0:
