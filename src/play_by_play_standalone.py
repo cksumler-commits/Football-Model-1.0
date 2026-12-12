@@ -31,9 +31,112 @@ from play_by_play_core import EVENT_TYPES, normalize_event
 from play_by_play_import import (
     parse_source, _event_payload, _extract_action_sequence, _name_matches,
     _load_game_participants, _load_game_team_context, stage_reviewed_pbp_preview,
+    _HEADER_ALIASES, _header_key,
 )
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
+
+
+def _build_source_field_audit(records):
+    """Account for every discovered source column and where its value remains.
+
+    A source field is never called mapped merely because its raw value survived.
+    Canonical PBP aliases are marked mapped; other known-section columns are
+    identified as structured-but-unmapped; unknown tables/columns stay visible
+    as unresolved evidence for future adapter work.
+    """
+    fields = {}
+
+    def observe(label, section_type, table_index=None, value=None):
+        label = str(label or "").strip()
+        if not label:
+            return
+        key = (table_index, section_type or "unknown", label.casefold())
+        item = fields.setdefault(key, {
+            "source_label": label,
+            "section_type": section_type or "unknown",
+            "source_table_index": table_index,
+            "observed_value_count": 0,
+            "sample_values": [],
+        })
+        if value is not None and str(value).strip():
+            item["observed_value_count"] += 1
+            sample = str(value).strip()[:180]
+            if sample not in item["sample_values"] and len(item["sample_values"]) < 4:
+                item["sample_values"].append(sample)
+
+    for record in records or []:
+        for evidence in record.get("source_field_evidence") or []:
+            observe(
+                evidence.get("source_label"), "play_by_play",
+                evidence.get("source_table_index"),
+            )
+            key = (
+                evidence.get("source_table_index"), "play_by_play",
+                str(evidence.get("source_label") or "").strip().casefold(),
+            )
+            if key in fields:
+                fields[key]["sample_values"] = list(evidence.get("sample_values") or [])[:4]
+        for label, value in (record.get("source_field_values") or {}).items():
+            observe(label, "play_by_play", record.get("source_table_index"), value)
+        for section in record.get("source_sections") or []:
+            section_type = section.get("section_type") or "unknown"
+            table_index = section.get("source_table_index")
+            headers = section.get("headers") or []
+            rows = section.get("rows") or []
+            for column_index, label in enumerate(headers):
+                if not str(label or "").strip():
+                    continue
+                values = []
+                for row in rows:
+                    row_values = row.get("values") or []
+                    if column_index < len(row_values) and row_values[column_index] not in (None, ""):
+                        values.append(row_values[column_index])
+                observe(label, section_type, table_index)
+                key = (table_index, section_type, str(label).strip().casefold())
+                if key in fields:
+                    fields[key]["observed_value_count"] = len(values)
+                    fields[key]["sample_values"] = list(dict.fromkeys(
+                        str(value).strip()[:180] for value in values if str(value).strip()
+                    ))[:4]
+        for table in (record.get("source_coverage") or {}).get("unclassified_tables") or []:
+            for label in table.get("headers") or []:
+                observe(label, "unknown", table.get("table_index"))
+
+    results = []
+    for item in fields.values():
+        destination = _HEADER_ALIASES.get(_header_key(item["source_label"]))
+        section_type = item["section_type"]
+        if destination:
+            status = "mapped"
+            target = destination
+        elif section_type == "unknown":
+            status = "unresolved"
+            target = None
+        elif section_type == "play_by_play":
+            status = "unmapped_play_field"
+            target = "source_field_values"
+        else:
+            status = "retained_structured"
+            target = f"source_sections.{section_type}"
+        results.append({
+            **item,
+            "status": status,
+            "destination": target,
+        })
+    results.sort(key=lambda item: (
+        item["status"] not in {"unresolved", "unmapped_play_field"},
+        item["section_type"], item["source_label"].casefold(),
+    ))
+    counts = Counter(item["status"] for item in results)
+    return {
+        "field_count": len(results),
+        "mapped_count": counts["mapped"],
+        "retained_structured_count": counts["retained_structured"],
+        "unmapped_play_field_count": counts["unmapped_play_field"],
+        "unresolved_count": counts["unresolved"],
+        "fields": results,
+    }
 
 
 class _LocalOnlyIntelligenceProvider:
@@ -1466,6 +1569,7 @@ class PbpWorkbenchWidget(QWidget):
             sum(1 for item in inventory if item.get("section_type") == "unknown"),
         )
         pbp_rows = coverage.get("pbp_rows_extracted", len(self.events))
+        field_audit = _build_source_field_audit(self.records)
         lines = [
             "SOURCE EXTRACTION COVERAGE",
             "",
@@ -1495,6 +1599,27 @@ class PbpWorkbenchWidget(QWidget):
             )
         else:
             lines.append("No structured non-play sections were extracted.")
+        lines.extend([
+            "",
+            "SOURCE FIELD DESTINATIONS",
+            f"Distinct source columns observed: {field_audit['field_count']}",
+            f"Mapped to canonical PBP fields: {field_audit['mapped_count']}",
+            f"Retained in typed non-play sections: {field_audit['retained_structured_count']}",
+            f"Raw PBP fields retained but not mapped: {field_audit['unmapped_play_field_count']}",
+            f"Unresolved fields from unclassified tables: {field_audit['unresolved_count']}",
+        ])
+        unresolved_fields = [
+            item for item in field_audit["fields"]
+            if item["status"] in {"unresolved", "unmapped_play_field"}
+        ]
+        if unresolved_fields:
+            lines.append("Fields requiring mapping/classification review:")
+            for item in unresolved_fields[:30]:
+                samples = " | ".join(item["sample_values"][:2])
+                lines.append(
+                    f"• {item['source_label']} [{item['section_type']}] → "
+                    f"{item['status']}" + (f" — {samples}" if samples else "")
+                )
         unknown_examples = coverage.get("unclassified_tables") or []
         if unknown_examples:
             lines.extend(["", "UNCLASSIFIED TABLES TO REVIEW"])
@@ -1599,6 +1724,7 @@ class PbpWorkbenchWidget(QWidget):
             "event_record_count": len(self.events),
             "reviewed_source_records": self._reviewed_source_records(),
             "source_intelligence_metadata": self._source_intelligence_metadata(),
+            "source_field_audit": _build_source_field_audit(self.records),
             "source_context_records": [
                 record for record in self.records
                 if record.get("record_kind") == "source_page_context"
