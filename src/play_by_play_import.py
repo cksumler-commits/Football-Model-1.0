@@ -688,8 +688,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["table_count"] = table_count
     report["recognized_table_indices"] = []
     report["unrecognized_table_count"] = table_count
-    report["coverage_complete"] = False
     report["record_coverage_complete"] = bool(report.get("coverage_complete"))
+    report["coverage_complete"] = False
     report["page_section_coverage_complete"] = False
     report["extraction_mode"] = "html_visible_text_unclassified"
     for record in report["records"]:
@@ -701,9 +701,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     return report
 
 
-def parse_website_html(html: str, cancel_callback=None) -> list[dict[str, Any]]:
+def parse_website_html(html: str, cancel_callback=None, source_url: str | None = None) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable HTML parser."""
-    report = parse_website_html_with_report(html, cancel_callback=cancel_callback)
+    report = parse_website_html_with_report(html, cancel_callback=cancel_callback, source_url=source_url)
     return _attach_source_coverage(
         report["records"], report, extraction_mode=report.get("extraction_mode", "website_html")
     )
@@ -876,33 +876,40 @@ def _merge_website_record_sets(
     static_records: list[dict[str, Any]],
     rendered_records: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Merge static and rendered table rows without duplicating the same play."""
-    merged = {}
+    """Merge static/rendered copies only when identity evidence is strong."""
+    merged: dict[tuple[Any, ...], dict[str, Any]] = {}
+    unkeyed: list[dict[str, Any]] = []
     for record in [*rendered_records, *static_records]:
-        key = tuple(
-            _clean(record.get(field)).casefold()
-            for field in (
-                "quarter", "clock", "down", "distance",
-                "possession_team_name", "description",
+        description = _clean(record.get("description")).casefold()
+        table_index = record.get("source_table_index")
+        row_index = record.get("source_row_index")
+        if table_index is not None and row_index is not None:
+            key = ("locator", table_index, row_index, description)
+        elif description and _clean(record.get("clock")):
+            key = (
+                "event", _clean(record.get("quarter")),
+                _clean(record.get("clock")), _clean(record.get("down")),
+                _clean(record.get("distance")),
+                _clean(record.get("possession_team_name")).casefold(), description,
             )
-        )
-        if not any(key):
+        else:
+            # Same description without a reliable clock/locator is not proof
+            # of duplication. Preserve both rows rather than deleting plays.
+            unkeyed.append(record)
             continue
         if key not in merged:
             merged[key] = record
             continue
         existing = merged[key]
-        # Prefer the rendered row when it carries richer page provenance.
-        if len(_clean(record.get("source_document_text"))) > len(
-            _clean(existing.get("source_document_text"))
-        ):
+        if len(_clean(record.get("source_document_text"))) > len(_clean(existing.get("source_document_text"))):
             merged[key] = record
 
-    records = list(merged.values())
-    try:
-        records.sort(key=lambda item: int(item.get("source_sequence") or 0))
-    except (TypeError, ValueError):
-        pass
+    records = [*merged.values(), *unkeyed]
+    records.sort(key=lambda item: (
+        int(item.get("source_sequence") or item.get("source_record_index") or 0)
+        if str(item.get("source_sequence") or item.get("source_record_index") or "").isdigit()
+        else 10**9
+    ))
     return records
 
 
@@ -944,7 +951,7 @@ def fetch_website_records(
     if html is not None:
         try:
             static_records = parse_website_html(
-                html, cancel_callback=cancel_callback
+                html, cancel_callback=cancel_callback, source_url=normalized_url
             )
             if not static_records:
                 static_records = _parse_website_text_fallback(
@@ -1021,7 +1028,7 @@ def fetch_website_records(
                 page.wait_for_timeout(100)
             rendered_html = page.content()
             rendered_records = parse_website_html(
-                rendered_html, cancel_callback=cancel_callback
+                rendered_html, cancel_callback=cancel_callback, source_url=normalized_url
             )
             if not rendered_records:
                 rendered_records = _parse_website_text_fallback(
