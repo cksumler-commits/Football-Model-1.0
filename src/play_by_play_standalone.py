@@ -75,8 +75,7 @@ class PbpWorkbenchWidget(QWidget):
         self._build_shell()
 
     def _build_shell(self):
-        root = QWidget()
-        outer = QVBoxLayout(root)
+        outer = QVBoxLayout(self)
         header = QHBoxLayout()
         title = QLabel("PLAY-BY-PLAY WORKBENCH")
         title.setStyleSheet("font-size: 20px; font-weight: 700;")
@@ -141,7 +140,6 @@ class PbpWorkbenchWidget(QWidget):
         )
         footer.addWidget(self.import_button)
         outer.addLayout(footer)
-        self.setLayout(outer)
         self._source_changed()
         self._build_pages()
 
