@@ -55,6 +55,8 @@ _EVENT_PATTERNS = (
     # For example, "No play - holding on the punt" is not a punt event.
     (EVENT_NO_PLAY, re.compile(r"^\s*no play\b", re.I)),
     (EVENT_PENALTY_ONLY, re.compile(r"^\s*(?:penalty|flag on the play|officials timeout for penalty)\b", re.I)),
+    # Fake punts and fake field goals are scrimmage plays, not kick events.
+    (EVENT_SCRIMMAGE, re.compile(r"\bfake\s+(?:punt|field goal)\b", re.I)),
     (EVENT_FIELD_GOAL, re.compile(r"\b(?:field goal attempt|field goal is good|field goal no good|field goal blocked|field goal)\b", re.I)),
     (EVENT_KICKOFF, re.compile(r"\b(?:kickoff|kicks off|kicked off)\b", re.I)),
     (EVENT_PUNT, re.compile(r"\b(?:punt|punts|punted)\b", re.I)),
