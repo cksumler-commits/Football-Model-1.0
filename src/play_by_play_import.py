@@ -3124,9 +3124,20 @@ def _infer_participant_role(
     if latest_actor_action == "forced_fumble":
         return "forced_fumble", "defense"
     if latest_actor_action == "recovery":
+        recovery_context = description[max(0, start - 180):start].casefold()
+        last_blocked = recovery_context.rfind("blocked")
+        last_fumble = max(
+            recovery_context.rfind("fumbled by"),
+            recovery_context.rfind("fumble by"),
+        )
         if (
-            "blocked" in description.casefold()
-            and re.search(r"\b(?:punt|field goal|kickoff|extra point|PAT)\b", description, re.I)
+            last_blocked >= 0
+            and last_blocked > last_fumble
+            and re.search(
+                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
+                recovery_context[last_blocked:],
+                re.I,
+            )
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
