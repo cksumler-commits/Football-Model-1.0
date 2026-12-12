@@ -708,11 +708,12 @@ def interpret_pbp_source_stats(
                 continue
             if status == "recognized":
                 status = "ambiguous"
-            intelligence.submit_candidate(
-                label=label, batch_id=batch_id, source_domain=source_domain,
-                occurrence_count=item["occurrence_count"],
-                context=PBP_INTELLIGENCE_CONTEXT,
-            )
+            if status != "rejected":
+                intelligence.submit_candidate(
+                    label=label, batch_id=batch_id, source_domain=source_domain,
+                    occurrence_count=item["occurrence_count"],
+                    context=PBP_INTELLIGENCE_CONTEXT,
+                )
             report["review_count"] += 1
             report["review_labels"].append({
                 "source_label": label, "stat_scope": scope, "stat_group": group,
