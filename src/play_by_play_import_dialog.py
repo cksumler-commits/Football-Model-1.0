@@ -37,6 +37,7 @@ from play_by_play_intelligence import (
 from play_by_play_import import (
     apply_reconciliation_decision,
     apply_source_stat_observation_decision,
+    map_source_stat_observations,
     create_import_batch,
     create_missing_player_from_candidate,
     resolve_existing_player_candidate,
@@ -53,10 +54,16 @@ from play_by_play_import import (
 class PbpIntelligenceReviewDialog(QDialog):
     """Review unresolved PBP labels and save context-scoped intelligence decisions."""
 
-    def __init__(self, source_intelligence, organization_id, parent=None):
+    def __init__(
+        self, source_intelligence, organization_id, connection_factory=None,
+        batch_id=None, reviewer_user_id=None, parent=None,
+    ):
         super().__init__(parent)
         self.source_intelligence = source_intelligence or {}
         self.organization_id = organization_id
+        self.connection_factory = connection_factory
+        self.batch_id = batch_id
+        self.reviewer_user_id = reviewer_user_id
         self.provider = ServiceIntelligenceProvider(
             organization_id=organization_id, timeout=3.0,
         )
@@ -138,13 +145,24 @@ class PbpIntelligenceReviewDialog(QDialog):
                 code for code, definition in sorted(STAT_BY_CODE.items())
                 if definition.scope == scope
             ]
-            group_token = group.casefold()
-            if group_token == "passing":
-                choices = [code for code in choices if "pass" in code]
-            elif group_token == "rushing":
-                choices = [code for code in choices if "rush" in code]
-            elif group_token == "receiving":
-                choices = [code for code in choices if "receiv" in code]
+            group_categories = {
+                "passing": {"Passing"},
+                "rushing": {"Rushing"},
+                "receiving": {"Receiving"},
+                "defense": {"Defense", "Coverage"},
+                "punting": {"Punting"},
+                "kick_returns": {"Returns"},
+                "punt_returns": {"Returns"},
+                "kicking": {"Kicking"},
+                "scoring": {"Scoring"},
+            }
+            allowed_categories = group_categories.get(group.casefold())
+            if allowed_categories:
+                choices = [
+                    code for code in choices
+                    if STAT_BY_CODE[code].category in allowed_categories
+                    and not STAT_BY_CODE[code].derived
+                ]
         event_ids = [
             int(item["event_id"]) for item in matching
             if item.get("event_id") is not None
@@ -263,6 +281,33 @@ class PbpIntelligenceReviewDialog(QDialog):
                 f"scope={row['scope']}; group={row['group'] or 'unspecified'}."
             )
         )
+        local_mapping = None
+        if row["kind"] == "stat":
+            if self.connection_factory is None or self.batch_id is None:
+                QMessageBox.warning(
+                    self, "Import Mapping Unavailable",
+                    "The current import database context is unavailable. "
+                    "The source-stat mapping was not applied.",
+                )
+                return
+            try:
+                local_mapping = map_source_stat_observations(
+                    self.connection_factory,
+                    self.organization_id,
+                    self.batch_id,
+                    row["label"],
+                    row["scope"],
+                    row["group"],
+                    target,
+                    reviewer_user_id=self.reviewer_user_id,
+                )
+            except Exception as error:
+                QMessageBox.critical(
+                    self, "Source Statistic Could Not Be Mapped",
+                    f"{type(error).__name__}: {error}",
+                )
+                return
+
         try:
             self.provider.decide_import_evidence(
                 row["event_ids"], "map", selected_field=target,
@@ -270,14 +315,33 @@ class PbpIntelligenceReviewDialog(QDialog):
                 context="college_football_pbp", reason=reason,
             )
         except Exception as error:
-            QMessageBox.critical(
-                self, "Intelligence Decision Could Not Be Saved",
-                f"{type(error).__name__}: {error}",
-            )
+            if local_mapping:
+                row["status_item"].setText(
+                    f"Mapped in this import ({local_mapping['mapped_count']} row(s)); "
+                    "shared evidence save failed."
+                )
+                row["combo"].setEnabled(False)
+                QMessageBox.warning(
+                    self, "Partial Intelligence Save",
+                    "The current import's source-stat observations were mapped safely, "
+                    "but the shared intelligence decision could not be saved. "
+                    f"\n\n{type(error).__name__}: {error}",
+                )
+            else:
+                QMessageBox.critical(
+                    self, "Intelligence Decision Could Not Be Saved",
+                    f"{type(error).__name__}: {error}",
+                )
             return
-        row["status_item"].setText(
-            "Saved for this import" if scope == "import" else "Saved to source page"
-        )
+        if local_mapping:
+            row["status_item"].setText(
+                f"Mapped in this import ({local_mapping['mapped_count']} row(s)) "
+                "and saved to shared evidence."
+            )
+        else:
+            row["status_item"].setText(
+                "Saved for this import" if scope == "import" else "Saved to source page"
+            )
         row["combo"].setEnabled(False)
 
     def _reject_selected(self):
@@ -976,9 +1040,13 @@ class PlayByPlayImportDialog(QDialog):
         dialog = PbpIntelligenceReviewDialog(
             self.source_intelligence_metadata,
             self.organization_id,
-            self,
+            connection_factory=self.get_connection,
+            batch_id=self.batch_id,
+            reviewer_user_id=self.user_id,
+            parent=self,
         )
         dialog.exec()
+        self.refresh_review()
 
     def _on_import_failed(self, message):
         self.status_label.setText("Import failed; no review batch was completed.")
