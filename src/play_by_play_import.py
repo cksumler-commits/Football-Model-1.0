@@ -2885,7 +2885,7 @@ def _infer_participant_role(
     if prior_mentions:
         prior = prior_mentions[-1]
         separator = description[prior["end"]:start]
-        if re.fullmatch(r"[\\s,;/&]*(?:and)?[\\s,;/&]*", separator, re.I):
+        if re.fullmatch(r"[\s,;/&]*(?:and)?[\\s,;/&]*", separator, re.I):
             prior_role, _prior_side = _infer_participant_role(
                 description, prior["start"], prior["end"], start
             )
