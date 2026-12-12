@@ -24,7 +24,7 @@ def main():
     )
     worker.preview_completed.connect(previews.append)
     worker.failed.connect(failures.append)
-    worker.completed.connect(completed.append)
+    worker.completed.connect(lambda *args: completed.append(args))
 
     parsed_record = {
         "source_sequence": "1",
