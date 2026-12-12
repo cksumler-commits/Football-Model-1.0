@@ -198,7 +198,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             by_label["Drive Result Detail"]["status"], "unmapped_play_field"
         )
         self.assertEqual(by_label["Mystery Field"]["status"], "unresolved")
-        self.assertEqual(audit["field_count"], 5)
+        self.assertEqual(audit["field_count"], 6)
         self.assertEqual(audit["unresolved_count"], 1)
         self.assertEqual(audit["unmapped_play_field_count"], 1)
 
