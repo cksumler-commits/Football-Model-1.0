@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from copy import deepcopy
 from collections import Counter
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def _football_signals(description: str) -> dict:
     return grouped
 
 class _PbpPreviewExtractionWorker(QObject):
-    completed = Signal(object, str, str)
+    completed = Signal(object, str, str, object)
     failed = Signal(str)
     cancelled = Signal()
 
@@ -74,7 +75,14 @@ class _PbpPreviewExtractionWorker(QObject):
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
                 return
-            self.completed.emit(records, self.source_kind, self.source_value)
+            source_document_content = None
+            if self.source_kind == "clipboard":
+                source_document_content = self.source_value
+            elif self.source_kind == "pdf":
+                source_document_content = Path(self.source_value).read_bytes()
+            self.completed.emit(
+                records, self.source_kind, self.source_value, source_document_content
+            )
         except Exception as error:
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
@@ -110,6 +118,7 @@ class PbpWorkbenchWidget(QWidget):
         self._extract_thread = None
         self._extract_worker = None
         self._pending_source = None
+        self._source_document_content = None
         self._build_shell()
 
     def _build_shell(self):
@@ -311,7 +320,8 @@ class PbpWorkbenchWidget(QWidget):
         self.status.setText("Cancellation requested; waiting for extraction to stop…")
         self._extract_thread.requestInterruption()
 
-    def _on_extraction_completed(self, extracted, kind, value):
+    def _on_extraction_completed(self, extracted, kind, value, source_document_content):
+        self._source_document_content = source_document_content
         try:
             self._load_preview(kind, value, extracted)
             self.status.setText(
@@ -432,7 +442,9 @@ class PbpWorkbenchWidget(QWidget):
 
     def _request_import(self):
         if self.import_button.isEnabled():
-            self.import_requested.emit(self._system_preview_payload())
+            payload = self._system_preview_payload()
+            payload["source_document_content"] = self._source_document_content
+            self.import_requested.emit(payload)
     def _add_row(self, table, values, payload):
         row = table.rowCount()
         table.insertRow(row)
@@ -681,13 +693,46 @@ class PbpWorkbenchWidget(QWidget):
             details.append(f"\nRecord {index}:\n{json.dumps(record, indent=2, ensure_ascii=False, default=str)}")
         return "\n".join(details)
 
+    def _reviewed_source_records(self):
+        events_by_order = {
+            int(event.get("source_order")): event
+            for event in self.events
+            if event.get("source_order") is not None
+        }
+        reviewed_records = []
+        for source_order, source_record in enumerate(self.records, start=1):
+            record = deepcopy(source_record)
+            event = events_by_order.get(source_order)
+            changes = (event or {}).get("review_changes") or []
+            if changes:
+                for change_set in changes:
+                    for field in change_set:
+                        record[field] = deepcopy(event.get(field))
+                record["preview_review_changes"] = deepcopy(changes)
+                record["preview_review_status"] = event.get("review_status")
+            reviewed_records.append(record)
+        return reviewed_records
+
+    def _source_intelligence_metadata(self):
+        metadata = deepcopy(self.intelligence.get("fields") or {})
+        metadata["stat_intelligence"] = deepcopy(self.intelligence.get("stats") or {})
+        return metadata
     def _system_preview_payload(self):
         return {
             "mode": "preview_only",
             "database_writes": False,
             "source_type": self.source_kind,
+            "source_reference": (
+                "clipboard paste" if self.source_kind == "clipboard"
+                else self.source_path if self.source_kind == "pdf"
+                else self.source_input.text().strip()
+            ),
+            "source_url": self.source_input.text().strip() if self.source_kind == "website" else None,
+            "source_file_name": Path(self.source_path).name if self.source_kind == "pdf" and self.source_path else None,
             "source_record_count": len(self.records),
             "event_record_count": len(self.events),
+            "reviewed_source_records": self._reviewed_source_records(),
+            "source_intelligence_metadata": self._source_intelligence_metadata()
             "source_context_records": [
                 record for record in self.records
                 if record.get("record_kind") == "source_page_context"
