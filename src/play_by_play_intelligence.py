@@ -658,7 +658,7 @@ def interpret_pbp_source_stats(
             })
             continue
 
-        header_signature = _stat_header_signature(item["nearby_headers"])
+        header_signature = item["header_signature"]
         structural_context = {
             "record_type": "source_stat_observation",
             "source_kind": PBP_INTELLIGENCE_CONTEXT,
