@@ -5352,6 +5352,84 @@ def _mark_source_document_preserved_if_batch_reviewed(cur, organization_id, batc
     return cur.rowcount == 1
 
 
+def preview_legacy_source_document_compaction(
+    connection_factory,
+    organization_id: int,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Return organization-scoped, read-only estimates for eligible legacy imports."""
+    safe_limit = max(1, min(int(limit), 500))
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                WITH eligible_batches AS (
+                    SELECT id, source_type, created_at, source_document_id
+                    FROM play_import_batches
+                    WHERE organization_id = %s
+                      AND source_document_id IS NULL
+                      AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                      AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
+                ),
+                source_sizes AS (
+                    SELECT
+                        sr.import_batch_id,
+                        COUNT(*) AS record_count,
+                        COALESCE(SUM(pg_column_size(sr.raw_payload)), 0) AS raw_bytes,
+                        COALESCE(SUM(pg_column_size(sr.normalized_payload)), 0) AS normalized_bytes
+                    FROM play_import_source_records sr
+                    JOIN eligible_batches eb ON eb.id = sr.import_batch_id
+                    GROUP BY sr.import_batch_id
+                ),
+                reconciliation_sizes AS (
+                    SELECT
+                        r.import_batch_id,
+                        COUNT(*) AS reconciliation_count,
+                        COALESCE(SUM(pg_column_size(r.proposed_payload)), 0) AS proposed_bytes
+                    FROM play_import_reconciliations r
+                    JOIN eligible_batches eb ON eb.id = r.import_batch_id
+                    GROUP BY r.import_batch_id
+                )
+                SELECT
+                    b.id,
+                    b.source_type,
+                    b.created_at,
+                    COALESCE(s.record_count, 0),
+                    COALESCE(r.reconciliation_count, 0),
+                    COALESCE(s.raw_bytes, 0),
+                    COALESCE(s.normalized_bytes, 0),
+                    COALESCE(r.proposed_bytes, 0),
+                    b.source_document_id
+                FROM eligible_batches b
+                LEFT JOIN source_sizes s ON s.import_batch_id = b.id
+                LEFT JOIN reconciliation_sizes r ON r.import_batch_id = b.id
+                ORDER BY
+                    COALESCE(s.raw_bytes, 0)
+                    + COALESCE(s.normalized_bytes, 0)
+                    + COALESCE(r.proposed_bytes, 0) DESC,
+                    b.id
+                LIMIT %s
+                """,
+                (organization_id, safe_limit),
+            )
+            rows = cur.fetchall()
+    return [
+        {
+            "batch_id": row[0],
+            "source_type": row[1],
+            "created_at": row[2],
+            "record_count": int(row[3] or 0),
+            "reconciliation_count": int(row[4] or 0),
+            "raw_payload_bytes": int(row[5] or 0),
+            "normalized_payload_bytes": int(row[6] or 0),
+            "proposed_payload_bytes": int(row[7] or 0),
+            "source_document_id": row[8],
+            "estimated_payload_bytes": sum(int(value or 0) for value in row[5:8]),
+        }
+        for row in rows
+    ]
+
+
 def backfill_legacy_source_documents(
     connection_factory,
     batch_limit: int = 5,
@@ -5359,8 +5437,12 @@ def backfill_legacy_source_documents(
     progress_callback=None,
     cancel_callback=None,
     organization_id: int | None = None,
+    batch_ids: Iterable[int] | None = None,
 ) -> dict[str, int | bool]:
-    """Compact legacy PBP payloads in bounded transactions, one import batch at a time.
+    """Compact selected legacy PBP batches in bounded transactions.
+
+    When batch_ids is supplied, only those organization-owned eligible batches
+    may be processed. The default remains available to existing maintenance callers.
 
     Legacy source records are scanned in bounded pages to reconstruct every
     distinct document-level representation. Event rows are then rewritten in
@@ -5369,6 +5451,17 @@ def backfill_legacy_source_documents(
     """
     safe_batch_limit = max(1, min(int(batch_limit), 25))
     safe_page_size = max(1, min(int(record_page_size), 200))
+    selected_batch_ids = None
+    if batch_ids is not None:
+        try:
+            selected_batch_ids = sorted({int(value) for value in batch_ids})
+        except (TypeError, ValueError) as error:
+            raise ValueError("Batch IDs must be positive integers.") from error
+        if not selected_batch_ids or any(value <= 0 for value in selected_batch_ids):
+            raise ValueError("Select at least one valid positive batch ID.")
+        if len(selected_batch_ids) > 25:
+            raise ValueError("Select no more than 25 import batches at a time.")
+        safe_batch_limit = len(selected_batch_ids)
     totals = {
         "batches_processed": 0,
         "records_compacted": 0,
@@ -5388,12 +5481,26 @@ def backfill_legacy_source_documents(
                   AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
                   AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
                   AND (%s::integer IS NULL OR organization_id = %s)
+                  AND (%s::integer[] IS NULL OR id = ANY(%s::integer[]))
                 ORDER BY id
                 LIMIT %s
                 """,
-                (organization_id, organization_id, safe_batch_limit),
+                (
+                    organization_id, organization_id,
+                    selected_batch_ids, selected_batch_ids,
+                    safe_batch_limit,
+                ),
             )
             batches = cur.fetchall()
+            if selected_batch_ids is not None:
+                eligible_ids = {int(row[0]) for row in batches}
+                missing_or_ineligible = sorted(set(selected_batch_ids) - eligible_ids)
+                if missing_or_ineligible:
+                    raise ValueError(
+                        "These selected batches are not eligible for compaction "
+                        "in the active organization: "
+                        + ", ".join(str(value) for value in missing_or_ineligible)
+                    )
 
     for batch_id, organization_id, source_type in batches:
         if callable(cancel_callback) and cancel_callback():
