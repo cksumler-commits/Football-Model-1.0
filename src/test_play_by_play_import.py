@@ -815,7 +815,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         archived = json.loads(content.decode("utf-8"))
         self.assertIn("extracted_sections", archived)
         self.assertIn("table_inventory", archived)
-        self.assertIn("source_sections", metadata.get("representations", []))
+        self.assertIn("extracted_sections", metadata.get("representations", []))
 
     def test_normalized_event_payload_does_not_embed_raw_source_document(self):
         event = normalize_events([{
