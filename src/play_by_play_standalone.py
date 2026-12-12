@@ -129,7 +129,7 @@ class PbpWorkbenchWidget(QWidget):
         title.setStyleSheet("font-size: 20px; font-weight: 700;")
         header.addWidget(title)
         header.addStretch()
-        self.status = QLabel("Testing mode · No database connection")
+        self.status = QLabel("Source review workspace · Not connected to Football Model")
         self.status.setStyleSheet("color: #16845b; font-weight: 600;")
         header.addWidget(self.status)
         outer.addLayout(header)
@@ -181,7 +181,7 @@ class PbpWorkbenchWidget(QWidget):
 
         footer = QHBoxLayout()
         footer.addWidget(QLabel(
-            "Preview only: extraction and interpretation do not create or modify system records."
+            "Review first: source evidence is preserved; nothing enters Football Model until explicit approval."
         ))
         footer.addStretch()
         self.import_button = QPushButton("Connect / Import to Football Model")
@@ -354,7 +354,7 @@ class PbpWorkbenchWidget(QWidget):
         try:
             self._load_preview(kind, value, extracted)
             self.status.setText(
-                f"Testing mode · {len(self.events)} records analyzed · no database writes"
+                f"Review workspace · {len(self.events)} records analyzed · source remains uncommitted"
             )
         except Exception as error:
             self.status.setText("Preview analysis failed")
