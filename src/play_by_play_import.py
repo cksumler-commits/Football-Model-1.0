@@ -885,6 +885,7 @@ def _parse_website_text_fallback(html: str, cancel_callback=None, source_url: st
         record["source_extraction_mode"] = "html_text_fallback"
         record["source_provider_family"] = provider["provider_family"]
         record["source_provider_label"] = provider["provider_label"]
+        record["source_provider_kind"] = provider["provider_kind"]
         record["source_provider_confidence"] = provider["confidence"]
         record["source_sequence"] = record.get("source_line_start") or index
     return _attach_source_coverage(records, report, extraction_mode="html_text_fallback")
