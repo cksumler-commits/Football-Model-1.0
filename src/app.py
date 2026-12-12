@@ -1,6 +1,12 @@
 import sys
 import csv
 import traceback
+
+# Install diagnostics before importing database, Qt, or application modules.
+# This ensures startup/import failures are written to the terminal and log.
+from error_reporting import install_exception_reporting
+install_exception_reporting("Football Model Desktop Application")
+
 import psycopg
 
 from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject, QThread, Signal
@@ -63,7 +69,6 @@ from player_management import PlayerManagementDialog
 from roster_intelligence_review import RosterIntelligenceReviewDialog
 from primary_team_roster_page import PlayersWorkspacePage
 from play_by_play_import_dialog import PlayByPlayImportDialog
-from error_reporting import install_exception_reporting
 from play_log_calculations import (
     calculate_play_log_updates,
     find_yardline_gain_conflicts,
@@ -2447,6 +2452,7 @@ class FootballApp(QMainWindow):
         self.organization_id = current_user["organization_id"]
 
         self.setWindowTitle("Football Model 1.0")
+        self.setMinimumSize(1200, 700)
         self.resize(1500, 850)
 
     # Main application layout
@@ -8105,8 +8111,6 @@ def _log_uncaught_exception(exc_type, exc_value, exc_traceback):
 if __name__ == "__main__":
     install_exception_reporting("Football Model Desktop Application")
     app = QApplication(sys.argv)
-    screen_bounds_filter = ScreenBoundsFilter(app)
-    app.installEventFilter(screen_bounds_filter)
 
     try:
         apply_database_migrations()
@@ -8140,7 +8144,7 @@ if __name__ == "__main__":
         save_session(current_user)
 
     window = FootballApp(current_user)
-    window.showMaximized()
+    window.show()
 
     def start_startup_backup():
         # The user may close the window before this zero-delay callback runs.
