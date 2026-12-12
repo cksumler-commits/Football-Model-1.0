@@ -32,6 +32,8 @@ from play_by_play_import import (
     _event_payload,
     _prepare_source_document,
     _strip_source_document_fields,
+    _source_stat_header_code,
+    _source_stat_numeric_value,
     decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
@@ -67,6 +69,23 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_source_stat_header_mapping_is_context_specific(self):
+        self.assertEqual(_source_stat_header_code("passing", "YDS", "player"), "pass_yards")
+        self.assertEqual(_source_stat_header_code("rushing", "YDS", "player"), "rush_yards")
+        self.assertEqual(_source_stat_header_code("receiving", "YDS", "player"), "receiving_yards")
+        self.assertEqual(_source_stat_header_code("defense", "INT", "player"), "interceptions")
+        self.assertEqual(_source_stat_header_code(None, "First Downs", "team"), "team_first_downs")
+        self.assertIsNone(_source_stat_header_code("rushing", "YDS", "team"))
+
+    def test_source_stat_values_keep_dash_and_compound_values_unknown(self):
+        self.assertEqual(_source_stat_numeric_value("1,245"), 1245.0)
+        self.assertEqual(_source_stat_numeric_value("42 yds"), 42.0)
+        self.assertEqual(_source_stat_numeric_value("25.5%"), 25.5)
+        self.assertIsNone(_source_stat_numeric_value("-"))
+        self.assertIsNone(_source_stat_numeric_value("2-3"))
+        self.assertIsNone(_source_stat_numeric_value("5 of 8"))
+
+
     def test_website_parser_extracts_typed_non_play_sections_without_creating_events(self):
         html = """
         <html><body>
