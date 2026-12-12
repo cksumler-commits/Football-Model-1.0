@@ -1448,6 +1448,89 @@ class PbpWorkbenchWidget(QWidget):
             self.stats_tabs.addTab(self.stats_table, "Statistics")
         
 
+        # Keep non-statistical structured sections (game metadata, venue,
+        # weather, officials, provider summaries) visible as coach-readable
+        # rows instead of retaining them only in the source archive.
+        standard_section_kinds = {
+            "team_statistics", "scoring_summary", "player_statistics",
+            "drive_summary", "participation", "roster",
+        }
+        other_sections = [
+            item for item in section_rows if item[4] not in standard_section_kinds
+        ]
+        if other_sections:
+            other_table = QTableWidget(0, 4)
+            other_table.setHorizontalHeaderLabels([
+                "Section", "Source Row", "Field", "Source Value",
+            ])
+            other_table.setAlternatingRowColors(True)
+            other_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            other_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            other_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            other_table.horizontalHeader().setStretchLastSection(True)
+            for record_index, record, section, source_row, kind, mapped in other_sections:
+                heading = (
+                    section.get("source_table_heading")
+                    or section.get("title")
+                    or kind.replace("_", " ").title()
+                )
+                row_index = (
+                    source_row.get("source_row_index")
+                    if isinstance(source_row, dict) else None
+                )
+                for label, value in mapped.items():
+                    self._add_row(other_table, [heading, row_index, label, value], {
+                        "source_record": record, "section": section,
+                        "row": source_row, "field": label, "value": value,
+                    })
+            self.stats_tabs.addTab(other_table, "Game / Other")
+
+        # Unknown tables remain inspectable even when their meaning cannot
+        # yet be classified. Display source headers and actual sample rows.
+        unknown_inventory = []
+        seen_unknown = set()
+        for record in self.records:
+            for item in record.get("source_table_inventory") or []:
+                if item.get("section_type") != "unknown":
+                    continue
+                identity = (
+                    item.get("source_table_index"), item.get("source_table_id"),
+                    item.get("source_table_heading"),
+                )
+                if identity in seen_unknown:
+                    continue
+                seen_unknown.add(identity)
+                unknown_inventory.append((record, item))
+        if unknown_inventory:
+            unknown_table = QTableWidget(0, 5)
+            unknown_table.setHorizontalHeaderLabels([
+                "Source Table", "Rows", "Columns", "Headers", "Sample Rows",
+            ])
+            unknown_table.setAlternatingRowColors(True)
+            unknown_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            unknown_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            unknown_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            unknown_table.horizontalHeader().setStretchLastSection(True)
+            for record, item in unknown_inventory:
+                label = (
+                    item.get("source_table_heading")
+                    or item.get("source_table_caption")
+                    or item.get("source_table_id")
+                    or f"Table {item.get('source_table_index')}"
+                )
+                headers = item.get("unclassified_headers") or []
+                samples = item.get("unclassified_sample_rows") or []
+                self._add_row(unknown_table, [
+                    label, item.get("row_count", 0), item.get("column_count", 0),
+                    " | ".join(str(value) for value in headers),
+                    " / ".join(" | ".join(str(value) for value in row) for row in samples),
+                ], {"source_record": record, "source_table": item})
+            self.stats_tabs.addTab(unknown_table, "Unclassified Source")
+
         role_labels = {
             "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
             "target": "Intended target", "target_candidate": "Possible intended target",
