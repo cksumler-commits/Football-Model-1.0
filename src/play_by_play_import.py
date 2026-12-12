@@ -3172,11 +3172,45 @@ def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _strip_source_document_fields(record: Mapping[str, Any]) -> dict[str, Any]:
-    """Remove document/page blobs from event-level JSON while retaining evidence."""
-    return {
-        key: value for key, value in dict(record).items()
-        if key not in _SOURCE_DOCUMENT_RECORD_FIELDS
-    }
+    """Recursively remove archived document blobs from legacy JSON payloads.
+
+    Older imports sometimes wrapped the original source object in nested
+    raw_payload objects. Flatten those wrappers while preserving non-document
+    evidence, then remove document/page fields at every depth.
+    """
+    def clean(value):
+        if isinstance(value, str):
+            try:
+                decoded = json.loads(value)
+            except (TypeError, ValueError):
+                return value
+            if isinstance(decoded, (dict, list)):
+                return clean(decoded)
+            return value
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if not isinstance(value, Mapping):
+            return value
+
+        cleaned = {}
+        nested_payload = value.get("raw_payload")
+        for key, item in value.items():
+            if key in _SOURCE_DOCUMENT_RECORD_FIELDS or key == "raw_payload":
+                continue
+            cleaned[key] = clean(item)
+
+        # Preserve legacy wrapper fields without retaining the wrapper itself.
+        if isinstance(nested_payload, (Mapping, list, str)):
+            nested = clean(nested_payload)
+            if isinstance(nested, Mapping):
+                for key, item in nested.items():
+                    cleaned.setdefault(key, item)
+            elif isinstance(nested, list):
+                cleaned.setdefault("source_items", nested)
+        return cleaned
+
+    result = clean(record)
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def _prepare_source_document(
@@ -5726,10 +5760,9 @@ def backfill_legacy_source_documents(
                             if source_sequence is not None:
                                 locator.setdefault("source_sequence", source_sequence)
                             compact_raw = _strip_source_document_fields(raw_payload)
-                            compact_normalized = dict(normalized_payload)
-                            compact_normalized.pop("raw_payload", None)
-                            for field in _SOURCE_DOCUMENT_RECORD_FIELDS:
-                                compact_normalized.pop(field, None)
+                            compact_normalized = _strip_source_document_fields(
+                                normalized_payload
+                            )
                             cur.execute(
                                 """
                                 UPDATE play_import_source_records
