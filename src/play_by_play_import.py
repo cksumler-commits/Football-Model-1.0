@@ -1026,6 +1026,12 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
         return "scoring_summary", "scoring"
     if re.search(r"(?m)^\s*(?:team statistics|team stats)\s*$", lower):
         return "team_statistics", None
+    if re.search(
+        r"team statistics report|total offense plays|penalties:?\\s*number[- ]yards|"
+        r"third[- ]down conversions|fourth[- ]down conversions",
+        lower,
+    ):
+        return "team_statistics", None
     if re.search(r"(?m)^\s*(?:drive chart|all drives|drive summary)\s*$", lower):
         return "drive_summary", None
     if re.search(r"(?m)^\s*(?:participation|players who participated)\s*$", lower):
@@ -1133,7 +1139,7 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                 "player", "player name", "name", "athlete",
             } for value in headers):
                 first_key = _header_key(headers[0]) if headers else ""
-                if first_key in {"", stat_group, "full game", "individual statistics"}:
+                if first_key in {"", stat_group, "full game", "individual statistics"} or first_key.startswith(stat_group + " "):
                     headers[0] = "Player"
         if section_type in {"unknown", "play_by_play"}:
             continue
