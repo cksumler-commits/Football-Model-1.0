@@ -178,12 +178,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                     "values": ["Jane Player", "12", "7"],
                 }],
             }],
-            "source_coverage": {
-                "unclassified_tables": [{
-                    "table_index": 5,
-                    "headers": ["Mystery Field"],
-                }],
-            },
+            "source_table_inventory": [{
+                "source_table_index": 5,
+                "section_type": "unknown",
+                "unclassified_headers": ["Mystery Field"],
+            }],
         }]
         audit = standalone._build_source_field_audit(records)
         by_label = {item["source_label"]: item for item in audit["fields"]}
