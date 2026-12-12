@@ -399,6 +399,11 @@ def interpret_pbp_source_fields(
                 batch_id=batch_id, source_url=source_url, events=evidence_events,
             )
             event_ids = list(evidence_result.get("event_ids") or [])
+            if len(event_ids) != len(evidence_events):
+                raise RuntimeError(
+                    "Shared intelligence returned an incomplete evidence-ID list: "
+                    f"expected {len(evidence_events)}, received {len(event_ids)}."
+                )
             report["evidence_submission"] = {
                 "status": "submitted",
                 "count": int(evidence_result.get("count") or 0),
@@ -765,6 +770,11 @@ def interpret_pbp_source_stats(
                 batch_id=batch_id, source_url=source_url, events=evidence_events,
             )
             event_ids = list(evidence_result.get("event_ids") or [])
+            if len(event_ids) != len(evidence_events):
+                raise RuntimeError(
+                    "Shared intelligence returned an incomplete evidence-ID list: "
+                    f"expected {len(evidence_events)}, received {len(event_ids)}."
+                )
             report["evidence_submission"] = {
                 "status": "submitted",
                 "count": int(evidence_result.get("count") or 0),
