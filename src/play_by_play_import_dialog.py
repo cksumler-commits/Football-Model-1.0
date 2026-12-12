@@ -929,6 +929,10 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         totals["cancelled"] = bool(
                             storage_result.get("cancelled")
                         )
+                        if storage_result.get("error"):
+                            totals["storage_reclamation_skipped_reason"] = str(
+                                storage_result["error"]
+                            )
                 except Exception as storage_error:
                     # Logical compaction is already committed. A failed or
                     # unsafe physical rewrite must not misreport that work
