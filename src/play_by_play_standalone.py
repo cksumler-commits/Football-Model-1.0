@@ -130,12 +130,12 @@ def _build_source_field_audit(records):
     for item in fields.values():
         destination = _HEADER_ALIASES.get(_header_key(item["source_label"]))
         section_type = item["section_type"]
-        if destination:
-            status = "mapped"
-            target = destination
-        elif section_type in {"unknown", "unclassified_embedded_data"}:
+        if section_type in {"unknown", "unclassified_embedded_data"}:
             status = "unresolved"
             target = None
+        elif destination:
+            status = "mapped"
+            target = destination
         elif section_type == "play_by_play":
             status = "unmapped_play_field"
             target = "source_field_values"
