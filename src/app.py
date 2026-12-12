@@ -6375,7 +6375,7 @@ class FootballApp(QMainWindow):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT name, opponent, season, game_date
+                        SELECT name, opponent, season, date
                         FROM games
                         WHERE id = %s AND organization_id = %s
                         """,
