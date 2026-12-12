@@ -1013,6 +1013,38 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         apply_source_stat_observation_decision(
             get_connection, organization_id, player_observation_id, "accepted"
         )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND review_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                remaining_observations = [row[0] for row in cursor.fetchall()]
+        for observation_id in remaining_observations:
+            apply_source_stat_observation_decision(
+                get_connection, organization_id, observation_id, "rejected"
+            )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT b.import_status, sd.intelligence_status
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                     AND sd.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                batch_status, archive_status = cursor.fetchone()
+        self.assertEqual(batch_status, "accepted")
+        self.assertEqual(archive_status, "preserved")
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
