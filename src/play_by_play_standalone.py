@@ -24,7 +24,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QFormLayout,
-    QStackedWidget, QScrollArea, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
+    QStackedWidget, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
     QWidget, QHeaderView,
 )
 
@@ -269,8 +269,17 @@ class PbpWorkbenchWidget(QWidget):
         self.participants_table = self._table(self.page_widgets[4][1],
             ["Source order", "Play / Section", "Player", "Role", "Identity status"])
         self.participants_detail = self._text(self.page_widgets[4][1], "Source names require roster identity review.")
-        self.stats_table = self._table(self.page_widgets[5][1],
-            ["Section", "Group", "Statistic"])
+        self.stats_tabs = QTabWidget()
+        self.stats_tabs.setDocumentMode(True)
+        self.page_widgets[5][1].addWidget(self.stats_tabs, 1)
+        self.stats_table = QTableWidget(0, 3)
+        self.stats_table.setHorizontalHeaderLabels(["Source Section", "Statistic", "Value"])
+        self.stats_table.setAlternatingRowColors(True)
+        self.stats_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.stats_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.stats_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.stats_table.horizontalHeader().setStretchLastSection(True)
+        self.stats_tabs.addTab(self.stats_table, "Statistics")
         self.stats_detail = self._text(self.page_widgets[5][1], "Source-reported statistics are separate from calculated and coach-adjusted stats.")
         self.intelligence_table = self._table(self.page_widgets[6][1],
             ["Evidence type", "Observed label / term", "Interpretation", "Confidence", "Evidence / Status"])
@@ -1036,23 +1045,63 @@ class PbpWorkbenchWidget(QWidget):
                 "Original source evidence retained",
             ], record)
 
-        # Keep each source row intact: team totals stay side-by-side and player
-        # stats retain source columns (ATT, YDS, TD, etc.).
-        stat_headers = stat_headers or ["Statistic"]
-        self.stats_table.setColumnCount(2 + len(stat_headers))
-        self.stats_table.setHorizontalHeaderLabels(["Section", "Group"] + stat_headers)
-        self.stats_table.setRowCount(0)
+        # Separate statistical domains into their own tables. Within each
+        # table, preserve the source's row/column structure instead of
+        # exploding every metric into a label/value paragraph.
+        grouped_sections = {}
         for record_index, record, section, source_row, kind, mapped in section_rows:
             if not any(token in kind for token in ("stat", "box", "scoring", "team", "player", "participation")):
                 continue
-            values = [
-                section.get("source_table_heading") or section.get("title") or kind.replace("_", " ").title(),
-                section.get("stat_group") or kind.replace("_", " ").title(),
-            ] + [mapped.get(header, "") for header in stat_headers]
-            self._add_row(self.stats_table, values, {
-                "source_record": record, "section": section,
-                "row": source_row, "values": mapped,
+            stat_group = str(section.get("stat_group") or "").casefold()
+            if kind == "team_statistics":
+                group_key, group_label = "team_statistics", "Team"
+            elif kind == "scoring_summary":
+                group_key, group_label = "scoring_summary", "Scoring"
+            elif kind == "player_statistics" and stat_group:
+                group_key, group_label = "player_" + stat_group, stat_group.replace("_", " ").title()
+            else:
+                group_key = kind
+                group_label = kind.replace("_", " ").title()
+            group = grouped_sections.setdefault(group_key, {
+                "label": group_label, "headers": [], "rows": [],
             })
+            headers = [str(value or "").strip() for value in section.get("headers") or []]
+            for header in headers:
+                if header and header not in group["headers"]:
+                    group["headers"].append(header)
+            group["rows"].append((
+                section.get("source_table_heading") or section.get("title") or group_label,
+                headers, mapped, {
+                    "source_record": record, "section": section,
+                    "row": source_row, "values": mapped,
+                },
+            ))
+
+        self.stats_tabs.clear()
+        created_tables = []
+        for group_key, group in grouped_sections.items():
+            headers = group["headers"] or ["Value"]
+            table = QTableWidget(0, 1 + len(headers))
+            table.setHorizontalHeaderLabels(["Source Section"] + headers)
+            table.setAlternatingRowColors(True)
+            table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            table.horizontalHeader().setStretchLastSection(True)
+            for section_title, source_headers, mapped, payload in group["rows"]:
+                self._add_row(table, [section_title] + [mapped.get(header, "") for header in headers], payload)
+            table.itemSelectionChanged.connect(
+                lambda t=table: self._show_structured_detail(t, self.stats_detail)
+            )
+            self.stats_tabs.addTab(table, group["label"])
+            created_tables.append(table)
+        if created_tables:
+            self.stats_table = created_tables[0]
+        else:
+            self.stats_table = QTableWidget(0, 3)
+            self.stats_table.setHorizontalHeaderLabels(["Source Section", "Statistic", "Value"])
+            self.stats_tabs.addTab(self.stats_table, "Statistics")
+        
 
         role_labels = {
             "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
@@ -1244,7 +1293,7 @@ class PbpWorkbenchWidget(QWidget):
             f"Preview corrections: {payload.get('reviewed_event_count', 0)}",
             f"Normalization errors: {len(self.normalization_errors)}",
             f"Participant evidence rows: {self.participants_table.rowCount()}",
-            f"Source statistic values: {self.stats_table.rowCount()}",
+            f"Source statistic rows: {sum(self.stats_tabs.widget(index).rowCount() for index in range(self.stats_tabs.count()))}",
             f"Source drive rows: {self.drives_table.rowCount()}",
             f"Unresolved source-field labels: {unresolved_fields}",
             f"Unresolved statistic labels: {unresolved_stats}",
