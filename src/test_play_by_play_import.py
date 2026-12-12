@@ -2735,5 +2735,120 @@ class PlayByPlayIntelligenceAdapterTests(unittest.TestCase):
         self.assertIn("offline", report["errors"][0])
 
 
+
+
+class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
+    class OfflineProvider:
+        def interpret_field(self, *_args, **_kwargs):
+            raise RuntimeError("intelligence service is offline")
+
+        def submit_candidate(self, **_kwargs):
+            raise RuntimeError("intelligence service is offline")
+
+    class RecognizingProvider:
+        def __init__(self, canonical="yards_gained", confidence=0.99):
+            self.canonical = canonical
+            self.confidence = confidence
+            self.candidates = []
+
+        def interpret_field(self, *_args, **_kwargs):
+            return {
+                "status": "recognized",
+                "canonical_field": self.canonical,
+                "confidence": self.confidence,
+                "explanation": "test mapping",
+                "alternatives": [],
+            }
+
+        def submit_candidate(self, **kwargs):
+            self.candidates.append(kwargs)
+            return {"result": "recorded"}
+
+    def test_common_pbp_headers_are_interpreted_offline_and_applied_safely(self):
+        from play_by_play_intelligence import (
+            interpret_pbp_source_fields,
+            apply_confirmed_pbp_field_mappings,
+        )
+        records = [{
+            "source_field_evidence": [
+                {"source_label": "Ball On", "sample_values": ["OWN 20", "OPP 35"]},
+                {"source_label": "Game Clock", "sample_values": ["12:34", "08:01"]},
+                {"source_label": "Yards", "sample_values": ["5", "-2"]},
+            ],
+            "source_field_values": {
+                "Ball On": "OWN 20", "Game Clock": "12:34", "Yards": "5",
+            },
+            "clock": "10:00",
+        }]
+        report = interpret_pbp_source_fields(
+            records, source_type="website",
+            source_url="https://athletics.example.edu/football/stats",
+            provider=self.OfflineProvider(),
+        )
+        self.assertEqual(report["local_recognized_count"], 3)
+        self.assertEqual(report["service_recognized_count"], 0)
+        self.assertEqual(report["review_count"], 0)
+        self.assertEqual(apply_confirmed_pbp_field_mappings(records, report), 2)
+        self.assertEqual(records[0]["yardline"], "OWN 20")
+        self.assertEqual(records[0]["yards_gained"], "5")
+        self.assertEqual(records[0]["clock"], "10:00")
+
+    def test_remote_mapping_must_match_observed_value_shape(self):
+        from play_by_play_intelligence import interpret_pbp_source_fields
+        provider = self.RecognizingProvider(canonical="yards_gained")
+        report = interpret_pbp_source_fields(
+            [{
+                "source_field_evidence": [{
+                    "source_label": "YDS",
+                    "sample_values": ["OWN 20", "OPP 35"],
+                    "nearby_headers": ["Down", "Play"],
+                }],
+            }],
+            source_type="website",
+            source_url="https://athletics.example.edu/football/stats",
+            provider=provider,
+        )
+        self.assertEqual(report["recognized_count"], 0)
+        self.assertEqual(report["review_count"], 1)
+        self.assertEqual(report["review_labels"][0]["status"], "ambiguous")
+        self.assertEqual(len(provider.candidates), 1)
+
+    def test_local_rules_continue_after_shared_service_failure(self):
+        from play_by_play_intelligence import interpret_pbp_source_fields
+        report = interpret_pbp_source_fields(
+            [{
+                "source_field_evidence": [
+                    {"source_label": "Mystery Column", "sample_values": ["A"]},
+                    {"source_label": "Qtr", "sample_values": ["1", "2"]},
+                ],
+            }],
+            source_type="clipboard",
+            provider=self.OfflineProvider(),
+        )
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["local_recognized_count"], 1)
+        self.assertEqual(report["recognized_mappings"][0]["canonical_field"], "quarter")
+        self.assertEqual(report["review_count"], 1)
+        self.assertEqual(report["review_labels"][0]["status"], "service_unavailable")
+
+    def test_generic_stat_labels_are_not_guessed_by_local_pbp_rules(self):
+        from play_by_play_intelligence import interpret_pbp_source_fields
+        provider = self.RecognizingProvider(canonical="yards_gained", confidence=0.75)
+        report = interpret_pbp_source_fields(
+            [{
+                "source_field_evidence": [{
+                    "source_label": "YDS",
+                    "sample_values": ["5", "12"],
+                    "nearby_headers": ["Player", "Att", "TD"],
+                }],
+            }],
+            source_type="website",
+            provider=provider,
+        )
+        self.assertEqual(report["local_recognized_count"], 0)
+        self.assertEqual(report["recognized_count"], 0)
+        self.assertEqual(report["review_count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
