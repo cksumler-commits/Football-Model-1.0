@@ -22,6 +22,7 @@ from play_by_play_import import (
     resolve_existing_player_candidate,
     decode_source_document,
     load_source_document,
+    map_source_stat_observations,
     parse_website_html,
     parse_website_html_with_report,
     purge_expired_source_documents,
@@ -3314,10 +3315,10 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 "source_table_index": 1,
                 "source_table_heading": "Prairie View A&M Passing",
                 "source_table_caption": "Player passing statistics",
-                "headers": ["Player", "Total Passing Yards"],
+                "headers": ["Player", "Total Passing Yards", "Net Passing Yardage"],
                 "rows": [{
                     "source_row_index": 1,
-                    "values": ["Trey Carter", "35"],
+                    "values": ["Trey Carter", "35", "30"],
                 }],
             }],
         }]
@@ -3353,6 +3354,73 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(observation[4], "matched")
         self.assertEqual(observation[5], player_id)
         self.assertEqual(observation[6], team_id)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, stat_code, mapping_status, review_status
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND game_id = %s
+                      AND import_batch_id = %s
+                      AND source_stat_label = 'Net Passing Yardage'
+                    """,
+                    (organization_id, game_id, batch_id),
+                )
+                unknown_observation = cursor.fetchone()
+
+        self.assertIsNotNone(unknown_observation)
+        self.assertIsNone(unknown_observation[1])
+        self.assertEqual(unknown_observation[2], "unmapped")
+        self.assertEqual(unknown_observation[3], "pending")
+
+        mapping_result = map_source_stat_observations(
+            get_connection,
+            organization_id,
+            batch_id,
+            "Net Passing Yardage",
+            "player",
+            "passing",
+            "pass_yards",
+        )
+        self.assertEqual(mapping_result["mapped_count"], 1)
+        self.assertEqual(mapping_result["stat_code"], "pass_yards")
+        self.assertEqual(mapping_result["observation_ids"], [unknown_observation[0]])
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT stat_code, mapping_status, stat_definition_id
+                    FROM play_import_stat_observations
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (unknown_observation[0], organization_id),
+                )
+                mapped_observation = cursor.fetchone()
+        self.assertEqual(mapped_observation[0], "pass_yards")
+        self.assertEqual(mapped_observation[1], "mapped")
+        self.assertIsNotNone(mapped_observation[2])
+
+        stat_record_id = apply_source_stat_observation_decision(
+            get_connection, organization_id, unknown_observation[0], "accepted"
+        )
+        self.assertIsNotNone(stat_record_id)
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT stat_value, data_origin, record_status
+                    FROM player_stat_credits
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (stat_record_id, organization_id),
+                )
+                accepted_credit = cursor.fetchone()
+        self.assertEqual(float(accepted_credit[0]), 30.0)
+        self.assertEqual(accepted_credit[1], "official_box_score")
+        self.assertEqual(accepted_credit[2], "accepted")
 
 
 if __name__ == "__main__":
