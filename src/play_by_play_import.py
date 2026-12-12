@@ -3453,7 +3453,7 @@ def _extract_action_sequence(
             re.I,
         ):
             target_phrase_start = max(0, start - 180) + intended_target_match.end()
-            clause_end_match = re.search(r"[.;)]", text[target_phrase_start:])
+            clause_end_match = re.search(r"[;)]", text[target_phrase_start:])
             target_clause_end = (
                 target_phrase_start + clause_end_match.start()
                 if clause_end_match else len(text)
@@ -3483,6 +3483,7 @@ def _extract_action_sequence(
                 "tackle": "tackle",
                 "sack": "sack",
                 "receiver": "reception",
+                "target": "intended_target",
                 "passer": "pass",
                 "ball_carrier": "rush_or_ball_advance",
                 "returner": "return",
@@ -3630,7 +3631,9 @@ def _extract_action_sequence(
                 "side_of_ball": "offense",
                 "role_evidence": "receiver_post_catch_action_phrase",
                 "role_confidence": "explicit",
-                "yards": int(yards) if yards is not None else None,
+                # Whole-play passing yards are not yards-after-catch.
+                # Preserve the carrier action without inventing a separate gain.
+                "yards": None,
                 "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
                 "source_context_before": _clean(prefix),
                 "source_context_after": _clean(segment[post_catch_match.start():post_catch_match.start()+180]),
