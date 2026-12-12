@@ -2696,6 +2696,8 @@ def _extract_action_sequence(
                 "sack_player": "sack",
                 "pass_defender": "pass_breakup",
                 "interceptor": "interception",
+                "kick_blocker": "blocked_kick",
+                "kick_recovery": "blocked_kick_recovery",
                 "punter": "punt",
                 "kicker": "kick_attempt",
                 "returner": "return",
@@ -2820,9 +2822,24 @@ def _infer_participant_role(
     # play. Otherwise a forced-fumble actor can be mislabeled as a returner
     # merely because the recovered ball is returned later in the description.
     if "recovered by" in prefix:
+        if (
+            "blocked" in description.casefold()
+            and re.search(
+                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
+                description, re.I,
+            )
+        ):
+            return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
     if "forced by" in prefix:
         return "forced_fumble", "defense"
+    if re.search(r"\bblocked by\b", prefix):
+        if re.search(
+            r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
+            description, re.I,
+        ):
+            return "kick_blocker", "defense"
+        return "blocker", "unknown"
     if "fumbled by" in prefix:
         return "ball_carrier", "offense"
     if "return" in suffix and (
