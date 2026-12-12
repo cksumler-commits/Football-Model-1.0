@@ -1170,6 +1170,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
 
                 players = [
                     (pvu_team_id, "Trey Carter", "Trey", "Carter", "21"),
+                    (amu_team_id, "Deon Williams", "Deon", "Williams", "54"),
                     (amu_team_id, "Jordan Robinson", "Jordan", "Robinson", "53"),
                     (amu_team_id, "Paul Clendenin", "Paul", "Clendenin", "13"),
                 ]
