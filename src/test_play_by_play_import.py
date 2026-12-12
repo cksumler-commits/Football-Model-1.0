@@ -1002,6 +1002,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             for page_text in (
                 "1st and 10 at PVU35 Q1 12:00 QB rush for 4 yards",
                 "Box Score",
+                "TEAM STATISTICS\\nFirst Downs 18\\nTotal Offense 342",
                 "2nd and 6 at PVU39 Q1 11:20 QB pass complete for 8 yards",
             ):
                 page = document.new_page()
@@ -1011,19 +1012,31 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
             records = parse_pdf_file(path)
 
-        self.assertEqual(len(records), 3)
-        self.assertEqual([record["source_page"] for record in records], [1, 2, 3])
+        self.assertEqual(len(records), 4)
+        self.assertEqual([record["source_page"] for record in records], [1, 2, 3, 4])
         self.assertIn("QB rush", records[0]["source_page_text"])
         self.assertEqual(records[1]["event_type"], "unknown")
         self.assertEqual(records[1]["record_kind"], "source_page_context")
         self.assertIn("Box Score", records[1]["source_page_text"])
-        self.assertIn("QB pass", records[2]["source_page_text"])
+        self.assertEqual(records[2]["record_kind"], "source_page_context")
+        self.assertEqual(records[2]["source_section_type"], "team_statistics")
+        self.assertIn("Total Offense 342", records[2]["source_page_text"])
+        self.assertIn("QB pass", records[3]["source_page_text"])
         self.assertEqual(records[0]["source_extraction_mode"], "pdf_text")
-        self.assertEqual(records[0]["source_document_page_count"], 3)
-        self.assertEqual(records[0]["source_pages_without_records"], [2])
+        self.assertEqual(records[0]["source_document_page_count"], 4)
+        self.assertEqual(records[0]["source_pages_without_records"], [2, 3])
         self.assertTrue(records[0]["source_coverage"]["coverage_complete"])
-        self.assertEqual(records[0]["source_coverage"]["page_count"], 3)
+        self.assertEqual(records[0]["source_coverage"]["page_count"], 4)
         self.assertIn("Box Score", records[0]["source_document_text"])
+        self.assertEqual(
+            records[0]["source_sections"],
+            [
+                {"source_page": 1, "section_type": "play_by_play", "stat_group": None, "record_kind": "event"},
+                {"source_page": 2, "section_type": "unknown", "stat_group": None, "record_kind": "source_page_context"},
+                {"source_page": 3, "section_type": "team_statistics", "stat_group": None, "record_kind": "source_page_context"},
+                {"source_page": 4, "section_type": "play_by_play", "stat_group": None, "record_kind": "event"},
+            ],
+        )
 
     def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
         try:
