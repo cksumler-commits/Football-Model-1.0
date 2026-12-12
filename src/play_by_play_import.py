@@ -7110,6 +7110,7 @@ def create_import_batch(
                         "source_document_id": source_document_id,
                         "source_document_sha256": archive_hash,
                         "source_document_retention_days": 365 if source_document_id else None,
+                        "source_intelligence": dict(source_intelligence_metadata or {}),
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
