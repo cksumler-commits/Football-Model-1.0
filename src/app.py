@@ -6370,6 +6370,28 @@ class FootballApp(QMainWindow):
         workbench_dialog.resize(1500, 940)
         workbench_layout = QVBoxLayout(workbench_dialog)
         workbench = PbpWorkbenchWidget()
+        try:
+            with get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT name, opponent, season, game_date
+                        FROM games
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (game_id, self.organization_id),
+                    )
+                    game_context = cursor.fetchone()
+            if game_context:
+                game_name, opponent, season, game_date = game_context
+                workbench.set_game_context(
+                    f"Game: {game_name} · Opponent: {opponent or 'Not set'} · "
+                    f"Season: {season or 'Unknown'} · Date: {game_date or 'Unknown'}"
+                )
+            else:
+                workbench.set_game_context(f"Selected game ID: {game_id}")
+        except Exception:
+            workbench.set_game_context(f"Selected game ID: {game_id}")
         workbench.set_import_enabled(
             True,
             "Stage the reviewed source records for the selected game. "
