@@ -346,6 +346,8 @@ def interpret_pbp_source_fields(
                 "nearby_headers": observation["nearby_headers"],
             })
 
+    if service_unavailable and report["recognized_count"]:
+        report["status"] = "partial"
     if len(observations) > 60:
         report["errors"].append(
             f"Only the first 60 of {len(observations)} unique source labels were interpreted."
