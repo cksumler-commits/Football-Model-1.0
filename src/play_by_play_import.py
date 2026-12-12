@@ -2698,6 +2698,9 @@ def _extract_action_sequence(
                 "interceptor": "interception",
                 "kick_blocker": "blocked_kick",
                 "kick_recovery": "blocked_kick_recovery",
+                "kickoff_kicker": "kickoff",
+                "kick_returner": "kick_return",
+                "punt_returner": "punt_return",
                 "punter": "punt",
                 "kicker": "kick_attempt",
                 "returner": "return",
@@ -2882,7 +2885,15 @@ def _infer_participant_role(
         return "lateral_receiver", lateral_side
     if "field goal" in suffix or "extra point" in suffix:
         return "kicker", "special_teams"
-    if re.search(r"\b(?:punt|punts|punting)\b", suffix):
+    if (
+        re.search(r"\b(?:kickoff|kicks off|kicked off)\s+by\s*$", prefix)
+        or re.search(r"\b(?:kickoff|kicks off|kicked off)\b", suffix)
+    ):
+        return "kickoff_kicker", "special_teams"
+    if (
+        re.search(r"\bpunt(?:er)?\s+by\s*$", prefix)
+        or re.search(r"\b(?:punt|punts|punting|punter)\b", suffix)
+    ):
         return "punter", "special_teams"
     if "long snapper" in prefix:
         return "long_snapper", "special_teams"
@@ -2901,6 +2912,10 @@ def _infer_participant_role(
     if re.search(r"\b(?:rush|rushed|run|ran|scramble)\b", suffix):
         return "ball_carrier", "offense"
     if "return" in prefix or "return" in suffix:
+        if re.search(r"\b(?:punt|punts|punted|punter)\b", description, re.I):
+            return "punt_returner", "special_teams"
+        if re.search(r"\b(?:kickoff|kicks off|kicked off)\b", description, re.I):
+            return "kick_returner", "special_teams"
         return "returner", "special_teams"
     if re.search(r"\b(?:pass|incomplete|complete)\b", suffix):
         return "passer", "offense"
