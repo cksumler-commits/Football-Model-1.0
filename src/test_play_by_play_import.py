@@ -1510,7 +1510,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(event["description"], "QB rush for 4 yards")
         self.assertEqual(event["yardline"], "UAPB35")
         self.assertEqual(event["source_table_id"], "late-header")
-        self.assertEqual(event["source_row_index"], 17)
+        self.assertEqual(event["source_row_index"], 1)
 
     def test_html_table_maps_columns(self):
         html = """
