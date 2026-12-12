@@ -1,0 +1,459 @@
+"""Standalone, database-free PBP extraction and review workbench.
+
+Run with: python src/play_by_play_standalone.py
+
+This application deliberately does not import the database layer, authenticate a
+user, create import batches, or write to Football Model. It is the preview UI
+that will become the shared PBP experience inside the main application.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
+    QWidget, QHeaderView,
+)
+
+from play_by_play_core import normalize_event
+from play_by_play_import import parse_source
+from play_by_play_intelligence import interpret_pbp_source_fields
+
+
+class _LocalOnlyIntelligenceProvider:
+    """Disable remote service calls while retaining the shared local rules."""
+    def interpret_field(self, *args, **kwargs):
+        return None
+
+    def submit_candidate(self, *args, **kwargs):
+        return None
+
+
+def _football_signals(description: str) -> dict:
+    """Collect evidence signals; do not turn keywords into unsupported outcomes."""
+    text = str(description or "")
+    rules = {
+        "offensive_action": r"\b(pass(?:es|ed)?|throw(?:s|ing)?|rush(?:es|ed)?|run(?:s|ning)?|ran|scrambl(?:e|ed)|kneel(?:s|ed)?|spike(?:s|d)?)\b",
+        "defensive_action": r"\b(sack(?:ed)?|tackl(?:e|ed)|intercept(?:ed|ion)|pass broken up|pass defended|forced fumble|fumble recover(?:ed|y))\b",
+        "special_teams": r"\b(punt(?:s|ed)?|kickoff|kicks off|field goal|extra point|point after touchdown|fair catch|onside kick)\b",
+        "penalty": r"\b(penalty|holding|false start|offside|offsides|pass interference|personal foul|roughing|delay of game|encroachment|illegal formation)\b",
+        "scoring": r"\b(touchdown|field goal is good|safety|two[- ]point conversion|extra point is good)\b",
+        "turnover_signal": r"\b(intercept(?:ed|ion)|fumble(?:d)?|turnover|onside kick recover(?:ed|y))\b",
+        "recovery_evidence": r"\b(recover(?:ed|y) by|intercepted by|picked off by|possession awarded to)\b",
+    }
+    matches = {}
+    for label, pattern in rules.items():
+        found = re.findall(pattern, text, flags=re.I)
+        if found:
+            matches[label] = list(dict.fromkeys(str(item).casefold() for item in found))
+    # A fumble/interception is evidence of a possible change, not proof of
+    # which team possesses the ball. Drive context/recovery must resolve it.
+    if "turnover_signal" in matches and "recovery_evidence" not in matches:
+        matches["possession_status"] = ["possible_change_unconfirmed"]
+    elif "recovery_evidence" in matches:
+        matches["possession_status"] = ["recovery_or_interception_evidence_present"]
+    return matches
+
+
+class PbpWorkbench(QMainWindow):
+    PAGES = [
+        ("Overview", "Overview"),
+        ("Plays", "Plays"),
+        ("Game Events", "Events"),
+        ("Drives & Possession", "Drives"),
+        ("Participants", "Participants"),
+        ("Statistics", "Statistics"),
+        ("Intelligence", "Intelligence"),
+        ("Source Evidence", "Source"),
+        ("System Preview", "System Preview"),
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Football Model — Play-by-Play Workbench")
+        self.resize(1440, 900)
+        self.records = []
+        self.events = []
+        self.raw_source = ""
+        self.source_kind = "clipboard"
+        self.source_path = None
+        self.intelligence = {}
+        self.normalization_errors = []
+        self._build_shell()
+
+    def _build_shell(self):
+        root = QWidget()
+        outer = QVBoxLayout(root)
+        header = QHBoxLayout()
+        title = QLabel("PLAY-BY-PLAY WORKBENCH")
+        title.setStyleSheet("font-size: 20px; font-weight: 700;")
+        header.addWidget(title)
+        header.addStretch()
+        self.status = QLabel("Testing mode · No database connection")
+        self.status.setStyleSheet("color: #16845b; font-weight: 600;")
+        header.addWidget(self.status)
+        outer.addLayout(header)
+
+        source_bar = QHBoxLayout()
+        self.source_type = QComboBox()
+        self.source_type.addItem("Website URL", "website")
+        self.source_type.addItem("Clipboard text", "clipboard")
+        self.source_type.addItem("PDF document", "pdf")
+        self.source_type.currentIndexChanged.connect(self._source_changed)
+        source_bar.addWidget(self.source_type)
+        self.source_input = QLineEdit()
+        self.source_input.setPlaceholderText("Paste a public play-by-play URL or clipboard text")
+        source_bar.addWidget(self.source_input, 1)
+        self.choose_pdf = QPushButton("Choose PDF")
+        self.choose_pdf.clicked.connect(self._choose_pdf)
+        source_bar.addWidget(self.choose_pdf)
+        self.extract_button = QPushButton("Extract & Analyze")
+        self.extract_button.setDefault(True)
+        self.extract_button.clicked.connect(self._extract)
+        source_bar.addWidget(self.extract_button)
+        outer.addLayout(source_bar)
+
+        body = QHBoxLayout()
+        self.navigation = QListWidget()
+        self.navigation.setFixedWidth(205)
+        for label, _ in self.PAGES:
+            self.navigation.addItem(label)
+        self.navigation.setCurrentRow(0)
+        self.navigation.currentRowChanged.connect(self.pages_changed)
+        body.addWidget(self.navigation)
+
+        self.stack = QStackedWidget()
+        self.page_widgets = []
+        for name, _ in self.PAGES:
+            page = QWidget()
+            layout = QVBoxLayout(page)
+            heading = QLabel(name.upper())
+            heading.setStyleSheet("font-size: 17px; font-weight: 700;")
+            layout.addWidget(heading)
+            self.page_widgets.append((page, layout))
+            self.stack.addWidget(page)
+        body.addWidget(self.stack, 1)
+        outer.addLayout(body, 1)
+
+        footer = QHBoxLayout()
+        footer.addWidget(QLabel(
+            "Preview only: extraction and interpretation do not create or modify system records."
+        ))
+        footer.addStretch()
+        self.import_button = QPushButton("Connect / Import to Football Model")
+        self.import_button.setEnabled(False)
+        self.import_button.setToolTip(
+            "System import is intentionally disabled until the reviewed preview is connected "
+            "to the existing reconciliation workflow."
+        )
+        footer.addWidget(self.import_button)
+        outer.addLayout(footer)
+        self.setCentralWidget(root)
+        self._source_changed()
+        self._build_pages()
+
+    def _table(self, layout, headers):
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setAlternatingRowColors(True)
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(table, 1)
+        return table
+
+    def _text(self, layout, placeholder=""):
+        view = QTextEdit()
+        view.setReadOnly(True)
+        if placeholder:
+            view.setPlaceholderText(placeholder)
+        layout.addWidget(view, 1)
+        return view
+
+    def _build_pages(self):
+        self.overview_text = self._text(self.page_widgets[0][1], "Extract a source to see the game summary.")
+        self.plays_table = self._table(self.page_widgets[1][1],
+            ["Order", "Quarter", "Clock", "Down", "Distance", "Spot", "Type", "Yards", "Result", "Description"])
+        self.events_table = self._table(self.page_widgets[2][1],
+            ["Order", "Category", "Quarter", "Clock", "Description", "Source sequence"])
+        self.drives_text = self._text(self.page_widgets[3][1],
+            "Drive grouping requires reliable possession and drive-boundary evidence.")
+        self.participants_text = self._text(self.page_widgets[4][1],
+            "Participant names and roles will appear when the source provides evidence.")
+        self.stats_text = self._text(self.page_widgets[5][1],
+            "Source-reported statistics are kept separate from play-derived calculations.")
+        self.intelligence_table = self._table(self.page_widgets[6][1],
+            ["Source label", "Interpretation", "Confidence", "Evidence / Status"])
+        self.source_text = self._text(self.page_widgets[7][1],
+            "Original source text and extraction diagnostics.")
+        self.system_text = self._text(self.page_widgets[8][1],
+            "The reviewed records that would be handed to the Football Model importer.")
+        for table in (self.plays_table, self.events_table, self.intelligence_table):
+            table.itemSelectionChanged.connect(lambda t=table: self._show_row_detail(t))
+        self.detail = QLabel("Select a row to inspect its full normalized and source evidence.")
+        self.detail.setWordWrap(True)
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.page_widgets[1][1].addWidget(self.detail)
+
+    def pages_changed(self, index):
+        if 0 <= index < self.stack.count():
+            self.stack.setCurrentIndex(index)
+
+    def _source_changed(self, *_):
+        kind = self.source_type.currentData()
+        self.choose_pdf.setVisible(kind == "pdf")
+        self.source_input.setVisible(kind != "pdf")
+        self.source_input.setPlaceholderText(
+            "Paste a public play-by-play URL" if kind == "website"
+            else "Paste copied play-by-play text"
+        )
+
+    def _choose_pdf(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose play-by-play PDF", "", "PDF files (*.pdf)")
+        if path:
+            self.source_path = path
+            self.source_input.setText(Path(path).name)
+
+    def _extract(self):
+        kind = self.source_type.currentData()
+        value = self.source_input.text().strip()
+        if kind == "pdf":
+            value = self.source_path
+            if not value:
+                QMessageBox.warning(self, "PDF required", "Choose a PDF before extracting.")
+                return
+        elif not value:
+            QMessageBox.warning(self, "Source required", "Enter a URL or paste play-by-play text.")
+            return
+        self.extract_button.setEnabled(False)
+        self.status.setText("Extracting source…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            kwargs = {"text": value} if kind == "clipboard" else (
+                {"url": value} if kind == "website" else {"pdf_path": value}
+            )
+            extracted = parse_source(kind, **kwargs)
+            self._load_preview(kind, value, extracted)
+            self.status.setText(f"Testing mode · {len(self.events)} records analyzed · no database writes")
+        except Exception as error:
+            self.status.setText("Extraction failed")
+            QMessageBox.critical(self, "PBP extraction failed", str(error))
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.extract_button.setEnabled(True)
+
+    def _load_preview(self, kind, value, extracted):
+        self.source_kind = kind
+        self.raw_source = value if kind == "clipboard" else ""
+        self.records = [dict(item) for item in extracted]
+        self.events = []
+        self.normalization_errors = []
+        for index, record in enumerate(self.records, start=1):
+            try:
+                normalized = normalize_event(record, source_order=index).to_dict()
+                normalized["football_signals"] = _football_signals(normalized.get("description", ""))
+                normalized["source_record"] = record
+                self.events.append(normalized)
+            except Exception as error:
+                self.normalization_errors.append({
+                    "source_order": index, "error": str(error), "source_record": record,
+                })
+        self._run_intelligence()
+        self._refresh_views()
+        self.navigation.setCurrentRow(0)
+        self.import_button.setEnabled(False)
+
+    def _run_intelligence(self):
+        self.intelligence = interpret_pbp_source_fields(
+            self.records,
+            source_type=self.source_kind,
+            source_url=(self.source_input.text().strip() if self.source_kind == "website" else None),
+            provider=_LocalOnlyIntelligenceProvider(),
+        )
+
+    def _refresh_views(self):
+        plays = [event for event in self.events if event["event_type"] in {
+            "scrimmage", "kickoff", "punt", "field_goal", "try", "no_play",
+            "penalty_only", "unknown",
+        }]
+        timeline = [event for event in self.events if event not in plays]
+        self.plays_table.setRowCount(0)
+        for event in plays:
+            self._add_row(self.plays_table, [
+                event.get("source_order"), event.get("quarter"), event.get("clock"),
+                event.get("down"), event.get("distance"), event.get("yardline"),
+                event.get("event_type"), event.get("yards_gained"), event.get("result"),
+                event.get("description"),
+            ], event)
+        self.events_table.setRowCount(0)
+        for event in timeline:
+            self._add_row(self.events_table, [
+                event.get("source_order"), event.get("event_type"), event.get("quarter"),
+                event.get("clock"), event.get("description"), event.get("source_sequence"),
+            ], event)
+
+        types = Counter(event["event_type"] for event in self.events)
+        signals = Counter()
+        for event in self.events:
+            signals.update(event.get("football_signals") or {})
+        self.overview_text.setPlainText(
+            "GAME / SOURCE OVERVIEW\n\n"
+            f"Source type: {self.source_kind}\n"
+            f"Records extracted: {len(self.records)}\n"
+            f"Records normalized: {len(self.events)}\n"
+            f"Normalization errors: {len(self.normalization_errors)}\n\n"
+            "EVENT CLASSIFICATION\n" +
+            "\n".join(f"  {key}: {value}" for key, value in sorted(types.items())) +
+            "\n\nFOOTBALL INTELLIGENCE SIGNALS\n" +
+            ("\n".join(f"  {key}: {value}" for key, value in sorted(signals.items())) or "  No recognized vocabulary signals.") +
+            "\n\nUnknown fields remain unknown. Possession is not assigned from keywords alone."
+        )
+        self.drives_text.setPlainText(self._drive_summary())
+        self.participants_text.setPlainText(self._participant_summary())
+        self.stats_text.setPlainText(self._stat_summary())
+        self._populate_intelligence()
+        self.source_text.setPlainText(self._source_summary())
+        self.system_text.setPlainText(self._system_preview())
+
+    def _add_row(self, table, values, payload):
+        row = table.rowCount()
+        table.insertRow(row)
+        for column, value in enumerate(values):
+            text = "" if value is None else str(value)
+            item = QTableWidgetItem(text)
+            if column == 0:
+                item.setData(Qt.ItemDataRole.UserRole, payload)
+            table.setItem(row, column, item)
+        table.item(row, 0).setData(Qt.ItemDataRole.UserRole, payload)
+
+    def _show_row_detail(self, table):
+        row = table.currentRow()
+        if row < 0:
+            return
+        item = table.item(row, 0)
+        payload = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if payload:
+            self.detail.setText(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+
+    def _drive_summary(self):
+        # Drive boundaries are not safely inferable from every PBP feed yet.
+        explicit = [event for event in self.events
+                    if event.get("source_record", {}).get("drive_context")]
+        unresolved = [event for event in self.events
+                      if (event.get("football_signals") or {}).get("possession_status")
+                      == ["possible_change_unconfirmed"]]
+        lines = [
+            "DRIVE / POSSESSION VIEW",
+            "",
+            f"Records carrying explicit source drive context: {len(explicit)}",
+            f"Possible possession changes awaiting evidence: {len(unresolved)}",
+            "",
+            "No drive boundaries or new possession are invented from play keywords.",
+        ]
+        for event in unresolved[:30]:
+            lines.append(
+                f"#{event.get('source_order')} · Q{event.get('quarter') or '?'} "
+                f"{event.get('clock') or '--:--'} · {event.get('description')}"
+            )
+        return "\n".join(lines)
+
+    def _participant_summary(self):
+        names = []
+        for event in self.events:
+            record = event.get("source_record") or {}
+            for key in ("player_name", "passer", "rusher", "receiver", "tackler",
+                        "interceptor", "kicker", "punter", "returner"):
+                value = record.get(key)
+                if value and str(value) not in names:
+                    names.append(str(value))
+        return (
+            "PARTICIPANT EVIDENCE\n\n"
+            + (("\n".join(names)) if names else
+               "No structured participant identity fields were supplied by this source.")
+            + "\n\nNames mentioned only in free text are not automatically assigned a role."
+        )
+
+    def _stat_summary(self):
+        sections = []
+        for index, record in enumerate(self.records, start=1):
+            for key in ("source_sections", "source_table_inventory"):
+                value = record.get(key)
+                if value and value not in sections:
+                    sections.append(value)
+        if not sections:
+            return (
+                "SOURCE STATISTICS\n\nNo separate statistics sections were extracted "
+                "into the preview payload. This is not evidence that the game had no statistics."
+            )
+        return json.dumps(sections, indent=2, ensure_ascii=False, default=str)
+
+    def _populate_intelligence(self):
+        self.intelligence_table.setRowCount(0)
+        report = self.intelligence or {}
+        mappings = report.get("recognized_mappings") or []
+        reviews = report.get("review_labels") or []
+        for item in mappings:
+            self._add_row(self.intelligence_table, [
+                item.get("source_label"), item.get("canonical_field"),
+                item.get("confidence"), item.get("explanation") or item.get("source"),
+            ], item)
+        for item in reviews:
+            self._add_row(self.intelligence_table, [
+                item.get("source_label"), "Needs review",
+                item.get("confidence"), item.get("status") or "unresolved",
+            ], item)
+
+    def _source_summary(self):
+        details = [
+            f"Source mode: {self.source_kind}",
+            f"Extracted records: {len(self.records)}",
+            f"Normalized records: {len(self.events)}",
+            "",
+            "EXTRACTION METADATA",
+        ]
+        for record in self.records[:1]:
+            for key in ("source_url", "source_provider_family", "source_provider_label",
+                        "source_extraction_mode", "source_coverage", "source_sections",
+                        "source_table_inventory"):
+                if record.get(key) is not None:
+                    details.append(f"{key}:\n{json.dumps(record[key], indent=2, ensure_ascii=False, default=str)}")
+        details += ["", "ORIGINAL SOURCE / FIRST RECORD SAMPLES"]
+        if self.source_kind == "clipboard":
+            details.append(self.raw_source[:30000])
+        else:
+            details.append("The source adapter retained per-record source text and payload evidence.")
+        for index, record in enumerate(self.records[:5], start=1):
+            details.append(f"\nRecord {index}:\n{json.dumps(record, indent=2, ensure_ascii=False, default=str)}")
+        return "\n".join(details)
+
+    def _system_preview(self):
+        payload = {
+            "mode": "preview_only",
+            "database_writes": False,
+            "source_type": self.source_kind,
+            "record_count": len(self.events),
+            "normalization_errors": self.normalization_errors,
+            "proposed_events": self.events,
+            "intelligence": self.intelligence,
+            "commit_status": "not_connected",
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
+
+
+def main():
+    app = QApplication(sys.argv)
+    window = PbpWorkbench()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
