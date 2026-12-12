@@ -581,9 +581,28 @@ def _collect_pbp_stat_observations(records):
     return list(observations.values())
 
 
-def _stat_samples_fit(canonical_stat_code, stat_scope, sample_values):
+def _stat_samples_fit(canonical_stat_code, stat_scope, stat_group, sample_values):
     stat = STAT_BY_CODE.get(canonical_stat_code)
-    if stat is None or stat.scope != stat_scope or not sample_values:
+    if (
+        stat is None
+        or stat.scope != stat_scope
+        or stat.derived
+        or not sample_values
+    ):
+        return False
+    group_categories = {
+        "passing": {"Passing"},
+        "rushing": {"Rushing"},
+        "receiving": {"Receiving"},
+        "defense": {"Defense", "Coverage"},
+        "punting": {"Punting"},
+        "kick_returns": {"Returns"},
+        "punt_returns": {"Returns"},
+        "kicking": {"Kicking"},
+        "scoring": {"Scoring"},
+    }
+    expected_categories = group_categories.get(str(stat_group or "").casefold())
+    if expected_categories and stat.category not in expected_categories:
         return False
     from play_by_play_import import _source_stat_numeric_value
     valid_count = 0
@@ -690,7 +709,7 @@ def interpret_pbp_source_stats(
             if (
                 status == "recognized"
                 and canonical in STAT_BY_CODE
-                and _stat_samples_fit(canonical, scope, item["sample_values"])
+                and _stat_samples_fit(canonical, scope, group, item["sample_values"])
                 and confidence >= 0.95
             ):
                 report["recognized_count"] += 1
