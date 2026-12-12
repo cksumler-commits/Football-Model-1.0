@@ -1606,11 +1606,6 @@ def _prepare_source_document(
 ) -> tuple[bytes | None, str | None, dict[str, Any]]:
     """Build one source archive payload per import, never one per event."""
     metadata: dict[str, Any] = {"source_type": source_type}
-    if records:
-        if records[0].get("source_sections"):
-            metadata["extracted_sections"] = records[0]["source_sections"]
-        if records[0].get("source_table_inventory"):
-            metadata["table_inventory"] = records[0]["source_table_inventory"]
     if supplied_content is not None:
         raw = (
             supplied_content.encode("utf-8")
@@ -1660,6 +1655,19 @@ def _prepare_source_document(
                     values.append(text_value)
             if values:
                 representations[field] = values[0] if len(values) == 1 else values
+        # Store the structured interpretation beside the original page inside
+        # the compressed source archive, not as oversized uncompressed JSON
+        # metadata and not repeated inside every event payload.
+        if records and records[0].get("source_sections"):
+            representations["extracted_sections"] = json.dumps(
+                records[0]["source_sections"], ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        if records and records[0].get("source_table_inventory"):
+            representations["table_inventory"] = json.dumps(
+                records[0]["source_table_inventory"], ensure_ascii=False,
+                separators=(",", ":"),
+            )
         if not representations:
             return None, None, metadata
         raw = json.dumps(
