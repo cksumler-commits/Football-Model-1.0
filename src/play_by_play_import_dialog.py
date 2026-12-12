@@ -542,13 +542,19 @@ class PlayByPlayImportDialog(QDialog):
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
             self.refresh_button, self.resolve_player_button,
-            self.resolve_source_stat_button,
-            self.accept_source_stats_button, self.reject_source_stats_button,
         ):
             review_row.addWidget(button)
         review_row.addStretch()
         review_row.addWidget(self.close_button)
         layout.addLayout(review_row)
+
+        source_stat_review_row = QHBoxLayout()
+        source_stat_review_row.addWidget(QLabel("Source-stat review:"))
+        source_stat_review_row.addWidget(self.resolve_source_stat_button)
+        source_stat_review_row.addWidget(self.accept_source_stats_button)
+        source_stat_review_row.addWidget(self.reject_source_stats_button)
+        source_stat_review_row.addStretch()
+        layout.addLayout(source_stat_review_row)
 
         self.status_label = QLabel("Ready.")
         layout.addWidget(self.status_label)
