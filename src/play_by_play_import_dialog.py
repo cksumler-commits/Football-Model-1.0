@@ -380,6 +380,8 @@ class PbpIntelligenceReviewDialog(QDialog):
                 extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "website" else None),
                 header_signature=(row["header_signature"] if row["kind"] == "stat" and scope == "website" else None),
             )
+            if not isinstance(decision_result, dict):
+                raise RuntimeError("The intelligence service returned no verifiable decision response.")
             if (
                 decision_result.get("success") is False
                 or str(decision_result.get("status") or "").casefold() in {"failed", "error"}
@@ -468,6 +470,8 @@ class PbpIntelligenceReviewDialog(QDialog):
                 extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "website" else None),
                 header_signature=(row["header_signature"] if row["kind"] == "stat" and scope == "website" else None),
             )
+            if not isinstance(decision_result, dict):
+                raise RuntimeError("The intelligence service returned no verifiable decision response.")
         except Exception as error:
             QMessageBox.critical(
                 self, "Intelligence Decision Could Not Be Saved",
