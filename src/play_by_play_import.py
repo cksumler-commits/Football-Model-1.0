@@ -862,6 +862,15 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         rows = table.find_all("tr")
         if len(rows) < 2:
             continue
+        table_context = _table_context(table, table_index)
+        context_section = _classify_website_table_section(
+            [], table_context.get("source_table_heading") or "",
+            table_context.get("source_table_caption") or "",
+            table_context.get("source_table_id") or "",
+            table_context.get("source_table_classes") or [],
+        )
+        if context_section not in {"unknown", "play_by_play"}:
+            continue
         header_row, headers, header_index = _find_website_table_header(rows)
         if header_row is None:
             continue
@@ -1243,32 +1252,42 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
                 continue
 
             page_texts.append((page_number, page_text))
-            try:
-                report = parse_clipboard_text_with_report(
-                    page_text, cancel_callback=cancel_callback
-                )
-            except ValueError:
-                # A readable PDF page can contain a title, box score, or
-                # administrative note without containing any play rows.
-                report = {"records": []}
-            page_records = report["records"]
-            if page_records:
-                pages_with_play_rows.append(page_number)
-            else:
-                # A readable page with no recognized play row is still part
-                # of the imported source. Stage it as an unknown review item
-                # rather than silently dropping it or inventing a play.
+            page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
+            if page_section_type not in {"unknown", "play_by_play"}:
                 page_records = [{
-                    "description": _clean(page_text)[:1200] or f"Readable PDF page {page_number}",
+                    "description": f"PDF {page_section_type.replace('_', ' ')} section on page {page_number}.",
                     "source_text": page_text,
                     "source_sequence": str(len(records) + 1),
                     "event_type": EVENT_UNKNOWN,
                     "record_kind": "source_page_context",
-                    "extraction_status": "readable_unclassified_page",
+                    "extraction_status": "typed_statistical_page",
+                    "source_section_type": page_section_type,
+                    "source_stat_group": page_stat_group,
                 }]
+            else:
+                try:
+                    report = parse_clipboard_text_with_report(
+                        page_text, cancel_callback=cancel_callback
+                    )
+                except ValueError:
+                    report = {"records": []}
+                page_records = report["records"]
+                if page_records:
+                    pages_with_play_rows.append(page_number)
+                else:
+                    page_records = [{
+                        "description": _clean(page_text)[:1200] or f"Readable PDF page {page_number}",
+                        "source_text": page_text,
+                        "source_sequence": str(len(records) + 1),
+                        "event_type": EVENT_UNKNOWN,
+                        "record_kind": "source_page_context",
+                        "extraction_status": "readable_unclassified_page",
+                    }]
             for record in page_records:
                 _check_import_cancelled(cancel_callback)
                 record["source_page"] = page_number
+                record.setdefault("source_section_type", page_section_type)
+                record.setdefault("source_stat_group", page_stat_group)
                 record["source_extraction_mode"] = page_extraction_mode
                 record["source_page_text"] = page_text
                 record["source_document_text"] = page_text
