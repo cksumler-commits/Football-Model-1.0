@@ -2682,7 +2682,7 @@ class PlayByPlayIntelligenceAdapterTests(unittest.TestCase):
 
     def test_pbp_field_interpretation_uses_dedicated_context_and_preserves_rows(self):
         records = [{"source_field_evidence": [{
-            "source_label": "Game Time", "sample_values": ["12:34"],
+            "source_label": "Game Time Display", "sample_values": ["12:34"],
             "nearby_headers": ["Quarter", "Down"],
         }]}]
         before = repr(records)
@@ -2728,7 +2728,7 @@ class PlayByPlayIntelligenceAdapterTests(unittest.TestCase):
             def interpret_field(self, *_args, **_kwargs):
                 raise RuntimeError("offline")
         report = interpret_pbp_source_fields(
-            [{"source_field_evidence": [{"source_label": "Game Time", "sample_values": ["12:34"]}]}],
+            [{"source_field_evidence": [{"source_label": "Unrecognized Clock Field", "sample_values": ["12:34"]}]}],
             source_type="pdf", provider=UnavailableProvider(),
         )
         self.assertEqual(report["status"], "unavailable")
