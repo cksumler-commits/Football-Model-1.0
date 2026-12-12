@@ -2283,7 +2283,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             if item["source_player_name"]
         }
         self.assertIn(("J.Smith", "kick_blocker"), compound_roles)
-        self.assertIn(("T.Carter", "fumbler"), compound_roles)
+        self.assertIn(("T.Carter", "ball_carrier"), compound_roles)
         self.assertIn(("D.Williams", "fumble_recovery"), compound_roles)
 
     def test_kickoff_and_punt_returns_use_specific_participant_roles(self):
