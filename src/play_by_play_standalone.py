@@ -1146,8 +1146,33 @@ class PbpWorkbenchWidget(QWidget):
             return
         item = table.item(row, 0)
         payload = item.data(Qt.ItemDataRole.UserRole) if item else None
-        if payload is not None:
-            view.setPlainText(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+        if payload is None:
+            return
+        if table is self.source_table:
+            # The Source Evidence page is the only place where raw wording and
+            # full provider payloads are intentionally shown.
+            display_payload = payload
+        else:
+            display_payload = {
+                key: payload.get(key)
+                for key in ("section", "row", "values", "name", "role", "source_field")
+                if key in payload
+            }
+            for key in ("event", "source_record"):
+                source_event = payload.get(key)
+                if not isinstance(source_event, dict):
+                    continue
+                display_payload[key] = {
+                    field: source_event.get(field)
+                    for field in (
+                        "source_order", "event_type", "quarter", "clock", "down",
+                        "distance", "yardline", "play_type", "possession_team_name",
+                        "yards_gained", "result", "review_status",
+                    )
+                }
+        view.setPlainText(json.dumps(
+            display_payload, indent=2, ensure_ascii=False, default=str
+        ))
 
     def _populate_intelligence(self):
         self.intelligence_table.setRowCount(0)
