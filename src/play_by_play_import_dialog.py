@@ -644,7 +644,11 @@ class PlayByPlayImportDialog(QDialog):
         self.clipboard_input.setEnabled(False)
         self.pdf_button.setEnabled(False)
         self.close_button.setEnabled(False)
-        self.status_label.setText("Preparing import worker...")
+        self.status_label.setText(
+            "Preparing read-only extraction preview..."
+            if self.preview_only
+            else "Preparing import worker..."
+        )
 
         self._import_thread = QThread(self)
         self._import_worker = _PlayByPlayImportWorker(
@@ -687,6 +691,10 @@ class PlayByPlayImportDialog(QDialog):
             return
         self.cancel_import_button.setEnabled(False)
         self.status_label.setText(
+            "Cancellation requested. The current extraction step will finish "
+            "before the preview stops."
+            if self.preview_only
+            else
             "Cancellation requested. The current extraction step will finish "
             "before database staging is started."
         )
