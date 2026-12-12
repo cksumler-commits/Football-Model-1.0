@@ -3780,7 +3780,12 @@ def _infer_participant_role(
     if (
         "caught by" in prefix
         or "reception by" in prefix
-        or re.search(r"\b(?:complete(?:d)?\s+to|pass\s+to|intended\s+for|targeted\s+to)\s*$", prefix)
+        or re.search(
+            r"\b(?:complete(?:d)?\s+(?:(?:short|deep)\s+)?"
+            r"(?:left|middle|right)\s+to|complete(?:d)?\s+to|"
+            r"pass\s+to|intended\s+for|targeted\s+to)\s*$",
+            prefix,
+        )
     ):
         return "receiver", "offense"
     if "pass" in suffix and not re.search(r"\b(?:incomplete|complete)\b", suffix):
