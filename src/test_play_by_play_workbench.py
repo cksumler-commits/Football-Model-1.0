@@ -261,6 +261,16 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                         "source_row_index": 1,
                         "values": ["Stadium Field", "12,345"],
                     }],
+                }, {
+                    "section_type": "unclassified_embedded_data",
+                    "title": "coachInsights",
+                    "source_json_path": ["__NEXT_DATA__", "game", "coachInsights"],
+                    "headers": ["category", "note"],
+                    "rows": [{
+                        "source_row_index": 1,
+                        "values": ["Personnel", "Boundary adjustment"],
+                    }],
+                    "row_count": 1,
                 }],
                 "source_table_inventory": [{
                     "source_table_index": 8,
@@ -281,6 +291,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         ]
         self.assertIn("Game / Other", tab_names)
         self.assertIn("Unclassified Source", tab_names)
+        self.assertIn("Unclassified Embedded Data", tab_names)
+        embedded_index = tab_names.index("Unclassified Embedded Data")
+        embedded_table = self.widget.stats_tabs.widget(embedded_index)
+        self.assertEqual(embedded_table.rowCount(), 1)
+        self.assertIn("coachInsights", embedded_table.item(0, 0).text())
+        self.assertIn("Boundary adjustment", embedded_table.item(0, 4).text())
         other_index = tab_names.index("Game / Other")
         other_table = self.widget.stats_tabs.widget(other_index)
         self.assertEqual(other_table.rowCount(), 2)
