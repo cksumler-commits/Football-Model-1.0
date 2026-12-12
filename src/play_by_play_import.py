@@ -3016,6 +3016,7 @@ _SOURCE_DOCUMENT_FIELDS = (
 _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
     *_SOURCE_DOCUMENT_FIELDS,
     "source_sections",
+    "source_pdf_page_sections",
     "source_table_inventory",
     "source_document_page_count",
     "source_pages_with_records",
