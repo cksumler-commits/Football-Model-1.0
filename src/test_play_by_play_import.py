@@ -625,6 +625,45 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(content, clipboard.encode("utf-8"))
         self.assertEqual(metadata["capture_method"], "original_clipboard_text")
 
+    def test_real_college_box_score_compound_labels_cover_fcs_g5_and_dii_variants(self):
+        # Label/value variants are taken from official UAPB (FCS), Coastal
+        # Carolina (Group of Five), and Fort Valley State (Division II) pages.
+        cases = [
+            ("Penalties - Yds.", "6-54", [
+                ("penalties_team", 6.0), ("penalty_yards_team", 54.0),
+            ]),
+            ("3rd. Down Conv.", "7 of 12", [
+                ("third_down_conversions", 7.0), ("third_down_attempts", 12.0),
+            ]),
+            ("Sacks: Total - Yds.", "1-5", [
+                ("sacks_team", 1.0), ("sack_yards_team", 5.0),
+            ]),
+            ("Red-Zone: Scores - Chances", "5-5", [
+                ("red_zone_scores", 5.0), ("red_zone_attempts", 5.0),
+            ]),
+            ("Comp.-Att.-Int.", "18-22-0", [
+                ("team_pass_completions", 18.0),
+                ("team_pass_attempts", 22.0),
+                ("team_interceptions_thrown", 0.0),
+            ]),
+            ("Att-Comp-Int", "359-212-9", [
+                ("team_pass_attempts", 359.0),
+                ("team_pass_completions", 212.0),
+                ("team_interceptions_thrown", 9.0),
+            ]),
+            ("PAT: Total - Made", "3-3", [
+                ("extra_point_attempts_team", 3.0),
+                ("extra_points_made_team", 3.0),
+            ]),
+        ]
+        for label, raw, expected in cases:
+            with self.subTest(label=label):
+                actual = _source_stat_components(None, "team", label, raw)
+                self.assertEqual(
+                    [(code, value) for code, value, _component in actual],
+                    expected,
+                )
+
     def test_free_text_line_extracts_context(self):
         records = parse_clipboard_text(
             "1st and 10 at PVU35 Q1 12:00 #21 T.Carter rush middle for 5 yards"
