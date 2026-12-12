@@ -2887,11 +2887,11 @@ def _infer_participant_role(
         play_text_before_group = description[:open_parenthesis].casefold()
         if (
             re.search(
-                r"\\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass complete|"
+                r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass complete|"
                 r"caught|reception)\\b",
                 play_text_before_group, re.I,
             )
-            and not re.search(r"\\b(?:incomplete|intercept(?:ed|ion))\\b", play_text_before_group, re.I)
+            and not re.search(r"\b(?:incomplete|intercept(?:ed|ion))\\b", play_text_before_group, re.I)
         ):
             return "tackler", "defense"
 
