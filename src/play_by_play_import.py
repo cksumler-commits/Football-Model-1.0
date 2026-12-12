@@ -2657,7 +2657,7 @@ _PLAYER_MENTION = re.compile(
 _PBP_ACTION_TERMS = {
     "fumble": (r"fumbled by", r"fumbles?", r"lost the ball", r"loses the ball",
                r"coughs? up the ball", r"ball comes loose", r"ball is loose"),
-    "forced_fumble": (r"forced by", r"forces? (?:the )?fumble",
+    "forced_fumble": (r"forced fumble by", r"forced by", r"forces? (?:the )?fumble",
                       r"forced the ball loose", r"caused the fumble"),
     "recovery": (r"recovered by", r"recovery by", r"recovers? (?:the )?fumble",
                  r"recovers? the ball"),
@@ -2912,6 +2912,7 @@ def _infer_participant_role(
     actor_context = prefix
     actor_markers = (
         ("forced by", actor_context.rfind("forced by")),
+        ("forced fumble by", actor_context.rfind("forced fumble by")),
         ("fumbled by", actor_context.rfind("fumbled by")),
         ("recovered by", actor_context.rfind("recovered by")),
     )
