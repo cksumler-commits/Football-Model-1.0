@@ -722,7 +722,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
     def test_pipe_separated_free_text_plays_are_not_mistaken_for_tables(self):
         report = parse_clipboard_text_with_report(
-            "1st and 10 at PVU35 | QB rush for 5 yards\\n"
+            "1st and 10 at PVU35 | QB rush for 5 yards\n"
             "2nd and 5 at PVU40 | QB pass complete for 8 yards"
         )
         self.assertEqual(len(report["records"]), 2)
