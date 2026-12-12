@@ -1501,6 +1501,7 @@ class PlayByPlayImportDialog(QDialog):
     def _show_selected_stat_detail(self):
         observation_ids = self._selected_source_stat_ids()
         if len(observation_ids) != 1:
+            self.stat_detail_preview.clear()
             return
         try:
             with self.get_connection() as connection:
@@ -1525,6 +1526,7 @@ class PlayByPlayImportDialog(QDialog):
                     )
                     row = cursor.fetchone()
             if row is None:
+                self.stat_detail_preview.clear()
                 return
             detail = {
                 "section_type": row[0], "stat_group": row[1],
@@ -1538,36 +1540,11 @@ class PlayByPlayImportDialog(QDialog):
                 "section_title": row[17], "section_headers": row[18],
                 "section_rows": row[19],
             }
-            interpreted_event = dict(proposed or {})
-            for key in ("description", "source_text", "source_record", "raw_payload",
-                        "source_html", "source_document_text", "source_page_text"):
-                interpreted_event.pop(key, None)
-            review_detail = {
-                "issue": conflict,
-                "decision": decision,
-                "current_player_resolutions": source_detail["current_player_resolutions"],
-                "existing_play": before or {},
-                "interpreted_source_event": interpreted_event,
-            }
-            evidence_detail = {
-                "import_source": source_detail["import_source"],
-                "sequence": source_sequence,
-                "source_text": source_text,
-                "normalized_event_type": normalized_type,
-                "fingerprint": fingerprint,
-                "source_document_text_excerpt": source_detail["source_document_text_excerpt"],
-                "source_page_text_excerpt": source_detail["source_page_text_excerpt"],
-                "original_html_excerpt": source_detail["original_html_excerpt"],
-                "source_metadata": source_detail["source_metadata"],
-            }
-            self.detail_preview.setPlainText(
-                json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)
-            )
-            self.source_evidence_preview.setPlainText(
-                json.dumps(evidence_detail, indent=2, ensure_ascii=False, default=str)
+            self.stat_detail_preview.setPlainText(
+                json.dumps(detail, indent=2, ensure_ascii=False, default=str)
             )
         except Exception as error:
-            self.detail_preview.setPlainText(
+            self.stat_detail_preview.setPlainText(
                 f"Could not load source-stat details: {error}"
             )
 
@@ -1687,21 +1664,13 @@ class PlayByPlayImportDialog(QDialog):
                     cursor.execute(
                         """
                         SELECT
-                            r.conflict_type,
-                            r.decision_status,
-                            r.before_payload,
-                            r.proposed_payload,
-                            r.source_record_id,
-                            s.source_sequence,
-                            s.source_text,
-                            s.normalized_event_type,
-                            s.source_fingerprint,
-                            s.raw_payload,
-                            b.source_type,
-                            b.source_reference,
-                            b.source_url,
-                            b.source_file_name,
-                            b.created_at
+                            r.conflict_type, r.decision_status,
+                            r.before_payload, r.proposed_payload,
+                            r.source_record_id, s.source_sequence,
+                            s.source_text, s.normalized_event_type,
+                            s.source_fingerprint, s.raw_payload,
+                            b.source_type, b.source_reference, b.source_url,
+                            b.source_file_name, b.created_at
                         FROM play_import_reconciliations r
                         JOIN play_import_batches b
                           ON b.id = r.import_batch_id
@@ -1736,16 +1705,9 @@ class PlayByPlayImportDialog(QDialog):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT
-                            source_jersey_number,
-                            source_player_name,
-                            role_guess,
-                            side_of_ball,
-                            match_status,
-                            confidence,
-                            player_id,
-                            team_id,
-                            notes
+                        SELECT source_jersey_number, source_player_name,
+                               role_guess, side_of_ball, match_status,
+                               confidence, player_id, team_id, notes
                         FROM play_import_participant_candidates
                         WHERE organization_id = %s
                           AND source_record_id = %s
@@ -1754,36 +1716,40 @@ class PlayByPlayImportDialog(QDialog):
                         (self.organization_id, source_record_id),
                     )
                     current_candidates = cursor.fetchall()
-            source_detail = {
-                "current_player_resolutions": [
+            interpreted_event = dict(proposed or {})
+            for key in (
+                "description", "source_text", "source_record", "raw_payload",
+                "source_html", "source_document_text", "source_page_text",
+            ):
+                interpreted_event.pop(key, None)
+            review_detail = {
+                "issue": conflict,
+                "decision": decision,
+                "existing_play": before or {},
+                "interpreted_source_event": interpreted_event,
+                "player_resolutions": [
                     {
-                        "source_jersey_number": item[0],
-                        "source_player_name": item[1],
-                        "role": item[2],
-                        "side_of_ball": item[3],
-                        "match_status": item[4],
-                        "confidence": float(item[5]),
-                        "player_id": item[6],
-                        "team_id": item[7],
-                        "notes": item[8],
+                        "jersey": item[0], "player": item[1], "role": item[2],
+                        "side": item[3], "match_status": item[4],
+                        "confidence": float(item[5]), "player_id": item[6],
+                        "team_id": item[7], "notes": item[8],
                     }
                     for item in current_candidates
                 ],
-                "import_source": {
-                    "type": source_type,
-                    "reference": source_reference,
-                    "url": source_url,
-                    "file_name": source_file_name,
-                    "imported_at": imported_at,
-                },
-                "sequence": source_sequence,
-                "source_text": source_text,
+            }
+            evidence_detail = {
+                "source_type": source_type,
+                "source_reference": source_reference,
+                "source_url": source_url,
+                "source_file_name": source_file_name,
+                "imported_at": imported_at,
+                "source_sequence": source_sequence,
                 "normalized_event_type": normalized_type,
-                "fingerprint": fingerprint,
+                "source_fingerprint": fingerprint,
+                "original_source_text": source_text,
                 "source_document_text_excerpt": str(
                     raw_payload.get("source_document_text")
-                    or raw_payload.get("source_page_text")
-                    or ""
+                    or raw_payload.get("source_page_text") or ""
                 )[:8000],
                 "source_page_text_excerpt": str(
                     raw_payload.get("source_page_text") or ""
@@ -1791,8 +1757,7 @@ class PlayByPlayImportDialog(QDialog):
                 "original_html_excerpt": str(
                     raw_payload.get("source_html")
                     or raw_payload.get("source_static_html")
-                    or raw_payload.get("source_rendered_html")
-                    or ""
+                    or raw_payload.get("source_rendered_html") or ""
                 )[:5000],
                 "source_metadata": {
                     key: value for key, value in raw_payload.items()
@@ -1802,20 +1767,15 @@ class PlayByPlayImportDialog(QDialog):
                     }
                 },
             }
-            detail = {
-                "issue": conflict,
-                "decision": decision,
-                "original_source_record": source_detail,
-                "existing_play": before or {},
-                "interpreted_source_event": proposed or {},
-            }
             self.detail_preview.setPlainText(
-                json.dumps(detail, indent=2, ensure_ascii=False, default=str)
+                json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)
+            )
+            self.source_evidence_preview.setPlainText(
+                json.dumps(evidence_detail, indent=2, ensure_ascii=False, default=str)
             )
         except Exception as error:
-            self.detail_preview.setPlainText(
-                f"Could not load review details: {error}"
-            )
+            self.detail_preview.setPlainText(f"Could not load review details: {error}")
+            self.source_evidence_preview.clear()
 
     def _selected_reconciliation_ids(self):
         rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
