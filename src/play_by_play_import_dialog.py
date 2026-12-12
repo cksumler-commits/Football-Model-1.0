@@ -658,6 +658,151 @@ class _PlayByPlayReconciliationWorker(QObject):
         self.completed.emit(applied, errors)
 
 
+class _LegacyCompactionPreviewDialog(QDialog):
+    """Display a read-only compaction estimate with clipboard-friendly output."""
+
+    HEADERS = [
+        "Batch ID", "Source", "Created", "Records", "Reviews",
+        "Raw MB", "Normalized MB", "Proposed MB", "Total MB",
+        "Source Document ID",
+    ]
+
+    def __init__(self, candidates, parent=None):
+        super().__init__(parent)
+        self.candidates = list(candidates or [])
+        self.setWindowTitle("Eligible Legacy Imports — Read-only Preview")
+        self.resize(1260, 560)
+
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "This is a read-only estimate. No batches are selected and no data "
+            "is changed by viewing or copying this preview. Review the estimates, "
+            "then close this window to enter exact batch IDs."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        self.table = QTableWidget(len(self.candidates), len(self.HEADERS))
+        self.table.setHorizontalHeaderLabels(self.HEADERS)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSortingEnabled(False)
+        for row_index, item in enumerate(self.candidates):
+            values = [
+                item.get("batch_id"),
+                item.get("source_type"),
+                item.get("created_at"),
+                f'{int(item.get("record_count") or 0):,}',
+                f'{int(item.get("reconciliation_count") or 0):,}',
+                self._mb(item.get("raw_payload_bytes")),
+                self._mb(item.get("normalized_payload_bytes")),
+                self._mb(item.get("proposed_payload_bytes")),
+                self._mb(item.get("estimated_payload_bytes")),
+                item.get("source_document_id") if item.get("source_document_id") is not None else "—",
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value if value is not None else "—"))
+                if column in (0, 3, 4, 5, 6, 7, 8):
+                    cell.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
+                self.table.setItem(row_index, column, cell)
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table, 1)
+
+        total_bytes = sum(
+            int(item.get("estimated_payload_bytes") or 0)
+            for item in self.candidates
+        )
+        total_records = sum(
+            int(item.get("record_count") or 0)
+            for item in self.candidates
+        )
+        total_reviews = sum(
+            int(item.get("reconciliation_count") or 0)
+            for item in self.candidates
+        )
+        self.total_label = QLabel(
+            f"{len(self.candidates):,} eligible batches | "
+            f"{total_records:,} source records | {total_reviews:,} reviews | "
+            f"{self._mb(total_bytes)} MB estimated duplicated payload "
+            f"({total_bytes:,} bytes)"
+        )
+        self.total_label.setWordWrap(True)
+        layout.addWidget(self.total_label)
+
+        actions = QHBoxLayout()
+        copy_table = QPushButton("Copy Table (TSV)")
+        copy_table.setToolTip(
+            "Copy all rows and columns in a tab-separated format for pasting into a spreadsheet or chat."
+        )
+        copy_table.clicked.connect(self._copy_table)
+        actions.addWidget(copy_table)
+        copy_summary = QPushButton("Copy Summary")
+        copy_summary.clicked.connect(self._copy_summary)
+        actions.addWidget(copy_summary)
+        actions.addStretch()
+        close_button = QPushButton("Close Preview")
+        close_button.clicked.connect(self.accept)
+        actions.addWidget(close_button)
+        layout.addLayout(actions)
+
+    @staticmethod
+    def _mb(value):
+        return f"{int(value or 0) / (1024 * 1024):,.2f}"
+
+    def _table_text(self):
+        lines = ["\t".join(self.HEADERS)]
+        for item in self.candidates:
+            values = [
+                item.get("batch_id", ""),
+                item.get("source_type", ""),
+                item.get("created_at", ""),
+                item.get("record_count", 0),
+                item.get("reconciliation_count", 0),
+                f'{int(item.get("raw_payload_bytes") or 0):,}',
+                f'{int(item.get("normalized_payload_bytes") or 0):,}',
+                f'{int(item.get("proposed_payload_bytes") or 0):,}',
+                f'{int(item.get("estimated_payload_bytes") or 0):,}',
+                item.get("source_document_id") if item.get("source_document_id") is not None else "",
+            ]
+            lines.append("\t".join(str(value if value is not None else "") for value in values))
+        return "\n".join(lines)
+
+    def _copy_table(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self._table_text())
+        QMessageBox.information(
+            self, "Preview Copied",
+            "The complete preview table has been copied as tab-separated text. "
+            "You can paste it into a spreadsheet, document, or chat.",
+        )
+
+    def _copy_summary(self):
+        from PySide6.QtWidgets import QApplication
+        total_bytes = sum(
+            int(item.get("estimated_payload_bytes") or 0)
+            for item in self.candidates
+        )
+        lines = [
+            "Eligible legacy PBP import preview (read-only)",
+            f"Batches: {len(self.candidates):,}",
+            f"Estimated duplicated payload: {self._mb(total_bytes)} MB ({total_bytes:,} bytes)",
+            "",
+            self._table_text(),
+            "",
+            "No batches were selected or modified by generating this preview.",
+        ]
+        QApplication.clipboard().setText("\n".join(lines))
+        QMessageBox.information(
+            self, "Preview Summary Copied",
+            "The summary and full batch breakdown have been copied to your clipboard.",
+        )
+
+
 class _SourceArchiveMaintenanceWorker(QObject):
     progress = Signal(str)
     completed = Signal(object)
@@ -783,22 +928,8 @@ class PlayByPlayImportDialog(QDialog):
             )
             return
 
-        candidate_lines = []
-        for item in candidates:
-            size_mb = item["estimated_payload_bytes"] / (1024 * 1024)
-            candidate_lines.append(
-                f"Batch {item['batch_id']} | {item['source_type']} | "
-                f"{item['record_count']:,} records | "
-                f"{item['reconciliation_count']:,} reviews | "
-                f"about {size_mb:.1f} MB duplicated payload"
-            )
-        QMessageBox.information(
-            self, "Eligible Legacy Imports",
-            "These are the eligible batches in the active organization. "
-            "Preview only — nothing has been changed.\n\n"
-            + "\n".join(candidate_lines)
-            + "\n\nEnter only the batch IDs you want to compact in the next step.",
-        )
+        preview_dialog = _LegacyCompactionPreviewDialog(candidates, self)
+        preview_dialog.exec()
         selected_text, accepted = QInputDialog.getText(
             self, "Select Import Batches",
             "Batch IDs to compact (comma or space separated):",
