@@ -15,6 +15,7 @@ on:
       - feature/pbp-intelligence-hardening
       - feature/source-archive-retention
       - fix/player-directory-query-and-analysis-refresh
+      - fix/backup-shutdown-reliability
   pull_request:
     branches:
       - main
