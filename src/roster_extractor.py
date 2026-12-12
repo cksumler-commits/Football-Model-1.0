@@ -3948,6 +3948,8 @@ class RosterDatabase:
         "source_row_index",
         "raw_fields",
         "custom_fields",
+        "field_mappings",
+        "archived_fields",
         "source_headers",
         "raw_source_row",
         "extraction_methods",
