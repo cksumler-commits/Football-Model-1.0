@@ -4636,6 +4636,27 @@ def create_import_batch(
                             ),
                         )
 
+            source_stat_observation_count = _persist_source_stat_observations(
+                cur, connection, organization_id, game_id, batch_id,
+                source_document_id, records, participants, game_teams,
+            )
+            if source_stat_observation_count:
+                cur.execute(
+                    """
+                    UPDATE play_import_batches
+                    SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                        || %s::jsonb
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        json.dumps({
+                            "source_stat_observation_count": source_stat_observation_count,
+                            "source_stat_review_status": "pending",
+                        }),
+                        batch_id, organization_id,
+                    ),
+                )
+
             for proposal in plan["proposals"]:
                 proposal["proposed_payload"]["participant_candidates"] = (
                     participant_cache.get(proposal["source_index"], [])
