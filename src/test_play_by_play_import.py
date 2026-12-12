@@ -77,6 +77,26 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(_source_stat_header_code(None, "First Downs", "team"), "team_first_downs")
         self.assertIsNone(_source_stat_header_code("rushing", "YDS", "team"))
 
+    def test_source_page_context_is_not_proposed_as_a_play(self):
+        events = normalize_events([
+            {
+                "description": "Statistical sections were extracted from this page.",
+                "event_type": "unknown",
+            },
+            {
+                "description": "Quarterback rush for 5 yards",
+                "event_type": "scrimmage",
+            },
+        ])
+        plan = build_reconciliation_plan(
+            events, [], non_play_source_indices=[0]
+        )
+        self.assertEqual(
+            [item["source_index"] for item in plan["proposals"]],
+            [1],
+        )
+        self.assertEqual(plan["proposals"][0]["proposed_action"], "insert")
+
     def test_source_stat_values_keep_dash_and_compound_values_unknown(self):
         self.assertEqual(_source_stat_numeric_value("1,245"), 1245.0)
         self.assertEqual(_source_stat_numeric_value("42 yds"), 42.0)
