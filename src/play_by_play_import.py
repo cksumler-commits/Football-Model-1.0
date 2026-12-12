@@ -1059,12 +1059,13 @@ def _classify_website_stat_group(heading="", caption="", headers=None):
     return None
 
 
-def _infer_website_stat_group_from_headers(headers, section_type="player_statistics"):
+def _infer_website_stat_group_from_headers(headers, section_type=None):
     """Infer a player-stat group only from distinctive multi-column signatures."""
-    if section_type != "player_statistics":
-        return None
     keys = {_header_key(value) for value in (headers or [])}
     if not keys:
+        return None
+    has_player_identity = bool(keys & {"player", "player name", "name", "athlete"})
+    if section_type != "player_statistics" and not has_player_identity:
         return None
 
     if keys & {"solo", "sol", "ast", "assists", "tfl", "pbu", "pd", "forced fumbles", "ff", "fumble recoveries", "fr"}:
