@@ -5251,13 +5251,13 @@ def apply_source_stat_observation_decision(
                             ON CONFLICT (
                                 organization_id, game_id, source_document_id,
                                 source_table_index, source_row_index,
-                                source_column_index, game_player_participation_id,
-                                stat_definition_id, data_origin
+                                source_column_index, stat_definition_id, data_origin
                             )
                             WHERE source_document_id IS NOT NULL
                               AND record_status = 'accepted'
                             DO UPDATE SET
                                 stat_value = EXCLUDED.stat_value,
+                                game_player_participation_id = EXCLUDED.game_player_participation_id,
                                 source_record_id = EXCLUDED.source_record_id,
                                 notes = EXCLUDED.notes,
                                 updated_at = CURRENT_TIMESTAMP
@@ -5289,13 +5289,13 @@ def apply_source_stat_observation_decision(
                             ON CONFLICT (
                                 organization_id, game_id, source_document_id,
                                 source_table_index, source_row_index,
-                                source_column_index, team_id,
-                                stat_definition_id, data_origin
+                                source_column_index, stat_definition_id, data_origin
                             )
                             WHERE source_document_id IS NOT NULL
                               AND record_status = 'accepted'
                             DO UPDATE SET
                                 stat_value = EXCLUDED.stat_value,
+                                team_id = EXCLUDED.team_id,
                                 source_record_id = EXCLUDED.source_record_id,
                                 notes = EXCLUDED.notes,
                                 updated_at = CURRENT_TIMESTAMP
