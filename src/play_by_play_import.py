@@ -813,7 +813,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
         action_line = bool(re.search(
             r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
             r"field goal|return|returned|sack|scramble|kneel|spike|"
-            r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\\b",
+            r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\b",
             line, re.I,
         ))
         previous_has_sequence_context = bool(
@@ -823,9 +823,9 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             )
         )
         previous_has_action = bool(re.search(
-            r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+            r"\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
             r"field goal|return|returned|sack|scramble|kneel|spike|"
-            r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\\b",
+            r"intercept|interception|fumble|penalty|timeout|touchdown|no play)\b",
             previous_description, re.I,
         ))
         # Some providers put down/distance/clock context in one DOM node and
