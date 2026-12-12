@@ -5343,7 +5343,8 @@ def _persist_source_stat_observations(
 
 def map_source_stat_observations(
     connection_factory, organization_id, batch_id, source_stat_label,
-    stat_scope, stat_group, stat_code, reviewer_user_id=None,
+    stat_scope, stat_group, stat_code, header_signature,
+    source_table_index=None, reviewer_user_id=None,
 ):
     """Apply a reviewed canonical mapping to matching pending observations in one import.
 
@@ -5359,8 +5360,11 @@ def map_source_stat_observations(
     scope = _clean(stat_scope).casefold()
     group = _clean(stat_group).casefold()
     label = _clean(source_stat_label)
+    header_signature = _clean(header_signature)
     if not label:
         raise ValueError("A source statistic label is required.")
+    if not header_signature:
+        raise ValueError("The source table header signature is required for a safe mapping.")
     if stat.scope != scope:
         raise ValueError(
             f"{stat.label} is a {stat.scope}-scope statistic, not a {scope}-scope statistic."
@@ -5409,20 +5413,42 @@ def map_source_stat_observations(
                         "The selected statistic is not available in the active stat catalog."
                     )
                 definition_id = definition[0]
+                table_index_filter = (
+                    "AND source_table_index = %s"
+                    if source_table_index is not None else ""
+                )
+                select_params = [organization_id, batch_id, scope, group, label]
+                if source_table_index is not None:
+                    select_params.append(source_table_index)
+                select_params.append(header_signature)
                 cur.execute(
-                    """
+                    f"""
                     SELECT id, numeric_value, stat_code, stat_definition_id,
                            mapping_status, review_status
-                    FROM play_import_stat_observations
+                    FROM play_import_stat_observations o
                     WHERE organization_id = %s
                       AND import_batch_id = %s
                       AND stat_scope = %s
                       AND COALESCE(LOWER(stat_group), '') = %s
                       AND LOWER(BTRIM(source_stat_label)) = LOWER(BTRIM(%s))
+                      {table_index_filter}
+                      AND EXISTS (
+                          SELECT 1
+                          FROM play_import_source_sections s
+                          WHERE s.id = o.source_section_id
+                            AND COALESCE((
+                                SELECT string_agg(
+                                    lower(regexp_replace(btrim(h.value), '\\s+', ' ', 'g')),
+                                    '|' ORDER BY h.ordinality
+                                )
+                                FROM jsonb_array_elements_text(s.headers)
+                                     WITH ORDINALITY AS h(value, ordinality)
+                            ), '') = %s
+                      )
                     ORDER BY id
                     FOR UPDATE
                     """,
-                    (organization_id, batch_id, scope, group, label),
+                    tuple(select_params),
                 )
                 observations = cur.fetchall()
                 if not observations:
@@ -5461,9 +5487,17 @@ def map_source_stat_observations(
                     f"Reviewed source-label mapping: {label} -> {stat.code} "
                     f"(scope={scope}, group={group or 'unspecified'})."
                 )
+                update_params = [
+                    stat.code, definition_id, reviewer_user_id,
+                    "%" + note + "%", note,
+                    organization_id, batch_id, scope, group, label,
+                ]
+                if source_table_index is not None:
+                    update_params.append(source_table_index)
+                update_params.append(header_signature)
                 cur.execute(
-                    """
-                    UPDATE play_import_stat_observations
+                    f"""
+                    UPDATE play_import_stat_observations o
                     SET stat_code = %s,
                         stat_definition_id = %s,
                         mapping_status = 'mapped',
@@ -5478,13 +5512,23 @@ def map_source_stat_observations(
                       AND stat_scope = %s
                       AND COALESCE(LOWER(stat_group), '') = %s
                       AND LOWER(BTRIM(source_stat_label)) = LOWER(BTRIM(%s))
+                      {table_index_filter}
+                      AND EXISTS (
+                          SELECT 1
+                          FROM play_import_source_sections s
+                          WHERE s.id = o.source_section_id
+                            AND COALESCE((
+                                SELECT string_agg(
+                                    lower(regexp_replace(btrim(h.value), '\\s+', ' ', 'g')),
+                                    '|' ORDER BY h.ordinality
+                                )
+                                FROM jsonb_array_elements_text(s.headers)
+                                     WITH ORDINALITY AS h(value, ordinality)
+                            ), '') = %s
+                      )
                       AND review_status = 'pending'
                     """,
-                    (
-                        stat.code, definition_id, reviewer_user_id,
-                        "%" + note + "%", note,
-                        organization_id, batch_id, scope, group, label,
-                    ),
+                    tuple(update_params),
                 )
                 return {
                     "mapped_count": cur.rowcount,
