@@ -744,6 +744,12 @@ class _LegacyCompactionPreviewDialog(QDialog):
         copy_summary = QPushButton("Copy Summary")
         copy_summary.clicked.connect(self._copy_summary)
         actions.addWidget(copy_summary)
+        copy_image = QPushButton("Copy Preview Image")
+        copy_image.setToolTip(
+            "Copy an image of the preview window as currently displayed, ready to paste into chat."
+        )
+        copy_image.clicked.connect(self._copy_preview_image)
+        actions.addWidget(copy_image)
         actions.addStretch()
         close_button = QPushButton("Close Preview")
         close_button.clicked.connect(self.accept)
@@ -780,6 +786,16 @@ class _LegacyCompactionPreviewDialog(QDialog):
             "The complete preview table has been copied as tab-separated text. "
             "You can paste it into a spreadsheet, document, or chat.",
         )
+
+    def _copy_preview_image(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setPixmap(self.grab())
+        QMessageBox.information(
+            self, "Preview Image Copied",
+            "An image of the preview window has been copied. Paste it into your message. "
+            "For the complete dataset, use Copy Table (TSV).",
+        )
+
 
     def _copy_summary(self):
         from PySide6.QtWidgets import QApplication
