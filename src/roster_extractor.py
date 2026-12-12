@@ -905,17 +905,28 @@ def store_source_field(
         elif field in {"first_name", "last_name"}:
             normalized_value = clean_text(value)
         elif field == "class_year":
-            normalized_value = clean_text(value).replace(".", "").strip()
-            aliases = {
-                "fr": "Freshman", "so": "Sophomore", "jr": "Junior",
-                "sr": "Senior", "gr": "Graduate", "5th": "Fifth Year", "5th year": "Fifth Year",
-                "rfr": "Redshirt Freshman",
-                "rso": "Redshirt Sophomore", "rjr": "Redshirt Junior",
-                "rsr": "Redshirt Senior",
-            }
-            normalized_value = aliases.get(normalized_value.casefold(), normalized_value)
+            normalized_value = normalize_class_year(value)
+            class_match = re.match(
+                r"^(?:R-?Fr\\.?|R-?So\\.?|R-?Jr\\.?|R-?Sr\\.?|Fr\\.?|So\\.?|Jr\\.?|Sr\\.?|Gr\\.?|Graduate)(?:\\s+|$)(.*)$",
+                value,
+                re.IGNORECASE,
+            )
+            if class_match and class_match.group(1).strip():
+                raw_fields["Class Metadata Remainder"] = class_match.group(1).strip()
         elif field == "position":
             normalized_value = normalize_position(value)
+            embedded_height = normalize_height(value)
+            if embedded_height != value and not clean_text(player.get("height", "")):
+                player["height"] = embedded_height
+                raw_fields["Embedded Height from Position"] = value
+            embedded_weight = re.search(
+                r"\\b(\\d{2,3})\\s*(?:lbs?|pounds)\\b",
+                value,
+                re.IGNORECASE,
+            )
+            if embedded_weight and not clean_text(player.get("weight", "")):
+                player["weight"] = embedded_weight.group(1)
+                raw_fields["Embedded Weight from Position"] = value
 
         raw_fields[label] = original_value
         current = clean_text(player.get(field, ""))
