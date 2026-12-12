@@ -2655,7 +2655,7 @@ _PLAYER_MENTION = re.compile(
 # They expand ordinary language recognition without treating a keyword anywhere
 # in the play as proof that every mentioned player performed that action.
 _PBP_ACTION_TERMS = {
-    "fumble": (r"fumbled by", r"fumbles?", r"lost the ball", r"loses the ball",
+    "fumble": (r"fumbled by", r"fumble by", r"fumbles?", r"lost the ball", r"loses the ball",
                r"coughs? up the ball", r"ball comes loose", r"ball is loose"),
     "forced_fumble": (r"forced fumble by", r"forced by", r"forces? (?:the )?fumble",
                       r"forced the ball loose", r"caused the fumble"),
