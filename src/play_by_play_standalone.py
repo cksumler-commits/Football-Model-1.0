@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 from copy import deepcopy
 from collections import Counter
 from pathlib import Path
@@ -172,11 +173,17 @@ class _PbpPreviewExtractionWorker(QObject):
                 {"url": self.source_value} if self.source_kind == "website"
                 else {"pdf_path": self.source_value}
             )
+            extraction_started = time.perf_counter()
             records = parse_source(
                 self.source_kind,
                 **kwargs,
                 cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
             )
+            extraction_seconds = time.perf_counter() - extraction_started
+            if records:
+                records[0].setdefault("standalone_performance", {})[
+                    "source_extraction_seconds"
+                ] = round(extraction_seconds, 3)
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
                 return
@@ -555,6 +562,8 @@ class PbpWorkbenchWidget(QWidget):
         self.apply_review_button.setEnabled(False)
         self.apply_event_review_button.setEnabled(False)
         self.normalization_errors = []
+        analysis_started = time.perf_counter()
+        normalization_started = time.perf_counter()
         participant_candidates = self._source_player_candidates()
         for index, record in enumerate(self.records, start=1):
             # Preserve statistics/drive-chart context for source intelligence,
@@ -578,8 +587,19 @@ class PbpWorkbenchWidget(QWidget):
                     "source_order": index, "error": str(error), "source_record": record,
                 })
         self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
+        normalization_seconds = time.perf_counter() - normalization_started
+        intelligence_started = time.perf_counter()
         self._run_intelligence()
+        intelligence_seconds = time.perf_counter() - intelligence_started
+        preview_started = time.perf_counter()
         self._refresh_views()
+        preview_seconds = time.perf_counter() - preview_started
+        self.performance_timings = {
+            "normalization_seconds": round(normalization_seconds, 3),
+            "intelligence_seconds": round(intelligence_seconds, 3),
+            "preview_render_seconds": round(preview_seconds, 3),
+            "analysis_total_seconds": round(time.perf_counter() - analysis_started, 3),
+        }
         self.navigation.setCurrentRow(0)
         self.import_button.setEnabled(self._host_import_enabled and bool(self.records))
 
@@ -1435,6 +1455,21 @@ class PbpWorkbenchWidget(QWidget):
                 )
                 if item.get("headers"):
                     lines.append("  Headers: " + " | ".join(map(str, item["headers"][:10])))
+        source_performance = first.get("standalone_performance") or {}
+        stage_timings = getattr(self, "performance_timings", {})
+        lines.extend(["", "PROCESSING TIME"])
+        if source_performance:
+            lines.append(
+                f"Source retrieval/extraction: {source_performance.get('source_extraction_seconds', 'Not measured')} seconds"
+            )
+        for key, label in (
+            ("normalization_seconds", "Normalization and participant/action interpretation"),
+            ("intelligence_seconds", "Source/statistic intelligence"),
+            ("preview_render_seconds", "Preview table and UI population"),
+            ("analysis_total_seconds", "Total standalone analysis"),
+        ):
+            if key in stage_timings:
+                lines.append(f"{label}: {stage_timings[key]} seconds")
         warnings = coverage.get("extraction_warnings") or []
         lines.extend(["", "WARNINGS"])
         lines.extend(f"• {warning}" for warning in warnings)
