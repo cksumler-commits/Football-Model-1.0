@@ -12,8 +12,12 @@ PG_BIN = Path(r"C:\Program Files\PostgreSQL\18\bin")
 PG_DUMP = PG_BIN / "pg_dump.exe"
 PG_RESTORE = PG_BIN / "pg_restore.exe"
 
-# Store backups outside the project
+# Store backups outside the project. Large legacy PBP imports can make
+# the first verified backup substantially slower than a normal incremental run.
 BACKUP_FOLDER = Path.home() / "FootballIntelligenceBackups"
+BACKUP_TIMEOUT_SECONDS = max(
+    300, int(os.getenv("FOOTBALL_MODEL_BACKUP_TIMEOUT_SECONDS", "1800"))
+)
 
 
 def _create_verified_database_backup(
@@ -45,7 +49,7 @@ def _create_verified_database_backup(
             text=True,
             env=process_environment,
         )
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + BACKUP_TIMEOUT_SECONDS
         while True:
             if cancel_event is not None and cancel_event.is_set():
                 dump_process.kill()
@@ -59,7 +63,7 @@ def _create_verified_database_backup(
                 dump_process.kill()
                 _stdout, stderr = dump_process.communicate()
                 raise RuntimeError(
-                    "pg_dump exceeded its 300-second time limit."
+                    f"pg_dump exceeded its {BACKUP_TIMEOUT_SECONDS}-second time limit."
                     + (f"\n{stderr.strip()}" if stderr and stderr.strip() else "")
                 )
             try:
