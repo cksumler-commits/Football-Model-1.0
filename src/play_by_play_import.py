@@ -114,7 +114,12 @@ def _clean(value: Any) -> str:
 
 
 def _header_key(value: Any) -> str:
-    return re.sub(r"[^a-z0-9 ]+", "", _clean(value).casefold()).strip()
+    # Removing punctuation such as '&' can leave doubled spaces
+    # ("Down & Distance" -> "down  distance"); normalize again.
+    return re.sub(
+        r"\s+", " ",
+        re.sub(r"[^a-z0-9 ]+", "", _clean(value).casefold())
+    ).strip()
 
 
 def _build_source_field_evidence(headers: list[str], rows: list[list[str]], *, element_tag=None, element_classes=None) -> list[dict[str, Any]]:
