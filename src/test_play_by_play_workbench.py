@@ -182,6 +182,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 "source_table_index": 5,
                 "section_type": "unknown",
                 "unclassified_headers": ["Mystery Field"],
+                "unclassified_sample_rows": [["7"]],
             }],
         }]
         audit = standalone._build_source_field_audit(records)
@@ -197,6 +198,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             by_label["Drive Result Detail"]["status"], "unmapped_play_field"
         )
         self.assertEqual(by_label["Mystery Field"]["status"], "unresolved")
+        self.assertEqual(by_label["Mystery Field"]["sample_values"], ["7"])
         self.assertEqual(audit["field_count"], 6)
         self.assertEqual(audit["unresolved_count"], 1)
         self.assertEqual(audit["unmapped_play_field_count"], 1)
