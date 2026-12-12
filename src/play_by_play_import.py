@@ -1303,6 +1303,96 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
     return sections
 
 
+def _extract_pdf_team_statistics_layout(page, page_number, table_index_start=0, cancel_callback=None):
+    """Extract two-team transposed team-stat tables from positioned PDF text."""
+    try:
+        words = page.get_text("words") or []
+    except Exception:
+        return None
+    positioned = []
+    for word in words:
+        if len(word) < 5:
+            continue
+        try:
+            x0, y0, x1 = float(word[0]), float(word[1]), float(word[2])
+        except (TypeError, ValueError):
+            continue
+        positioned.append((y0, x0, x1, _clean(word[4])))
+    positioned.sort(key=lambda item: (item[0], item[1]))
+
+    lines = []
+    for y0, x0, x1, token in positioned:
+        line = next(
+            (item for item in reversed(lines) if abs(item["y"] - y0) <= 3.0),
+            None,
+        )
+        if line is None:
+            line = {"y": y0, "words": []}
+            lines.append(line)
+        line["words"].append((x0, x1, token))
+    for line in lines:
+        line["words"].sort(key=lambda item: item[0])
+        line["text"] = " ".join(item[2] for item in line["words"])
+
+    header_index = next((
+        index for index, line in enumerate(lines)
+        if "full" in [_header_key(item[2]) for item in line["words"]]
+        and "game" in [_header_key(item[2]) for item in line["words"]]
+        and len([item for item in line["words"] if item[0] > 350]) >= 2
+    ), None)
+    if header_index is None:
+        return None
+
+    header_words = lines[header_index]["words"]
+    team_words = [item for item in header_words if item[0] > 350]
+    if len(team_words) < 2:
+        return None
+    team_words = team_words[-2:]
+    team_labels = [item[2] for item in team_words]
+    team_x = [item[0] for item in team_words]
+    if not all(re.fullmatch(r"[A-Za-z0-9]{2,8}", label) for label in team_labels):
+        return None
+
+    rows = []
+    for line in lines[header_index + 1:]:
+        _check_import_cancelled(cancel_callback)
+        if line["y"] - lines[header_index]["y"] > 1100:
+            break
+        values = [[], [], []]
+        for x0, _x1, token in line["words"]:
+            column = min(
+                range(3),
+                key=lambda index: abs(x0 - ([50.0, team_x[0], team_x[1]][index])),
+            )
+            values[column].append(token)
+        values = [" ".join(value) for value in values]
+        if values[0] and values[1] and values[2]:
+            rows.append({
+                "source_row_index": len(rows) + 1,
+                "values": values,
+            })
+    if not rows:
+        return None
+
+    return {
+        "section_type": "team_statistics",
+        "stat_group": None,
+        "source_page": page_number,
+        "source_table_index": table_index_start + 900,
+        "source_table_heading": "Team Statistics",
+        "source_table_caption": None,
+        "headers": ["Statistic", *team_labels],
+        "rows": rows,
+        "source_locator": {
+            "kind": "pdf_text_layout",
+            "page": page_number,
+            "header_y": lines[header_index]["y"],
+        },
+        "extraction_status": "pdf_text_layout_extracted",
+        "interpretation_status": "unreconciled",
+    }
+
+
 def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
@@ -1371,6 +1461,16 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 if (item.get("section_type"), item.get("stat_group"),
                     tuple(item.get("headers") or [])) not in known_section_keys
             )
+            team_statistics_section = _extract_pdf_team_statistics_layout(
+                page, page_number,
+                table_index_start=page_number * 1000,
+                cancel_callback=cancel_callback,
+            )
+            if team_statistics_section and not any(
+                item.get("section_type") == "team_statistics"
+                for item in extracted_sections
+            ):
+                extracted_sections.append(team_statistics_section)
             pdf_source_sections.extend(extracted_sections)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
@@ -1554,6 +1654,16 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
                 if (item.get("section_type"), item.get("stat_group"),
                     tuple(item.get("headers") or [])) not in known_section_keys
             )
+            team_statistics_section = _extract_pdf_team_statistics_layout(
+                page, page_number,
+                table_index_start=page_number * 1000,
+                cancel_callback=cancel_callback,
+            )
+            if team_statistics_section and not any(
+                item.get("section_type") == "team_statistics"
+                for item in extracted_sections
+            ):
+                extracted_sections.append(team_statistics_section)
             pdf_source_sections.extend(extracted_sections)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
