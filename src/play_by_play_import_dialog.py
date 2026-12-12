@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from backup_manager import create_backup
+from backup_manager import create_backup, has_verified_recovery_backup
 from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 from roster_intelligence import ServiceIntelligenceProvider
 from play_by_play_core import EVENT_TYPES, normalize_event
@@ -858,21 +858,32 @@ class _SourceArchiveMaintenanceWorker(QObject):
         }
         try:
             self.progress.emit(
-                "Creating and verifying a fresh database backup before compaction..."
+                "Checking for an existing verified recovery backup..."
             )
-            backup_success, backup_message = create_backup(self.cancel_event)
-            if self.cancel_event.is_set():
-                totals["cancelled"] = True
-                self.completed.emit(totals)
-                return
-            if not backup_success:
-                raise RuntimeError(
-                    "Source compaction was not started because the required "
-                    "database backup could not be verified.\n\n"
-                    + str(backup_message or "Backup verification failed.")
+            if has_verified_recovery_backup():
+                backup_message = (
+                    "An existing verified recovery backup is available; "
+                    "no additional full database dump is needed before compaction."
                 )
+            else:
+                self.progress.emit(
+                    "No verified recovery backup was found. Creating and verifying "
+                    "one before compaction..."
+                )
+                backup_success, backup_message = create_backup(self.cancel_event)
+                if self.cancel_event.is_set():
+                    totals["cancelled"] = True
+                    self.completed.emit(totals)
+                    return
+                if not backup_success:
+                    raise RuntimeError(
+                        "Source compaction was not started because no verified "
+                        "recovery backup is available and a new backup could not "
+                        "be verified.\n\n"
+                        + str(backup_message or "Backup verification failed.")
+                    )
             self.progress.emit(
-                "Database backup verified. Compacting only the batches you selected..."
+                "Recovery backup verified. Compacting only the batches you selected..."
             )
             result = backfill_legacy_source_documents(
                 self.connection_factory,
