@@ -17,7 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton,
+    QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QFormLayout,
     QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
     QWidget, QHeaderView,
 )
@@ -188,6 +188,21 @@ class PbpWorkbenchWidget(QWidget):
         self.detail.setWordWrap(True)
         self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.page_widgets[1][1].addWidget(self.detail)
+        review_form = QFormLayout()
+        self.review_fields = {
+            "quarter": QLineEdit(), "clock": QLineEdit(), "down": QLineEdit(),
+            "distance": QLineEdit(), "yardline": QLineEdit(), "yards_gained": QLineEdit(),
+            "result": QLineEdit(), "description": QLineEdit(),
+        }
+        for field, editor in self.review_fields.items():
+            editor.setPlaceholderText("Leave blank if unknown")
+            review_form.addRow(field.replace("_", " ").title(), editor)
+        self.page_widgets[1][1].addLayout(review_form)
+        self.apply_review_button = QPushButton("Apply correction to preview")
+        self.apply_review_button.setEnabled(False)
+        self.apply_review_button.clicked.connect(self._apply_play_review)
+        self.page_widgets[1][1].addWidget(self.apply_review_button)
+        self.selected_play = None
 
     def pages_changed(self, index):
         if 0 <= index < self.stack.count():
@@ -335,6 +350,49 @@ class PbpWorkbenchWidget(QWidget):
         payload = item.data(Qt.ItemDataRole.UserRole) if item else None
         if payload:
             self.detail.setText(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+            if table is self.plays_table:
+                self.selected_play = payload
+                for field, editor in self.review_fields.items():
+                    value = payload.get(field)
+                    editor.setText("" if value is None else str(value))
+                self.apply_review_button.setEnabled(True)
+
+    def _apply_play_review(self):
+        if not self.selected_play:
+            return
+        event = self.selected_play
+        integer_fields = {"quarter", "down", "distance", "yards_gained"}
+        changes = {}
+        try:
+            for field, editor in self.review_fields.items():
+                raw = editor.text().strip()
+                if field in integer_fields:
+                    value = int(raw) if raw else None
+                else:
+                    value = raw or None
+                if value != event.get(field):
+                    changes[field] = {"before": event.get(field), "after": value}
+        except ValueError:
+            QMessageBox.warning(
+                self, "Invalid correction",
+                "Quarter, down, distance, and yards gained must be whole numbers or blank.",
+            )
+            return
+        if not changes:
+            self.status.setText("No preview corrections were made.")
+            return
+        event.setdefault("review_changes", []).append(changes)
+        for field, change in changes.items():
+            event[field] = change["after"]
+        event["review_status"] = "corrected_in_preview"
+        language = interpret_football_language(event.get("description", ""))
+        event["football_language"] = language
+        event["football_signals"] = _football_signals(event.get("description", ""))
+        self._refresh_views()
+        self.status.setText(
+            f"Preview correction applied to source record #{event.get('source_order')}; source evidence retained · no database writes"
+        )
+        self.detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
 
     def _drive_summary(self):
         # Drive boundaries are not safely inferable from every PBP feed yet.
@@ -470,6 +528,7 @@ class PbpWorkbenchWidget(QWidget):
             "proposed_events": self.events,
             "intelligence": self.intelligence,
             "commit_status": "not_connected",
+            "reviewed_corrections_are_preview_only": True,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False, default=str)
 
