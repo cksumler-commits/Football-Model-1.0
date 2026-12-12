@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from play_by_play_core import EVENT_TYPES, normalize_event
-from play_by_play_import import parse_source, _event_payload
+from play_by_play_import import parse_source, _event_payload, _extract_action_sequence
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
 
@@ -912,6 +912,8 @@ class PbpWorkbenchWidget(QWidget):
         lines.extend([
             "",
             "Source drive charts are source-reported evidence. Reconstructed rows are review-only candidates built from consecutive explicit possession labels; they are not official drive boundaries.",
+            "Source drive-chart team labels are not treated as verified team possession without play-level corroboration.",
+            "Explicit drive context alone does not create drive boundaries; the source sequence must support the start and end.",
             "The workbench does not assign possession from turnover keywords, home/away perspective, or unverified player positions. Uncertain transitions remain unresolved.",
             "Coach review and game-context reconciliation are required before candidates become system game state.",
         ])
@@ -1105,7 +1107,15 @@ class PbpWorkbenchWidget(QWidget):
             "kick_blocker", "kick_recovery", "holder", "long_snapper", "punter",
         ):
             roles.setdefault(role, [])
-        for action in event.get("action_sequence") or []:
+        actions = event.get("action_sequence") or []
+        if not actions:
+            # Keep the review table useful for records supplied by callers
+            # that have not already passed through the standalone normalizer.
+            description = event.get("description") or source.get("description") or ""
+            actions = _extract_action_sequence(
+                description, participants=candidates
+            )
+        for action in actions:
             role = action.get("participant_role")
             name = action.get("source_player_name") or action.get("participant_reference")
             if not role or not name:
