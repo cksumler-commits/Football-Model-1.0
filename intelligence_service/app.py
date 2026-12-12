@@ -2345,27 +2345,34 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                 else:
                     cursor.execute(
                         """
-                        UPDATE pbp_stat_mappings
-                        SET status = 'inactive', updated_at = NOW()
-                        WHERE organization_id = %s
-                          AND source_domain = %s
-                          AND source_path = %s
-                          AND normalized_label = %s
-                          AND provider_family = %s
-                          AND extraction_mode = %s
-                          AND stat_scope = %s
-                          AND stat_group = %s
-                          AND header_signature = %s
-                          AND status = 'active'
+                        INSERT INTO pbp_stat_mappings (
+                            organization_id, source_domain, source_path,
+                            source_label, normalized_label, provider_family,
+                            extraction_mode, stat_scope, stat_group, stat_code,
+                            header_signature, status
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, 'inactive')
+                        ON CONFLICT (
+                            organization_id, source_domain, source_path,
+                            normalized_label, provider_family, extraction_mode,
+                            stat_scope, stat_group, header_signature
+                        )
+                        DO UPDATE SET source_label = EXCLUDED.source_label,
+                                      stat_code = NULL,
+                                      status = 'inactive',
+                                      updated_at = NOW()
                         """,
                         (
                             request.organization_id, next(iter(domains)),
-                            mapping_source_path, next(iter(labels)),
+                            mapping_source_path, events[0][2], next(iter(labels)),
                             request.provider_family, request.extraction_mode,
                             request.stat_scope, request.stat_group,
                             request.header_signature,
                         ),
                     )
+                    # True means the exact-context rejection is now persisted,
+                    # whether it deactivated an approved mapping or created a
+                    # negative mapping for a label that had never been approved.
                     stat_mapping_deactivated = cursor.rowcount > 0
             elif request.scope in {"website", "page"} and request.decision_type == "map":
                 domains = {row[1] for row in events}
