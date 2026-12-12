@@ -18,16 +18,16 @@ _RULES = (
     ("pass_outcome", "offense", "incompletion", r"\b(incomplete(?:d)? pass|pass incomplete|incompletion)\b"),
     ("offensive_action", "offense", "rush", r"\b(rush(?:es|ed|ing)?|run(?:s|ning)?|ran|scrambl(?:e|ed|ing)|kneel(?:s|ed|ing)?|spik(?:e|es|ed|ing))\b"),
     ("defensive_action", "defense", "tackle", r"\b(tackl(?:e|ed|ing))\b"),
-    ("defensive_action", "defense", "sack", r"\b(sack(?:s|ed|ing))\b"),
+    ("defensive_action", "defense", "sack", r"\b(sack(?:s|ed|ing)?)\b"),
     ("defensive_action", "defense", "pass_defense", r"\b(pass broken up|pass defended|breaks? up the pass|knocks? down the pass)\b"),
     ("defensive_action", "defense", "interception", r"\b(intercept(?:s|ed|ion)|picked off)\b"),
     ("turnover_evidence", "contextual", "fumble", r"\b(fumbl(?:e|es|ed|ing))\b"),
-    ("turnover_evidence", "contextual", "recovery", r"\b(recover(?:s|ed|y)|recovered)\b"),
-    ("special_teams_action", "special_teams", "punt", r"\b(punt(?:s|ed|ing))\b"),
+    ("turnover_evidence", "contextual", "recovery", r"\b(recover(?:s|ed|y)?)\b"),
+    ("special_teams_action", "special_teams", "punt", r"\b(punt(?:s|ed|ing)?)\b"),
     ("special_teams_action", "special_teams", "kickoff", r"\b(kickoff|kicks off|kicked off)\b"),
     ("special_teams_action", "special_teams", "field_goal", r"\b(field goal|field-goal)\b"),
     ("special_teams_action", "special_teams", "extra_point", r"\b(extra point|point after touchdown|PAT)\b"),
-    ("return_action", "contextual", "return", r"\b(return(?:s|ed|ing)|fair catch)\b"),
+    ("return_action", "contextual", "return", r"\b(return(?:s|ed|ing)?|fair catch)\b"),
     ("penalty", "contextual", "penalty", r"\b(penalty|holding|false start|offside|offsides|pass interference|personal foul|roughing|delay of game|encroachment|illegal formation|targeting|unsportsmanlike conduct|illegal use of hands)\b"),
     ("scoring_evidence", "contextual", "touchdown", r"(?<!after )\b(touchdown|TD)\b"),
     ("scoring_evidence", "contextual", "safety", r"\b(?:safety(?=$|[.,;])|safety (?:is scored|awarded)|two points awarded)\b"),
@@ -51,7 +51,7 @@ def _negated(text: str, start: int, end: int) -> bool:
     clause = re.split(r"[;,.!?]", prefix)[-1]
     # "No play due to a false start" negates the snap/play, not the
     # penalty phrase that explains why the play was nullified.
-    if re.search(r"\\bno\\s+play\\b", clause, re.I):
+    if re.search(r"\bno\s+play\b", clause, re.I):
         return False
     if _NEGATION.search(clause):
         return True
