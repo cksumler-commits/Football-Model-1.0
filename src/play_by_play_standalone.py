@@ -356,6 +356,9 @@ class PbpWorkbenchWidget(QWidget):
                     value = payload.get(field)
                     editor.setText("" if value is None else str(value))
                 self.apply_review_button.setEnabled(True)
+            else:
+                self.selected_play = None
+                self.apply_review_button.setEnabled(False)
 
     def _apply_play_review(self):
         if not self.selected_play:
