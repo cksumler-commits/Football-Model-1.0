@@ -643,7 +643,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             record["source_sequence"] = record.get("source_sequence") or str(len(records) + 1)
             record["source_text"] = " | ".join(values)
             record["source_row_index"] = row_index
-            record["source_event_id"] = f"html-table-{table_index}-row-{row_index}"
+            record.setdefault("source_event_id", f"html-table-{table_index}-row-{row_index}")
             record["source_record_index"] = len(records) + 1
             record["record_kind"] = "event"
             record["extraction_status"] = "extracted"
@@ -852,7 +852,7 @@ def parse_source(source_type: str, *, text: str | None = None,
         return parse_pdf_file(pdf_path, cancel_callback=cancel_callback)
     raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
-def _parse_website_text_fallback(html: str, cancel_callback=None) -> list[dict[str, Any]]:
+def _parse_website_text_fallback(html: str, cancel_callback=None, source_url: str | None = None) -> list[dict[str, Any]]:
     """Parse visible page text when a provider does not expose PBP tables."""
     soup = BeautifulSoup(html or "", "html.parser")
     for tag in soup(["script", "style", "noscript"]):
@@ -865,10 +865,14 @@ def _parse_website_text_fallback(html: str, cancel_callback=None) -> list[dict[s
     except ValueError:
         return []
     records = report["records"]
+    provider = detect_website_provider(html or "", source_url)
     for index, record in enumerate(records, start=1):
         record["source_document_text"] = html
         record["source_visible_text"] = visible_text
         record["source_extraction_mode"] = "html_text_fallback"
+        record["source_provider_family"] = provider["provider_family"]
+        record["source_provider_label"] = provider["provider_label"]
+        record["source_provider_confidence"] = provider["confidence"]
         record["source_sequence"] = record.get("source_line_start") or index
     return _attach_source_coverage(records, report, extraction_mode="html_text_fallback")
 
@@ -956,12 +960,12 @@ def fetch_website_records(
             )
             if not static_records:
                 static_records = _parse_website_text_fallback(
-                    html, cancel_callback=cancel_callback
+                    html, cancel_callback=cancel_callback, source_url=normalized_url
                 )
         except ValueError as error:
             static_parse_error = error
             static_records = _parse_website_text_fallback(
-                html, cancel_callback=cancel_callback
+                html, cancel_callback=cancel_callback, source_url=normalized_url
             )
         for record in static_records:
             _check_import_cancelled(cancel_callback)
@@ -1033,7 +1037,7 @@ def fetch_website_records(
             )
             if not rendered_records:
                 rendered_records = _parse_website_text_fallback(
-                    rendered_html, cancel_callback=cancel_callback
+                    rendered_html, cancel_callback=cancel_callback, source_url=normalized_url
                 )
             for record in rendered_records:
                 record["source_rendered_html"] = rendered_html
