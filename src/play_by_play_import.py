@@ -1804,6 +1804,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             pbp_table_indices.append(table_index)
 
     records.extend(json_records)
+    # Expose document-level non-play sections on the first extracted record
+    # for callers of the report API as well as the list compatibility wrapper.
+    if records and source_sections:
+        records[0]["source_sections"] = source_sections
     unclassified_table_indices = [
         item["source_table_index"] for item in table_inventory
         if item.get("section_type") == "unknown"
