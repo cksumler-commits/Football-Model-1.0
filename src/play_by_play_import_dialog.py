@@ -287,6 +287,7 @@ class PbpIntelligenceReviewDialog(QDialog):
                 and row.get("provider_family") not in {None, "", "unknown"}
                 and row.get("extraction_mode") not in {None, "", "unknown"}
                 and row.get("header_signature")
+                and row.get("source_table_index") is not None
             ):
                 # Header signature + group + scope make this domain-wide mapping
                 # safe to reuse across game-specific URL paths on the same provider.
