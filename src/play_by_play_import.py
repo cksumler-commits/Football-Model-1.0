@@ -2492,18 +2492,58 @@ def fetch_website_records(
             for _ in range(12):
                 _check_import_cancelled(cancel_callback)
                 page.wait_for_timeout(100)
-            rendered_html = page.content()
-            rendered_records = parse_website_html(
-                rendered_html, cancel_callback=cancel_callback, source_url=normalized_url
-            )
-            if not rendered_records:
-                rendered_records = _parse_website_text_fallback(
-                    rendered_html, cancel_callback=cancel_callback, source_url=normalized_url
+            # Embedded live-stat providers (notably Presto/StatView) often
+            # render the actual tables in a child frame. page.content() only
+            # returns the parent document, so inspect each accessible frame as
+            # an independent source while retaining its URL and raw HTML.
+            rendered_documents = [{
+                "url": normalized_url,
+                "html": page.content(),
+                "kind": "main_document",
+            }]
+            seen_frame_urls = {normalized_url.rstrip("/")}
+            for frame in getattr(page, "frames", []) or []:
+                frame_url = _clean(getattr(frame, "url", ""))
+                if not frame_url or frame_url.rstrip("/") in seen_frame_urls:
+                    continue
+                seen_frame_urls.add(frame_url.rstrip("/"))
+                _check_import_cancelled(cancel_callback)
+                try:
+                    frame_html = frame.content()
+                except Exception:
+                    # A frame can detach or navigate while the page settles.
+                    # Keep the rest of the document importable.
+                    continue
+                if frame_html and frame_html.strip():
+                    rendered_documents.append({
+                        "url": frame_url,
+                        "html": frame_html,
+                        "kind": "embedded_frame",
+                    })
+
+            rendered_records = []
+            for document in rendered_documents:
+                document_html = document["html"]
+                document_url = document["url"]
+                document_records = parse_website_html(
+                    document_html,
+                    cancel_callback=cancel_callback,
+                    source_url=document_url,
                 )
-            for record in rendered_records:
-                record["source_rendered_html"] = rendered_html
-                if html is not None:
-                    record["source_static_html"] = html
+                if not document_records:
+                    document_records = _parse_website_text_fallback(
+                        document_html,
+                        cancel_callback=cancel_callback,
+                        source_url=document_url,
+                    )
+                for record in document_records:
+                    record["source_rendered_html"] = document_html
+                    record["source_frame_url"] = document_url
+                    record["source_frame_kind"] = document["kind"]
+                    record["source_parent_page_url"] = normalized_url
+                    if html is not None:
+                        record["source_static_html"] = html
+                rendered_records.extend(document_records)
             if rendered_records:
                 return _merge_website_record_sets(static_records, rendered_records)
             if static_records and recognizable_static_event:
