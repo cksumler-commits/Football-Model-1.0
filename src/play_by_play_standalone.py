@@ -519,11 +519,11 @@ class PbpWorkbenchWidget(QWidget):
         self.detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
 
     def _drive_summary(self):
-        # Only display drive charts explicitly supplied by the source. Do not
-        # manufacture drive boundaries from sequence gaps or turnover words.
+        # Only display drive/possession facts explicitly supplied by the source.
+        # Sequence gaps and turnover words are never enough to create a drive.
         source_sections = []
         source_rows = []
-        for record in self.records:
+        for record_index, record in enumerate(self.records, start=1):
             for section in record.get("source_sections") or []:
                 if section.get("section_type") != "drive_summary":
                     continue
@@ -538,26 +538,56 @@ class PbpWorkbenchWidget(QWidget):
                         for index, value in enumerate(values)
                         if value not in (None, "")
                     ]
-                    source_rows.append(" | ".join(pairs) or str(row))
-        explicit = [event for event in self.events
-                    if event.get("source_record", {}).get("drive_context")]
-        unresolved = [event for event in self.events
-                      if (event.get("football_signals") or {}).get("possession_status")
-                      in (
-                          ["possible_change_unconfirmed"],
-                          ["change_evidence_with_named_actor"],
-                      )]
+                    source_rows.append(f"Source record #{record_index} · " + (" | ".join(pairs) or str(row)))
+
+        explicit_contexts = []
+        explicit_possessions = []
+        for event in self.events:
+            source = event.get("source_record") or {}
+            drive_context = source.get("drive_context")
+            if drive_context not in (None, "", [], {}):
+                explicit_contexts.append((event, drive_context))
+            possession_name = source.get("possession_team_name") or event.get("possession_team_name")
+            if possession_name not in (None, ""):
+                explicit_possessions.append((event, possession_name))
+
+        unresolved = [
+            event for event in self.events
+            if (event.get("football_signals") or {}).get("possession_status") in (
+                ["possible_change_unconfirmed"],
+                ["change_evidence_with_named_actor"],
+            )
+        ]
         lines = [
-            "DRIVE / POSSESSION VIEW",
+            "DRIVE / POSSESSION REVIEW",
             "",
             f"Source drive-chart sections: {len(source_sections)}",
             f"Rows in source drive charts: {len(source_rows)}",
-            f"Records carrying explicit drive context: {len(explicit)}",
+            f"Plays with explicit drive context: {len(explicit_contexts)}",
+            f"Plays with source possession-team labels: {len(explicit_possessions)}",
             f"Possible possession changes awaiting sequence/team evidence: {len(unresolved)}",
             "",
             "SOURCE DRIVE-CHART EVIDENCE",
         ]
         lines.extend(source_rows or ["No structured source drive-chart rows were extracted."])
+        lines.extend(["", "EXPLICIT DRIVE CONTEXT"])
+        for event, context in explicit_contexts:
+            lines.append(
+                f"Play #{event.get('source_order')} · "
+                f"{json.dumps(context, ensure_ascii=False, default=str)}"
+            )
+        if not explicit_contexts:
+            lines.append("No play-level drive context was explicitly supplied.")
+
+        lines.extend(["", "SOURCE POSSESSION-TEAM LABELS"])
+        for event, team_name in explicit_possessions:
+            lines.append(
+                f"Play #{event.get('source_order')} · Q{event.get('quarter') or '?'} "
+                f"{event.get('clock') or '--:--'} · {team_name}"
+            )
+        if not explicit_possessions:
+            lines.append("No play-level possession-team labels were explicitly supplied.")
+
         lines.extend(["", "UNRESOLVED POSSESSION SIGNALS"])
         for event in unresolved[:30]:
             lines.append(
@@ -566,10 +596,12 @@ class PbpWorkbenchWidget(QWidget):
             )
         lines.extend([
             "",
-            "A source drive chart is displayed as reported evidence, not treated as verified team possession.",
-            "No drive boundaries or new possession are invented from play keywords.",
+            "Source drive charts and possession labels are displayed as reported evidence, not independently verified facts.",
+            "The workbench does not create drive boundaries, identify a recovering team, or switch possession from play keywords.",
+            "Sequence-level reconciliation is required before these facts can become system game state.",
         ])
-        return "\n".join(lines)
+        return "\\n".join(lines)
+
     def _participant_summary(self):
         role_fields = {
             "passer": "passer", "rusher": "ball_carrier",
