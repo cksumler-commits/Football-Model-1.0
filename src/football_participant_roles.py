@@ -43,6 +43,8 @@ ROLE_DEFINITIONS = (
     ParticipantRole("punt_returner", "Punt Returner", "special_teams"),
     ParticipantRole("kicker", "Kicker", "special_teams"),
     ParticipantRole("punter", "Punter", "special_teams"),
+    ParticipantRole("kick_blocker", "Kick Blocker", "defense"),
+    ParticipantRole("kick_recovery", "Blocked Kick Recovery", "special_teams"),
     ParticipantRole("holder", "Holder", "special_teams"),
     ParticipantRole("long_snapper", "Long Snapper", "special_teams"),
     ParticipantRole("gunner", "Gunner", "special_teams"),
