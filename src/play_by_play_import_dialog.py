@@ -1,6 +1,7 @@
 """Desktop UI for importing and reconciling play-by-play sources."""
 
 import json
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -51,6 +52,7 @@ from play_by_play_import import (
     ImportCancelledError,
     backfill_legacy_source_documents,
     preview_legacy_source_document_compaction,
+    reclaim_compacted_source_storage,
 )
 
 
@@ -833,6 +835,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
         self.connection_factory = connection_factory
         self.organization_id = organization_id
         self.batch_ids = list(batch_ids)
+        self.cancel_event = threading.Event()
 
     def _report_progress(self, totals, batch_id):
         self.progress.emit(
@@ -848,13 +851,20 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "original_bytes": 0,
             "compressed_bytes": 0,
             "batches_skipped_no_source_document": 0,
+            "storage_tables_rewritten": [],
+            "storage_bytes_reclaimed": 0,
+            "storage_reclamation_skipped_reason": "",
             "cancelled": False,
         }
         try:
             self.progress.emit(
                 "Creating and verifying a fresh database backup before compaction..."
             )
-            backup_success, backup_message = create_backup()
+            backup_success, backup_message = create_backup(self.cancel_event)
+            if self.cancel_event.is_set():
+                totals["cancelled"] = True
+                self.completed.emit(totals)
+                return
             if not backup_success:
                 raise RuntimeError(
                     "Source compaction was not started because the required "
@@ -869,7 +879,10 @@ class _SourceArchiveMaintenanceWorker(QObject):
                 batch_limit=min(len(self.batch_ids), 25),
                 record_page_size=50,
                 progress_callback=self._report_progress,
-                cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+                cancel_callback=lambda: (
+                    self.cancel_event.is_set()
+                    or QThread.currentThread().isInterruptionRequested()
+                ),
                 organization_id=self.organization_id,
                 batch_ids=self.batch_ids,
             )
@@ -880,6 +893,49 @@ class _SourceArchiveMaintenanceWorker(QObject):
             ):
                 totals[key] += int(result.get(key) or 0)
             totals["cancelled"] = bool(result.get("cancelled"))
+            if not totals["cancelled"]:
+                try:
+                    remaining = preview_legacy_source_document_compaction(
+                        self.connection_factory,
+                        self.organization_id,
+                        limit=1,
+                    )
+                    if remaining:
+                        totals["storage_reclamation_skipped_reason"] = (
+                            "More eligible legacy batches remain. Complete their "
+                            "logical compaction before reclaiming PostgreSQL storage."
+                        )
+                    else:
+                        self.progress.emit(
+                            "All eligible legacy batches are compacted. Verifying "
+                            "remaining source fields and available disk space before "
+                            "reclaiming PostgreSQL storage..."
+                        )
+                        storage_result = reclaim_compacted_source_storage(
+                            self.connection_factory,
+                            organization_id=self.organization_id,
+                            progress_callback=self.progress.emit,
+                            cancel_callback=lambda: (
+                                self.cancel_event.is_set()
+                                or QThread.currentThread().isInterruptionRequested()
+                            ),
+                        )
+                        totals["storage_tables_rewritten"] = (
+                            storage_result.get("tables_rewritten", [])
+                        )
+                        totals["storage_bytes_reclaimed"] = int(
+                            storage_result.get("bytes_reclaimed") or 0
+                        )
+                        totals["cancelled"] = bool(
+                            storage_result.get("cancelled")
+                        )
+                except Exception as storage_error:
+                    # Logical compaction is already committed. A failed or
+                    # unsafe physical rewrite must not misreport that work
+                    # as failed or roll it back.
+                    totals["storage_reclamation_skipped_reason"] = str(
+                        storage_error
+                    )
             self.completed.emit(totals)
         except Exception as error:
             self.failed.emit(str(error))
@@ -1027,7 +1083,13 @@ class PlayByPlayImportDialog(QDialog):
             "Only these selected batches will be compacted: "
             + ", ".join(str(value) for value in selected_ids)
             + ". Original source documents are archived and verified before "
-            "duplicate event-level copies are removed. Continue?",
+            "duplicate event-level copies are removed. If this completes all "
+            "eligible legacy batches, PostgreSQL will then run VACUUM FULL on "
+            "the affected tables to reclaim disk space. That final step locks "
+            "each entire table (including other organizations' rows), needs "
+            "temporary free disk space, and may take several minutes. Do not "
+            "run another app instance or database work during that step. "
+            "Cancellation is checked between table rewrites. Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1061,6 +1123,8 @@ class PlayByPlayImportDialog(QDialog):
 
     def _cancel_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
+            if self._archive_worker is not None:
+                self._archive_worker.cancel_event.set()
             self._archive_thread.requestInterruption()
             self.archive_status_label.setText(
                 "Cancellation requested; the current import batch will finish safely first."
