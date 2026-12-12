@@ -3052,10 +3052,14 @@ def _prepare_source_document(
 ) -> tuple[bytes | None, str | None, dict[str, Any]]:
     """Build one source archive payload per import, never one per event."""
     metadata: dict[str, Any] = {"source_type": source_type}
-    page_section_index = (
-        records[0].get("source_sections")
-        or records[0].get("source_pdf_page_sections")
-        if records else None
+    page_section_index = next(
+        (
+            record.get("source_sections")
+            or record.get("source_pdf_page_sections")
+            for record in records
+            if record.get("source_sections") or record.get("source_pdf_page_sections")
+        ),
+        None,
     )
     if supplied_content is not None:
         raw = (
@@ -3113,15 +3117,23 @@ def _prepare_source_document(
         # Store the structured interpretation beside the original page inside
         # the compressed source archive, not as oversized uncompressed JSON
         # metadata and not repeated inside every event payload.
-        if records and records[0].get("source_sections"):
+        extracted_sections = next(
+            (record.get("source_sections") for record in records
+             if record.get("source_sections")),
+            None,
+        )
+        table_inventory = next(
+            (record.get("source_table_inventory") for record in records
+             if record.get("source_table_inventory")),
+            None,
+        )
+        if extracted_sections:
             representations["extracted_sections"] = json.dumps(
-                records[0]["source_sections"], ensure_ascii=False,
-                separators=(",", ":"),
+                extracted_sections, ensure_ascii=False, separators=(",", ":"),
             )
-        if records and records[0].get("source_table_inventory"):
+        if table_inventory:
             representations["table_inventory"] = json.dumps(
-                records[0]["source_table_inventory"], ensure_ascii=False,
-                separators=(",", ":"),
+                table_inventory, ensure_ascii=False, separators=(",", ":"),
             )
         if not representations:
             return None, None, metadata
@@ -5258,6 +5270,7 @@ def backfill_legacy_source_documents(
                     # Read in bounded pages and retain only unique document-level
                     # values in memory; event-level snippets are not archive data.
                     candidate_records = []
+                    archive_context = {}
                     seen_source_content = set()
                     last_source_record_id = 0
                     while True:
@@ -5297,6 +5310,22 @@ def backfill_legacy_source_documents(
                             for payload in payloads:
                                 if not isinstance(payload, Mapping):
                                     continue
+                                # Preserve one batch-level copy of structured
+                                # extraction indexes/page metadata as well as
+                                # the original HTML/text/PDF representations.
+                                for context_field in (
+                                    "source_sections", "source_pdf_page_sections",
+                                    "source_table_inventory",
+                                    "source_document_page_count",
+                                    "source_pages_with_records",
+                                    "source_pages_without_records",
+                                ):
+                                    context_value = payload.get(context_field)
+                                    if (
+                                        context_value not in (None, "", [], {})
+                                        and context_field not in archive_context
+                                    ):
+                                        archive_context[context_field] = context_value
                                 for field in _SOURCE_DOCUMENT_FIELDS:
                                     value = payload.get(field)
                                     if value is None or value == "":
@@ -5318,6 +5347,8 @@ def backfill_legacy_source_documents(
                                     candidate_records.append({field: value})
                             last_source_record_id = candidate_id
 
+                    if archive_context:
+                        candidate_records.append(archive_context)
                     archive_content, archive_hash, archive_metadata = (
                         _prepare_source_document(candidate_records, source_type)
                     )
