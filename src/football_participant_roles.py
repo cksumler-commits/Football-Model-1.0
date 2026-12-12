@@ -22,6 +22,8 @@ ROLE_DEFINITIONS = (
     ParticipantRole("ball_carrier", "Ball Carrier", "offense"),
     ParticipantRole("receiver", "Receiver", "offense"),
     ParticipantRole("target", "Target", "offense"),
+    ParticipantRole("target_candidate", "Possible Intended Target", "offense"),
+    ParticipantRole("post_catch_carrier", "Post-Catch Ball Carrier", "offense"),
     ParticipantRole("lateral_passer", "Lateral Passer", "offense"),
     ParticipantRole("lateral_receiver", "Lateral Receiver", "offense"),
     ParticipantRole("blocker", "Blocker", "offense"),
