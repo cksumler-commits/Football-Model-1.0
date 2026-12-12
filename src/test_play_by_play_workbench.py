@@ -227,6 +227,18 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 "unclassified_headers": ["Mystery Field"],
                 "unclassified_sample_rows": [["7"]],
             }],
+        }, {
+            # Repeated per-event evidence must not add the table-wide count again.
+            "record_kind": "event",
+            "source_table_index": 2,
+            "source_field_values": {"Qtr": "1"},
+            "source_field_evidence": [{
+                "source_label": "Qtr",
+                "sample_values": ["1"],
+                "sampled_value_count": 1,
+                "observed_value_count": 3,
+                "source_table_index": 2,
+            }],
         }]
         audit = standalone._build_source_field_audit(records)
         by_label = {item["source_label"]: item for item in audit["fields"]}
