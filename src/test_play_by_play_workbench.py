@@ -3,6 +3,7 @@ import os
 import time
 import threading
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -119,13 +120,13 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 return FakeCursor()
 
         with (
-            unittest.mock.patch.object(
+            mock.patch.object(
                 standalone, "_load_game_participants", return_value=[]
             ),
-            unittest.mock.patch.object(
+            mock.patch.object(
                 standalone, "_load_game_team_context", return_value=[]
             ),
-            unittest.mock.patch.object(
+            mock.patch.object(
                 standalone, "stage_reviewed_pbp_preview", return_value=123
             ) as stage_preview,
         ):
