@@ -1179,7 +1179,7 @@ class PlayByPlayImportDialog(QDialog):
                 f"unclassified tables {coverage.get('unclassified_table_count', 0)}."
             )
             coverage_summary += (
-                f" Play-row coverage: "
+                f" Recognized PBP rows: "
                 f"{'complete' if coverage.get('record_coverage_complete') else 'partial'}; "
                 f"full-page coverage: "
                 f"{'complete' if coverage.get('page_section_coverage_complete') else 'partial'}."
