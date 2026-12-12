@@ -2623,9 +2623,10 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         source_url = "https://example.edu/sports/football/stats/2026/game/boxscore"
         report = parse_website_html_with_report(html, source_url=source_url)
         self.assertEqual(report["provider"]["provider_family"], "sidearm")
+        self.assertEqual(report["table_inventory"][0]["section_type"], "play_by_play")
         records = parse_website_html(html, source_url=source_url)
         self.assertTrue(records)
-        self.assertTrue(records[0].get("source_sections"))
+        self.assertTrue(records[0].get("source_table_inventory"))
 
         batch_id = create_import_batch(
             get_connection,
@@ -2658,7 +2659,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 stored_sections = dict(cursor.fetchall())
         self.assertEqual(len(reconciliation_ids), 1, reconciliation_ids)
-        self.assertEqual(stored_sections, {"play_by_play": 1})
+        self.assertEqual(stored_sections, {})
 
         apply_reconciliation_decision(
             get_connection,
