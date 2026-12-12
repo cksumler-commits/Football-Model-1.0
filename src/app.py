@@ -6360,35 +6360,92 @@ class FootballApp(QMainWindow):
             QMessageBox.warning(
                 self,
                 "No Game Selected",
-                "Select a game before importing play-by-play.",
+                "Select a game before opening the PBP workbench.",
             )
             return
 
-        try:
-            dialog = PlayByPlayImportDialog(
+        user_id = self.current_user.get("user_id") or self.current_user.get("id")
+        workbench_dialog = QDialog(self)
+        workbench_dialog.setWindowTitle("Football Model — Play-by-Play Workbench")
+        workbench_dialog.resize(1500, 940)
+        workbench_layout = QVBoxLayout(workbench_dialog)
+        workbench = PbpWorkbenchWidget()
+        workbench.set_import_enabled(
+            True,
+            "Stage the reviewed source records for the selected game. "
+            "This creates a review batch; it does not apply plays or statistics.",
+        )
+        workbench.import_button.setText("Stage Reviewed Data for Reconciliation")
+        workbench_layout.addWidget(workbench)
+
+        stage_state = {"batch_id": None, "thread": None, "worker": None}
+
+        def start_staging(payload):
+            if stage_state["thread"] is not None:
+                return
+            workbench.import_button.setEnabled(False)
+            workbench.extract_button.setEnabled(False)
+            workbench.status.setText(
+                "Staging reviewed source records for reconciliation…"
+            )
+            thread = QThread(workbench_dialog)
+            worker = _PbpWorkbenchStageWorker(
+                self.organization_id, game_id, payload, user_id
+            )
+            worker.moveToThread(thread)
+            thread.started.connect(worker.run)
+
+            def staged(batch_id):
+                stage_state["batch_id"] = batch_id
+                workbench.status.setText(
+                    f"Source staged as import batch #{batch_id}; opening reconciliation."
+                )
+                workbench_dialog.accept()
+
+            def failed(message):
+                workbench.status.setText("Staging failed; no reconciliation was opened.")
+                workbench.import_button.setEnabled(True)
+                workbench.extract_button.setEnabled(True)
+                QMessageBox.critical(
+                    workbench_dialog, "PBP Staging Error",
+                    f"The reviewed source could not be staged.\n\n{message}",
+                )
+
+            worker.completed.connect(staged)
+            worker.failed.connect(failed)
+            worker.completed.connect(thread.quit)
+            worker.failed.connect(thread.quit)
+            thread.finished.connect(worker.deleteLater)
+            thread.finished.connect(thread.deleteLater)
+            stage_state["thread"] = thread
+            stage_state["worker"] = worker
+            thread.finished.connect(lambda: stage_state.update(thread=None, worker=None))
+            thread.start()
+
+        workbench.import_requested.connect(start_staging)
+        workbench_dialog.exec()
+
+        # If staging began, let the worker finish before the parent UI continues.
+        thread = stage_state.get("thread")
+        if thread is not None and thread.isRunning():
+            thread.wait()
+        batch_id = stage_state.get("batch_id")
+        if batch_id is not None:
+            review_dialog = PlayByPlayImportDialog(
                 self.organization_id,
                 game_id,
                 get_connection,
                 self,
-                user_id=(
-                    self.current_user.get("user_id")
-                    or self.current_user.get("id")
-                ),
+                user_id=user_id,
+                initial_batch_id=batch_id,
             )
-            dialog.exec()
+            review_dialog.exec()
             self.load_game()
             self.update_game_analytics()
             if hasattr(self, "players_page") and hasattr(self.players_page, "refresh_all"):
                 self.players_page.refresh_all()
             if hasattr(self, "team_statistics_page") and hasattr(self.team_statistics_page, "refresh_all"):
                 self.team_statistics_page.refresh_all()
-        except Exception as error:
-            traceback.print_exc()
-            QMessageBox.critical(
-                self,
-                "Play-by-Play Import Error",
-                f"Could not open the import workflow.\\n\\n{error}",
-            )
 
 
     def manage_game_participation(self):
