@@ -321,6 +321,7 @@ class PbpWorkbenchWidget(QWidget):
             "GAME / SOURCE OVERVIEW\n\n"
             f"Source type: {self.source_kind}\n"
             f"Records extracted: {len(self.records)}\n"
+            f"Source context records: {sum(1 for record in self.records if record.get('record_kind') == 'source_page_context')}\n"
             f"Records normalized: {len(self.events)}\n"
             f"Normalization errors: {len(self.normalization_errors)}\n\n"
             "EVENT CLASSIFICATION\n" +
@@ -407,7 +408,26 @@ class PbpWorkbenchWidget(QWidget):
         self.detail.setText(json.dumps(event, indent=2, ensure_ascii=False, default=str))
 
     def _drive_summary(self):
-        # Drive boundaries are not safely inferable from every PBP feed yet.
+        # Only display drive charts explicitly supplied by the source. Do not
+        # manufacture drive boundaries from sequence gaps or turnover words.
+        source_sections = []
+        source_rows = []
+        for record in self.records:
+            for section in record.get("source_sections") or []:
+                if section.get("section_type") != "drive_summary":
+                    continue
+                source_sections.append(section)
+                headers = section.get("headers") or []
+                for row in section.get("rows") or []:
+                    values = row.get("values") if isinstance(row, dict) else row
+                    values = values or []
+                    pairs = [
+                        f"{headers[index]}: {value}" if index < len(headers) and headers[index]
+                        else str(value)
+                        for index, value in enumerate(values)
+                        if value not in (None, "")
+                    ]
+                    source_rows.append(" | ".join(pairs) or str(row))
         explicit = [event for event in self.events
                     if event.get("source_record", {}).get("drive_context")]
         unresolved = [event for event in self.events
@@ -419,18 +439,26 @@ class PbpWorkbenchWidget(QWidget):
         lines = [
             "DRIVE / POSSESSION VIEW",
             "",
-            f"Records carrying explicit source drive context: {len(explicit)}",
-            f"Possible possession changes awaiting evidence: {len(unresolved)}",
+            f"Source drive-chart sections: {len(source_sections)}",
+            f"Rows in source drive charts: {len(source_rows)}",
+            f"Records carrying explicit drive context: {len(explicit)}",
+            f"Possible possession changes awaiting sequence/team evidence: {len(unresolved)}",
             "",
-            "No drive boundaries or new possession are invented from play keywords.",
+            "SOURCE DRIVE-CHART EVIDENCE",
         ]
+        lines.extend(source_rows or ["No structured source drive-chart rows were extracted."])
+        lines.extend(["", "UNRESOLVED POSSESSION SIGNALS"])
         for event in unresolved[:30]:
             lines.append(
                 f"#{event.get('source_order')} · Q{event.get('quarter') or '?'} "
                 f"{event.get('clock') or '--:--'} · {event.get('description')}"
             )
-        return "\n".join(lines)
-
+        lines.extend([
+            "",
+            "A source drive chart is displayed as reported evidence, not treated as verified team possession.",
+            "No drive boundaries or new possession are invented from play keywords.",
+        ])
+        return "\\n".join(lines)
     def _participant_summary(self):
         role_fields = {
             "passer": "passer", "rusher": "ball_carrier",
