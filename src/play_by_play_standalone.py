@@ -16,7 +16,7 @@ from copy import deepcopy
 from collections import Counter
 from pathlib import Path
 
-from error_reporting import install_exception_reporting, record_exception, show_exception_dialog
+from error_reporting import error_log_path, install_exception_reporting, record_exception, show_exception_dialog
 
 install_exception_reporting("Standalone PBP Workbench")
 
@@ -198,6 +198,9 @@ class PbpWorkbenchWidget(QWidget):
             "Review first: source evidence is preserved; nothing enters Football Model until explicit approval."
         ))
         footer.addStretch()
+        self.copy_error_log_button = QPushButton("Copy Error Log")
+        self.copy_error_log_button.clicked.connect(self._copy_error_log)
+        footer.addWidget(self.copy_error_log_button)
         self.import_button = QPushButton("Connect / Import to Football Model")
         self.import_button.setEnabled(False)
         self.import_button.clicked.connect(self._request_import)
@@ -302,6 +305,25 @@ class PbpWorkbenchWidget(QWidget):
     def set_game_context(self, context):
         """Display the selected host-game context without coupling the widget to the database."""
         self.game_context_label.setText(str(context or "No game context supplied"))
+
+    def _copy_error_log(self):
+        path = error_log_path()
+        try:
+            contents = path.read_text(encoding="utf-8") if path.exists() else ""
+        except OSError as error:
+            QMessageBox.warning(self, "Could not read error log", str(error))
+            return
+        if not contents:
+            QMessageBox.information(
+                self, "No errors logged",
+                "No application errors have been recorded yet.\n\nLog location:\n" + str(path),
+            )
+            return
+        QApplication.clipboard().setText(contents)
+        QMessageBox.information(
+            self, "Error log copied",
+            "The full error log was copied to your clipboard.\n\n" + str(path),
+        )
 
     def pages_changed(self, index):
         if 0 <= index < self.stack.count():
@@ -1103,7 +1125,7 @@ def main():
     install_exception_reporting("Standalone PBP Workbench")
     app = QApplication(sys.argv)
     window = QMainWindow()
-    window.setWindowTitle("Football Model — Play-by-Play Workbench")
+    window.setWindowTitle("Standalone PBP Testing Workbench")
     window.resize(1440, 900)
     window.setCentralWidget(PbpWorkbenchWidget())
     window.show()
