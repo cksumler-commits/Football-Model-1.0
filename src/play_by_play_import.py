@@ -1524,29 +1524,76 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         raise ValueError("The supplied webpage contains no readable text.")
 
     if source_sections:
-        # A box score may publish scoring/team/player/drive summaries without
-        # publishing chronological PBP. Do not turn every stat row into a
-        # fake play merely because the page contains readable text.
-        records = [{
-            "description": "Website statistical sections were extracted; no chronological play-by-play table was recognized.",
-            "source_text": source_text,
-            "source_sequence": "1",
-            "event_type": EVENT_UNKNOWN,
-            "record_kind": "source_page_context",
-            "extraction_status": "statistical_sections_only",
-        }]
-        report = {
-            "records": records,
-            "source_line_count": len([line for line in source_text.splitlines() if line.strip()]),
-            "covered_line_count": 0,
-            "ignored_lines": [],
-            "unclassified_record_count": 1,
-            "coverage_complete": False,
-            "record_coverage_complete": False,
-            "page_section_coverage_complete": False,
-            "source_retained": True,
-            "extraction_mode": "html_statistical_sections_without_pbp",
-        }
+        # Many SIDEARM pages publish statistics in semantic HTML tables but
+        # render chronological PBP in separate div/list content. Parse that
+        # explicitly marked section independently so the presence of stat
+        # tables cannot suppress the actual plays or turn stat rows into plays.
+        source_lines = source_text.splitlines()
+        heading_matches = [
+            match for match in re.finditer(
+                r"(?im)^\\s*(?:play[- ]by[- ]play)\\s*$", source_text
+            )
+        ]
+        pbp_report = None
+        if heading_matches:
+            pbp_text = source_text[heading_matches[-1].end():].strip()
+            if pbp_text:
+                candidate_report = parse_clipboard_text_with_report(
+                    pbp_text, cancel_callback=cancel_callback
+                )
+                candidates = []
+                for record in candidate_report.get("records") or []:
+                    if record.get("record_kind") == "source_page_context":
+                        continue
+                    normalized = normalize_event(record)
+                    description = _clean(record.get("description"))
+                    has_down_distance = (
+                        record.get("down") not in (None, "")
+                        and record.get("distance") not in (None, "")
+                    )
+                    has_action = bool(re.search(
+                        r"\\b(?:rush|rushed|run|ran|pass|passed|punt|punted|kickoff|"
+                        r"field goal|return|returned|sack|scramble|kneel|spike|"
+                        r"intercept|interception|fumble|recovered|penalty|timeout|"
+                        r"touchdown|no play|quarter|half|end of game)\\b",
+                        description, re.I,
+                    ))
+                    if has_down_distance or normalized.event_type != EVENT_UNKNOWN or has_action:
+                        candidates.append(record)
+                if candidates:
+                    pbp_report = dict(candidate_report)
+                    pbp_report["records"] = candidates
+
+        if pbp_report is not None:
+            report = pbp_report
+            report["extraction_mode"] = "html_visible_pbp_with_structured_sections"
+            report["source_sections"] = source_sections
+            report["table_inventory"] = table_inventory
+            report["non_play_sections_extracted"] = len(source_sections)
+            report["page_section_coverage_complete"] = True
+        else:
+            # Statistical-only pages remain useful input; do not manufacture
+            # chronological plays from scoring or box-score table rows.
+            records = [{
+                "description": "Structured website sections extracted; no chronological play-by-play section was recognized.",
+                "source_text": source_text,
+                "source_sequence": "1",
+                "event_type": EVENT_UNKNOWN,
+                "record_kind": "source_page_context",
+                "extraction_status": "statistical_sections_only",
+            }]
+            report = {
+                "records": records,
+                "source_line_count": len([line for line in source_lines if line.strip()]),
+                "covered_line_count": 0,
+                "ignored_lines": [],
+                "unclassified_record_count": 1,
+                "coverage_complete": False,
+                "record_coverage_complete": False,
+                "page_section_coverage_complete": False,
+                "source_retained": True,
+                "extraction_mode": "html_statistical_sections_without_pbp",
+            }
     else:
         report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
     report["source_text"] = source_text
