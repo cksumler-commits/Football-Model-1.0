@@ -66,6 +66,16 @@ def _normalized_label(value):
     return " ".join(str(value or "").casefold().split()).strip()
 
 
+def _stat_header_signature(headers):
+    """Stable ordered signature of a source stat table's normalized headers."""
+    parts = [
+        _normalized_label(value)
+        for value in (headers or [])
+        if _normalized_label(value)
+    ]
+    return "|".join(parts)[:500]
+
+
 def _source_provider_context(records):
     """Collect provider/layout identity without assuming one provider per domain."""
     for record in records or []:
@@ -639,6 +649,7 @@ def interpret_pbp_source_stats(
             })
             continue
 
+        header_signature = _stat_header_signature(item["nearby_headers"])
         structural_context = {
             "record_type": "source_stat_observation",
             "source_kind": PBP_INTELLIGENCE_CONTEXT,
@@ -647,6 +658,7 @@ def interpret_pbp_source_stats(
             **provider_context,
             "stat_scope": scope,
             "stat_group": group,
+            "header_signature": header_signature,
             "source_table_index": item.get("source_table_index"),
         }
         try:
@@ -759,6 +771,7 @@ def interpret_pbp_source_stats(
                 "stat_group": item.get("stat_group"),
                 "provider_family": provider_context["provider_family"],
                 "extraction_mode": provider_context["extraction_mode"],
+                "header_signature": _stat_header_signature(item["nearby_headers"]),
                 "captured_at": datetime.now(timezone.utc).isoformat(),
             })
             evidence_metadata.append({
@@ -771,6 +784,7 @@ def interpret_pbp_source_stats(
                 "record_type": "source_stat_observation",
                 "provider_family": provider_context["provider_family"],
                 "extraction_mode": provider_context["extraction_mode"],
+                "header_signature": _stat_header_signature(item["nearby_headers"]),
             })
     submit_evidence = getattr(intelligence, "submit_import_evidence", None)
     if callable(submit_evidence):
