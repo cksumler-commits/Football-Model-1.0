@@ -757,10 +757,35 @@ class PlayByPlayImportDialog(QDialog):
             for widget in (
                 self.source_selector, self.url_input, self.clipboard_input,
                 self.pdf_label, self.pdf_button, self.parse_button,
-                self.cancel_import_button, self.review_intelligence_button,
-                self.extraction_report_label,
+                self.cancel_import_button, self.extraction_report_label,
             ):
                 widget.hide()
+            try:
+                with self.get_connection() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT source_metadata
+                            FROM play_import_batches
+                            WHERE id = %s AND organization_id = %s
+                              AND game_id = %s
+                            """,
+                            (self.batch_id, self.organization_id, self.game_id),
+                        )
+                        batch_row = cursor.fetchone()
+                if batch_row:
+                    batch_metadata = batch_row[0] or {}
+                    self.source_intelligence_metadata = (
+                        batch_metadata.get("source_intelligence") or {}
+                    )
+            except Exception as error:
+                QMessageBox.warning(
+                    self, "Source Intelligence",
+                    f"Could not load staged source-intelligence metadata.\\n\\n{error}",
+                )
+            self.review_intelligence_button.setEnabled(
+                bool(self.source_intelligence_metadata)
+            )
             self.batch_label.setText(f"Staged workbench import #{self.batch_id}")
             self.refresh_review()
 
