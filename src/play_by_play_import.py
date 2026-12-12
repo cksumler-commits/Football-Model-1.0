@@ -2875,9 +2875,17 @@ def _infer_participant_role(
     # to contain a later return. Require an actor-specific recovery/pick marker
     # immediately before this mention. This is sentence reading, not a global
     # keyword bag.
-    if (
-        "return" in suffix
-        and re.search(r"\\b(?:recovered by|intercepted by|interception by)\\b", prefix)
+    jersey_match = re.search(r"#(\\d{1,2})", description[start:end])
+    prior_recovery_for_same_player = bool(
+        jersey_match and re.search(
+            r"\\b(?:recovered by|intercepted by|interception by)\\b"
+            r"[^#]{0,80}#" + re.escape(jersey_match.group(1)) + r"\\b",
+            description[max(0, start - 220):start], re.I,
+        )
+    )
+    if "return" in suffix and (
+        _has_pbp_action_term("interception", prefix)
+        or prior_recovery_for_same_player
     ):
         return "defensive_returner", "defense"
     if "lateral to" in prefix:
