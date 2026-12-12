@@ -1001,6 +1001,35 @@ def parse_website_html(html: str, cancel_callback=None, source_url: str | None =
     )
 
 
+def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
+    """Identify a PDF page's primary game-book section without guessing plays."""
+    text = _clean(page_text)
+    lower = text.casefold()
+    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play|game play by play)\s*$", lower):
+        return "play_by_play", None
+    if re.search(r"(?m)^\s*(?:scoring summary|scoring plays|score by quarter)\s*$", lower):
+        return "scoring_summary", "scoring"
+    if re.search(r"(?m)^\s*(?:team statistics|team stats)\s*$", lower):
+        return "team_statistics", None
+    if re.search(r"(?m)^\s*(?:drive chart|all drives|drive summary)\s*$", lower):
+        return "drive_summary", None
+    if re.search(r"(?m)^\s*(?:participation|players who participated)\s*$", lower):
+        return "participation", None
+    if re.search(r"(?m)^\s*(?:roster|team roster)\s*$", lower):
+        return "roster", None
+    stat_group = _classify_website_stat_group(text)
+    if stat_group:
+        return "player_statistics", stat_group
+    # Clemson-style game books often use compact rows such as:
+    # "1-10 CLE37 (01:47) ..." without a repeated PBP heading on each page.
+    if re.search(r"(?m)^\s*[1-4]\s*[-–]\s*\d{1,2}\s+[A-Z]{2,5}\d{1,2}\b", text):
+        return "play_by_play", None
+    if re.search(r"(?m)^\s*(?:Q[1-4]|[1-4](?:st|nd|rd|th) quarter)\b", text, re.I):
+        if re.search(r"\b(?:rush|pass|punt|kickoff|sack|incomplete|touchdown)\b", lower):
+            return "play_by_play", None
+    return "unknown", None
+
+
 def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
@@ -1048,32 +1077,45 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 continue
 
             page_texts.append((page_number, page_text))
-            try:
-                report = parse_clipboard_text_with_report(
-                    page_text, cancel_callback=cancel_callback
-                )
-            except ValueError:
-                # A readable PDF page can contain a title, box score, or
-                # administrative note without containing any play rows.
-                report = {"records": []}
-            page_records = report["records"]
-            if page_records:
-                pages_with_play_rows.append(page_number)
-            else:
-                # A readable page with no recognized play row is still part
-                # of the imported source. Stage it as an unknown review item
-                # rather than silently dropping it or inventing a play.
+            page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
+            if page_section_type not in {"unknown", "play_by_play"}:
+                # A box-score/statistics page is source evidence, not a stream
+                # of individual plays. Keep it as one typed page context.
                 page_records = [{
-                    "description": _clean(page_text)[:1200] or f"Readable PDF page {page_number}",
+                    "description": f"PDF {page_section_type.replace('_', ' ')} section on page {page_number}.",
                     "source_text": page_text,
                     "source_sequence": str(len(records) + 1),
                     "event_type": EVENT_UNKNOWN,
                     "record_kind": "source_page_context",
-                    "extraction_status": "readable_unclassified_page",
+                    "extraction_status": "typed_statistical_page",
+                    "source_section_type": page_section_type,
+                    "source_stat_group": page_stat_group,
                 }]
+            else:
+                try:
+                    report = parse_clipboard_text_with_report(
+                        page_text, cancel_callback=cancel_callback
+                    )
+                except ValueError:
+                    # A readable page can contain a title or administrative note.
+                    report = {"records": []}
+                page_records = report["records"]
+                if page_records:
+                    pages_with_play_rows.append(page_number)
+                else:
+                    page_records = [{
+                        "description": _clean(page_text)[:1200] or f"Readable PDF page {page_number}",
+                        "source_text": page_text,
+                        "source_sequence": str(len(records) + 1),
+                        "event_type": EVENT_UNKNOWN,
+                        "record_kind": "source_page_context",
+                        "extraction_status": "readable_unclassified_page",
+                    }]
             for record in page_records:
                 _check_import_cancelled(cancel_callback)
                 record["source_page"] = page_number
+                record.setdefault("source_section_type", page_section_type)
+                record.setdefault("source_stat_group", page_stat_group)
                 record["source_extraction_mode"] = page_extraction_mode
                 record["source_page_text"] = page_text
                 record["source_document_text"] = page_text
@@ -1099,6 +1141,17 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         f"--- Page {page_number} ---\n{page_text}"
         for page_number, page_text in page_texts
     )
+    pdf_sections = [
+        {
+            "source_page": record.get("source_page"),
+            "section_type": record.get("source_section_type", "play_by_play"),
+            "stat_group": record.get("source_stat_group"),
+            "record_kind": record.get("record_kind"),
+        }
+        for record in records
+        if record.get("record_kind") == "source_page_context"
+        or record.get("source_section_type") == "play_by_play"
+    ]
     pages_with_records = sorted(set(pages_with_play_rows))
     pages_without_records = sorted(
         page_number for page_number, _page_text in page_texts
@@ -1119,6 +1172,8 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
     }
+    if records and pdf_sections:
+        records[0]["source_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
