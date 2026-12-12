@@ -1,8 +1,10 @@
 
 import traceback
 
+import hashlib
 import json
 import re
+import zlib
 from pathlib import Path
 from uuid import uuid4
 
@@ -44,6 +46,84 @@ from roster_field_normalization import (
     parse_weight_lbs,
     standard_roster_field_for_label,
 )
+
+def _archive_roster_source_document(cur, organization_id, provenance, fallback_source_type, cache):
+    """Store original clipboard/PDF source once and return its archive id."""
+    provenance = provenance if isinstance(provenance, dict) else {}
+    metadata = provenance.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    source_type = str(provenance.get("source_type") or fallback_source_type or "other")
+    source_id = provenance.get("source_id")
+    source_cache_key = ("source_id", source_id)
+    if source_id is not None and source_cache_key in cache:
+        return cache[source_cache_key]
+    raw = None
+    capture_method = None
+    clipboard = metadata.get("original_clipboard")
+    if clipboard:
+        raw = str(clipboard).encode("utf-8")
+        capture_method = "original_clipboard_text"
+    else:
+        source_path = provenance.get("source_path") or metadata.get("source_path")
+        if source_type.casefold() == "pdf" and source_path:
+            try:
+                path = Path(str(source_path))
+                if path.is_file():
+                    raw = path.read_bytes()
+                    capture_method = "original_file_bytes"
+            except (OSError, ValueError):
+                raw = None
+    if not raw:
+        return None
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest in cache:
+        document_id = cache[digest]
+        if source_id is not None:
+            cache[source_cache_key] = document_id
+        return document_id
+    compressed = zlib.compress(raw, level=9)
+    cur.execute(
+        """
+        INSERT INTO source_documents (
+            organization_id, source_type, content_sha256, content_encoding,
+            content_bytes, original_size_bytes, compressed_size_bytes,
+            source_metadata
+        )
+        VALUES (%s, %s, %s, 'zlib', %s, %s, %s, %s::jsonb)
+        ON CONFLICT (organization_id, content_sha256)
+        DO UPDATE SET
+            content_bytes = EXCLUDED.content_bytes,
+            original_size_bytes = EXCLUDED.original_size_bytes,
+            compressed_size_bytes = EXCLUDED.compressed_size_bytes,
+            last_seen_at = CURRENT_TIMESTAMP,
+            expires_at = GREATEST(
+                source_documents.expires_at,
+                CURRENT_TIMESTAMP + INTERVAL '1 year'
+            ),
+            deleted_at = NULL,
+            intelligence_status = 'pending'
+        RETURNING id
+        """,
+        (
+            organization_id, source_type, digest, compressed, len(raw),
+            len(compressed),
+            json.dumps({
+                "capture_method": capture_method,
+                "source_reference": (
+                    provenance.get("source_url")
+                    or provenance.get("source_path")
+                    or provenance.get("source_reference")
+                ),
+            }, ensure_ascii=False),
+        ),
+    )
+    document_id = cur.fetchone()[0]
+    cache[digest] = document_id
+    if source_id is not None:
+        cache[source_cache_key] = document_id
+    return document_id
+
 
 def _is_source_metadata_field(display_name):
     """Hide importer provenance from ordinary roster/player workspaces."""
@@ -412,6 +492,7 @@ class RosterMembershipManagementDialog(QDialog):
                         source_record_id TEXT,
                         source_page INTEGER,
                         source_metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+                        source_document_id BIGINT REFERENCES source_documents(id) ON DELETE SET NULL,
                         import_batch_id UUID,
                         imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )
@@ -419,6 +500,11 @@ class RosterMembershipManagementDialog(QDialog):
                 cur.execute("""
                     ALTER TABLE roster_membership_import_sources
                     ADD COLUMN IF NOT EXISTS import_batch_id UUID
+                """)
+                cur.execute("""
+                    ALTER TABLE roster_membership_import_sources
+                    ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+                    REFERENCES source_documents(id) ON DELETE SET NULL
                 """)
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS roster_staff_import_sources (
@@ -438,6 +524,11 @@ class RosterMembershipManagementDialog(QDialog):
                 cur.execute("""
                     ALTER TABLE roster_staff_import_sources
                     ADD COLUMN IF NOT EXISTS import_batch_id UUID
+                """)
+                cur.execute("""
+                    ALTER TABLE roster_staff_import_sources
+                    ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+                    REFERENCES source_documents(id) ON DELETE SET NULL
                 """)
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS organization_roster_custom_fields (
@@ -2251,7 +2342,6 @@ class RosterMembershipManagementDialog(QDialog):
                     "pipeline_type": "PDF reconstruction",
                     "source_path": str(pdf_path),
                     "pdf_diagnostics": import_result.get("pdf_diagnostics", {}),
-                    "pdf_analysis": analysis,
                 },
             )
             if target_dialog is not None:
@@ -2404,6 +2494,7 @@ class RosterMembershipManagementDialog(QDialog):
             for record in (records or [])
         ]
         import_batch_id = str(uuid4())
+        source_document_cache = {}
         counts = {
             "imported": 0,
             "already_present": 0,
@@ -2460,6 +2551,7 @@ class RosterMembershipManagementDialog(QDialog):
                         source_record_id TEXT,
                         source_page INTEGER,
                         source_metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
+                        source_document_id BIGINT REFERENCES source_documents(id) ON DELETE SET NULL,
                         imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
@@ -2468,9 +2560,30 @@ class RosterMembershipManagementDialog(QDialog):
                     ADD COLUMN IF NOT EXISTS import_batch_id UUID
                 """)
                 cur.execute("""
+                    ALTER TABLE roster_membership_import_sources
+                    ADD COLUMN IF NOT EXISTS source_document_id BIGINT
+                    REFERENCES source_documents(id) ON DELETE SET NULL
+                """)
+                cur.execute("""
                     CREATE INDEX IF NOT EXISTS idx_roster_membership_import_sources_membership
                     ON roster_membership_import_sources (organization_id, roster_id, membership_id)
                 """)
+
+                # Archive each original clipboard/PDF source before
+                # filtering nameless or ambiguous player rows. This keeps the
+                # source even when individual records need follow-up review.
+                for source_record in records:
+                    fallback_type = str(
+                        source_record.get("active_import_source_type") or source_type
+                    )
+                    for provenance in (source_record.get("source_provenance") or []):
+                        _archive_roster_source_document(
+                            cur,
+                            self.organization_id,
+                            provenance,
+                            fallback_type,
+                            source_document_cache,
+                        )
 
                 duplicate_name_counts = {}
                 for candidate in records:
@@ -2601,6 +2714,10 @@ class RosterMembershipManagementDialog(QDialog):
                             metadata = provenance.get("metadata") or {}
                             if not isinstance(metadata, dict):
                                 metadata = {"raw_metadata": str(metadata)}
+                            source_document_id = _archive_roster_source_document(
+                                cur, self.organization_id, provenance,
+                                record_source_type, source_document_cache,
+                            )
                             metadata = {
                                 **metadata,
                                 "record_source_values": record.get("source_values") or {},
@@ -2620,8 +2737,8 @@ class RosterMembershipManagementDialog(QDialog):
                                 INSERT INTO roster_staff_import_sources (
                                     organization_id, roster_id, staff_membership_id,
                                     source_id, source_type, source_reference,
-                                    source_record_id, source_metadata, import_batch_id
-                                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s)
+                                    source_record_id, source_metadata, source_document_id, import_batch_id
+                                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s, %s)
                                 """,
                                 (
                                     self.organization_id, self.roster_id, staff_membership_id,
@@ -2629,7 +2746,11 @@ class RosterMembershipManagementDialog(QDialog):
                                     str(provenance.get("source_type") or record_source_type),
                                     str(reference or record_source_reference) if (reference or record_source_reference) else None,
                                     str(record.get("source_record_id") or "") or None,
-                                    json.dumps(metadata, ensure_ascii=False, default=str),
+                                    json.dumps({
+                                        key: value for key, value in metadata.items()
+                                        if key not in {"original_clipboard", "pdf_analysis"}
+                                    }, ensure_ascii=False, default=str),
+                                    source_document_id,
                                     import_batch_id,
                                 ),
                             )
@@ -2927,6 +3048,10 @@ class RosterMembershipManagementDialog(QDialog):
                         source_metadata = provenance.get("metadata") or {}
                         if not isinstance(source_metadata, dict):
                             source_metadata = {"raw_metadata": str(source_metadata)}
+                        source_document_id = _archive_roster_source_document(
+                            cur, self.organization_id, provenance,
+                            record_source_type, source_document_cache,
+                        )
                         source_metadata = {
                             **source_metadata,
                             "record_source_values": record.get("source_values") or {},
@@ -2948,9 +3073,9 @@ class RosterMembershipManagementDialog(QDialog):
                             INSERT INTO roster_membership_import_sources (
                                 organization_id, roster_id, membership_id,
                                 source_id, source_type, source_reference,
-                                source_record_id, source_page, source_metadata, import_batch_id
+                                source_record_id, source_page, source_metadata, source_document_id, import_batch_id
                             )
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s, %s)
                             """,
                             (
                                 self.organization_id,
@@ -2961,7 +3086,11 @@ class RosterMembershipManagementDialog(QDialog):
                                 str(record_reference or record_source_reference) if (record_reference or record_source_reference) else None,
                                 source_record_id,
                                 source_page,
-                                json.dumps(source_metadata, ensure_ascii=False, default=str),
+                                json.dumps({
+                                    key: value for key, value in source_metadata.items()
+                                    if key not in {"original_clipboard", "pdf_analysis"}
+                                }, ensure_ascii=False, default=str),
+                                source_document_id,
                                 import_batch_id,
                             ),
                         )
@@ -3019,6 +3148,39 @@ class RosterMembershipManagementDialog(QDialog):
                     )
                     if is_new_membership:
                         counts["imported"] += 1
+
+            # The source bytes are eligible for one-year cleanup only when
+            # every named roster candidate was persisted with its source
+            # values and field-level evidence. Ambiguous or nameless records
+            # keep the original document protected for follow-up.
+            if counts["missing_name"] == 0 and counts["ambiguous"] == 0:
+                cur.execute(
+                    """
+                    UPDATE source_documents sd
+                    SET intelligence_status = 'preserved'
+                    WHERE sd.organization_id = %s
+                      AND sd.intelligence_status = 'pending'
+                      AND sd.deleted_at IS NULL
+                      AND sd.id IN (
+                          SELECT source_document_id
+                          FROM roster_membership_import_sources
+                          WHERE organization_id = %s
+                            AND import_batch_id = %s
+                            AND source_document_id IS NOT NULL
+                          UNION
+                          SELECT source_document_id
+                          FROM roster_staff_import_sources
+                          WHERE organization_id = %s
+                            AND import_batch_id = %s
+                            AND source_document_id IS NOT NULL
+                      )
+                    """,
+                    (
+                        self.organization_id,
+                        self.organization_id, import_batch_id,
+                        self.organization_id, import_batch_id,
+                    ),
+                )
 
         return counts
 

@@ -725,7 +725,20 @@ class RosterImportDialog(QDialog):
         for record_index, source_record in enumerate(records or []):
             record = deepcopy(source_record)
             provenance = list(record.get("source_provenance") or [])
-            provenance.append(deepcopy(source_entry))
+            record_source_entry = {
+                key: deepcopy(value)
+                for key, value in source_entry.items()
+                if key != "metadata"
+            }
+            if record_index == 0:
+                record_source_entry["metadata"] = deepcopy(metadata)
+            else:
+                record_source_entry["metadata"] = {
+                    key: deepcopy(value)
+                    for key, value in metadata.items()
+                    if key != "original_clipboard"
+                }
+            provenance.append(record_source_entry)
             record["source_provenance"] = provenance
             record["active_import_source_id"] = source_id
             record["active_import_source_record_index"] = record_index
@@ -1162,8 +1175,39 @@ class RosterImportDialog(QDialog):
             )
 
     def get_import_records(self):
-        """Return mapped records with their source provenance intact."""
-        return deepcopy(self.records)
+        """Return mapped records with one copy of each original source attached."""
+        records = deepcopy(self.records)
+        # A coach may remove the first row from the preview. Reattach each
+        # source-level clipboard payload to the first surviving record from
+        # that source so archival does not depend on a particular player row.
+        for source in self.import_sources:
+            source_id = source.get("source_id")
+            metadata = source.get("metadata") or {}
+            original_clipboard = metadata.get("original_clipboard")
+            if source_id is None or not original_clipboard:
+                continue
+            target = next(
+                (
+                    record for record in records
+                    if record.get("active_import_source_id") == source_id
+                ),
+                None,
+            )
+            if target is None:
+                continue
+            provenance = target.setdefault("source_provenance", [])
+            source_entry = next(
+                (
+                    item for item in provenance
+                    if item.get("source_id") == source_id
+                ),
+                None,
+            )
+            if source_entry is not None:
+                source_entry.setdefault("metadata", {})[
+                    "original_clipboard"
+                ] = original_clipboard
+        return records
 
     # --------------------------------------------------
     # Column Discovery Helpers

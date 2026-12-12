@@ -24,7 +24,12 @@ from play_by_play_import import (
     _source_names_compatible,
     _merge_website_record_sets,
     _extract_action_sequence,
+    _persist_play_action_sequence,
     _resolve_candidate_team_context,
+    _event_payload,
+    _prepare_source_document,
+    _strip_source_document_fields,
+    decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 
@@ -99,6 +104,82 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(values["sacks"], 1)
         self.assertEqual(values["sack_yards"], 7)
         self.assertNotIn("sack_yards_lost", values)
+
+    def test_document_source_is_archived_once_not_copied_into_event_payloads(self):
+        html = "<html><body>provider play-by-play source</body></html>"
+        records = [
+            {
+                "description": "QB rush for 4 yards",
+                "source_text": "QB rush for 4 yards",
+                "source_html": html,
+                "source_document_text": "provider play-by-play source",
+                "source_line_start": 4,
+            },
+            {
+                "description": "Pass incomplete",
+                "source_text": "Pass incomplete",
+                "source_html": html,
+                "source_document_text": "provider play-by-play source",
+                "source_line_start": 5,
+            },
+        ]
+        content, fingerprint, metadata = _prepare_source_document(records, "website")
+        self.assertIsNotNone(content)
+        self.assertEqual(len(fingerprint), 64)
+        self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
+        self.assertEqual(content.count(html.encode("utf-8")), 1)
+        repeated_content, repeated_fingerprint, repeated_metadata = (
+            _prepare_source_document(records, "website")
+        )
+        self.assertEqual(repeated_content, content)
+        self.assertEqual(repeated_fingerprint, fingerprint)
+        self.assertEqual(repeated_metadata, metadata)
+
+        compact = _strip_source_document_fields(records[0])
+        self.assertNotIn("source_html", compact)
+        self.assertNotIn("source_document_text", compact)
+        self.assertEqual(compact["source_text"], "QB rush for 4 yards")
+        self.assertEqual(compact["source_line_start"], 4)
+
+    def test_source_archive_decompression_verifies_fingerprint(self):
+        import hashlib
+        import zlib
+
+        original = b"source evidence must remain byte-for-byte recoverable"
+        compressed = zlib.compress(original, level=9)
+        digest = hashlib.sha256(original).hexdigest()
+        self.assertEqual(
+            decode_source_document(compressed, "zlib", digest),
+            original,
+        )
+        with self.assertRaises(ValueError):
+            decode_source_document(compressed, "zlib", "0" * 64)
+
+    def test_normalized_event_payload_does_not_embed_raw_source_document(self):
+        event = normalize_events([{
+            "description": "QB rush for 4 yards",
+            "source_html": "<html>" + ("x" * 10000) + "</html>",
+        }])[0]
+        payload = _event_payload(event)
+        self.assertNotIn("raw_payload", payload)
+        self.assertNotIn("source_html", payload)
+        self.assertEqual(payload["description"], "QB rush for 4 yards")
+
+    def test_supplied_pdf_and_clipboard_sources_are_preserved_exactly(self):
+        pdf_bytes = b"%PDF-1.7\noriginal-pdf-bytes"
+        content, fingerprint, metadata = _prepare_source_document(
+            [{"description": "Pass complete"}], "pdf", pdf_bytes
+        )
+        self.assertEqual(content, pdf_bytes)
+        self.assertEqual(metadata["capture_method"], "original_file_bytes")
+        self.assertEqual(len(fingerprint), 64)
+
+        clipboard = "Qtr\\tTime\\tPlay\\n1\\t12:00\\tQB rush"
+        content, _fingerprint, metadata = _prepare_source_document(
+            [{"description": "QB rush"}], "clipboard", clipboard
+        )
+        self.assertEqual(content, clipboard.encode("utf-8"))
+        self.assertEqual(metadata["capture_method"], "original_clipboard_text")
 
     def test_free_text_line_extracts_context(self):
         records = parse_clipboard_text(
@@ -607,6 +688,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         report = parse_clipboard_text_with_report(source)
         records = report["records"]
+        wrapped_records = parse_clipboard_text(source)
 
         self.assertTrue(report["coverage_complete"])
         self.assertTrue(all(record["source_document_text"] == source for record in records))
@@ -620,6 +702,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[2]["record_kind"], "event")
         self.assertIn("Officials conference", records[3]["description"])
         self.assertIn("Officials conference", records[3]["source_text"])
+        self.assertTrue(wrapped_records[0]["source_coverage"]["coverage_complete"])
+        self.assertEqual(wrapped_records[0]["source_coverage"]["covered_line_count"], 8)
 
     def test_unknown_source_line_is_preserved_as_its_own_record(self):
         records = parse_clipboard_text(
@@ -652,6 +736,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "Game Play by Play" in record["source_document_text"]
             for record in report["records"]
         ))
+        wrapped = parse_website_html(html)
+        self.assertTrue(wrapped[0]["source_coverage"]["source_retained"])
+        self.assertFalse(wrapped[0]["source_coverage"]["record_coverage_complete"])
 
     def test_pdf_parser_reads_every_text_page_and_keeps_page_provenance(self):
         try:
@@ -686,6 +773,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "pdf_text")
         self.assertEqual(records[0]["source_document_page_count"], 3)
         self.assertEqual(records[0]["source_pages_without_records"], [2])
+        self.assertTrue(records[0]["source_coverage"]["coverage_complete"])
+        self.assertEqual(records[0]["source_coverage"]["page_count"], 3)
         self.assertIn("Box Score", records[0]["source_document_text"])
 
     def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
@@ -1140,6 +1229,137 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_action_persistence_keeps_swac_sequence_on_one_play(self):
+        description = (
+            "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
+            "fumbled by #21 T.Carter at AMU02 forced by #54 D.Williams "
+            "recovered by AMU #53 J.Robinson at AMU02 #53 J.Robinson return "
+            "61 yards to the PVU37 lateral to #13 P.Clendenin for 35 yards "
+            "gain to the PVU02 (#19 D.McDaniel)"
+        )
+        actions = _extract_action_sequence(description)
+        candidates = [
+            (1, "T.Carter", "21", "ball_carrier", "offense", "matched", 1.0, 11, 101, 1, None),
+            (2, "D.Williams", "54", "forced_fumble", "defense", "matched", 1.0, 12, 102, 2, None),
+            (3, "J.Robinson", "53", "fumble_recovery", "defense", "matched", 1.0, 13, 103, 2, None),
+            (4, "J.Robinson", "53", "defensive_returner", "defense", "matched", 1.0, 13, 103, 2, None),
+            (5, "J.Robinson", "53", "lateral_passer", "defense", "matched", 1.0, 13, 103, 2, None),
+            (6, "P.Clendenin", "13", "lateral_receiver", "defense", "matched", 1.0, 14, 104, 2, None),
+        ]
+
+        class Cursor:
+            def __init__(self):
+                self.calls = []
+                self.next_action_id = 1000
+                self.rows = candidates
+                self.last_query = ""
+
+            def execute(self, query, params=None):
+                self.last_query = query
+                self.calls.append((query, params))
+
+            def fetchall(self):
+                return self.rows if "FROM play_by_play_participant_candidates" in self.last_query else self.rows
+
+            def fetchone(self):
+                self.next_action_id += 1
+                return (self.next_action_id,)
+
+        cursor = Cursor()
+        persisted = _persist_play_action_sequence(
+            cursor,
+            organization_id=7,
+            game_id=8,
+            play_id=9,
+            source_record_id=10,
+            event={
+                "possession_team_id": 1,
+                "action_sequence": actions,
+            },
+        )
+        action_inserts = [
+            params for query, params in cursor.calls
+            if "INSERT INTO play_actions" in query
+        ]
+        participant_inserts = [
+            params for query, params in cursor.calls
+            if "INSERT INTO play_action_participants" in query
+        ]
+        self.assertEqual(persisted, len(actions))
+        self.assertEqual(len(action_inserts), len(actions))
+        self.assertEqual(len(participant_inserts), len(actions))
+        self.assertEqual({params[2] for params in action_inserts}, {9})
+        self.assertEqual(
+            [params[4] for params in action_inserts],
+            list(range(1, len(actions) + 1)),
+        )
+        recovery = next(
+            params for params in action_inserts
+            if params[5] == "fumble_recovery"
+        )
+        self.assertEqual(recovery[10], 1)
+        self.assertEqual(recovery[11], 2)
+        self.assertEqual(recovery[12], "fumble_recovery")
+        lateral_receiver = next(
+            params for params in participant_inserts
+            if params[9] == "P.Clendenin"
+        )
+        self.assertEqual(lateral_receiver[11], "lateral_receiver")
+
+
+
+    def test_interception_and_return_are_separate_actions_with_possession_change(self):
+        description = (
+            "#12 Q.Brown pass intercepted by #22 D.Green "
+            "return 14 yards to PVU40"
+        )
+        actions = _extract_action_sequence(description)
+        self.assertEqual(
+            [item["action_type"] for item in actions],
+            ["pass", "interception", "fumble_or_interception_return"],
+        )
+        self.assertEqual(actions[1]["participant_role"], "interceptor")
+        self.assertEqual(actions[2]["participant_role"], "defensive_returner")
+
+        candidate = (
+            1, "D.Green", "22", "interceptor", "defense",
+            "matched", 1.0, 21, 202, 2, None,
+        )
+
+        class Cursor:
+            def __init__(self):
+                self.calls = []
+                self.last_query = ""
+                self.next_id = 2000
+
+            def execute(self, query, params=None):
+                self.last_query = query
+                self.calls.append((query, params))
+
+            def fetchall(self):
+                return [candidate]
+
+            def fetchone(self):
+                self.next_id += 1
+                return (self.next_id,)
+
+        cursor = Cursor()
+        _persist_play_action_sequence(
+            cursor, 7, 8, 9, 10,
+            {"possession_team_id": 1, "action_sequence": actions},
+        )
+        inserted = [
+            params for query, params in cursor.calls
+            if "INSERT INTO play_actions" in query
+        ]
+        interception = next(
+            params for params in inserted if params[5] == "interception"
+        )
+        self.assertEqual(interception[10], 1)
+        self.assertEqual(interception[11], 2)
+        self.assertEqual(interception[12], "interception")
+
 
 
 if __name__ == "__main__":

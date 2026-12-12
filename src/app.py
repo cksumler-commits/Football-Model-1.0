@@ -3,7 +3,7 @@ import csv
 import traceback
 import psycopg
 
-from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject
+from PySide6.QtCore import Qt, QDate, QTimer, QEvent, QObject, QThread, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 
 from PySide6.QtWidgets import (
@@ -47,6 +47,7 @@ from user_store import authenticate_user, create_user
 from database import get_connection
 from database_migrations import apply_database_migrations
 from backup_manager import create_backup
+from play_by_play_import import purge_expired_source_documents
 from session_store import save_session, load_session, clear_session
 from team_management import TeamManagementDialog
 from team_statistics_page import TeamStatisticsDialog
@@ -71,6 +72,34 @@ from stat_catalog_management import StatCatalogManagementDialog
 from statistics_repository import seed_global_stat_catalog
 from player_identity import normalize_team_name, resolve_team, save_team_alias
 
+
+
+class _StartupBackupWorker(QObject):
+    completed = Signal(bool, str)
+
+    def run(self):
+        try:
+            success, message = create_backup()
+            if success:
+                try:
+                    expired_count = purge_expired_source_documents(
+                        get_connection, limit=50
+                    )
+                    if expired_count:
+                        message = (
+                            f"{message}\nExpired source documents cleaned: "
+                            f"{expired_count}."
+                        )
+                except Exception as retention_error:
+                    # Backup success must not be misreported because optional
+                    # retention maintenance could not run.
+                    print(
+                        "Source retention maintenance warning:",
+                        retention_error,
+                    )
+            self.completed.emit(bool(success), str(message or ""))
+        except Exception as error:
+            self.completed.emit(False, str(error))
 
 
 class ScreenBoundsFilter(QObject):
@@ -2784,6 +2813,7 @@ class FootballApp(QMainWindow):
         "Film Verified",
         "Database ID",
         "Possession Team",
+        "Action Sequence",
     ]
 
         self.table = QTableWidget(0, len(self.columns))
@@ -2990,6 +3020,36 @@ class FootballApp(QMainWindow):
             ],
             detail_layout
         )
+
+        # Ordered source actions remain attached to one Play Log row.
+        action_title = QLabel("ORDERED PLAY ACTIONS")
+        action_title.setStyleSheet(
+            "font-size: 16px; font-weight: bold; margin-top: 12px;"
+        )
+        detail_layout.addWidget(action_title)
+        action_description = QLabel(
+            "Source-ordered actions, player roles, advancement, and any "
+            "explicitly supported possession transition for this play."
+        )
+        action_description.setWordWrap(True)
+        action_description.setStyleSheet("color: gray;")
+        detail_layout.addWidget(action_description)
+
+        self.play_action_table = QTableWidget(0, 7)
+        self.play_action_table.setHorizontalHeaderLabels([
+            "Order", "Action", "Player", "Role", "Yards",
+            "Field Position", "Possession Change"
+        ])
+        self.play_action_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        self.play_action_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.play_action_table.setAlternatingRowColors(True)
+        self.play_action_table.horizontalHeader().setStretchLastSection(True)
+        self.play_action_table.setMinimumHeight(190)
+        detail_layout.addWidget(self.play_action_table)
 
         # Scouting observations
         observations_frame = QFrame()
@@ -5724,6 +5784,26 @@ class FootballApp(QMainWindow):
                     )
 
                     records = cur.fetchall()
+                    cur.execute(
+                        """
+                        SELECT
+                            play_id,
+                            COUNT(*) AS action_count,
+                            STRING_AGG(
+                                action_sequence::TEXT || '. ' ||
+                                REPLACE(action_type, '_', ' '),
+                                ' → ' ORDER BY action_sequence
+                            ) AS action_summary
+                        FROM play_actions
+                        WHERE organization_id = %s AND game_id = %s
+                        GROUP BY play_id
+                        """,
+                        (self.organization_id, game_id),
+                    )
+                    action_summaries = {
+                        play_id: (action_count, action_summary or "")
+                        for play_id, action_count, action_summary in cur.fetchall()
+                    }
 
             self.table.setRowCount(0)
 
@@ -5737,6 +5817,20 @@ class FootballApp(QMainWindow):
                 self.set_cell_value(row, 11, "No")
                 self.set_cell_value(row, 12, str(record[11]))
                 self.set_possession_team_cell(row, record[12])
+                action_count, action_summary = action_summaries.get(
+                    record[11], (0, "")
+                )
+                action_label = (
+                    f"{action_count} action(s)" if action_count else "—"
+                )
+                self.set_cell_value(row, 14, action_label)
+                action_item = self.table.item(row, 14)
+                if action_item is not None:
+                    action_item.setFlags(
+                        action_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                    )
+                    if action_summary:
+                        action_item.setToolTip(action_summary)
 
             self.update_status()
 
@@ -6383,6 +6477,8 @@ class FootballApp(QMainWindow):
         if not selected_rows:
             for value_label in self.play_detail_values.values():
                 value_label.setText("—")
+            if hasattr(self, "play_action_table"):
+                self.play_action_table.setRowCount(0)
             return
 
         row = selected_rows[0].row()
@@ -6391,36 +6487,117 @@ class FootballApp(QMainWindow):
             "series": 0,
             "play_number": 1,
             "quarter": 2,
-        "game_time": 3,
-        "down": 4,
-        "distance": 5,
-        "hash": 6,
-        "yardline": 7,
-        "rpn": 8,
-        "yards_gained": 9,
-        "result": 10,
-        "film_verified": 11,
+            "game_time": 3,
+            "down": 4,
+            "distance": 5,
+            "hash": 6,
+            "yardline": 7,
+            "rpn": 8,
+            "yards_gained": 9,
+            "result": 10,
+            "film_verified": 11,
         }
 
         for field_key, column in column_mapping.items():
             cell_widget = self.table.cellWidget(row, column)
-
             if isinstance(cell_widget, QComboBox):
                 value = cell_widget.currentText().strip()
-
             else:
                 item = self.table.item(row, column)
+                value = item.text().strip() if item is not None else ""
+            self.play_detail_values[field_key].setText(
+                value or "Not recorded"
+            )
 
-                if item is not None:
-                    value = item.text().strip()
-                else:
-                    value = ""
+        play_id_item = self.table.item(row, 12)
+        play_id = (
+            int(play_id_item.text())
+            if play_id_item is not None and play_id_item.text().isdigit()
+            else None
+        )
+        self.play_action_table.setRowCount(0)
+        if play_id is None:
+            return
 
-            if not value:
-                value = "Not recorded"
+        try:
+            with get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT
+                            a.action_sequence,
+                            a.action_type,
+                            COALESCE(NULLIF(p.full_name, ''),
+                                     NULLIF(ap.source_player_name, ''),
+                                     'Unassigned') AS participant_name,
+                            COALESCE(ap.participant_role, '') AS participant_role,
+                            a.yards,
+                            COALESCE(a.field_position_after,
+                                     a.field_position_before, ''),
+                            CASE
+                                WHEN a.possession_transition_reason IS NULL
+                                    THEN ''
+                                ELSE COALESCE(before_team.name, 'Unknown')
+                                     || ' → '
+                                     || COALESCE(after_team.name, 'Unknown')
+                                     || ' (' || a.possession_transition_reason || ')'
+                            END AS possession_change,
+                            a.action_detail
+                        FROM play_actions a
+                        LEFT JOIN play_action_participants ap
+                          ON ap.action_id = a.id
+                         AND ap.organization_id = a.organization_id
+                        LEFT JOIN players p
+                          ON p.id = ap.player_id
+                         AND p.organization_id = ap.organization_id
+                        LEFT JOIN teams before_team
+                          ON before_team.id = a.possession_team_before_id
+                         AND before_team.organization_id = a.organization_id
+                        LEFT JOIN teams after_team
+                          ON after_team.id = a.possession_team_after_id
+                         AND after_team.organization_id = a.organization_id
+                        WHERE a.organization_id = %s
+                          AND a.game_id = %s
+                          AND a.play_id = %s
+                        ORDER BY a.action_sequence, ap.id
+                        """,
+                        (self.organization_id, self.get_selected_game_id(), play_id),
+                    )
+                    action_rows = cur.fetchall()
 
-            self.play_detail_values[field_key].setText(value)
-
+            for action in action_rows:
+                display_values = [
+                    action[0],
+                    action[1].replace("_", " ").title(),
+                    action[2],
+                    action[3].replace("_", " ").title(),
+                    "" if action[4] is None else str(action[4]),
+                    action[5] or "",
+                    action[6] or "",
+                ]
+                table_row = self.play_action_table.rowCount()
+                self.play_action_table.insertRow(table_row)
+                for column, value in enumerate(display_values):
+                    self.play_action_table.setItem(
+                        table_row, column, QTableWidgetItem(str(value))
+                    )
+                if action[7]:
+                    self.play_action_table.item(table_row, 1).setToolTip(
+                        str(action[7])
+                    )
+            self.play_action_table.resizeColumnsToContents()
+            if not action_rows:
+                self.play_action_table.setRowCount(1)
+                self.play_action_table.setItem(
+                    0, 0, QTableWidgetItem("No structured action data")
+                )
+                self.play_action_table.setSpan(0, 0, 1, 7)
+        except Exception as error:
+            self.play_action_table.setRowCount(1)
+            self.play_action_table.setItem(
+                0, 0, QTableWidgetItem(f"Action details unavailable: {error}")
+            )
+            self.play_action_table.setSpan(0, 0, 1, 7)
 
 
 
@@ -6708,24 +6885,94 @@ class FootballApp(QMainWindow):
 
 
 
+    def _record_final_backup_result(self, success, message):
+        self._final_backup_result = (bool(success), str(message or ""))
+
+    def _retry_close_after_startup_backup(self):
+        self._close_waiting_for_startup_backup = False
+        self.close()
+
+    def _finish_final_backup_close(self):
+        result = self._final_backup_result
+        self._final_backup_thread = None
+        self._final_backup_worker = None
+        self._final_backup_complete = True
+        self.statusBar().clearMessage()
+        if result is not None and not result[0]:
+            QMessageBox.warning(
+                self,
+                "Backup Warning",
+                result[1] or "The final database backup could not be completed.",
+            )
+        self.close()
+
     def closeEvent(self, event):
-    # Flush pending autosaves before taking the final backup.
+        # Flush pending autosaves before taking the final recovery backup.
         if hasattr(self, "_autosave_timer"):
             self._autosave_timer.stop()
 
         if hasattr(self, "autosave_pending_rows"):
-            self.autosave_pending_rows()
+            if not self.autosave_pending_rows():
+                QMessageBox.warning(
+                    self,
+                    "Unsaved Play Log Changes",
+                    "Some pending Play Log edits could not be saved. "
+                    "The application will remain open so you can resolve them.",
+                )
+                if hasattr(self, "_autosave_timer"):
+                    self._autosave_timer.start()
+                event.ignore()
+                return
 
-        success, message = create_backup()
+        if getattr(self, "_final_backup_complete", False):
+            event.accept()
+            return
 
-        if not success:
-            QMessageBox.warning(
-                self,
-                "Backup Warning",
-                message,
-            )
+        # Do not run two large pg_dump operations at the same time. If the
+        # startup recovery backup is still running, wait for it to finish,
+        # then take a fresh final backup reflecting the latest edits.
+        startup_thread = getattr(self, "_startup_backup_thread", None)
+        if startup_thread is not None and startup_thread.isRunning():
+            if not getattr(self, "_close_waiting_for_startup_backup", False):
+                self._close_waiting_for_startup_backup = True
+                startup_thread.finished.connect(
+                    self._retry_close_after_startup_backup
+                )
+            event.ignore()
+            return
 
-        event.accept()
+        final_thread = getattr(self, "_final_backup_thread", None)
+        if final_thread is not None:
+            # The thread reference remains set until its finished callback
+            # records the result and performs the final close.
+            event.ignore()
+            return
+
+        event.ignore()
+        self.statusBar().showMessage(
+            "Creating and verifying a final database backup before closing..."
+        )
+        self._final_backup_result = None
+        self._final_backup_thread = QThread(self)
+        self._final_backup_worker = _StartupBackupWorker()
+        self._final_backup_worker.moveToThread(self._final_backup_thread)
+        self._final_backup_thread.started.connect(self._final_backup_worker.run)
+        self._final_backup_worker.completed.connect(
+            self._record_final_backup_result
+        )
+        self._final_backup_worker.completed.connect(
+            self._final_backup_thread.quit
+        )
+        self._final_backup_worker.completed.connect(
+            self._final_backup_worker.deleteLater
+        )
+        self._final_backup_thread.finished.connect(
+            self._finish_final_backup_close
+        )
+        self._final_backup_thread.finished.connect(
+            self._final_backup_thread.deleteLater
+        )
+        self._final_backup_thread.start()
 
 
 
@@ -7871,17 +8118,47 @@ if __name__ == "__main__":
         save_session(current_user)
 
     window = FootballApp(current_user)
-
-    # Create a recovery point before the user starts working.
-    success, message = create_backup()
-
-    if not success:
-        QMessageBox.warning(
-            window,
-            "Backup Warning",
-            message,
-        )
-
     window.showMaximized()
+
+    def start_startup_backup():
+        # The user may close the window before this zero-delay callback runs.
+        # In that case, the final-close backup already owns recovery.
+        final_thread = getattr(window, "_final_backup_thread", None)
+        if getattr(window, "_final_backup_complete", False):
+            return
+        if final_thread is not None and final_thread.isRunning():
+            return
+        # A multi-gigabyte database backup must never block the main window.
+        window.statusBar().showMessage(
+            "Creating a database recovery backup in the background..."
+        )
+        backup_thread = QThread(app)
+        backup_worker = _StartupBackupWorker()
+        backup_worker.moveToThread(backup_thread)
+        backup_thread.started.connect(backup_worker.run)
+
+        def finish_startup_backup(success, message):
+            window.statusBar().clearMessage()
+            if not success:
+                QMessageBox.warning(
+                    window,
+                    "Backup Warning",
+                    message or "The startup recovery backup could not be completed.",
+                )
+
+        backup_worker.completed.connect(finish_startup_backup)
+        backup_worker.completed.connect(backup_thread.quit)
+        backup_worker.completed.connect(backup_worker.deleteLater)
+        backup_thread.finished.connect(backup_thread.deleteLater)
+        def release_backup_references():
+            window._startup_backup_thread = None
+            window._startup_backup_worker = None
+
+        backup_thread.finished.connect(release_backup_references)
+        window._startup_backup_thread = backup_thread
+        window._startup_backup_worker = backup_worker
+        backup_thread.start()
+
+    QTimer.singleShot(0, start_startup_backup)
 
     sys.exit(app.exec())

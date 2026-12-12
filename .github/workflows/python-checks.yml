@@ -3,6 +3,8 @@ name: Python checks
 on:
   push:
     branches:
+      - main
+      - feature/complete-play-by-play-ingestion
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
@@ -10,9 +12,12 @@ on:
       - feature/comprehensive-play-by-play-intelligence
       - feature/play-log-workflow-completion
       - feature/game-lifecycle-statistics-analysis
+      - feature/source-archive-retention
       - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
+      - main
+      - feature/complete-play-by-play-ingestion
       - feature/pdf-roster-import-integration
       - feature/website-roster-intelligence
       - feature/roster-import-session-foundation
@@ -71,11 +76,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgl1
           sudo apt-get install -y libegl1 || sudo apt-get install -y libegl1t64
+          sudo apt-get install -y tesseract-ocr
 
       - name: Install project check dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic requests beautifulsoup4 PySide6
+          python -m pip install PyMuPDF "psycopg[binary]" python-dotenv fastapi pydantic requests beautifulsoup4 PySide6 pytesseract Pillow
 
       - name: Compile Python source and roster import session
         run: python -m compileall -q src intelligence_service
@@ -236,7 +242,7 @@ jobs:
           if (
               not first
               or second
-              or first[-1] != "008_game_deletion_cascade.sql"
+              or first[-1] != "010_source_document_archive.inline"
           ):
               raise SystemExit(
                   f"Desktop migration idempotence or game-cascade migration failed: "
@@ -260,6 +266,8 @@ jobs:
                       )
 
           required = {
+              "play_actions",
+              "play_action_participants",
               "organization_membership_events",
               "game_player_participation",
               "player_identity_aliases",
@@ -272,6 +280,7 @@ jobs:
               "play_import_participant_candidates",
               "play_import_record_play_links",
               "play_import_reconciliations",
+              "source_documents",
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:
@@ -313,6 +322,13 @@ jobs:
               "plays": {"event_type", "possession_team_id"},
               "play_participants": {"data_origin"},
               "players": {"needs_identity_review", "identity_review_notes"},
+              "play_import_batches": {"source_document_id"},
+              "play_import_source_records": {"source_document_id", "source_locator"},
+              "source_documents": {
+                  "content_sha256", "content_encoding", "content_bytes",
+                  "original_size_bytes", "compressed_size_bytes",
+                  "intelligence_status", "expires_at",
+              },
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:

@@ -8,8 +8,10 @@ to the manual play log only after explicit review.
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
+import zlib
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -354,9 +356,32 @@ def parse_clipboard_text_with_report(text: str) -> dict[str, Any]:
     }
 
 
+
+def _attach_source_coverage(records, report, extraction_mode=None):
+    """Copy compact document-level extraction coverage onto staged records."""
+    summary = {
+        "source_line_count": int(report.get("source_line_count") or 0),
+        "covered_line_count": int(report.get("covered_line_count") or 0),
+        "ignored_line_count": len(report.get("ignored_lines") or []),
+        "unclassified_record_count": int(
+            report.get("unclassified_record_count") or 0
+        ),
+        "coverage_complete": bool(report.get("coverage_complete", False)),
+        "record_coverage_complete": bool(report.get("record_coverage_complete", report.get("coverage_complete", False))),
+        "source_retained": bool(report.get("source_retained", True)),
+        "extraction_mode": extraction_mode or report.get("extraction_mode"),
+    }
+    for record in records:
+        record["source_coverage"] = dict(summary)
+    return records
+
+
 def parse_clipboard_text(text: str) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable parser."""
-    return parse_clipboard_text_with_report(text)["records"]
+    report = parse_clipboard_text_with_report(text)
+    return _attach_source_coverage(
+        report["records"], report, extraction_mode="clipboard_text"
+    )
 
 
 def parse_website_html_with_report(html: str) -> dict[str, Any]:
@@ -406,6 +431,7 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
             "covered_line_count": len([line for line in source_text.splitlines() if line.strip()]),
             "ignored_lines": [],
             "coverage_complete": True,
+            "record_coverage_complete": False,
             "source_retained": True,
             "extraction_mode": "html_tables",
         }
@@ -424,7 +450,10 @@ def parse_website_html_with_report(html: str) -> dict[str, Any]:
 
 def parse_website_html(html: str) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable HTML parser."""
-    return parse_website_html_with_report(html)["records"]
+    report = parse_website_html_with_report(html)
+    return _attach_source_coverage(
+        report["records"], report, extraction_mode=report.get("extraction_mode", "website_html")
+    )
 
 
 def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
@@ -441,6 +470,10 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
     document = fitz.open(pdf_path)
+    try:
+        document_page_count = len(document)
+    except TypeError:
+        document_page_count = sum(1 for _page in document)
     records: list[dict[str, Any]] = []
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
@@ -521,11 +554,27 @@ def parse_pdf_file(path: str | Path) -> list[dict[str, Any]]:
         page_number for page_number, _page_text in page_texts
         if page_number not in pages_with_play_rows
     )
+    ocr_pages = sorted({
+        record.get("source_page")
+        for record in records
+        if record.get("source_extraction_mode") == "pdf_ocr"
+    })
+    coverage = {
+        "page_count": document_page_count,
+        "readable_page_count": len(page_texts),
+        "pages_with_play_rows": pages_with_records,
+        "pages_without_play_rows": pages_without_records,
+        "ocr_pages": ocr_pages,
+        "unreadable_pages": unreadable_pages,
+        "coverage_complete": len(page_texts) == document_page_count,
+        "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+    }
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
+        record["source_coverage"] = dict(coverage)
     return records
 
 
@@ -558,7 +607,7 @@ def _parse_website_text_fallback(html: str) -> list[dict[str, Any]]:
         record["source_visible_text"] = visible_text
         record["source_extraction_mode"] = "html_text_fallback"
         record["source_sequence"] = record.get("source_line_start") or index
-    return records
+    return _attach_source_coverage(records, report, extraction_mode="html_text_fallback")
 
 
 def _merge_website_record_sets(
@@ -768,11 +817,106 @@ def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> floa
     return score
 
 
+_SOURCE_DOCUMENT_FIELDS = (
+    "source_rendered_html",
+    "source_static_html",
+    "source_html",
+    "source_document_text",
+    "source_visible_text",
+    "source_page_text",
+    "document_text",
+    "original_clipboard",
+)
+
+_SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
+    *_SOURCE_DOCUMENT_FIELDS,
+    "source_document_page_count",
+    "source_pages_with_records",
+    "source_pages_without_records",
+})
+
+
+def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep a compact pointer from an event to its original source location."""
+    keys = (
+        "source_sequence", "source_event_id", "source_page",
+        "source_line_start", "source_line_end", "source_row_index",
+        "source_table_index", "source_record_index", "source_extraction_mode",
+    )
+    return {key: record[key] for key in keys if record.get(key) is not None}
+
+
+def _strip_source_document_fields(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Remove document/page blobs from event-level JSON while retaining evidence."""
+    return {
+        key: value for key, value in dict(record).items()
+        if key not in _SOURCE_DOCUMENT_RECORD_FIELDS
+    }
+
+
+def _prepare_source_document(
+    records: list[Mapping[str, Any]],
+    source_type: str,
+    supplied_content: bytes | str | None = None,
+) -> tuple[bytes | None, str | None, dict[str, Any]]:
+    """Build one source archive payload per import, never one per event."""
+    metadata: dict[str, Any] = {"source_type": source_type}
+    if supplied_content is not None:
+        raw = (
+            supplied_content.encode("utf-8")
+            if isinstance(supplied_content, str)
+            else bytes(supplied_content)
+        )
+        metadata["capture_method"] = (
+            "original_file_bytes" if source_type == "pdf"
+            else "original_clipboard_text" if source_type == "clipboard"
+            else "supplied_source_bytes"
+        )
+    else:
+        representations: dict[str, Any] = {}
+        representation_aliases: dict[str, str] = {}
+        seen_document_content: dict[str, str] = {}
+        for field in sorted(_SOURCE_DOCUMENT_FIELDS):
+            values = []
+            seen_field = set()
+            for record in records:
+                value = record.get(field)
+                if value is None or value == "":
+                    continue
+                text_value = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
+                identity = hashlib.sha256(
+                    text_value.encode("utf-8", errors="replace")
+                ).hexdigest()
+                if identity in seen_document_content:
+                    representation_aliases[field] = seen_document_content[identity]
+                    continue
+                if identity not in seen_field:
+                    seen_field.add(identity)
+                    seen_document_content[identity] = field
+                    values.append(text_value)
+            if values:
+                representations[field] = values[0] if len(values) == 1 else values
+        if not representations:
+            return None, None, metadata
+        raw = json.dumps(
+            representations, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        metadata["capture_method"] = "document_level_extraction_snapshot"
+        metadata["representations"] = sorted(representations)
+        metadata["representation_aliases"] = representation_aliases
+    if not raw:
+        return None, None, metadata
+    return raw, hashlib.sha256(raw).hexdigest(), metadata
+
+
 def _event_payload(
     event: NormalizedPbpEvent,
     team_labels: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     payload = event.to_dict()
+    # The exact source is archived once at document scope. It must never be
+    # nested again inside every normalized event and reconciliation proposal.
+    payload.pop("raw_payload", None)
     payload["fingerprint"] = event.fingerprint
     payload["combined_event_suspected"] = _is_combined_event(event.description)
     payload["action_sequence"] = _extract_action_sequence(
@@ -854,6 +998,24 @@ def _extract_action_sequence(
             re.I,
         )
         reference = text[start:end]
+        interception_prefix = bool(
+            re.search(r"\b(?:intercepted by|interception by)\b", action_prefix)
+        )
+        if role == "defensive_returner" and interception_prefix:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "interception",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "participant_role": "interceptor",
+                "side_of_ball": "defense",
+                "yards": None,
+                "field_position": None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[:180]),
+                "_source_offset": start - 1,
+            })
         actions.append({
             "action_sequence": len(actions) + 1,
             "action_type": (
@@ -2043,6 +2205,478 @@ def _load_existing_plays(cur, organization_id: int, game_id: int):
     return [dict(zip(columns, row)) for row in cur.fetchall()]
 
 
+def decode_source_document(
+    content_bytes: bytes,
+    content_encoding: str,
+    expected_sha256: str | None = None,
+) -> bytes:
+    """Decode an archived source and verify its content fingerprint."""
+    encoding = _clean(content_encoding).casefold()
+    if encoding == "zlib":
+        content = zlib.decompress(bytes(content_bytes or b""))
+    elif encoding in {"identity", "none", ""}:
+        content = bytes(content_bytes or b"")
+    else:
+        raise ValueError(f"Unsupported source archive encoding: {content_encoding}")
+    if expected_sha256:
+        actual = hashlib.sha256(content).hexdigest()
+        if actual != expected_sha256:
+            raise ValueError("Archived source fingerprint verification failed.")
+    return content
+
+
+def load_source_document(
+    connection_factory,
+    organization_id: int,
+    source_document_id: int,
+) -> dict[str, Any] | None:
+    """Load one organization-scoped archived source with integrity checking."""
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT content_sha256, content_encoding, content_bytes,
+                       source_metadata, original_size_bytes, compressed_size_bytes,
+                       imported_at, expires_at, deleted_at
+                FROM source_documents
+                WHERE id = %s AND organization_id = %s
+                """,
+                (source_document_id, organization_id),
+            )
+            row = cur.fetchone()
+    if row is None:
+        return None
+    (
+        digest, encoding, stored_bytes, metadata, original_size,
+        compressed_size, imported_at, expires_at, deleted_at,
+    ) = row
+    if deleted_at is not None:
+        content = None
+    else:
+        content = decode_source_document(stored_bytes, encoding, digest)
+    return {
+        "id": source_document_id,
+        "content": content,
+        "content_sha256": digest,
+        "content_encoding": encoding,
+        "source_metadata": metadata or {},
+        "original_size_bytes": original_size,
+        "compressed_size_bytes": compressed_size,
+        "imported_at": imported_at,
+        "expires_at": expires_at,
+        "deleted_at": deleted_at,
+    }
+
+
+def set_source_document_intelligence_status(
+    connection_factory,
+    organization_id: int,
+    source_document_id: int,
+    status: str,
+) -> bool:
+    """Record that reusable intelligence has safely preserved source evidence."""
+    normalized_status = _clean(status).casefold()
+    if normalized_status not in {"pending", "preserved", "not_required"}:
+        raise ValueError("Source intelligence status must be pending, preserved, or not_required.")
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE source_documents
+                SET intelligence_status = %s
+                WHERE id = %s AND organization_id = %s
+                  AND deleted_at IS NULL
+                """,
+                (normalized_status, source_document_id, organization_id),
+            )
+            return cur.rowcount == 1
+
+
+def _mark_source_document_preserved_if_batch_reviewed(cur, organization_id, batch_id):
+    """Mark archived evidence reusable once every reconciliation is reviewed."""
+    cur.execute(
+        """
+        UPDATE source_documents sd
+        SET intelligence_status = 'preserved'
+        FROM play_import_batches b
+        WHERE b.id = %s
+          AND b.organization_id = %s
+          AND sd.id = b.source_document_id
+          AND sd.organization_id = b.organization_id
+          AND sd.deleted_at IS NULL
+          AND sd.intelligence_status = 'pending'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM play_import_reconciliations r
+              WHERE r.import_batch_id = b.id
+                AND r.organization_id = b.organization_id
+                AND r.decision_status = 'pending'
+          )
+        """,
+        (batch_id, organization_id),
+    )
+    return cur.rowcount == 1
+
+
+def backfill_legacy_source_documents(
+    connection_factory,
+    batch_limit: int = 5,
+    record_page_size: int = 50,
+    progress_callback=None,
+    cancel_callback=None,
+    organization_id: int | None = None,
+) -> dict[str, int | bool]:
+    """Compact legacy PBP payloads in bounded transactions, one import batch at a time.
+
+    Legacy source records are scanned in bounded pages to reconstruct every
+    distinct document-level representation. Event rows are then rewritten in
+    small pages so a large provider webpage is never loaded into memory once
+    per play. Originals are archived before event-level copies are removed.
+    """
+    safe_batch_limit = max(1, min(int(batch_limit), 25))
+    safe_page_size = max(1, min(int(record_page_size), 200))
+    totals = {
+        "batches_processed": 0,
+        "records_compacted": 0,
+        "documents_archived": 0,
+        "original_bytes": 0,
+        "compressed_bytes": 0,
+        "batches_skipped_no_source_document": 0,
+        "cancelled": False,
+    }
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, organization_id, source_type
+                FROM play_import_batches
+                WHERE source_document_id IS NULL
+                  AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                  AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
+                  AND (%s::integer IS NULL OR organization_id = %s)
+                ORDER BY id
+                LIMIT %s
+                """,
+                (organization_id, organization_id, safe_batch_limit),
+            )
+            batches = cur.fetchall()
+
+    for batch_id, organization_id, source_type in batches:
+        if callable(cancel_callback) and cancel_callback():
+            totals["cancelled"] = True
+            break
+        with connection_factory() as connection:
+            with connection.transaction():
+                with connection.cursor() as cur:
+                    # Reconstruct the document from every legacy record, not
+                    # merely the first event. Older extractors did not always
+                    # attach page/document evidence to the first parsed play.
+                    # Read in bounded pages and retain only unique document-level
+                    # values in memory; event-level snippets are not archive data.
+                    candidate_records = []
+                    seen_source_content = set()
+                    last_source_record_id = 0
+                    while True:
+                        cur.execute(
+                            """
+                            SELECT id, raw_payload, normalized_payload
+                            FROM play_import_source_records
+                            WHERE import_batch_id = %s AND id > %s
+                            ORDER BY id
+                            LIMIT %s
+                            """,
+                            (batch_id, last_source_record_id, safe_page_size),
+                        )
+                        candidate_rows = cur.fetchall()
+                        if not candidate_rows:
+                            break
+                        for candidate_id, raw_payload, normalized_payload in candidate_rows:
+                            raw_payload = raw_payload or {}
+                            normalized_payload = normalized_payload or {}
+                            if isinstance(raw_payload, str):
+                                raw_payload = json.loads(raw_payload)
+                            if isinstance(normalized_payload, str):
+                                normalized_payload = json.loads(normalized_payload)
+
+                            payloads = [raw_payload, normalized_payload]
+                            for container in (raw_payload, normalized_payload):
+                                if isinstance(container, Mapping):
+                                    nested = container.get("raw_payload")
+                                    if isinstance(nested, str):
+                                        try:
+                                            nested = json.loads(nested)
+                                        except (TypeError, ValueError):
+                                            nested = None
+                                    if isinstance(nested, Mapping):
+                                        payloads.append(nested)
+
+                            for payload in payloads:
+                                if not isinstance(payload, Mapping):
+                                    continue
+                                for field in _SOURCE_DOCUMENT_FIELDS:
+                                    value = payload.get(field)
+                                    if value is None or value == "":
+                                        continue
+                                    text_value = (
+                                        value.decode("utf-8", errors="replace")
+                                        if isinstance(value, bytes) else str(value)
+                                    )
+                                    identity = hashlib.sha256(
+                                        text_value.encode("utf-8", errors="replace")
+                                    ).hexdigest()
+                                    if identity in seen_source_content:
+                                        continue
+                                    seen_source_content.add(identity)
+                                    # One candidate per distinct document-level
+                                    # representation. This preserves multiple
+                                    # PDF pages or HTML snapshots stored under
+                                    # the same source field across event rows.
+                                    candidate_records.append({field: value})
+                            last_source_record_id = candidate_id
+
+                    archive_content, archive_hash, archive_metadata = (
+                        _prepare_source_document(candidate_records, source_type)
+                    )
+                    if archive_content is None or archive_hash is None:
+                        # No recoverable document-level snapshot was found.
+                        # Do not strip a single byte of legacy evidence. Mark
+                        # this batch as inspected so compaction can continue
+                        # with other imports without repeatedly selecting it.
+                        cur.execute(
+                            """
+                            UPDATE play_import_batches
+                            SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                                || %s::jsonb
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                json.dumps({
+                                    "legacy_source_archive_status": "no_document_snapshot_found",
+                                    "legacy_source_compaction_skipped": True,
+                                }),
+                                batch_id, organization_id,
+                            ),
+                        )
+                        totals["batches_processed"] += 1
+                        totals["batches_skipped_no_source_document"] = (
+                            int(totals.get("batches_skipped_no_source_document", 0)) + 1
+                        )
+                        continue
+
+                    source_document_id = None
+                    if archive_content is not None and archive_hash is not None:
+                        compressed = zlib.compress(archive_content, level=9)
+                        cur.execute(
+                            """
+                            INSERT INTO source_documents (
+                                organization_id, source_type, content_sha256,
+                                content_encoding, content_bytes, original_size_bytes,
+                                compressed_size_bytes, source_metadata
+                            )
+                            VALUES (%s, %s, %s, 'zlib', %s, %s, %s, %s::jsonb)
+                            ON CONFLICT (organization_id, content_sha256)
+                            DO UPDATE SET
+                                content_bytes = EXCLUDED.content_bytes,
+                                original_size_bytes = EXCLUDED.original_size_bytes,
+                                compressed_size_bytes = EXCLUDED.compressed_size_bytes,
+                                last_seen_at = CURRENT_TIMESTAMP,
+                                expires_at = GREATEST(
+                                    source_documents.expires_at,
+                                    CURRENT_TIMESTAMP + INTERVAL '1 year'
+                                ),
+                                deleted_at = NULL,
+                                intelligence_status = 'pending'
+                            RETURNING id
+                            """,
+                            (
+                                organization_id, source_type, archive_hash,
+                                compressed, len(archive_content), len(compressed),
+                                json.dumps({
+                                    **archive_metadata,
+                                    "capture_method": "legacy_import_backfill",
+                                    "legacy_import_batch_id": batch_id,
+                                }, ensure_ascii=False),
+                            ),
+                        )
+                        source_document_id = cur.fetchone()[0]
+                        totals["documents_archived"] += 1
+                        totals["original_bytes"] += len(archive_content)
+                        totals["compressed_bytes"] += len(compressed)
+
+                    last_id = 0
+                    while True:
+                        cur.execute(
+                            """
+                            SELECT id, raw_payload, normalized_payload,
+                                   source_locator, source_sequence, source_text
+                            FROM play_import_source_records
+                            WHERE import_batch_id = %s AND id > %s
+                            ORDER BY id
+                            LIMIT %s
+                            """,
+                            (batch_id, last_id, safe_page_size),
+                        )
+                        rows = cur.fetchall()
+                        if not rows:
+                            break
+                        for (
+                            record_id, raw_payload, normalized_payload,
+                            existing_locator, source_sequence, source_text,
+                        ) in rows:
+                            raw_payload = raw_payload or {}
+                            normalized_payload = normalized_payload or {}
+                            if isinstance(raw_payload, str):
+                                raw_payload = json.loads(raw_payload)
+                            if isinstance(normalized_payload, str):
+                                normalized_payload = json.loads(normalized_payload)
+                            locator = dict(existing_locator or {})
+                            locator.update(_source_locator(raw_payload))
+                            if source_sequence is not None:
+                                locator.setdefault("source_sequence", source_sequence)
+                            compact_raw = _strip_source_document_fields(raw_payload)
+                            compact_normalized = dict(normalized_payload)
+                            compact_normalized.pop("raw_payload", None)
+                            for field in _SOURCE_DOCUMENT_RECORD_FIELDS:
+                                compact_normalized.pop(field, None)
+                            cur.execute(
+                                """
+                                UPDATE play_import_source_records
+                                SET raw_payload = %s::jsonb,
+                                    normalized_payload = %s::jsonb,
+                                    source_document_id = %s,
+                                    source_locator = %s::jsonb
+                                WHERE id = %s AND import_batch_id = %s
+                                """,
+                                (
+                                    json.dumps(compact_raw, ensure_ascii=False, default=str),
+                                    json.dumps(compact_normalized, ensure_ascii=False, default=str),
+                                    source_document_id,
+                                    json.dumps(locator, ensure_ascii=False, default=str),
+                                    record_id, batch_id,
+                                ),
+                            )
+                            last_id = record_id
+                            totals["records_compacted"] += 1
+
+                    cur.execute(
+                        """
+                        UPDATE play_import_reconciliations r
+                        SET proposed_payload =
+                            (COALESCE(r.proposed_payload, '{}'::jsonb)
+                                - 'raw_payload'
+                                - ARRAY[
+                                    'source_rendered_html', 'source_static_html',
+                                    'source_html', 'source_document_text',
+                                    'source_visible_text', 'source_page_text',
+                                    'document_text', 'original_clipboard',
+                                    'source_document_page_count',
+                                    'source_pages_with_records',
+                                    'source_pages_without_records'
+                                  ]::text[])
+                            || jsonb_build_object(
+                                'source_locator',
+                                COALESCE(sr.source_locator, '{}'::jsonb)
+                            )
+                        FROM play_import_source_records sr
+                        WHERE r.source_record_id = sr.id
+                          AND sr.import_batch_id = %s
+                        """,
+                        (batch_id,),
+                    )
+                    cur.execute(
+                        """
+                        UPDATE play_actions a
+                        SET source_payload = COALESCE(a.source_payload, '{}'::jsonb)
+                            - 'raw_payload'
+                            - ARRAY[
+                                'source_rendered_html', 'source_static_html',
+                                'source_html', 'source_document_text',
+                                'source_visible_text', 'source_page_text',
+                                'document_text', 'original_clipboard'
+                              ]::text[]
+                        WHERE a.source_record_id IN (
+                            SELECT id FROM play_import_source_records
+                            WHERE import_batch_id = %s
+                        )
+                        """,
+                        (batch_id,),
+                    )
+                    cur.execute(
+                        """
+                        UPDATE play_import_batches
+                        SET source_document_id = %s,
+                            source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                                || %s::jsonb
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (
+                            source_document_id,
+                            json.dumps({
+                                "legacy_source_backfilled": True,
+                                "source_document_sha256": archive_hash,
+                                "source_document_retention_days": 365 if source_document_id else None,
+                            }),
+                            batch_id, organization_id,
+                        ),
+                    )
+                    _mark_source_document_preserved_if_batch_reviewed(
+                        cur, organization_id, batch_id
+                    )
+        totals["batches_processed"] += 1
+        if callable(progress_callback):
+            progress_callback(dict(totals), batch_id)
+        if callable(cancel_callback) and cancel_callback():
+            totals["cancelled"] = True
+            break
+    return totals
+
+
+def purge_expired_source_documents(
+    connection_factory,
+    limit: int = 100,
+) -> int:
+    """Expire source bytes only after intelligence is preserved and reviews close.
+
+    The archive row and its fingerprint remain as provenance after the bytes are
+    removed. Pending intelligence or reconciliation always blocks expiration.
+    """
+    safe_limit = max(1, min(int(limit), 1000))
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    WITH eligible AS (
+                        SELECT sd.id
+                        FROM source_documents sd
+                        WHERE sd.deleted_at IS NULL
+                          AND sd.expires_at <= CURRENT_TIMESTAMP
+                          AND sd.intelligence_status IN ('preserved', 'not_required')
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM play_import_batches b
+                              JOIN play_import_reconciliations r
+                                ON r.import_batch_id = b.id
+                              WHERE b.source_document_id = sd.id
+                                AND r.decision_status = 'pending'
+                          )
+                        ORDER BY sd.expires_at, sd.id
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT %s
+                    )
+                    UPDATE source_documents sd
+                    SET content_bytes = decode('', 'hex'),
+                        compressed_size_bytes = 0,
+                        deleted_at = CURRENT_TIMESTAMP
+                    FROM eligible
+                    WHERE sd.id = eligible.id
+                    RETURNING sd.id
+                    """,
+                    (safe_limit,),
+                )
+                return len(cur.fetchall())
+
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
@@ -2053,29 +2687,71 @@ def create_import_batch(
     source_url: str | None = None,
     source_file_name: str | None = None,
     created_by_user_id: int | None = None,
+    source_document_content: bytes | str | None = None,
 ) -> int:
     """Persist raw source records and a reviewable reconciliation plan."""
     if not records:
         raise ValueError("No play-by-play records were parsed.")
     events = normalize_events(records)
+    archive_content, archive_hash, archive_metadata = _prepare_source_document(
+        records, source_type, supplied_content=source_document_content
+    )
+    compressed_archive = (
+        zlib.compress(archive_content, level=9) if archive_content is not None else None
+    )
 
     with connection_factory() as connection:
         with connection.cursor() as cur:
+            source_document_id = None
+            if archive_content is not None and archive_hash is not None:
+                cur.execute(
+                    """
+                    INSERT INTO source_documents (
+                        organization_id, source_type, content_sha256,
+                        content_encoding, content_bytes, original_size_bytes,
+                        compressed_size_bytes, source_metadata
+                    )
+                    VALUES (%s, %s, %s, 'zlib', %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (organization_id, content_sha256)
+                    DO UPDATE SET
+                        content_bytes = EXCLUDED.content_bytes,
+                        original_size_bytes = EXCLUDED.original_size_bytes,
+                        compressed_size_bytes = EXCLUDED.compressed_size_bytes,
+                        last_seen_at = CURRENT_TIMESTAMP,
+                        expires_at = GREATEST(
+                            source_documents.expires_at,
+                            CURRENT_TIMESTAMP + INTERVAL '1 year'
+                        ),
+                        deleted_at = NULL,
+                        intelligence_status = 'pending'
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, source_type, archive_hash,
+                        compressed_archive, len(archive_content),
+                        len(compressed_archive),
+                        json.dumps(archive_metadata, ensure_ascii=False),
+                    ),
+                )
+                source_document_id = cur.fetchone()[0]
             cur.execute(
                 """
                 INSERT INTO play_import_batches (
                     organization_id, game_id, source_type, source_reference,
                     source_url, source_file_name, import_status, source_metadata,
-                    created_by_user_id
+                    created_by_user_id, source_document_id
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, 'parsed', %s::jsonb, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, 'parsed', %s::jsonb, %s, %s)
                 RETURNING id
                 """,
                 (
                     organization_id, game_id, source_type, source_reference,
                     source_url, source_file_name,
-                    json.dumps({"record_count": len(records)}),
-                    created_by_user_id,
+                    json.dumps({
+                        "record_count": len(records),
+                        "source_document_sha256": archive_hash,
+                    }),
+                    created_by_user_id, source_document_id,
                 ),
             )
             batch_id = cur.fetchone()[0]
@@ -2131,6 +2807,9 @@ def create_import_batch(
                 (
                     json.dumps({
                         "record_count": len(records),
+                        "source_document_id": source_document_id,
+                        "source_document_sha256": archive_hash,
+                        "source_document_retention_days": 365 if source_document_id else None,
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
@@ -2147,6 +2826,18 @@ def create_import_batch(
                             for record in records
                             if _clean(record.get("source_extraction_mode"))
                         }),
+                        "extraction_coverage": next(
+                            (
+                                dict(record.get("source_coverage"))
+                                for record in records
+                                if isinstance(record.get("source_coverage"), Mapping)
+                            ),
+                            {
+                                "record_count": len(records),
+                                "coverage_complete": False,
+                                "reason": "Source adapter did not provide a coverage report.",
+                            },
+                        ),
                     }),
                     batch_id, organization_id,
                 ),
@@ -2189,7 +2880,13 @@ def create_import_batch(
                             )
                         else:
                             candidate["team_id"] = referenced_team_id
-                            candidate["team_name"] = team_resolution["team_name"]
+                            candidate["team_name"] = next(
+                                (
+                                    team["name"] for team in game_teams
+                                    if team["id"] == referenced_team_id
+                                ),
+                                None,
+                            )
                     elif team_resolution["status"] == "ambiguous":
                         unresolved_team_references.add(team_reference)
                         candidate["match_status"] = "ambiguous"
@@ -2317,6 +3014,7 @@ def create_import_batch(
                 event_payload = _event_payload(
                     event, team_labels=game_team_labels
                 )
+                event_payload["source_locator"] = _source_locator(records[index])
                 if not event.possession_team_name:
                     prefixed_team = _detect_source_team_prefix(
                         event.description, game_teams
@@ -2342,7 +3040,8 @@ def create_import_batch(
             source_ids: dict[int, int] = {}
             auto_player_cache = {}
             for index, (record, event) in enumerate(zip(records, events)):
-                raw_payload = dict(record)
+                raw_payload = _strip_source_document_fields(record)
+                locator = _source_locator(record)
                 normalized = event_payloads[index]
                 cur.execute(
                     """
@@ -2350,9 +3049,11 @@ def create_import_batch(
                         organization_id, import_batch_id, source_sequence,
                         source_record_key, source_text, raw_payload,
                         normalized_event_type, normalized_payload,
-                        source_fingerprint, record_status
+                        source_fingerprint, record_status,
+                        source_document_id, source_locator
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb,
+                            %s, %s, %s, %s::jsonb)
                     RETURNING id
                     """,
                     (
@@ -2364,6 +3065,8 @@ def create_import_batch(
                         json.dumps(normalized, ensure_ascii=False),
                         event.fingerprint,
                         "ignored" if event.event_type in _TIMELINE_ONLY else "pending",
+                        source_document_id,
+                        json.dumps(locator, ensure_ascii=False),
                     ),
                 )
                 source_ids[index] = cur.fetchone()[0]
@@ -2611,6 +3314,10 @@ def create_import_batch(
                     pending_count, batch_id, organization_id,
                 ),
             )
+            if pending_count == 0:
+                _mark_source_document_preserved_if_batch_reviewed(
+                    cur, organization_id, batch_id
+                )
         return batch_id
 
 
@@ -2856,10 +3563,16 @@ def create_missing_player_from_candidate(
                     )
                     participation_id = cur.fetchone()[0]
 
+                resolution_note = (
+                    "New player identity created and flagged for verification."
+                    if is_new_player
+                    else "Existing player identity added to the selected seasonal roster."
+                )
                 cur.execute(
                     """
                     UPDATE play_import_participant_candidates
                     SET match_status = 'confirmed',
+                        confidence = 1.0,
                         game_player_participation_id = %s,
                         player_id = %s,
                         team_id = %s,
@@ -2870,13 +3583,29 @@ def create_missing_player_from_candidate(
                     """,
                     (
                         participation_id, player_id, team_id, reviewer_user_id,
-                        (
-                            "New player identity created and flagged for verification."
-                            if is_new_player
-                            else "Existing player identity added to the selected seasonal roster."
-                        ),
-                        participant_candidate_id, organization_id,
+                        resolution_note, participant_candidate_id, organization_id,
                     ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        match_status = 'confirmed',
+                        confidence = 1.0,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        participation_id, player_id, team_id, resolution_note,
+                        organization_id, participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
                 )
                 return {
                     "player_id": player_id,
@@ -2964,6 +3693,28 @@ def resolve_existing_player_candidate(
                         participant_candidate_id,
                         organization_id,
                     ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET game_player_participation_id = %s,
+                        player_id = %s,
+                        team_id = %s,
+                        match_status = 'confirmed',
+                        confidence = 1.0,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        result["participation_id"], result["player_id"],
+                        result["team_id"], note, organization_id,
+                        participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
                 )
                 cur.execute(
                     """
@@ -3203,6 +3954,281 @@ def _persist_participant_stat_credits(
         )
         inserted += 1
     return inserted
+
+
+
+def _persist_play_action_sequence(
+    cur,
+    organization_id: int,
+    game_id: int,
+    play_id: int,
+    source_record_id: int,
+    event: Mapping[str, Any],
+):
+    """Persist the ordered actions and their independent participant links.
+
+    This layer is intentionally separate from play_participants and stat
+    credits: one player may perform several actions in one play, and an
+    action may remain linked to an unresolved source identity for review.
+    """
+    actions = event.get("action_sequence") or []
+    if not isinstance(actions, list):
+        return 0
+
+    cur.execute(
+        """
+        DELETE FROM play_actions
+        WHERE organization_id = %s AND game_id = %s
+          AND play_id = %s
+          AND data_origin = 'play_by_play_import'
+        """,
+        (organization_id, game_id, play_id),
+    )
+    cur.execute(
+        """
+        SELECT
+            id, source_player_name, source_jersey_number, role_guess,
+            side_of_ball, match_status, confidence,
+            game_player_participation_id, player_id, team_id, notes
+        FROM play_import_participant_candidates
+        WHERE organization_id = %s AND game_id = %s
+          AND source_record_id = %s
+          AND (play_id = %s OR play_id IS NULL)
+        ORDER BY id
+        """,
+        (organization_id, game_id, source_record_id, play_id),
+    )
+    candidate_rows = cur.fetchall()
+    candidates_by_identity = {}
+    for row in candidate_rows:
+        key = (
+            _clean(row[1]).casefold(),
+            _clean(row[3]).casefold(),
+        )
+        candidates_by_identity.setdefault(key, []).append(row)
+
+    current_possession = event.get("possession_team_id")
+    previous_spot = _clean(event.get("yardline")) or None
+    persisted = 0
+    for index, action in enumerate(actions, start=1):
+        if not isinstance(action, Mapping):
+            continue
+        sequence = int(action.get("action_sequence") or index)
+        action_type = _clean(action.get("action_type")) or "unclassified"
+        role = _clean(action.get("participant_role")) or None
+        source_name = _clean(action.get("source_player_name"))
+        jersey = _clean(action.get("jersey_number")) or None
+        match_key = (source_name.casefold(), (role or "").casefold())
+        possible = candidates_by_identity.get(match_key, [])
+        # One source candidate may perform the same role more than once in a
+        # single play (for example, carry then fumble); retain that identity.
+        candidate = possible[0] if possible else None
+
+        candidate_id = candidate[0] if candidate else None
+        participation_id = candidate[7] if candidate else None
+        player_id = candidate[8] if candidate else None
+        team_id = candidate[9] if candidate else None
+        match_status = candidate[5] if candidate else (
+            "unmatched" if source_name or role else "unmatched"
+        )
+        confidence = float(candidate[6] or 0) if candidate else 0.0
+        side = candidate[4] if candidate else (
+            _clean(action.get("side_of_ball")) or "unknown"
+        )
+        notes = candidate[10] if candidate else None
+
+        possession_before = current_possession
+        possession_after = current_possession
+        transition_reason = None
+        transition_confidence = None
+        if (
+            role in {"fumble_recovery", "interceptor"}
+            and team_id is not None
+            and current_possession is not None
+            and int(team_id) != int(current_possession)
+            and match_status in {"matched", "confirmed"}
+        ):
+            possession_after = team_id
+            transition_reason = (
+                "interception" if role == "interceptor" else "fumble_recovery"
+            )
+            transition_confidence = confidence
+            current_possession = team_id
+
+        field_spot = _clean(action.get("field_position")) or None
+        cur.execute(
+            """
+            INSERT INTO play_actions (
+                organization_id, game_id, play_id, source_record_id,
+                action_sequence, action_type, action_detail, yards,
+                field_position_before, field_position_after,
+                possession_team_before_id, possession_team_after_id,
+                possession_transition_reason, possession_transition_confidence,
+                source_context_before, source_context_after, source_payload
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s::jsonb
+            )
+            ON CONFLICT (organization_id, play_id, action_sequence)
+            DO UPDATE SET
+                source_record_id = EXCLUDED.source_record_id,
+                action_type = EXCLUDED.action_type,
+                action_detail = EXCLUDED.action_detail,
+                yards = EXCLUDED.yards,
+                field_position_before = EXCLUDED.field_position_before,
+                field_position_after = EXCLUDED.field_position_after,
+                possession_team_before_id = EXCLUDED.possession_team_before_id,
+                possession_team_after_id = EXCLUDED.possession_team_after_id,
+                possession_transition_reason = EXCLUDED.possession_transition_reason,
+                possession_transition_confidence = EXCLUDED.possession_transition_confidence,
+                source_context_before = EXCLUDED.source_context_before,
+                source_context_after = EXCLUDED.source_context_after,
+                source_payload = EXCLUDED.source_payload,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING id
+            """,
+            (
+                organization_id, game_id, play_id, source_record_id,
+                sequence, action_type, action.get("participant_reference"),
+                action.get("yards"), previous_spot, field_spot,
+                possession_before, possession_after, transition_reason,
+                transition_confidence, action.get("source_context_before"),
+                action.get("source_context_after"),
+                json.dumps(dict(action), ensure_ascii=False, default=str),
+            ),
+        )
+        action_id = cur.fetchone()[0]
+        previous_spot = field_spot or previous_spot
+
+        if source_name or candidate is not None:
+            cur.execute(
+                """
+                INSERT INTO play_action_participants (
+                    organization_id, game_id, play_id, action_id,
+                    source_record_id, participant_candidate_id,
+                    game_player_participation_id, player_id, team_id,
+                    source_player_name, source_jersey_number,
+                    participant_role, side_of_ball, match_status,
+                    confidence, notes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (
+                    action_id, source_player_name, participant_role
+                )
+                DO UPDATE SET
+                    participant_candidate_id = EXCLUDED.participant_candidate_id,
+                    game_player_participation_id = EXCLUDED.game_player_participation_id,
+                    player_id = EXCLUDED.player_id,
+                    team_id = EXCLUDED.team_id,
+                    source_jersey_number = EXCLUDED.source_jersey_number,
+                    side_of_ball = EXCLUDED.side_of_ball,
+                    match_status = EXCLUDED.match_status,
+                    confidence = EXCLUDED.confidence,
+                    notes = EXCLUDED.notes,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    organization_id, game_id, play_id, action_id,
+                    source_record_id, candidate_id, participation_id,
+                    player_id, team_id, source_name, jersey, role, side,
+                    match_status, confidence, notes,
+                ),
+            )
+        persisted += 1
+    return persisted
+
+
+
+def _refresh_action_possession_transitions_for_candidate(
+    cur,
+    organization_id: int,
+    participant_candidate_id: int,
+):
+    """Re-evaluate ordered possession changes after a player identity is resolved."""
+    cur.execute(
+        """
+        SELECT DISTINCT play_id
+        FROM play_action_participants
+        WHERE organization_id = %s
+          AND participant_candidate_id = %s
+          AND play_id IS NOT NULL
+        """,
+        (organization_id, participant_candidate_id),
+    )
+    play_ids = [row[0] for row in cur.fetchall()]
+    for play_id in play_ids:
+        cur.execute(
+            """
+            SELECT
+                a.id,
+                a.action_sequence,
+                a.possession_team_before_id,
+                transition.participant_role,
+                transition.team_id,
+                transition.match_status,
+                transition.confidence
+            FROM play_actions a
+            LEFT JOIN LATERAL (
+                SELECT
+                    ap.participant_role,
+                    ap.team_id,
+                    ap.match_status,
+                    ap.confidence
+                FROM play_action_participants ap
+                WHERE ap.organization_id = a.organization_id
+                  AND ap.action_id = a.id
+                  AND ap.participant_role IN ('fumble_recovery', 'interceptor')
+                ORDER BY
+                    CASE WHEN ap.match_status IN ('matched', 'confirmed')
+                         THEN 0 ELSE 1 END,
+                    ap.id
+                LIMIT 1
+            ) transition ON TRUE
+            WHERE a.organization_id = %s AND a.play_id = %s
+            ORDER BY a.action_sequence
+            """,
+            (organization_id, play_id),
+        )
+        actions = cur.fetchall()
+        if not actions:
+            continue
+        current_possession = actions[0][2]
+        for action_id, _sequence, _old_before, role, team_id, match_status, confidence in actions:
+            possession_before = current_possession
+            possession_after = current_possession
+            transition_reason = None
+            transition_confidence = None
+            if (
+                role in {"fumble_recovery", "interceptor"}
+                and team_id is not None
+                and current_possession is not None
+                and int(team_id) != int(current_possession)
+                and match_status in {"matched", "confirmed"}
+            ):
+                possession_after = team_id
+                transition_reason = (
+                    "interception" if role == "interceptor" else "fumble_recovery"
+                )
+                transition_confidence = float(confidence or 0)
+                current_possession = team_id
+            cur.execute(
+                """
+                UPDATE play_actions
+                SET possession_team_before_id = %s,
+                    possession_team_after_id = %s,
+                    possession_transition_reason = %s,
+                    possession_transition_confidence = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    possession_before, possession_after, transition_reason,
+                    transition_confidence, action_id, organization_id,
+                ),
+            )
+
 
 
 def _recalculate_team_game_stats(
@@ -3696,6 +4722,15 @@ def _apply_split_correction(
                     side_of_ball=candidate["side_of_ball"],
                 )
 
+        action_event = _event_payload(normalized_event)
+        action_event["possession_team_id"] = _resolve_possession_team_id(
+            cur, organization_id, action_event.get("possession_team_name"), game_id
+        )
+        _persist_play_action_sequence(
+            cur, organization_id, game_id, play_id,
+            source_record_id, action_event,
+        )
+
     first_play_id = play_ids[0]
     cur.execute(
         """
@@ -3760,6 +4795,9 @@ def _apply_split_correction(
             connection, cur, organization_id, game_id,
             reviewer_user_id, batch_id,
         )
+    _mark_source_document_preserved_if_batch_reviewed(
+        cur, organization_id, batch_id
+    )
     return first_play_id
 
 
@@ -3845,6 +4883,34 @@ def apply_reconciliation_decision(
                             """,
                             (source_record_id, organization_id),
                         )
+                    cur.execute(
+                        """
+                        UPDATE play_import_batches b
+                        SET import_status = CASE
+                            WHEN EXISTS (
+                                SELECT 1 FROM play_import_reconciliations r
+                                WHERE r.import_batch_id = b.id
+                                  AND r.organization_id = b.organization_id
+                                  AND r.decision_status = 'pending'
+                            ) THEN 'reconciliation_required'
+                            ELSE 'accepted'
+                        END,
+                        completed_at = CASE
+                            WHEN NOT EXISTS (
+                                SELECT 1 FROM play_import_reconciliations r
+                                WHERE r.import_batch_id = b.id
+                                  AND r.organization_id = b.organization_id
+                                  AND r.decision_status = 'pending'
+                            ) THEN CURRENT_TIMESTAMP
+                            ELSE NULL
+                        END
+                        WHERE b.id = %s AND b.organization_id = %s
+                        """,
+                        (batch_id, organization_id),
+                    )
+                    _mark_source_document_preserved_if_batch_reviewed(
+                        cur, organization_id, batch_id
+                    )
                     return None
 
                 if proposed_action == "split" and decision == "corrected":
@@ -4202,6 +5268,15 @@ def apply_reconciliation_decision(
                                     reviewer_user_id,
                                     side_of_ball=side,
                                 )
+                if play_id is not None and source_record_id is not None:
+                    _persist_play_action_sequence(
+                        cur,
+                        organization_id,
+                        game_id,
+                        play_id,
+                        source_record_id,
+                        event,
+                    )
                 cur.execute(
                     """
                     UPDATE play_import_batches b
@@ -4247,4 +5322,7 @@ def apply_reconciliation_decision(
                         reviewer_user_id,
                         batch_id,
                     )
+                _mark_source_document_preserved_if_batch_reviewed(
+                    cur, organization_id, batch_id
+                )
                 return play_id
