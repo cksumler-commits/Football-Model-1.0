@@ -461,6 +461,7 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         ),
         "coverage_complete": bool(report.get("coverage_complete", False)),
         "record_coverage_complete": bool(report.get("record_coverage_complete", report.get("coverage_complete", False))),
+        "page_section_coverage_complete": bool(report.get("page_section_coverage_complete", False)),
         "source_retained": bool(report.get("source_retained", True)),
         "extraction_mode": extraction_mode or report.get("extraction_mode"),
     }
@@ -493,7 +494,7 @@ _WEBSITE_PROVIDER_FAMILIES = {
         "kind": "website_platform",
         "domains": ("prestosports.com", "prestostats.com", "prestolivestats.com"),
         "signatures": (
-            "presto sports", "prestoweb", "prestostats",
+            "presto sports", "prestoweb", "prestosports", "prestostats",
             "prestolivestats.com", "presto stats", "statview",
         ),
     },
