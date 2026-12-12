@@ -22,6 +22,7 @@ from play_by_play_import import (
     resolve_existing_player_candidate,
     decode_source_document,
     load_source_document,
+    parse_website_html,
     purge_expired_source_documents,
     set_source_document_intelligence_status,
 )
@@ -2525,6 +2526,235 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             persisted_values[(linfield_id, "team_pass_completions")], 31.0
         )
         self.assertEqual(batch_status, "accepted")
+
+
+    def test_sidearm_website_html_flows_through_reconciliation_and_player_credits(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("pbp-sidearm-html-database-integration-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                pvu_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Alabama A&M", "AMU"),
+                )
+                amu_team_id = cursor.fetchone()[0]
+                roster_ids = {}
+                for team_id in (pvu_team_id, amu_team_id):
+                    cursor.execute(
+                        """
+                        INSERT INTO team_rosters (
+                            organization_id, team_id, season, status
+                        ) VALUES (%s, %s, 2026, 'active') RETURNING id
+                        """,
+                        (organization_id, team_id),
+                    )
+                    roster_ids[team_id] = cursor.fetchone()[0]
+                player_ids = {}
+                for team_id, full_name, first_name, last_name, jersey in (
+                    (pvu_team_id, "Trey Carter", "Trey", "Carter", "21"),
+                    (amu_team_id, "Deon Williams", "Deon", "Williams", "54"),
+                ):
+                    cursor.execute(
+                        """
+                        INSERT INTO players (
+                            organization_id, full_name, first_name, last_name
+                        ) VALUES (%s, %s, %s, %s) RETURNING id
+                        """,
+                        (organization_id, full_name, first_name, last_name),
+                    )
+                    player_id = cursor.fetchone()[0]
+                    player_ids[full_name] = player_id
+                    cursor.execute(
+                        """
+                        INSERT INTO roster_memberships (
+                            organization_id, roster_id, player_id, jersey_number
+                        ) VALUES (%s, %s, %s, %s)
+                        """,
+                        (organization_id, roster_ids[team_id], player_id, jersey),
+                    )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "SIDEARM HTML integration game",
+                        pvu_team_id, amu_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        html = """
+        <html><head>
+          <script src="https://assets.sidearmsports.com/responsive/js/main.js"></script>
+        </head><body>
+          <h2>Play-by-Play</h2>
+          <table class="sidearm-table" id="pbp">
+            <tr>
+              <th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th>
+              <th>Team</th><th>Play</th>
+            </tr>
+            <tr>
+              <td>4</td><td>00:42</td><td>1</td><td>10</td>
+              <td>Prairie View A&amp;M</td>
+              <td>No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 (#54 D.Williams)</td>
+            </tr>
+          </table>
+        </body></html>
+        """
+        source_url = "https://example.edu/sports/football/stats/2026/game/boxscore"
+        records = parse_website_html(html, source_url=source_url)
+        self.assertTrue(records)
+        self.assertTrue(records[0].get("source_sections"))
+        self.assertEqual(records[0].get("source_provider_family"), "sidearm")
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            records,
+            source_url=source_url,
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND decision_status = 'pending'
+                    """,
+                    (organization_id, batch_id),
+                )
+                reconciliation_ids = [row[0] for row in cursor.fetchall()]
+                cursor.execute(
+                    """
+                    SELECT section_type, COUNT(*)
+                    FROM play_import_source_sections
+                    WHERE organization_id = %s AND import_batch_id = %s
+                    GROUP BY section_type
+                    """,
+                    (organization_id, batch_id),
+                )
+                stored_sections = dict(cursor.fetchall())
+        self.assertEqual(len(reconciliation_ids), 1, reconciliation_ids)
+        self.assertEqual(stored_sections, {"play_by_play": 1})
+
+        apply_reconciliation_decision(
+            get_connection,
+            organization_id,
+            reconciliation_ids[0],
+            "accepted",
+            apply_participants=True,
+        )
+
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id, possession_team_id, quarter, game_time, down,
+                           distance, yards_gained
+                    FROM plays
+                    WHERE organization_id = %s AND game_id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                play = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT source_player_name, participant_role, match_status,
+                           team_id, player_id
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND game_id = %s
+                    ORDER BY id
+                    """,
+                    (organization_id, game_id),
+                )
+                participants = cursor.fetchall()
+                cursor.execute(
+                    """
+                    SELECT d.stat_code, c.stat_value, c.data_origin,
+                           c.record_status, c.play_id
+                    FROM player_stat_credits c
+                    JOIN stat_definitions d ON d.id = c.stat_definition_id
+                    WHERE c.organization_id = %s AND c.game_id = %s
+                    ORDER BY d.stat_code
+                    """,
+                    (organization_id, game_id),
+                )
+                credits = cursor.fetchall()
+                cursor.execute(
+                    """
+                    SELECT b.import_status, sd.intelligence_status,
+                           sd.content_bytes, sd.content_encoding
+                    FROM play_import_batches b
+                    JOIN source_documents sd
+                      ON sd.id = b.source_document_id
+                     AND sd.organization_id = b.organization_id
+                    WHERE b.organization_id = %s AND b.id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                batch_status, archive_status, archived_bytes, encoding = cursor.fetchone()
+
+        self.assertIsNotNone(play)
+        play_id, possession_team_id, quarter, clock, down, distance, yards = play
+        self.assertEqual(possession_team_id, pvu_team_id)
+        self.assertEqual((quarter, clock, down, distance), (4, "00:42", 1, 10))
+        self.assertEqual(yards, 1)
+        self.assertEqual(len(participants), 2, participants)
+        matched = {
+            (row[0], row[1], row[2], row[3], row[4])
+            for row in participants
+        }
+        self.assertTrue(
+            any(
+                name == "T.Carter" and role == "ball_carrier"
+                and status in {"matched", "confirmed"}
+                and team_id == pvu_team_id and player_id == player_ids["Trey Carter"]
+                for name, role, status, team_id, player_id in matched
+            ),
+            participants,
+        )
+        self.assertTrue(
+            any(
+                name == "D.Williams" and role in {"tackler", "defender"}
+                and status in {"matched", "confirmed"}
+                and team_id == amu_team_id and player_id == player_ids["Deon Williams"]
+                for name, role, status, team_id, player_id in matched
+            ),
+            participants,
+        )
+        self.assertTrue(
+            any(
+                code == "rush_yards" and value == 1
+                and origin == "play_by_play_import" and status == "accepted"
+                and credited_play_id == play_id
+                for code, value, origin, status, credited_play_id in credits
+            ),
+            credits,
+        )
+        self.assertEqual(batch_status, "accepted")
+        self.assertEqual(archive_status, "preserved")
+        self.assertEqual(decode_source_document(archived_bytes, encoding), html.encode("utf-8"))
 
     def test_import_auto_creates_unmatched_player_and_adds_detected_team_roster(self):
         with get_connection() as connection:
