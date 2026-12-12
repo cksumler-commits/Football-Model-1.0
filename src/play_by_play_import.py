@@ -2685,7 +2685,7 @@ def _latest_pbp_action_term(text: str, categories) -> str | None:
     latest_start = -1
     for category in categories:
         for phrase in _PBP_ACTION_TERMS.get(category, ()):
-            for match in re.finditer(r"\b(?:" + phrase + r")\\b", text, re.I):
+            for match in re.finditer(r"\b(?:" + phrase + r")\b", text, re.I):
                 if match.start() >= latest_start:
                     latest = category
                     latest_start = match.start()
