@@ -37,6 +37,7 @@ from play_by_play_import import (
     _source_section_player_identity,
     _extract_pdf_source_sections,
     _extract_pdf_text_layout_sections,
+    _classify_pdf_page_section,
     decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
@@ -123,6 +124,42 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(section["rows"][1]["values"][0], "Totals:")
         self.assertEqual(section["source_locator"]["kind"], "pdf_table")
         self.assertEqual(section["extraction_status"], "pdf_table_extracted")
+
+    def test_pdf_player_tables_can_use_section_heading_instead_of_player_header(self):
+        table = SimpleNamespace(
+            bbox=(10, 100, 500, 300),
+            extract=lambda: [
+                ["RUSHING", "No.", "Gain", "Loss", "Net", "TD", "Lg", "Avg"],
+                ["Mark Fletcher Jr.", "4", "77", "0", "77", "2", "18", "4.8"],
+                ["Totals:", "35", "199", "7", "192", "3", "34", "5.5"],
+            ],
+        )
+        page = SimpleNamespace(
+            find_tables=lambda: SimpleNamespace(tables=[table]),
+            get_text=lambda mode: [(10, 20, 500, 40, "FULL GAME MIAMI (FL)")],
+        )
+        sections = _extract_pdf_source_sections(
+            page, "RUSHING No. Gain Loss Net TD Lg Avg", 2,
+            table_index_start=2000,
+        )
+        self.assertEqual(len(sections), 1)
+        self.assertEqual(sections[0]["section_type"], "player_statistics")
+        self.assertEqual(sections[0]["stat_group"], "rushing")
+        self.assertEqual(sections[0]["headers"][0], "Player")
+        self.assertEqual(
+            sections[0]["rows"][0]["values"][0], "Mark Fletcher Jr."
+        )
+
+    def test_compact_pdf_team_statistics_report_is_not_misclassified_as_player_stats(self):
+        section_type, stat_group = _classify_pdf_page_section(
+            "FULL GAME MIA CLE\\n"
+            "FIRST DOWNS 25 22\\n"
+            "TOTAL OFFENSE PLAYS 62 75\\n"
+            "PENALTIES: NUMBER-YARDS 6-58 10-91\\n"
+            "TEAM STATISTICS report"
+        )
+        self.assertEqual(section_type, "team_statistics")
+        self.assertIsNone(stat_group)
 
     def test_pdf_text_layout_fallback_extracts_unruled_stat_rows(self):
         words = [
