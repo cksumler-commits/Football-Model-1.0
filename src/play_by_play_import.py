@@ -1083,6 +1083,8 @@ def fetch_website_records(
     static_parse_error = None
     recognizable_static_event = False
     html = None
+    response_content = None
+    response_content_type = ""
     try:
         response = requests.get(
             normalized_url,
@@ -1091,6 +1093,29 @@ def fetch_website_records(
         )
         response.raise_for_status()
         _check_import_cancelled(cancel_callback)
+        response_content = getattr(response, "content", None)
+        response_content_type = _clean(
+            getattr(response, "headers", {}).get("Content-Type", "")
+        ).casefold()
+        if (
+            "application/pdf" in response_content_type
+            or (
+                isinstance(response_content, (bytes, bytearray))
+                and b"%PDF" in bytes(response_content)[:1024]
+            )
+        ):
+            pdf_records = parse_pdf_bytes(bytes(response_content), cancel_callback=cancel_callback)
+            provider = detect_website_provider("", normalized_url)
+            for record in pdf_records:
+                record["source_pdf_bytes"] = bytes(response_content)
+                record["source_url"] = normalized_url
+                record["source_delivery_format"] = "pdf"
+                record["source_provider_family"] = provider["provider_family"]
+                record["source_provider_label"] = provider["provider_label"]
+                record["source_provider_kind"] = provider["provider_kind"]
+                record["source_provider_confidence"] = provider["confidence"]
+                record["source_extraction_mode"] = "website_pdf"
+            return pdf_records
         html = response.text
     except requests.RequestException as error:
         request_error = error
@@ -1261,6 +1286,7 @@ _SOURCE_DOCUMENT_FIELDS = (
     "source_document_text",
     "source_visible_text",
     "source_page_text",
+    "source_pdf_bytes",
     "document_text",
     "original_clipboard",
 )
@@ -1310,6 +1336,20 @@ def _prepare_source_document(
             else "supplied_source_bytes"
         )
     else:
+        pdf_sources = {
+            bytes(record["source_pdf_bytes"])
+            for record in records
+            if isinstance(record.get("source_pdf_bytes"), (bytes, bytearray))
+            and record.get("source_pdf_bytes")
+        }
+        if len(pdf_sources) > 1:
+            raise ValueError("One website import returned conflicting original PDF documents.")
+        if pdf_sources:
+            raw = next(iter(pdf_sources))
+            metadata["capture_method"] = "original_website_pdf_bytes"
+            metadata["representations"] = ["source_pdf_bytes"]
+            return raw, hashlib.sha256(raw).hexdigest(), metadata
+
         representations: dict[str, Any] = {}
         representation_aliases: dict[str, str] = {}
         seen_document_content: dict[str, str] = {}
