@@ -3894,6 +3894,29 @@ def _persist_source_stat_observations(
                 continue
 
             team_label = _source_section_team_label(section, values, headers)
+            if team_label and resolve_source_team(team_label)[0] is None:
+                section_context = " ".join((
+                    _clean(section.get("source_table_heading")),
+                    _clean(section.get("source_table_caption")),
+                ))
+                for candidate_team in game_teams:
+                    aliases = [
+                        candidate_team.get("name"),
+                        candidate_team.get("abbreviation"),
+                        *(candidate_team.get("aliases") or []),
+                    ]
+                    matched_alias = next((
+                        _clean(alias) for alias in aliases
+                        if _clean(alias)
+                        and re.search(
+                            r"(?<![A-Za-z0-9])" + re.escape(_clean(alias))
+                            + r"(?![A-Za-z0-9])",
+                            section_context, re.I,
+                        )
+                    ), None)
+                    if matched_alias:
+                        team_label = matched_alias
+                        break
             team_id, team_status = resolve_source_team(team_label)
             player_name = jersey = None
             player_match = None
