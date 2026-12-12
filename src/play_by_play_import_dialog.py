@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, QThread, Qt, Signal
@@ -24,8 +25,11 @@ from PySide6.QtWidgets import (
 )
 
 from backup_manager import create_backup
+from football_stat_catalog import STAT_BY_CODE
+from roster_intelligence import ServiceIntelligenceProvider
 from play_by_play_core import normalize_event
 from play_by_play_intelligence import (
+    PBP_CANONICAL_FIELDS,
     apply_confirmed_pbp_field_mappings,
     interpret_pbp_source_fields,
     interpret_pbp_source_stats,
@@ -43,6 +47,256 @@ from play_by_play_import import (
     backfill_legacy_source_documents,
 )
 
+
+
+
+class PbpIntelligenceReviewDialog(QDialog):
+    """Review unresolved PBP labels and save context-scoped intelligence decisions."""
+
+    def __init__(self, source_intelligence, organization_id, parent=None):
+        super().__init__(parent)
+        self.source_intelligence = source_intelligence or {}
+        self.organization_id = organization_id
+        self.provider = ServiceIntelligenceProvider(
+            organization_id=organization_id, timeout=3.0,
+        )
+        self.review_rows = []
+        self.setWindowTitle("Review PBP Source Intelligence")
+        self.resize(1040, 560)
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(
+            "Review unfamiliar source labels. Approved play-by-play field mappings "
+            "can be saved to the source page. Stat mappings are page-scoped only "
+            "when the label is unique to one player/team stat group; otherwise "
+            "the decision is limited to this evidence batch."
+        ))
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels([
+            "Kind", "Source Label", "Football Context", "Sample Values",
+            "Canonical Destination", "Status",
+        ])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table, 1)
+
+        note = QLabel(
+            "These decisions update the shared intelligence evidence and future "
+            "source mappings. They do not silently rewrite already-staged plays "
+            "or accepted coach data."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        action_row = QHBoxLayout()
+        self.save_button = QPushButton("Save Selected Interpretation")
+        self.save_button.clicked.connect(self._save_selected)
+        action_row.addWidget(self.save_button)
+        self.reject_button = QPushButton("Reject Selected Label")
+        self.reject_button.clicked.connect(self._reject_selected)
+        action_row.addWidget(self.reject_button)
+        action_row.addStretch()
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.accept)
+        action_row.addWidget(close_button)
+        layout.addLayout(action_row)
+
+        self._populate_rows()
+        self.save_button.setEnabled(bool(self.review_rows))
+        self.reject_button.setEnabled(bool(self.review_rows))
+
+    def _append_review_row(self, kind, review, evidence_items):
+        label = str(review.get("source_label") or "").strip()
+        if not label:
+            return
+        if kind == "field":
+            matching = [
+                item for item in evidence_items
+                if str(item.get("source_label") or "").casefold() == label.casefold()
+            ]
+            context_label = "PBP field"
+            choices = sorted(PBP_CANONICAL_FIELDS)
+        else:
+            scope = str(review.get("stat_scope") or "")
+            group = str(review.get("stat_group") or "")
+            matching = [
+                item for item in evidence_items
+                if str(item.get("source_label") or "").casefold() == label.casefold()
+                and item.get("stat_scope") == scope
+                and (item.get("stat_group") or "") == group
+            ]
+            context_label = f"{scope or 'unknown'} / {group or 'unspecified'}"
+            choices = [
+                code for code, definition in sorted(STAT_BY_CODE.items())
+                if definition.scope == scope
+            ]
+            group_token = group.casefold()
+            if group_token == "passing":
+                choices = [code for code in choices if "pass" in code]
+            elif group_token == "rushing":
+                choices = [code for code in choices if "rush" in code]
+            elif group_token == "receiving":
+                choices = [code for code in choices if "receiv" in code]
+        event_ids = [
+            int(item["event_id"]) for item in matching
+            if item.get("event_id") is not None
+        ]
+        samples = []
+        for item in matching:
+            value = str(item.get("source_value") or "").strip()
+            if value and value not in samples and len(samples) < 6:
+                samples.append(value)
+        if not samples:
+            samples = [
+                str(value) for value in (review.get("sample_values") or [])[:6]
+            ]
+        row_index = self.table.rowCount()
+        self.table.insertRow(row_index)
+        self.table.setItem(row_index, 0, QTableWidgetItem(kind.title()))
+        self.table.setItem(row_index, 1, QTableWidgetItem(label))
+        self.table.setItem(row_index, 2, QTableWidgetItem(context_label))
+        self.table.setItem(row_index, 3, QTableWidgetItem(" | ".join(samples)))
+        combo = QComboBox()
+        combo.addItem("Choose a destination...", None)
+        for choice in choices:
+            if kind == "field":
+                combo.addItem(choice.replace("_", " ").title(), choice)
+            else:
+                combo.addItem(
+                    f"{STAT_BY_CODE[choice].label} ({choice})", choice
+                )
+        self.table.setCellWidget(row_index, 4, combo)
+        status = str(review.get("status") or "unresolved")
+        status_item = QTableWidgetItem(
+            "Ready to review" if event_ids else f"No central evidence ID ({status})"
+        )
+        self.table.setItem(row_index, 5, status_item)
+        self.review_rows.append({
+            "kind": kind, "label": label, "scope": review.get("stat_scope"),
+            "group": review.get("stat_group"), "event_ids": event_ids,
+            "source_url": next(
+                (item.get("source_url") for item in matching if item.get("source_url")),
+                self.source_intelligence.get("source_url"),
+            ),
+            "source_domain": next(
+                (item.get("source_domain") for item in matching if item.get("source_domain")),
+                self.source_intelligence.get("source_domain"),
+            ),
+            "combo": combo, "status_item": status_item,
+        })
+        if not event_ids:
+            combo.setEnabled(False)
+
+    def _populate_rows(self):
+        field_evidence = self.source_intelligence.get("evidence_items") or []
+        for review in self.source_intelligence.get("review_labels") or []:
+            self._append_review_row("field", review, field_evidence)
+
+        stat_report = self.source_intelligence.get("stat_intelligence") or {}
+        stat_evidence = stat_report.get("evidence_items") or []
+        for review in stat_report.get("review_labels") or []:
+            self._append_review_row("stat", review, stat_evidence)
+
+        if not self.review_rows:
+            self.table.insertRow(0)
+            self.table.setItem(
+                0, 0,
+                QTableWidgetItem("No unresolved PBP source labels were submitted for review."),
+            )
+            self.save_button.setEnabled(False)
+            self.reject_button.setEnabled(False)
+
+    def _selected_review(self):
+        row_index = self.table.currentRow()
+        if row_index < 0 or row_index >= len(self.review_rows):
+            QMessageBox.information(
+                self, "Select an Evidence Row",
+                "Select one unresolved source label first.",
+            )
+            return None
+        row = self.review_rows[row_index]
+        if not row["event_ids"]:
+            QMessageBox.warning(
+                self, "Evidence Not Available",
+                "The shared service did not return central evidence IDs for this label. "
+                "It cannot be reviewed through the shared workflow.",
+            )
+            return None
+        return row
+
+    def _decision_scope(self, row):
+        if row["kind"] == "stat":
+            # The shared website-mapping schema does not encode stat group and
+            # player/team scope. Avoid globalizing an ambiguous stat abbreviation.
+            return "import", None
+        parsed = urlparse(str(row.get("source_url") or ""))
+        if parsed.hostname:
+            path = parsed.path or "/"
+            return ("page", path) if path != "/" else ("website", None)
+        return "import", None
+
+    def _save_selected(self):
+        row = self._selected_review()
+        if row is None:
+            return
+        target = row["combo"].currentData()
+        if not target:
+            QMessageBox.warning(
+                self, "Destination Required",
+                "Choose a canonical destination before saving this interpretation.",
+            )
+            return
+        scope, source_path = self._decision_scope(row)
+        reason = (
+            "Approved PBP source-field interpretation."
+            if row["kind"] == "field"
+            else (
+                "Approved PBP source-stat interpretation; "
+                f"scope={row['scope']}; group={row['group'] or 'unspecified'}."
+            )
+        )
+        try:
+            self.provider.decide_import_evidence(
+                row["event_ids"], "map", selected_field=target,
+                scope=scope, source_path=source_path,
+                context="college_football_pbp", reason=reason,
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Intelligence Decision Could Not Be Saved",
+                f"{type(error).__name__}: {error}",
+            )
+            return
+        row["status_item"].setText(
+            "Saved for this import" if scope == "import" else "Saved to source page"
+        )
+        row["combo"].setEnabled(False)
+
+    def _reject_selected(self):
+        row = self._selected_review()
+        if row is None:
+            return
+        try:
+            self.provider.decide_import_evidence(
+                row["event_ids"], "reject", scope="import",
+                context="college_football_pbp",
+                reason="Rejected as an invalid or inapplicable PBP source label.",
+            )
+        except Exception as error:
+            QMessageBox.critical(
+                self, "Intelligence Decision Could Not Be Saved",
+                f"{type(error).__name__}: {error}",
+            )
+            return
+        row["status_item"].setText("Rejected in shared evidence")
+        row["combo"].setEnabled(False)
 
 
 class _PlayByPlayImportWorker(QObject):
