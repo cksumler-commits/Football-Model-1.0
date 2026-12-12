@@ -5977,23 +5977,33 @@ def reclaim_compacted_source_storage(
                 f"Reclaiming PostgreSQL storage: rewriting {table_name}. "
                 "This table is temporarily locked; do not close the application."
             )
-        # VACUUM cannot run inside a transaction block. Use a dedicated,
-        # autocommit connection and fixed allow-listed identifiers.
-        with connection_factory() as connection:
-            connection.autocommit = True
-            with connection.cursor() as cur:
-                # Fail rather than wait indefinitely behind another open view.
-                cur.execute("SET lock_timeout = '30s'")
-                cur.execute(f"VACUUM (FULL, ANALYZE) public.{table_name}")
-                cur.execute(
-                    "SELECT pg_total_relation_size(%s::regclass)",
-                    (f"public.{table_name}",),
-                )
-                after_bytes = int(cur.fetchone()[0] or 0)
-        totals["tables_rewritten"].append(table_name)
-        totals["bytes_after"] += after_bytes
+        try:
+            # VACUUM cannot run inside a transaction block. Use a dedicated,
+            # autocommit connection and fixed allow-listed identifiers.
+            with connection_factory() as connection:
+                connection.autocommit = True
+                with connection.cursor() as cur:
+                    # Fail rather than wait indefinitely behind another open view.
+                    cur.execute("SET lock_timeout = '30s'")
+                    cur.execute(f"VACUUM (FULL, ANALYZE) public.{table_name}")
+                    cur.execute(
+                        "SELECT pg_total_relation_size(%s::regclass)",
+                        (f"public.{table_name}",),
+                    )
+                    after_bytes = int(cur.fetchone()[0] or 0)
+            totals["tables_rewritten"].append(table_name)
+            totals["bytes_after"] += after_bytes
+        except Exception as error:
+            totals["error"] = (
+                f"Storage reclamation stopped while rewriting {table_name}: {error}"
+            )
+            break
 
-    if not totals["cancelled"] and len(totals["tables_rewritten"]) == len(relation_rows):
+    if (
+        not totals["cancelled"]
+        and not totals.get("error")
+        and len(totals["tables_rewritten"]) == len(relation_rows)
+    ):
         totals["bytes_reclaimed"] = max(
             0, totals["bytes_before"] - totals["bytes_after"]
         )
