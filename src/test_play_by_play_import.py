@@ -30,6 +30,7 @@ from play_by_play_import import (
     _prepare_source_document,
     _strip_source_document_fields,
     decode_source_document,
+    reclaim_compacted_source_storage,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
@@ -64,6 +65,25 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_storage_reclamation_refuses_to_run_before_logical_compaction(self):
+        cursor = Mock()
+        cursor.fetchone.return_value = (1,)
+        connection = Mock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_factory = Mock()
+        connection_factory.return_value.__enter__.return_value = connection
+
+        with self.assertRaisesRegex(
+            RuntimeError, "still need source compaction"
+        ):
+            reclaim_compacted_source_storage(connection_factory, organization_id=7)
+
+        executed_sql = [
+            str(call.args[0]) for call in cursor.execute.call_args_list
+        ]
+        self.assertFalse(any("VACUUM" in statement for statement in executed_sql))
+
+
     def test_kicking_outcomes_distinguish_no_good_blocked_and_unknown(self):
         no_good = _stat_values_for_participant(
             {"event_type": "field_goal", "description": "Field goal no good"},
