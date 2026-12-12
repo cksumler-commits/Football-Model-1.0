@@ -222,7 +222,7 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
 
     spot = re.search(r"\b(?:at|to)\s+([A-Z]{2,5}\s*\d{1,2})\b", text)
     if spot:
-        record["yardline"] = re.sub(r"\s+", "", spot.group(1).upper())
+        record.setdefault("yardline", re.sub(r"\s+", "", spot.group(1).upper()))
 
     yards = re.search(
         r"\bfor\s+(-?\d+)\s+yards?\b|\b(-?\d+)\s+yard\s+(?:gain|loss)\b",
