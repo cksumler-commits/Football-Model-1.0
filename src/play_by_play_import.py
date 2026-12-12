@@ -4205,6 +4205,76 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
         ("interceptions", "Interceptions"),
         ("interception_return_yards", "Interception Return Yards"),
     ),
+    ("team", None, "compattint"): (
+        ("team_pass_completions", "Completions"),
+        ("team_pass_attempts", "Attempts"),
+        ("team_interceptions_thrown", "Interceptions"),
+    ),
+    ("team", None, "attcompint"): (
+        ("team_pass_attempts", "Attempts"),
+        ("team_pass_completions", "Completions"),
+        ("team_interceptions_thrown", "Interceptions"),
+    ),
+    ("team", None, "fumbles lost"): (
+        ("team_fumbles", "Fumbles"),
+        ("team_fumbles_lost", "Fumbles Lost"),
+    ),
+    ("team", None, "penalties yds"): (
+        ("penalties_team", "Penalties"),
+        ("penalty_yards_team", "Penalty Yards"),
+    ),
+    ("team", None, "punts yds"): (
+        ("punts_team", "Punts"),
+        ("gross_punt_yards_team", "Punt Yards"),
+    ),
+    ("team", None, "kickoffs yds"): (
+        ("kickoffs_team", "Kickoffs"),
+        ("kickoff_yards_team", "Kickoff Yards"),
+    ),
+    ("team", None, "3rd down conv"): (
+        ("third_down_conversions", "Third Down Conversions"),
+        ("third_down_attempts", "Third Down Attempts"),
+    ),
+    ("team", None, "3rd down conversions"): (
+        ("third_down_conversions", "Third Down Conversions"),
+        ("third_down_attempts", "Third Down Attempts"),
+    ),
+    ("team", None, "3rddown conversions"): (
+        ("third_down_conversions", "Third Down Conversions"),
+        ("third_down_attempts", "Third Down Attempts"),
+    ),
+    ("team", None, "4th down conversions"): (
+        ("fourth_down_conversions", "Fourth Down Conversions"),
+        ("fourth_down_attempts", "Fourth Down Attempts"),
+    ),
+    ("team", None, "4th down conv"): (
+        ("fourth_down_conversions", "Fourth Down Conversions"),
+        ("fourth_down_attempts", "Fourth Down Attempts"),
+    ),
+    ("team", None, "sacks total yds"): (
+        ("sacks_team", "Team Sacks"),
+        ("sack_yards_team", "Team Sack Yards"),
+    ),
+    ("team", None, "sacksyards lost"): (
+        ("sacks_team", "Team Sacks"),
+        ("sack_yards_team", "Team Sack Yards"),
+    ),
+    ("team", None, "redzone scores chances"): (
+        ("red_zone_scores", "Red Zone Scores"),
+        ("red_zone_attempts", "Red Zone Chances"),
+    ),
+    ("team", None, "pat total made"): (
+        ("extra_point_attempts_team", "Extra Point Attempts"),
+        ("extra_points_made_team", "Extra Points Made"),
+    ),
+    ("team", None, "2pt conversion total made"): (
+        ("two_point_attempts_team", "Two-Point Attempts"),
+        ("two_point_conversions_team", "Two-Point Conversions"),
+    ),
+    ("team", None, "field goals total made"): (
+        ("field_goal_attempts_team", "Field Goal Attempts"),
+        ("field_goals_made_team", "Field Goals Made"),
+    ),
     ("team", None, "completionsattemptsint"): (
         ("team_pass_completions", "Completions"),
         ("team_pass_attempts", "Attempts"),
