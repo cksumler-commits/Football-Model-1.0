@@ -3765,9 +3765,71 @@ def _source_section_player_identity(section, row, headers, participants, team_id
     return player_name, jersey or None, None, "ambiguous" if matches else "unmatched"
 
 
+def _persist_source_sections(
+    cur, organization_id, game_id, batch_id, source_document_id, records,
+):
+    """Persist structured source tables without treating them as play events."""
+    sections = records[0].get("source_sections") if records else None
+    if not isinstance(sections, list):
+        return {}
+    section_ids = {}
+    for section_index, section in enumerate(sections):
+        rows = section.get("rows") or []
+        source_table_index = section.get("source_table_index")
+        cur.execute(
+            """
+            INSERT INTO play_import_source_sections (
+                organization_id, game_id, import_batch_id, source_document_id,
+                section_index, section_type, stat_group, source_table_index,
+                source_page, title, headers, rows, source_metadata,
+                source_locator, extraction_status, interpretation_status
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s)
+            ON CONFLICT (import_batch_id, section_index) DO UPDATE SET
+                section_type = EXCLUDED.section_type,
+                stat_group = EXCLUDED.stat_group,
+                source_table_index = EXCLUDED.source_table_index,
+                source_page = EXCLUDED.source_page,
+                title = EXCLUDED.title,
+                headers = EXCLUDED.headers,
+                rows = EXCLUDED.rows,
+                source_metadata = EXCLUDED.source_metadata,
+                source_locator = EXCLUDED.source_locator,
+                extraction_status = EXCLUDED.extraction_status,
+                interpretation_status = EXCLUDED.interpretation_status,
+                updated_at = CURRENT_TIMESTAMP
+            RETURNING id
+            """,
+            (
+                organization_id, game_id, batch_id, source_document_id,
+                section_index, _clean(section.get("section_type")) or "unknown",
+                section.get("stat_group"), source_table_index,
+                section.get("source_page"),
+                _clean(section.get("source_table_heading"))
+                or _clean(section.get("source_table_caption")) or None,
+                json.dumps(section.get("headers") or [], ensure_ascii=False),
+                json.dumps(rows, ensure_ascii=False),
+                json.dumps({
+                    key: value for key, value in section.items()
+                    if key not in {"headers", "rows"}
+                }, ensure_ascii=False),
+                json.dumps({
+                    "source_table_index": source_table_index,
+                    "source_page": section.get("source_page"),
+                }),
+                _clean(section.get("extraction_status")) or "raw_section_extracted",
+                _clean(section.get("interpretation_status")) or "unreconciled",
+            ),
+        )
+        section_ids[section_index] = cur.fetchone()[0]
+    return section_ids
+
+
 def _persist_source_stat_observations(
     cur, connection, organization_id, game_id, batch_id,
     source_document_id, records, participants, game_teams,
+    source_section_ids=None,
 ):
     """Persist typed box-score cells separately from chronological play events."""
     sections = records[0].get("source_sections") if records else None
@@ -3789,6 +3851,7 @@ def _persist_source_stat_observations(
         return None, "ambiguous" if resolution.get("status") == "ambiguous" else "unmatched"
 
     for section_index, section in enumerate(sections):
+        section_id = (source_section_ids or {}).get(section_index)
         section_type = _clean(section.get("section_type"))
         if section_type not in {"team_statistics", "player_statistics"}:
             continue
@@ -3863,21 +3926,22 @@ def _persist_source_stat_observations(
                         """
                         INSERT INTO play_import_stat_observations (
                             organization_id, game_id, import_batch_id,
-                            source_document_id, source_section_type, stat_group,
-                            stat_scope, source_table_index, source_row_index,
+                            source_document_id, source_section_id,
+                            source_section_type, stat_group, stat_scope,
+                            source_table_index, source_row_index,
                             source_team_label, team_id, source_stat_label,
                             stat_code, stat_definition_id, raw_value, numeric_value,
                             identity_status, mapping_status, source_row_payload,
                             source_locator, notes
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, 'team', %s, %s,
-                                %s, %s, %s, %s, %s, %s, %s,
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, 'team',
+                                %s, %s, %s, %s, %s, %s, %s, %s, %s,
                                 'matched', %s, %s::jsonb, %s::jsonb, %s)
                         ON CONFLICT DO NOTHING
                         """,
                         (
                             organization_id, game_id, batch_id, source_document_id,
-                            section_type, group, section.get("source_table_index"),
+                            section_id, section_type, group, section.get("source_table_index"),
                             row_index, team_label, team_id, row_stat_label,
                             stat_code, definition_id, raw_value, numeric_value,
                             "mapped" if stat_code and definition_id else (
@@ -3982,8 +4046,9 @@ def _persist_source_stat_observations(
                     """
                     INSERT INTO play_import_stat_observations (
                         organization_id, game_id, import_batch_id,
-                        source_document_id, source_section_type, stat_group,
-                        stat_scope, source_table_index, source_row_index,
+                        source_document_id, source_section_id,
+                        source_section_type, stat_group, stat_scope,
+                        source_table_index, source_row_index,
                         source_team_label, team_id, source_player_name,
                         source_jersey_number, player_id,
                         game_player_participation_id, source_stat_label,
@@ -3991,14 +4056,14 @@ def _persist_source_stat_observations(
                         identity_status, mapping_status, source_row_payload,
                         source_locator, notes
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s::jsonb, %s::jsonb, %s)
                     ON CONFLICT DO NOTHING
                     """,
                     (
                         organization_id, game_id, batch_id, source_document_id,
-                        section_type, group, stat_scope,
+                        section_id, section_type, group, stat_scope,
                         section.get("source_table_index"), row_index,
                         team_label, team_id, player_name, jersey,
                         match.get("player_id"), match.get("participation_id"),
