@@ -62,12 +62,13 @@ def classify_player_fields(player):
     raw = player.setdefault("raw_fields", {})
     archived = player.setdefault("archived_fields", {})
     custom = player.setdefault("custom_fields", {})
-    # Keep any previously saved custom values that are not represented in
-    # raw_fields; never discard user-added data during automatic rebuilding.
-    for label, value in list(custom.items()):
+    # Preserve user-edited custom values even when the original source value
+    # is also retained in raw_fields. Source evidence must not overwrite a
+    # coach's saved correction during a classification refresh.
+    existing_custom = dict(custom)
+    for label, value in existing_custom.items():
         raw.setdefault(label, value)
-    # Re-evaluate automatically on every extraction so stale classifications
-    # never prevent a later recovery from source evidence.
+    # Re-evaluate automatic classifications from source evidence.
     archived.clear()
     custom.clear()
 
@@ -93,7 +94,13 @@ def classify_player_fields(player):
             continue
 
         # Player facts not part of the standard schema become custom columns.
-        custom[label] = value
+        # Keep a saved user value when it differs from the original source.
+        saved_value = existing_custom.get(label)
+        custom[label] = (
+            saved_value
+            if saved_value not in (None, "")
+            else value
+        )
 
     # Recover number/position/measurements from clearly labeled values that
     # may have been stored under an unfamiliar but explicit source label.
