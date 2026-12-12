@@ -83,7 +83,7 @@ def classify_player_fields(player):
             incoming = str(value).strip()
             if target == "name":
                 prefixed_number = re.match(
-                    r"^#?(\\d{1,2})\\s+(.+)$",
+                    r"^#?(\d{1,2})\s+(.+)$",
                     incoming,
                 )
                 if prefixed_number:
