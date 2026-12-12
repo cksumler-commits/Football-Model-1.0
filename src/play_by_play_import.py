@@ -2776,6 +2776,11 @@ def _extract_action_sequence(
             })
     # Preserve explicit action markers even when a provider omits a named actor.
     marker_patterns = (
+        (
+            "blocked_kick",
+            r"\b(?:punt|field goal|kickoff|extra point|PAT|kick)\b[^.;]{0,80}\bblocked\b"
+            r"|\bblocked\b[^.;]{0,80}\b(?:punt|field goal|kickoff|extra point|PAT|kick)\b",
+        ),
         ("fumble", r"\bfumbled by\b"),
         ("forced_fumble", r"\bforced by\b"),
         ("fumble_recovery", r"\brecovered by\b"),
