@@ -1572,11 +1572,11 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                     description, re.I,
                 ))
                 has_time = bool(re.search(
-                    r"(?:\\(\\d{1,2}:\\d{2}\\)|\\b\\d{1,2}:\\d{2}\\b)",
+                    r"(?:\(\d{1,2}:\d{2}\)|\b\d{1,2}:\d{2}\b)",
                     description,
                 ))
                 scoring_summary_row = bool(re.match(
-                    r"^\\s*(?:1st|2nd|3rd|4th)\\s+\\d{1,2}:\\d{2}\\s+[A-Z]{2,5}\\s*[-–]",
+                    r"^\s*(?:1st|2nd|3rd|4th)\s+\d{1,2}:\d{2}\s+[A-Z]{2,5}\s*[-–]",
                     description, re.I,
                 ))
                 timeline_type = normalized.event_type in {
