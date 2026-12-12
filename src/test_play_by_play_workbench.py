@@ -212,5 +212,47 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertFalse(self.widget.import_button.isEnabled())
 
 
+
+    def test_structured_pages_separate_drive_participant_stat_and_source_rows(self):
+        self.widget.records = [{
+            "record_kind": "source_page_context",
+            "source_provider_family": "SIDEARM",
+            "source_sections": [
+                {"section_type": "drive_summary", "title": "Drive Chart",
+                 "headers": ["Drive", "Start", "End", "Result"],
+                 "rows": [{"values": ["1", "OWN 25", "OPP 40", "Punt"]}]},
+                {"section_type": "player_statistics", "title": "Rushing",
+                 "headers": ["Player", "ATT", "YDS"],
+                 "rows": [{"values": ["John Smith", "8", "42"]}]},
+            ],
+        }]
+        self.widget.events = [{
+            "source_order": 2, "description": "Pass complete",
+            "source_record": {"passer": "John Smith", "receiver": "Mike Jones"},
+        }]
+        self.widget._populate_structured_tables()
+        self.assertEqual(self.widget.drives_table.rowCount(), 1)
+        self.assertEqual(self.widget.participants_table.rowCount(), 3)
+        self.assertGreaterEqual(self.widget.stats_table.rowCount(), 2)
+        self.assertEqual(self.widget.source_table.rowCount(), 1)
+        self.assertIn("SIDEARM", self.widget.source_table.item(0, 2).text())
+        self.assertIn("Unmatched", self.widget.participants_table.item(0, 4).text())
+        self.assertIn("Source-reported", self.widget.stats_table.item(0, 5).text())
+
+    def test_structured_row_detail_keeps_original_source_payload_available(self):
+        source_record = {
+            "record_kind": "source_page_context",
+            "source_text": "Original drive row",
+            "source_sections": [{"section_type": "drive_summary",
+                                 "rows": [{"values": ["Team A", "Punt"]}]}],
+        }
+        self.widget.records = [source_record]
+        self.widget.events = []
+        self.widget._populate_structured_tables()
+        self.widget.source_table.selectRow(0)
+        self.widget._show_structured_detail(self.widget.source_table, self.widget.source_detail)
+        self.assertIn("Original drive row", self.widget.source_detail.toPlainText())
+        self.assertEqual(source_record["source_text"], "Original drive row")
+
 if __name__ == "__main__":
     unittest.main()
