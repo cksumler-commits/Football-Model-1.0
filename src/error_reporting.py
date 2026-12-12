@@ -12,7 +12,6 @@ import sys
 import threading
 import traceback
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 
@@ -118,6 +117,10 @@ def record_exception(context: str, error: BaseException, trace: str | None = Non
     report = trace or "".join(traceback.format_exception(
         type(error), error, error.__traceback__
     ))
+    print(f"\n========== {context} ==========", file=sys.stderr)
+    print(report.rstrip(), file=sys.stderr)
+    print("=" * max(24, len(context) + 13) + "\n", file=sys.stderr)
+    sys.stderr.flush()
     _LOGGER.error("%s\n%s", context, report)
     return report
 
