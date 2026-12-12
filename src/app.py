@@ -4969,7 +4969,7 @@ class FootballApp(QMainWindow):
             save_session(self.login_window.user)
 
             self.new_window = FootballApp(self.login_window.user)
-            self.new_window.showMaximized()
+            self.new_window.show()
 
 
 
