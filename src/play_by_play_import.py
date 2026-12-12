@@ -329,14 +329,14 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
                 continue
             keys = {_header_key(value) for value in cells if value}
             header_markers = {
-                "player", "player name", "name", "athlete", "statistic",
+                "player", "player name", "name", "athlete", "statistic", "cmp", "att", "yds",
                 "quarter", "qtr", "time", "down", "distance", "play",
                 "description", "drive started", "drive ended",
             }
             if len(cells) >= 2 and len(keys & header_markers) >= 2:
                 previous = block[index - 1][1]
                 if not ("\\t" in previous or "|" in previous):
-                    split_blocks.append(block[start:index])
+                    split_blocks.append(block[start:index - 1])
                     start = max(start, index - 1)
         if start < len(block):
             split_blocks.append(block[start:])
