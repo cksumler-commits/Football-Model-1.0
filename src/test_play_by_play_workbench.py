@@ -139,23 +139,50 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             self.assertFalse(dialog.workbench.import_button.isEnabled())
             stage_preview.assert_not_called()
 
+            original_source_record = {
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+                "distance": 10,
+            }
             dialog.workbench._load_preview(
                 "clipboard",
                 "sample source",
-                [{
-                    "record_kind": "event",
-                    "description": "Smith rushes left for 5 yards",
-                    "quarter": 1,
-                }],
+                [original_source_record],
             )
             self.assertTrue(dialog.workbench.import_button.isEnabled())
             stage_preview.assert_not_called()
 
+            # A coach correction remains preview-only until the explicit handoff.
+            event = dialog.workbench.events[0]
+            dialog.workbench.selected_play = event
+            for field, editor in dialog.workbench.review_fields.items():
+                value = event.get(field)
+                editor.setText("" if value is None else str(value))
+            dialog.workbench.review_event_type.setCurrentText(event["event_type"])
+            dialog.workbench.review_fields["distance"].setText("7")
+            dialog.workbench._apply_play_review()
+            self.assertEqual(event["distance"], 7)
+            self.assertEqual(original_source_record["distance"], 10)
+            stage_preview.assert_not_called()
+
+            dialog.workbench._source_document_content = "raw clipboard evidence"
             dialog.workbench.import_button.click()
 
             self.assertEqual(dialog.staged_batch_id, 123)
             stage_preview.assert_called_once()
             self.assertEqual(stage_preview.call_args.args[1:3], (1, 99))
+            payload = stage_preview.call_args.args[3]
+            self.assertFalse(payload["database_writes"])
+            self.assertEqual(payload["source_document_content"], "raw clipboard evidence")
+            self.assertEqual(payload["source_record_count"], 1)
+            self.assertEqual(len(payload["reviewed_source_records"]), 1)
+            reviewed_record = payload["reviewed_source_records"][0]
+            self.assertEqual(reviewed_record["distance"], 7)
+            self.assertEqual(reviewed_record["preview_review_changes"][-1]["distance"], {
+                "before": 10, "after": 7,
+            })
+            self.assertEqual(original_source_record["distance"], 10)
 
     def test_source_field_audit_accounts_for_mapped_unmapped_and_unknown_columns(self):
         records = [{
