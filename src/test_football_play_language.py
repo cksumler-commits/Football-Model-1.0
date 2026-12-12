@@ -36,6 +36,20 @@ class FootballPlayLanguageTests(unittest.TestCase):
         self.assertTrue(interceptions)
         self.assertTrue(all(item["negated"] for item in interceptions))
 
+    def test_completion_and_incompletion_are_explicit_pass_outcomes(self):
+        complete = interpret_football_language("Pass complete to Smith for 8 yards")
+        incomplete = interpret_football_language("Pass incomplete, intended for Jones")
+        self.assertIn("pass_outcome", complete["active_categories"])
+        self.assertIn("completion", [item["code"] for item in complete["evidence"]])
+        self.assertIn("incompletion", [item["code"] for item in incomplete["evidence"]])
+
+    def test_overturned_interception_is_retained_but_not_active_turnover_evidence(self):
+        result = interpret_football_language("Interception overturned after review")
+        evidence = [item for item in result["evidence"] if item["code"] == "interception"]
+        self.assertTrue(evidence)
+        self.assertTrue(evidence[0]["negated"])
+        self.assertEqual(result["possession_status"], "no_change_signal_detected")
+
     def test_pass_breakup_is_defensive_action_not_turnover(self):
         result = interpret_football_language("Pass broken up by the defender")
         self.assertIn("defensive_action", result["active_categories"])
