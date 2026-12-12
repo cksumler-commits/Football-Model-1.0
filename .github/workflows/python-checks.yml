@@ -243,7 +243,7 @@ jobs:
           if (
               not first
               or second
-              or first[-1] != "013_source_stat_observation_column_identity.inline"
+              or first[-1] != "014_source_stat_credit_provenance_identity.inline"
           ):
               raise SystemExit(
                   f"Desktop migration idempotence or game-cascade migration failed: "
