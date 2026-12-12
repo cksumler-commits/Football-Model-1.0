@@ -292,8 +292,10 @@ def _parse_clipboard_structured_blocks(source, raw_lines, cancel_callback=None):
     scoring, team stats, player stats, drives, and chronological plays. Each
     block is classified independently so statistical rows never become plays.
     """
+    # Preserve leading/trailing tab cells: they carry blank grouped
+    # headers and column alignment in copied multi-row tables.
     nonempty = [
-        (index + 1, line.strip())
+        (index + 1, line.strip(" "))
         for index, line in enumerate(raw_lines) if line.strip()
     ]
     if not any("\t" in line or "|" in line for _line_number, line in nonempty):
