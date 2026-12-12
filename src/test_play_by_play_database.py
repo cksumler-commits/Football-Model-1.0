@@ -3058,7 +3058,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """
                     SELECT c.match_status, c.player_id, c.team_id,
                            c.game_player_participation_id, p.full_name,
-                           p.needs_identity_review, gp.participation_status
+                           p.needs_identity_review, gp.participation_status,
+                           c.action_type
                     FROM play_import_participant_candidates c
                     JOIN players p
                       ON p.id = c.player_id
@@ -3078,6 +3079,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertEqual(candidate[4], "T.Carter")
                 self.assertTrue(candidate[5])
                 self.assertEqual(candidate[6], "unknown")
+                self.assertEqual(candidate[7], "rush_or_ball_advance")
 
                 cursor.execute(
                     """
