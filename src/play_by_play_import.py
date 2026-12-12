@@ -2582,10 +2582,9 @@ def _aggregate_website_source_coverage(
             "non_play_sections_extracted": max(
                 count(item, "non_play_sections_extracted") for item in captures
             ),
-            "unclassified_table_count": len([
-                item for item in unclassified_tables
-                if item.get("source_origin") == origin
-            ]),
+            "unclassified_table_count": max(
+                count(item, "unclassified_table_count") for item in captures
+            ),
         })
 
     modes = sorted(extraction_modes)
@@ -2616,7 +2615,9 @@ def _aggregate_website_source_coverage(
         "non_play_sections_extracted": sum(
             item["non_play_sections_extracted"] for item in source_documents
         ),
-        "unclassified_table_count": len(unclassified_tables),
+        "unclassified_table_count": sum(
+            item["unclassified_table_count"] for item in source_documents
+        ),
         "unclassified_table_indices": [
             item.get("table_index") for item in unclassified_tables
         ],
