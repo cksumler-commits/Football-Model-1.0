@@ -1049,6 +1049,114 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     return "unknown", None
 
 
+def _extract_pdf_source_sections(page, page_text, page_number, table_index_start=0, cancel_callback=None):
+    """Extract identifiable PDF game-book tables as structured source sections.
+
+    PyMuPDF's table finder is preferred because it retains cell boundaries.
+    Text-only pages remain archived as page context; they are never guessed
+    into player/stat rows when the column structure cannot be established.
+    """
+    sections = []
+    try:
+        finder = page.find_tables()
+        tables = list(getattr(finder, "tables", []) or [])
+    except Exception:
+        tables = []
+
+    try:
+        blocks = page.get_text("blocks") or []
+    except Exception:
+        blocks = []
+
+    for local_index, table in enumerate(tables):
+        _check_import_cancelled(cancel_callback)
+        try:
+            extracted = table.extract() or []
+        except Exception:
+            continue
+        normalized = [
+            [_clean(value) for value in (row or [])]
+            for row in extracted
+        ]
+        normalized = [row for row in normalized if row and any(value for value in row)]
+        if len(normalized) < 2:
+            continue
+
+        bbox = getattr(table, "bbox", None)
+        heading_parts = []
+        if bbox and len(bbox) >= 2:
+            table_top = float(bbox[1])
+            for block in blocks:
+                if len(block) >= 5 and float(block[3]) <= table_top + 2:
+                    if table_top - float(block[3]) <= 90:
+                        block_text = _clean(block[4])
+                        if block_text:
+                            heading_parts.append(block_text)
+        heading = " ".join(heading_parts[-3:])[-500:]
+
+        header_index = None
+        best_score = 0
+        for row_index, candidate in enumerate(normalized[:5]):
+            keys = {_header_key(value) for value in candidate}
+            score = sum(bool(key) for key in keys & {
+                "player", "player name", "name", "athlete", "team",
+                "quarter", "time", "score", "att", "yds", "yards",
+                "tackles", "solo", "ast", "gain", "loss", "net",
+                "result", "drive", "plays", "no",
+            })
+            if score > best_score and len(candidate) >= 2:
+                best_score = score
+                header_index = row_index
+        if header_index is None or best_score < 2:
+            continue
+
+        headers = normalized[header_index]
+        values_rows = normalized[header_index + 1:]
+        if not values_rows:
+            continue
+        section_type = _classify_website_table_section(headers, heading, "", "", [])
+        if section_type in {"unknown", "play_by_play"}:
+            section_type = _classify_website_table_section(
+                headers, page_text[:500], "", "", []
+            )
+        if section_type in {"unknown", "play_by_play"}:
+            continue
+        stat_group = _classify_website_stat_group(heading, "", headers)
+        if not stat_group and section_type == "player_statistics":
+            stat_group = _classify_website_stat_group(page_text[:500], "", headers)
+
+        source_table_index = table_index_start + local_index
+        sections.append({
+            "section_type": section_type,
+            "stat_group": stat_group,
+            "source_page": page_number,
+            "source_table_index": source_table_index,
+            "source_table_heading": heading or None,
+            "source_table_caption": None,
+            "headers": headers,
+            "rows": [
+                {
+                    "source_row_index": row_index,
+                    "values": values,
+                    "source_field_values": {
+                        _clean(headers[column])[:150]: value[:500]
+                        for column, value in enumerate(values)
+                        if column < len(headers) and _clean(headers[column]) and value
+                    },
+                }
+                for row_index, values in enumerate(values_rows, start=1)
+            ],
+            "source_locator": {
+                "kind": "pdf_table", "page": page_number,
+                "table_index": source_table_index,
+                "bbox": list(bbox) if bbox else None,
+            },
+            "extraction_status": "pdf_table_extracted",
+            "interpretation_status": "unreconciled",
+        })
+    return sections
+
+
 def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
@@ -1072,6 +1180,8 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
+    pdf_source_sections: list[dict[str, Any]] = []
+    next_pdf_table_index = 0
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
@@ -1096,6 +1206,17 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 continue
 
             page_texts.append((page_number, page_text))
+            extracted_sections = _extract_pdf_source_sections(
+                page, page_text, page_number,
+                table_index_start=next_pdf_table_index,
+                cancel_callback=cancel_callback,
+            )
+            pdf_source_sections.extend(extracted_sections)
+            try:
+                page_table_count = len(page.find_tables().tables)
+            except Exception:
+                page_table_count = 0
+            next_pdf_table_index += max(page_table_count, 1)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
                 # A box-score/statistics page is source evidence, not a stream
@@ -1197,8 +1318,10 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
     }
+    if records and pdf_source_sections:
+        records[0]["source_sections"] = pdf_source_sections
     if records and pdf_sections:
-        records[0]["source_sections"] = pdf_sections
+        records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
@@ -1256,6 +1379,17 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
                 continue
 
             page_texts.append((page_number, page_text))
+            extracted_sections = _extract_pdf_source_sections(
+                page, page_text, page_number,
+                table_index_start=next_pdf_table_index,
+                cancel_callback=cancel_callback,
+            )
+            pdf_source_sections.extend(extracted_sections)
+            try:
+                page_table_count = len(page.find_tables().tables)
+            except Exception:
+                page_table_count = 0
+            next_pdf_table_index += max(page_table_count, 1)
             page_section_type, page_stat_group = _classify_pdf_page_section(page_text)
             if page_section_type not in {"unknown", "play_by_play"}:
                 page_records = [{
@@ -1354,8 +1488,10 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
     }
+    if records and pdf_source_sections:
+        records[0]["source_sections"] = pdf_source_sections
     if records and pdf_sections:
-        records[0]["source_sections"] = pdf_sections
+        records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
         record["source_document_page_count"] = len(page_texts)
@@ -3663,7 +3799,6 @@ _TEAM_STAT_HEADER_CODES = {
     "rushing first downs": "team_rush_first_downs",
     "pass first downs": "team_pass_first_downs",
     "passing first downs": "team_pass_first_downs",
-    "rush att": "team_plays", "rushing attempts": "team_plays",
     "rush yds": "team_rush_yards", "rushing yards": "team_rush_yards",
     "pass yds": "team_pass_yards", "passing yards": "team_pass_yards",
     "total offense": "team_total_yards", "total yards": "team_total_yards",
@@ -3730,8 +3865,13 @@ def _source_section_player_identity(section, row, headers, participants, team_id
     if player_index is None or player_index >= len(row):
         return None, None, None, "unresolved"
     player_name = _clean(row[player_index])
-    if not player_name or player_name.casefold() in {
-        "team", "totals", "total", "team totals", "opponents",
+    # PDF game books commonly punctuate aggregate rows as "Totals:".
+    # Normalize terminal punctuation before identity matching so a summary
+    # can never become an auto-created player.
+    summary_identity = re.sub(r"[\\s:;,.]+$", "", player_name).casefold()
+    if not summary_identity or summary_identity in {
+        "team", "teams", "total", "totals", "team total", "team totals",
+        "opponent", "opponents",
     }:
         return player_name or None, None, None, "not_applicable"
     jersey_index = next(
