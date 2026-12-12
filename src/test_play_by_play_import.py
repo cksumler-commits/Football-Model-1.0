@@ -2889,5 +2889,135 @@ class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
         self.assertEqual(report["review_count"], 1)
 
 
+
+
+
+class PbpStatIntelligenceTests(unittest.TestCase):
+    class Provider:
+        def __init__(self, canonical="pass_yards", confidence=0.99):
+            self.canonical = canonical
+            self.confidence = confidence
+            self.interpret_calls = []
+            self.candidates = []
+            self.evidence = []
+
+        def interpret_field(self, label, **kwargs):
+            self.interpret_calls.append((label, kwargs))
+            return {
+                "status": "recognized",
+                "canonical_field": self.canonical,
+                "confidence": self.confidence,
+                "explanation": "Contextual stat mapping for test.",
+                "alternatives": [],
+            }
+
+        def submit_candidate(self, **kwargs):
+            self.candidates.append(kwargs)
+            return {"result": "recorded"}
+
+        def submit_import_evidence(self, batch_id, source_url, events):
+            self.evidence.extend(events)
+            return {
+                "count": len(events),
+                "event_ids": list(range(201, 201 + len(events))),
+            }
+
+    def test_unknown_player_stat_label_uses_group_and_scope_context(self):
+        from play_by_play_intelligence import interpret_pbp_source_stats
+        provider = self.Provider()
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "source_table_index": 4,
+                "headers": ["Player", "Comp", "Att", "Air Yards"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["T. Carter", "2", "3", "35"]},
+                    {"source_row_index": 2, "values": ["D. Williams", "1", "2", "21"]},
+                ],
+            }],
+        }]
+        report = interpret_pbp_source_stats(
+            records, source_type="website",
+            source_url="https://athletics.example.edu/football/boxscore",
+            organization_id=7, batch_id="pbp-stat-test", provider=provider,
+        )
+        self.assertEqual(report["recognized_count"], 1)
+        mapping = report["recognized_mappings"][0]
+        self.assertEqual(mapping["canonical_stat_code"], "pass_yards")
+        self.assertEqual(mapping["stat_scope"], "player")
+        self.assertEqual(mapping["stat_group"], "passing")
+        self.assertEqual(provider.interpret_calls[0][1]["context"], "college_football_pbp")
+        self.assertEqual(
+            provider.interpret_calls[0][1]["structural_context"]["stat_scope"],
+            "player",
+        )
+        self.assertEqual(
+            provider.interpret_calls[0][1]["structural_context"]["stat_group"],
+            "passing",
+        )
+        self.assertEqual(report["evidence_submission"]["count"], 2)
+        self.assertEqual(provider.evidence[0]["proposed_field"], "pass_yards")
+        self.assertEqual(provider.evidence[0]["record_type"], "source_stat_observation")
+
+    def test_stat_mapping_with_wrong_scope_is_sent_to_review(self):
+        from play_by_play_intelligence import interpret_pbp_source_stats
+        provider = self.Provider(canonical="team_pass_yards")
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "headers": ["Player", "Air Yards"],
+                "rows": [{"values": ["T. Carter", "35"]}],
+            }],
+        }]
+        report = interpret_pbp_source_stats(
+            records, source_type="clipboard", provider=provider,
+        )
+        self.assertEqual(report["recognized_count"], 0)
+        self.assertEqual(report["review_count"], 1)
+        self.assertEqual(report["review_labels"][0]["status"], "ambiguous")
+        self.assertEqual(provider.candidates[0]["context"], "college_football_pbp")
+
+    def test_stat_mapping_application_is_scoped_to_group_and_player_team(self):
+        from play_by_play_import import _source_stat_components
+        mappings = {
+            "player|passing|air yards": "pass_yards",
+        }
+        mapped = _source_stat_components(
+            "passing", "player", "Air Yards", "35",
+            intelligence_mappings=mappings,
+        )
+        wrong_group = _source_stat_components(
+            "rushing", "player", "Air Yards", "35",
+            intelligence_mappings=mappings,
+        )
+        wrong_scope = _source_stat_components(
+            "passing", "team", "Air Yards", "35",
+            intelligence_mappings=mappings,
+        )
+        self.assertEqual(mapped, [("pass_yards", 35.0, "Air Yards")])
+        self.assertEqual(wrong_group[0][0], None)
+        self.assertEqual(wrong_scope[0][0], None)
+
+    def test_local_stat_catalog_mapping_precedes_shared_interpretation(self):
+        from play_by_play_intelligence import interpret_pbp_source_stats
+        provider = self.Provider()
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "passing",
+                "headers": ["Player", "YDS"],
+                "rows": [{"values": ["T. Carter", "35"]}],
+            }],
+        }]
+        report = interpret_pbp_source_stats(
+            records, source_type="website", provider=provider,
+        )
+        self.assertEqual(report["local_recognized_count"], 1)
+        self.assertEqual(report["recognized_mappings"][0]["canonical_stat_code"], "pass_yards")
+        self.assertEqual(provider.interpret_calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
