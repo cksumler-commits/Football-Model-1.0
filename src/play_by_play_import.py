@@ -4194,6 +4194,92 @@ def apply_source_stat_observation_decision(
                 return stat_record_id
 
 
+
+def resolve_source_stat_observation_identity(
+    connection_factory, organization_id, observation_id, team_id,
+    reviewer_user_id=None,
+):
+    """Resolve a source-stat row to one game team and, where applicable, player."""
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT game_id, stat_scope, source_player_name,
+                           source_jersey_number, review_status
+                    FROM play_import_stat_observations
+                    WHERE id = %s AND organization_id = %s
+                    FOR UPDATE
+                    """,
+                    (observation_id, organization_id),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise ValueError("Source-stat observation was not found.")
+                game_id, scope, player_name, jersey, review_status = row
+                if review_status != "pending":
+                    raise ValueError("Only pending source-stat observations can be resolved.")
+                cur.execute(
+                    """
+                    SELECT home_team_id, away_team_id
+                    FROM games
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (game_id, organization_id),
+                )
+                game = cur.fetchone()
+                if game is None or team_id not in set(game):
+                    raise ValueError("Selected team is not assigned to this game.")
+                player_match = None
+                if scope == "player":
+                    ensured = _ensure_import_player_membership(
+                        cur, organization_id, game_id,
+                        player_name, jersey, team_id,
+                        reviewer_user_id=reviewer_user_id,
+                    )
+                    if ensured.get("status") not in {"created", "matched"}:
+                        raise ValueError(
+                            ensured.get("reason")
+                            or "The player could not be resolved to this team."
+                        )
+                    player_match = ensured
+                cur.execute(
+                    """
+                    UPDATE play_import_stat_observations
+                    SET team_id = %s,
+                        player_id = %s,
+                        game_player_participation_id = %s,
+                        identity_status = 'matched',
+                        reviewer_user_id = %s,
+                        notes = COALESCE(notes, '') || %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        team_id,
+                        player_match.get("player_id") if player_match else None,
+                        player_match.get("participation_id") if player_match else None,
+                        reviewer_user_id,
+                        (
+                            " Identity resolved by reviewer; newly created player identities "
+                            "remain flagged for identity verification."
+                            if player_match and player_match.get("created_new_identity")
+                            else " Team identity resolved by reviewer."
+                        ),
+                        observation_id, organization_id,
+                    ),
+                )
+                return {
+                    "status": "resolved",
+                    "team_id": team_id,
+                    "player_id": player_match.get("player_id") if player_match else None,
+                    "participation_id": player_match.get("participation_id") if player_match else None,
+                    "created_new_identity": bool(
+                        player_match and player_match.get("created_new_identity")
+                    ),
+                }
+
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
