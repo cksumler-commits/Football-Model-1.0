@@ -4171,6 +4171,164 @@ def _source_stat_header_code(stat_group, header, stat_scope):
     return _SOURCE_STAT_HEADER_CODES.get(stat_group or "", {}).get(key)
 
 
+_COMPOUND_SOURCE_STAT_COMPONENTS = {
+    ("player", "passing", "cai"): (
+        ("pass_completions", "Completions"),
+        ("pass_attempts", "Attempts"),
+        ("interceptions_thrown", "Interceptions"),
+    ),
+    ("player", "passing", "completionsattemptsint"): (
+        ("pass_completions", "Completions"),
+        ("pass_attempts", "Attempts"),
+        ("interceptions_thrown", "Interceptions"),
+    ),
+    ("player", "defense", "sacksyds"): (
+        ("sacks", "Sacks"),
+        ("sack_yards", "Sack Yards"),
+    ),
+    ("player", "defense", "tflyds"): (
+        ("tackles_for_loss", "Tackles for Loss"),
+        ("tfl_yards", "TFL Yards"),
+    ),
+    ("player", "defense", "fryds"): (
+        ("fumble_recoveries", "Fumble Recoveries"),
+        ("fumble_return_yards", "Fumble Return Yards"),
+    ),
+    ("player", "defense", "intyds"): (
+        ("interceptions", "Interceptions"),
+        ("interception_return_yards", "Interception Return Yards"),
+    ),
+    ("team", None, "completionsattemptsint"): (
+        ("team_pass_completions", "Completions"),
+        ("team_pass_attempts", "Attempts"),
+        ("team_interceptions_thrown", "Interceptions"),
+    ),
+    ("team", None, "fumbles numberlost"): (
+        ("team_fumbles", "Fumbles"),
+        ("team_fumbles_lost", "Fumbles Lost"),
+    ),
+    ("team", None, "penalties numberyards"): (
+        ("penalties_team", "Penalties"),
+        ("penalty_yards_team", "Penalty Yards"),
+    ),
+    ("team", None, "puntsyards"): (
+        ("punts_team", "Punts"),
+        ("gross_punt_yards_team", "Punt Yards"),
+    ),
+    ("team", None, "kickoffyards"): (
+        ("kickoffs_team", "Kickoffs"),
+        ("kickoff_yards_team", "Kickoff Yards"),
+    ),
+    ("team", None, "punt returns numberyardstd"): (
+        ("punt_returns_team", "Punt Returns"),
+        ("punt_return_yards_team", "Punt Return Yards"),
+        ("punt_return_touchdowns_team", "Punt Return Touchdowns"),
+    ),
+    ("team", None, "kickoff returns numberydstd"): (
+        ("kickoff_returns_team", "Kickoff Returns"),
+        ("kickoff_return_yards_team", "Kickoff Return Yards"),
+        ("kickoff_return_touchdowns_team", "Kickoff Return Touchdowns"),
+    ),
+    ("team", None, "interceptions numberydstd"): (
+        ("interceptions_team", "Interceptions"),
+        ("interception_return_yards_team", "Interception Return Yards"),
+        ("interception_return_touchdowns_team", "Interception Return Touchdowns"),
+    ),
+    ("team", None, "fumble returns numberydstd"): (
+        ("fumble_returns_team", "Fumble Returns"),
+        ("fumble_return_yards_team", "Fumble Return Yards"),
+        ("fumble_return_touchdowns_team", "Fumble Return Touchdowns"),
+    ),
+    ("team", None, "third down conversions"): (
+        ("third_down_conversions", "Third Down Conversions"),
+        ("third_down_attempts", "Third Down Attempts"),
+    ),
+    ("team", None, "fourth down conversions"): (
+        ("fourth_down_conversions", "Fourth Down Conversions"),
+        ("fourth_down_attempts", "Fourth Down Attempts"),
+    ),
+    ("team", None, "redzone scoreschances"): (
+        ("red_zone_scores", "Red Zone Scores"),
+        ("red_zone_attempts", "Red Zone Chances"),
+    ),
+    ("team", None, "sacks by numberyards"): (
+        ("sacks_team", "Team Sacks"),
+        ("sack_yards_team", "Team Sack Yards"),
+    ),
+    ("team", None, "pat kicks"): (
+        ("extra_points_made_team", "Extra Points Made"),
+        ("extra_point_attempts_team", "Extra Point Attempts"),
+    ),
+    ("team", None, "2pts conversions"): (
+        ("two_point_conversions_team", "Two-Point Conversions"),
+        ("two_point_attempts_team", "Two-Point Attempts"),
+    ),
+    ("team", None, "field goals"): (
+        ("field_goals_made_team", "Field Goals Made"),
+        ("field_goal_attempts_team", "Field Goal Attempts"),
+    ),
+    ("team", None, "rushesyards net"): (
+        ("team_rush_attempts", "Rushing Attempts"),
+        ("team_rush_yards", "Net Rushing Yards"),
+    ),
+    ("team", None, "total offense playsyards"): (
+        ("team_plays", "Offensive Plays"),
+        ("team_total_yards", "Total Offense Yards"),
+    ),
+}
+
+
+def _source_stat_components(stat_group, stat_scope, header, raw_value):
+    """Expand a provider's compound stat cell only when its header defines it.
+
+    Each returned component retains the original raw cell and gets its own
+    canonical stat code/value. Unknown or malformed compounds remain reviewable
+    rather than being guessed into a scalar.
+    """
+    label = _clean(header)
+    key = _header_key(label)
+    group = _clean(stat_group).casefold() if stat_group else None
+    raw = _clean(raw_value)
+    spec = _COMPOUND_SOURCE_STAT_COMPONENTS.get((stat_scope, group, key))
+    if spec is None and stat_scope == "team":
+        spec = _COMPOUND_SOURCE_STAT_COMPONENTS.get(("team", None, key))
+    if spec is not None:
+        missing = raw.casefold() in {"", "-", "—", "–", "n/a", "na", "none", "null"}
+        if missing:
+            parts = [None] * len(spec)
+        else:
+            number = r"[+-]?\\d+(?:\\.\\d+)?"
+            pattern = rf"\\s*{number}(?:\\s*(?:-|–|/|of)\\s*{number}){{{len(spec) - 1}}}\\s*%?\\s*"
+            if not re.fullmatch(pattern, raw, re.I):
+                return [(None, None, label or "Unmapped compound value")]
+            parts = [
+                float(value)
+                for value in re.findall(number, raw)
+            ]
+        return [
+            (stat_code, value, f"{label} — {component_label}")
+            for (stat_code, component_label), value in zip(spec, parts)
+        ]
+
+    if key == "time of possession" and stat_scope == "team":
+        match = re.fullmatch(r"(\\d{1,2}):(\\d{2})", raw)
+        if match:
+            return [(
+                "time_of_possession_seconds",
+                float(int(match.group(1)) * 60 + int(match.group(2))),
+                label,
+            )]
+        return [("time_of_possession_seconds", None, label)]
+
+    return [
+        (
+            _source_stat_header_code(group, label, stat_scope),
+            _source_stat_numeric_value(raw),
+            label,
+        )
+    ]
+
+
 def _source_section_team_label(section, row, headers):
     keys = {_header_key(header): index for index, header in enumerate(headers)}
     for key in ("team", "team name", "school"):
