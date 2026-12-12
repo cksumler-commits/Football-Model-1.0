@@ -77,6 +77,131 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_clipboard_stats_only_tables_preserve_multiple_sections_and_line_locators(self):
+        source = (
+            "Team Statistics\n"
+            "Statistic\tUAPB\tFAMU\n"
+            "First Downs\t19\t18\n"
+            "Penalties - Yds.\t6-55\t8-55\n"
+            "\n"
+            "UAPB Passing\n"
+            "Player\tCmp\tAtt\tYds.\tTD\tINT\n"
+            "Parker,Armond\t23\t39\t319\t3\t0\n"
+            "Team\t0\t0\t0\t0\t0\n"
+            "Totals\t23\t39\t319\t3\t0\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(report["source_line_count"], 10)
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(
+            report["records"][0]["record_kind"], "source_page_context"
+        )
+        sections = report["records"][0]["source_sections"]
+        self.assertEqual(
+            [section["section_type"] for section in sections],
+            ["team_statistics", "player_statistics"],
+        )
+        self.assertEqual(sections[0]["source_locator"]["source_line_start"], 1)
+        self.assertEqual(sections[0]["rows"][0]["source_line_start"], 3)
+        self.assertEqual(sections[1]["rows"][1]["values"][0], "Team")
+        self.assertEqual(sections[1]["rows"][2]["values"][0], "Totals")
+        self.assertEqual(
+            report["records"][0]["source_document_text"], source
+        )
+
+    def test_clipboard_mixed_statistics_and_play_table_does_not_turn_stats_into_plays(self):
+        source = (
+            "Team Statistics\n"
+            "Statistic\tUAPB\tFAMU\n"
+            "First Downs\t19\t18\n"
+            "\n"
+            "Play-by-Play\n"
+            "Quarter\tTime\tDown\tDistance\tPlay\n"
+            "1\t12:34\t1st\t10\tParker,Armond rush left for 5 yards\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["record_kind"], "event")
+        self.assertIn("Parker,Armond rush left", report["records"][0]["description"])
+        self.assertNotIn("First Downs", report["records"][0]["description"])
+        self.assertEqual(
+            report["records"][0]["source_sections"][0]["section_type"],
+            "team_statistics",
+        )
+        self.assertEqual(
+            [item["section_type"] for item in report["table_inventory"]],
+            ["team_statistics", "play_by_play"],
+        )
+
+    def test_clipboard_presto_transposed_table_is_classified_without_heading(self):
+        source = (
+            "Indiana Wesleyan (IN)\tStatistic\tCollege of Idaho\n"
+            "31\tFIRST DOWNS\t22\n"
+            "7-134\tPENALTIES: NUMBER-YARDS\t3-36\n"
+            "9 of 14\tTHIRD-DOWN CONVERSIONS\t8 of 17\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["record_kind"], "source_page_context")
+        self.assertEqual(len(report["records"][0]["source_sections"]), 1)
+        section = report["records"][0]["source_sections"][0]
+        self.assertEqual(section["section_type"], "team_statistics")
+        self.assertEqual(section["headers"][1], "Statistic")
+        self.assertEqual(section["rows"][1]["values"][1], "PENALTIES: NUMBER-YARDS")
+
+    def test_clipboard_drive_chart_merges_multilevel_headers(self):
+        source = (
+            "Drive Chart\n"
+            "Team - Yardline - Time\tTeam\tQtr.\tDrive Started\t\t\tDrive Ended\t\t\tConsumed\t\n"
+            "\t\t\tSpot\tTime\tObtained\tSpot\tTime\tHow Lost\tPlays-Yds.\tTOP\n"
+            "UAPB35\tUAPB\t1\tUAPB35\t15:00\tKickoff\tFAMU20\t12:01\tPunt\t6-45\t2:59\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertTrue(report["coverage_complete"])
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["record_kind"], "source_page_context")
+        section = report["records"][0]["source_sections"][0]
+        self.assertEqual(section["section_type"], "drive_summary")
+        self.assertIn("Drive Started Spot", section["headers"])
+        self.assertIn("Drive Ended Spot", section["headers"])
+        self.assertIn("Consumed Plays-Yds.", section["headers"])
+        self.assertEqual(section["rows"][0]["source_line_start"], 4)
+
+    def test_clipboard_adjacent_tables_split_even_without_blank_lines(self):
+        source = (
+            "Team Statistics\n"
+            "Statistic\tUAPB\tFAMU\n"
+            "First Downs\t19\t18\n"
+            "UAPB Passing\n"
+            "Player\tCmp\tAtt\tYds\n"
+            "Parker,Armond\t23\t39\t319\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        self.assertEqual(
+            [section["section_type"] for section in report["records"][0]["source_sections"]],
+            ["team_statistics", "player_statistics"],
+        )
+        self.assertEqual(report["source_line_count"], 6)
+        self.assertTrue(report["coverage_complete"])
+
+    def test_clipboard_pipe_table_skips_markdown_separator_rows(self):
+        source = (
+            "Team Statistics\n"
+            "| Statistic | UAPB | FAMU |\n"
+            "|---|---:|---:|\n"
+            "| First Downs | 19 | 18 |\n"
+            "| Penalties - Yds. | 6-55 | 8-55 |\n"
+        )
+        report = parse_clipboard_text_with_report(source)
+        section = report["records"][0]["source_sections"][0]
+        self.assertEqual(section["section_type"], "team_statistics")
+        self.assertEqual(len(section["rows"]), 2)
+        self.assertEqual(section["rows"][0]["values"], ["First Downs", "19", "18"])
+        self.assertTrue(report["coverage_complete"])
+
     def test_transposed_team_stat_label_detection_accepts_compound_only_tables(self):
         headers = ["TUS", "Statistic", "FVS"]
         rows = [
