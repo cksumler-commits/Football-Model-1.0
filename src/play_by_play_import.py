@@ -1150,7 +1150,6 @@ def fetch_website_records(
             pdf_records = parse_pdf_bytes(bytes(response_content), cancel_callback=cancel_callback)
             provider = detect_website_provider("", normalized_url)
             for record in pdf_records:
-                record["source_pdf_bytes"] = bytes(response_content)
                 record["source_url"] = normalized_url
                 record["source_delivery_format"] = "pdf"
                 record["source_provider_family"] = provider["provider_family"]
@@ -1158,6 +1157,9 @@ def fetch_website_records(
                 record["source_provider_kind"] = provider["provider_kind"]
                 record["source_provider_confidence"] = provider["confidence"]
                 record["source_extraction_mode"] = "website_pdf"
+            # The document-level archive consumes the original bytes once;
+            # do not attach the full PDF payload to every parsed page record.
+            pdf_records[0]["source_pdf_bytes"] = bytes(response_content)
             return pdf_records
         html = response.text
     except requests.RequestException as error:
