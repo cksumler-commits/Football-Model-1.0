@@ -23,14 +23,17 @@ install_exception_reporting("Standalone PBP Workbench")
 
 from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QFormLayout,
     QStackedWidget, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
     QWidget, QHeaderView,
 )
 
 from play_by_play_core import EVENT_TYPES, normalize_event
-from play_by_play_import import parse_source, _event_payload, _extract_action_sequence
+from play_by_play_import import (
+    parse_source, _event_payload, _extract_action_sequence, _name_matches,
+    _load_game_participants, _load_game_team_context, stage_reviewed_pbp_preview,
+)
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
 
@@ -238,6 +241,9 @@ class PbpWorkbenchWidget(QWidget):
         self._pending_source = None
         self._source_document_content = None
         self._host_import_enabled = False
+        self.game_participants = []
+        self.game_teams = []
+        self.game_team_labels = []
         self._build_shell()
 
     def _build_shell(self):
@@ -433,9 +439,36 @@ class PbpWorkbenchWidget(QWidget):
         self.selected_play = None
         self.selected_event = None
 
-    def set_game_context(self, context):
-        """Display the selected host-game context without coupling the widget to the database."""
+    def set_game_context(self, context, participants=None, teams=None):
+        """Accept read-only game context supplied by the authenticated host."""
         self.game_context_label.setText(str(context or "No game context supplied"))
+        self.game_participants = [dict(item) for item in (participants or [])]
+        self.game_teams = [dict(item) for item in (teams or [])]
+        labels = []
+        for team in self.game_teams:
+            labels.extend([
+                team.get("name"),
+                team.get("abbreviation"),
+                *(team.get("aliases") or []),
+            ])
+        self.game_team_labels = list(dict.fromkeys(
+            str(value).strip() for value in labels if value not in (None, "")
+        ))
+
+    def _analysis_participants(self):
+        """Combine game identities with source-only names without duplicating matches."""
+        participants = list(self.game_participants)
+        for source_candidate in self._source_player_candidates():
+            if any(
+                _name_matches(source_candidate.get("full_name", ""), participant)
+                or _name_matches(
+                    participant.get("full_name", ""), source_candidate
+                )
+                for participant in participants
+            ):
+                continue
+            participants.append(source_candidate)
+        return participants
 
     def _copy_error_log(self):
         path = error_log_path()
@@ -564,7 +597,7 @@ class PbpWorkbenchWidget(QWidget):
         self.normalization_errors = []
         analysis_started = time.perf_counter()
         normalization_started = time.perf_counter()
-        participant_candidates = self._source_player_candidates()
+        participant_candidates = self._analysis_participants()
         for index, record in enumerate(self.records, start=1):
             # Preserve statistics/drive-chart context for source intelligence,
             # but do not turn a non-play context record into an UNKNOWN play.
@@ -573,7 +606,8 @@ class PbpWorkbenchWidget(QWidget):
             try:
                 normalized_event = normalize_event(record, source_order=index)
                 shared_payload = _event_payload(
-                    normalized_event, participants=participant_candidates
+                    normalized_event, team_labels=self.game_team_labels,
+                    participants=participant_candidates,
                 )
                 normalized = normalized_event.to_dict()
                 for field in ("fingerprint", "combined_event_suspected", "action_sequence", "sentence_structure"):
@@ -622,7 +656,7 @@ class PbpWorkbenchWidget(QWidget):
             "scrimmage", "kickoff", "punt", "field_goal", "try",
         }]
         timeline = [event for event in self.events if event not in plays]
-        participant_candidates = self._source_player_candidates()
+        participant_candidates = self._analysis_participants()
         self.plays_table.setRowCount(0)
         for event in plays:
             roles = self._participant_roles_for_event(event, participant_candidates)
@@ -1113,7 +1147,8 @@ class PbpWorkbenchWidget(QWidget):
             # that have not already passed through the standalone normalizer.
             description = event.get("description") or source.get("description") or ""
             actions = _extract_action_sequence(
-                description, participants=candidates
+                description, team_labels=self.game_team_labels,
+                participants=candidates
             )
         for action in actions:
             role = action.get("participant_role")
@@ -1139,7 +1174,7 @@ class PbpWorkbenchWidget(QWidget):
 
         section_rows = []
         stat_headers = []
-        participant_candidates = self._source_player_candidates()
+        participant_candidates = self._analysis_participants()
         for record_index, record in enumerate(self.records, start=1):
             sections = record.get("source_sections") or []
             for section in sections:
@@ -1642,6 +1677,90 @@ class PbpWorkbenchWidget(QWidget):
             ensure_ascii=False,
             default=str,
         )
+
+
+class PbpWorkbenchHostDialog(QDialog):
+    """Connect the database-free workbench to one selected game through an explicit handoff."""
+
+    def __init__(
+        self,
+        organization_id,
+        game_id,
+        connection_factory,
+        user_id=None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.connection_factory = connection_factory
+        self.user_id = user_id
+        self.staged_batch_id = None
+
+        with connection_factory() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT name, opponent, season, game_date
+                    FROM games
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                game = cursor.fetchone()
+                if game is None:
+                    raise ValueError("The selected game is no longer available.")
+                participants = _load_game_participants(
+                    cursor, organization_id, game_id
+                )
+                teams = _load_game_team_context(
+                    cursor, organization_id, game_id
+                )
+
+        game_name, opponent, season, game_date = game
+        context = (
+            f"Game #{game_id} · {game_name} vs {opponent or 'Opponent not set'}"
+            f" · {season or 'Season n/a'} · {game_date or 'Date n/a'}"
+        )
+        self.setWindowTitle("Football Model — PBP Workbench")
+        self.setMinimumSize(1200, 760)
+        self.resize(1500, 940)
+
+        layout = QVBoxLayout(self)
+        self.workbench = PbpWorkbenchWidget()
+        self.workbench.set_game_context(
+            context, participants=participants, teams=teams
+        )
+        self.workbench.set_import_enabled(
+            True,
+            "Send this reviewed preview to the selected game's normal "
+            "reconciliation workflow. A staged batch is created only after "
+            "you explicitly click this button.",
+        )
+        self.workbench.import_requested.connect(self._stage_reviewed_preview)
+        layout.addWidget(self.workbench)
+
+    def _stage_reviewed_preview(self, payload):
+        try:
+            batch_id = stage_reviewed_pbp_preview(
+                self.connection_factory,
+                self.organization_id,
+                self.game_id,
+                payload,
+                created_by_user_id=self.user_id,
+            )
+        except Exception as error:
+            record_exception("Could not stage reviewed standalone PBP preview", error)
+            QMessageBox.critical(
+                self,
+                "Could Not Stage PBP Preview",
+                "The preview remains unchanged and no successful handoff was "
+                f"reported.\n\n{error}",
+            )
+            return
+
+        self.staged_batch_id = int(batch_id)
+        self.accept()
 
 
 def main():
