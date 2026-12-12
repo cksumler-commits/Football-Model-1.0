@@ -34,6 +34,8 @@ from play_by_play_import import (
     _strip_source_document_fields,
     _source_stat_header_code,
     _source_stat_numeric_value,
+    _source_section_player_identity,
+    _extract_pdf_source_sections,
     decode_source_document,
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
@@ -76,6 +78,50 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(_source_stat_header_code("defense", "INT", "player"), "interceptions")
         self.assertEqual(_source_stat_header_code(None, "First Downs", "team"), "team_first_downs")
         self.assertIsNone(_source_stat_header_code("rushing", "YDS", "team"))
+
+    def test_team_rushing_attempts_are_not_total_offensive_plays(self):
+        self.assertIsNone(_source_stat_header_code(None, "Rush Att", "team"))
+        self.assertIsNone(_source_stat_header_code(None, "Rushing Attempts", "team"))
+
+    def test_summary_rows_with_trailing_punctuation_are_not_players(self):
+        for label in ("Totals:", "Totals", "Team:", "Team Totals:", "Opponents:"):
+            with self.subTest(label=label):
+                result = _source_section_player_identity(
+                    {}, [label, "18"], ["Player", "YDS"], [], None
+                )
+                self.assertEqual(result[3], "not_applicable")
+                self.assertIsNone(result[1])
+                self.assertIsNone(result[2])
+
+    def test_pdf_table_extraction_preserves_typed_player_rows_and_locators(self):
+        table = SimpleNamespace(
+            bbox=(10, 100, 500, 300),
+            extract=lambda: [
+                ["Player", "Att", "Yds", "TD"],
+                ["John Smith", "12", "85", "1"],
+                ["Totals:", "24", "140", "2"],
+            ],
+        )
+        page = SimpleNamespace(
+            find_tables=lambda: SimpleNamespace(tables=[table]),
+            get_text=lambda mode: [
+                (10, 20, 500, 40, "Rushing Statistics"),
+            ],
+        )
+        sections = _extract_pdf_source_sections(
+            page, "Rushing Statistics", 3, table_index_start=7
+        )
+        self.assertEqual(len(sections), 1)
+        section = sections[0]
+        self.assertEqual(section["section_type"], "player_statistics")
+        self.assertEqual(section["stat_group"], "rushing")
+        self.assertEqual(section["source_page"], 3)
+        self.assertEqual(section["source_table_index"], 7)
+        self.assertEqual(section["headers"], ["Player", "Att", "Yds", "TD"])
+        self.assertEqual(section["rows"][0]["values"][0], "John Smith")
+        self.assertEqual(section["rows"][1]["values"][0], "Totals:")
+        self.assertEqual(section["source_locator"]["kind"], "pdf_table")
+        self.assertEqual(section["extraction_status"], "pdf_table_extracted")
 
     def test_source_page_context_is_not_proposed_as_a_play(self):
         events = normalize_events([
