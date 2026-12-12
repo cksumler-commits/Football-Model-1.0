@@ -3366,6 +3366,18 @@ class RosterEngine:
         )).rstrip("/")
 
     @staticmethod
+    def _name_only_identity_key(player):
+        """Name-level key used only for unique, incomplete cross-strategy matches."""
+        name = clean_text(player.get("name")).casefold()
+        name_key = re.sub(r"[^a-z0-9]", "", name)
+        record_type = clean_text(
+            player.get("record_type", "player")
+        ).casefold() or "player"
+        if not name_key:
+            return ""
+        return f"{record_type}|{name_key}"
+
+    @staticmethod
     def _no_profile_identity_key(player):
         """
         Conservative fallback identity for cross-strategy observations.
@@ -3461,6 +3473,7 @@ class RosterEngine:
         records = []
         profile_index = {}
         identity_index = {}
+        name_index = {}
 
         for candidate in candidates:
             method = candidate.get("method", "Unknown")
@@ -3487,6 +3500,7 @@ class RosterEngine:
 
                 profile = RosterEngine._profile_key(incoming)
                 identity = RosterEngine._no_profile_identity_key(incoming)
+                name_identity = RosterEngine._name_only_identity_key(incoming)
 
                 match_index = None
 
@@ -3522,6 +3536,33 @@ class RosterEngine:
                             match_index = existing_index
                             break
 
+                # Name-only matching is permitted only when the name is
+                # unique on this source page across all existing candidates
+                # and at least one observation omitted its jersey number.
+                # Ambiguous duplicate names and conflicting jersey numbers
+                # remain separate records for manual review.
+                if (
+                    match_index is None
+                    and name_identity
+                    and identity_scope
+                ):
+                    name_key = f"{identity_scope}|{name_identity}"
+                    same_name_indexes = name_index.get(name_key, [])
+                    if len(same_name_indexes) == 1:
+                        existing_index = same_name_indexes[0]
+                        existing = records[existing_index]
+                        existing_jersey = clean_text(
+                            existing.get("jersey_number", "")
+                        ).lstrip("#")
+                        incoming_jersey = clean_text(
+                            incoming.get("jersey_number", "")
+                        ).lstrip("#")
+                        if (
+                            existing.get("_candidate_id") != candidate_id
+                            and (not existing_jersey or not incoming_jersey)
+                        ):
+                            match_index = existing_index
+
                 if match_index is None:
                     incoming["_candidate_id"] = candidate_id
                     records.append(incoming)
@@ -3535,6 +3576,10 @@ class RosterEngine:
                         identity_index.setdefault(identity_key, []).append(
                             record_index
                         )
+
+                    if name_identity and identity_scope:
+                        name_key = f"{identity_scope}|{name_identity}"
+                        name_index.setdefault(name_key, []).append(record_index)
                 else:
                     RosterEngine._merge_observation(
                         records[match_index],
