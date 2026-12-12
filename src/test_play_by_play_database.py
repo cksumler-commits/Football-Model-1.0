@@ -3580,6 +3580,19 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 )
                 observation = cursor.fetchone()
 
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT source_metadata -> 'source_intelligence'
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                stored_intelligence = cursor.fetchone()[0]
+        self.assertEqual(stored_intelligence, intelligence_metadata)
+
         self.assertIsNotNone(observation)
         self.assertEqual(observation[0], "Total Passing Yards")
         self.assertEqual(observation[1], "pass_yards")
