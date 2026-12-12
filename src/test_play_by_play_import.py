@@ -1825,12 +1825,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertNotIn("extraction_warning", records[0])
         self.assertIn("Pass incomplete", records[0]["source_document_text"])
 
-    def test_website_fetcher_reads_embedded_iframe_play_by_play(self):
-        parent_html = """
-        <html><body>
-          <iframe src="https://prestolivestats.com/game/123"></iframe>
-        </body></html>
-        """
+    def test_website_fetcher_reads_embedded_pre_sto_and_statbroadcast_iframes(self):
+        parent_url = "https://school.example/football/stats"
         frame_html = """
         <html><body><table>
           <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
@@ -1838,81 +1834,113 @@ class PlayByPlayParsingTests(unittest.TestCase):
           <tr><td>1</td><td>11:20</td><td>2</td><td>4</td><td>Pass incomplete</td></tr>
         </table></body></html>
         """
-        response = Mock()
-        response.text = parent_html
-        response.raise_for_status.return_value = None
 
-        class FakeFrame:
-            url = "https://prestolivestats.com/game/123"
-
-            def content(self):
-                return frame_html
-
-        class FakePage:
-            url = "https://school.example/football/stats"
-            frames = [FakeFrame()]
-
-            def goto(self, *_args, **_kwargs):
-                return None
-
-            def wait_for_load_state(self, *_args, **_kwargs):
-                return None
-
-            def wait_for_timeout(self, *_args):
-                return None
-
-            def content(self):
-                return parent_html
-
-        class FakeBrowser:
-            def new_page(self):
-                return FakePage()
-
-        class FakePlaywrightContext:
-            def __enter__(self):
-                return SimpleNamespace(
-                    chromium=SimpleNamespace(
-                        launch=lambda **_kwargs: FakeBrowser()
-                    )
+        for frame_url, provider_family, provider_kind in (
+            (
+                "https://prestolivestats.com/game/123",
+                "prestosports",
+                "website_platform",
+            ),
+            (
+                "https://stats.statbroadcast.com/broadcast/?id=630919&vislive=school",
+                "statbroadcast",
+                "live_stats_feed",
+            ),
+        ):
+            with self.subTest(provider=provider_family):
+                parent_html = (
+                    '<html><body><iframe src="' + frame_url
+                    + '"></iframe></body></html>'
                 )
+                response = Mock()
+                response.text = parent_html
+                response.raise_for_status.return_value = None
 
-            def __exit__(self, *_args):
-                return False
+                class FakeFrame:
+                    def __init__(self, url):
+                        self.url = url
 
-        playwright_module = ModuleType("playwright")
-        playwright_module.__path__ = []
-        sync_api_module = ModuleType("playwright.sync_api")
-        sync_api_module.sync_playwright = FakePlaywrightContext
-        playwright_module.sync_api = sync_api_module
+                    def content(self):
+                        return frame_html
 
-        with patch("play_by_play_import.requests.get", return_value=response):
-            with patch.dict(
-                "sys.modules",
-                {
-                    "playwright": playwright_module,
-                    "playwright.sync_api": sync_api_module,
-                },
-            ):
-                records = fetch_website_records(
-                    "https://school.example/football/stats"
+                class FakePage:
+                    def __init__(self):
+                        self.url = parent_url
+                        self.frames = [FakeFrame(frame_url)]
+
+                    def goto(self, *_args, **_kwargs):
+                        return None
+
+                    def wait_for_load_state(self, *_args, **_kwargs):
+                        return None
+
+                    def wait_for_timeout(self, *_args):
+                        return None
+
+                    def content(self):
+                        return parent_html
+
+                class FakeBrowser:
+                    def new_page(self):
+                        return FakePage()
+
+                class FakePlaywrightContext:
+                    def __enter__(self):
+                        return SimpleNamespace(
+                            chromium=SimpleNamespace(
+                                launch=lambda **_kwargs: FakeBrowser()
+                            )
+                        )
+
+                    def __exit__(self, *_args):
+                        return False
+
+                playwright_module = ModuleType("playwright")
+                playwright_module.__path__ = []
+                sync_api_module = ModuleType("playwright.sync_api")
+                sync_api_module.sync_playwright = FakePlaywrightContext
+                playwright_module.sync_api = sync_api_module
+
+                with patch("play_by_play_import.requests.get", return_value=response):
+                    with patch.dict(
+                        "sys.modules",
+                        {
+                            "playwright": playwright_module,
+                            "playwright.sync_api": sync_api_module,
+                        },
+                    ):
+                        records = fetch_website_records(parent_url)
+
+                self.assertEqual(len(records), 2)
+                self.assertEqual(
+                    records[0]["description"], "#12 J.Smith rush for 6 yards"
                 )
-
-        self.assertEqual(len(records), 2)
-        self.assertEqual(records[0]["description"], "#12 J.Smith rush for 6 yards")
-        self.assertEqual(
-            records[0]["source_frame_url"],
-            "https://prestolivestats.com/game/123",
-        )
-        self.assertEqual(records[0]["source_frame_kind"], "embedded_frame")
-        self.assertIn("J.Smith rush for 6 yards", records[0]["source_rendered_html"])
-        self.assertEqual(records[0]["source_extraction_mode"], "rendered_html_tables")
-        coverage = records[0]["source_coverage"]
-        self.assertEqual(coverage["source_extraction_mode"], "rendered_html_tables")
-        self.assertEqual(coverage["frame_kind"], "embedded_frame")
-        self.assertEqual(coverage["frame_url"], "https://prestolivestats.com/game/123")
-        self.assertEqual(coverage["parent_page_url"], "https://school.example/football/stats")
-        self.assertEqual(coverage["pbp_rows_extracted"], 2)
-        self.assertTrue(coverage["source_retained"])
+                self.assertEqual(records[0]["source_frame_url"], frame_url)
+                self.assertEqual(records[0]["source_frame_kind"], "embedded_frame")
+                self.assertIn(
+                    "J.Smith rush for 6 yards",
+                    records[0]["source_rendered_html"],
+                )
+                self.assertEqual(
+                    records[0]["source_extraction_mode"],
+                    "rendered_html_tables",
+                )
+                self.assertEqual(
+                    records[0]["source_provider_family"], provider_family
+                )
+                self.assertEqual(
+                    records[0]["source_provider_kind"], provider_kind
+                )
+                coverage = records[0]["source_coverage"]
+                self.assertEqual(
+                    coverage["source_extraction_mode"], "rendered_html_tables"
+                )
+                self.assertEqual(coverage["provider_family"], provider_family)
+                self.assertEqual(coverage["frame_kind"], "embedded_frame")
+                self.assertEqual(coverage["frame_url"], frame_url)
+                self.assertEqual(coverage["parent_page_url"], parent_url)
+                self.assertEqual(coverage["pbp_rows_extracted"], 2)
+                self.assertTrue(coverage["source_retained"])
 
     def test_website_static_and_rendered_rows_merge_without_duplicates(self):
         static_records = [{
