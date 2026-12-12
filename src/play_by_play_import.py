@@ -3339,6 +3339,32 @@ def _analyze_pbp_sentence(
         text,
         re.I,
     ))
+    # Preserve connective language that separates actions. A separator is
+    # evidence about sequence/possession/dead-ball structure, not proof that a
+    # source row should be split into multiple plays.
+    separator_patterns = (
+        ("fumble", r"\bfumbled? by\b|\bloses? the ball\b|\blost the ball\b"),
+        ("forced_fumble", r"\bforced(?: fumble)? by\b|\bforces? (?:the )?fumble\b"),
+        ("recovery", r"\brecovered by\b|\brecovery by\b"),
+        ("interception", r"\bintercepted by\b|\bpicked off by\b"),
+        ("lateral_transfer", r"\blateral to\b"),
+        ("sequential_action", r"\bthen\b|\bafter which\b"),
+        ("possession_change", r"\bturnover on downs\b"),
+        ("kick_transition", r"\b(?:punt(?:s|ed)?|kickoff|kicks off|kicked off)\b"),
+        ("nullified_play", r"\bno play\b"),
+        ("dead_ball", r"\bend of play\b|\bplay ends?\b|\bwhistle(?:d)?\b"),
+        ("scoring_terminal", r"\btouchdown\b|\bfield goal is good\b"),
+    )
+    separators = []
+    for separator_type, pattern in separator_patterns:
+        for match in re.finditer(pattern, text, re.I):
+            separators.append({
+                "type": separator_type,
+                "text": _clean(match.group(0)),
+                "source_offset": match.start(),
+            })
+    separators.sort(key=lambda item: (item["source_offset"], item["type"]))
+
     terminal_spot = (
         re.sub(r"\s+", "", spots[-1].group(1).upper())
         if spots else None
@@ -3438,6 +3464,7 @@ def _analyze_pbp_sentence(
         "ordered_action_count": len(actions),
         "terminal_field_position": terminal_spot,
         "terminal_defenders": terminal_defenders,
+        "separators": separators,
         "play_stoppers": stoppers,
         "possession_transition": possession_change,
         "possession_transition_evidence": transition_evidence,
