@@ -259,6 +259,10 @@ class PbpWorkbenchWidget(QWidget):
         self.events = []
         self.normalization_errors = []
         for index, record in enumerate(self.records, start=1):
+            # Preserve statistics/drive-chart context for source intelligence,
+            # but do not turn a non-play context record into an UNKNOWN play.
+            if record.get("record_kind") == "source_page_context":
+                continue
             try:
                 normalized = normalize_event(record, source_order=index).to_dict()
                 normalized["football_language"] = interpret_football_language(normalized.get("description", ""))
@@ -408,7 +412,10 @@ class PbpWorkbenchWidget(QWidget):
                     if event.get("source_record", {}).get("drive_context")]
         unresolved = [event for event in self.events
                       if (event.get("football_signals") or {}).get("possession_status")
-                      == ["possible_change_unconfirmed"]]
+                      in {
+                          ["possible_change_unconfirmed"],
+                          ["recovery_or_interception_evidence_present"],
+                      }]
         lines = [
             "DRIVE / POSSESSION VIEW",
             "",
@@ -504,19 +511,27 @@ class PbpWorkbenchWidget(QWidget):
                 item.get("confidence"), item.get("status") or "unresolved",
             ], item)
         for event in self.events:
-            for signal, terms in (event.get("football_signals") or {}).items():
-                uncertain = terms == ["possible_change_unconfirmed"]
-                explanation = (
-                    "Possession change is not confirmed from this signal alone."
-                    if uncertain else
-                    "Vocabulary evidence found; validate against sequence and drive context."
+            language = event.get("football_language") or {}
+            for evidence in language.get("evidence") or []:
+                negated = bool(evidence.get("negated"))
+                possession_signal = (
+                    evidence.get("category") == "turnover_evidence"
+                    or evidence.get("code") == "interception"
                 )
+                explanation = (
+                    "Negated phrase retained for audit; excluded from active interpretation."
+                    if negated else
+                    "Exact source-span match only; validate the play outcome and surrounding context."
+                )
+                if possession_signal:
+                    explanation += " This does not assign the next possession or recovery team."
                 self._add_row(self.intelligence_table, [
-                    "Football language", f"#{event.get('source_order')}: {', '.join(terms)}",
-                    signal.replace("_", " ").title(),
-                    "Unconfirmed" if uncertain else "Signal only", explanation,
-                ], {"event": event, "signal": signal, "matched_terms": terms,
-                    "explanation": explanation})
+                    "Football language",
+                    f"#{event.get('source_order')}: {evidence.get('matched_text')}",
+                    f"{evidence.get('phase')} / {evidence.get('code')}",
+                    evidence.get("status") or "evidence",
+                    explanation,
+                ], {"event": event, "evidence": evidence, "explanation": explanation})
 
 
     def _source_summary(self):
