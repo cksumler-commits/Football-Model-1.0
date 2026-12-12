@@ -2620,7 +2620,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             <tr><td>PENALTIES: NUMBER-YARDS</td><td>6-58</td><td>8-91</td></tr>
             <tr><td>THIRD-DOWN CONVERSIONS</td><td>4-11</td><td>3-12</td></tr>
           </table>
-          <h2>Passing</h2>
+          <h2>Individual Statistics</h2>
           <table id="player-passing">
             <tr><th>Team</th><th>Player</th><th>Comp</th><th>Att</th>
                 <th>YDS</th><th>TD</th><th>INT</th></tr>
@@ -2644,6 +2644,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             "player_statistics",
             {section["section_type"] for section in report["source_sections"]},
         )
+        player_section = next(
+            section for section in report["source_sections"]
+            if section["section_type"] == "player_statistics"
+        )
+        self.assertEqual(player_section["stat_group"], "passing")
 
         records = parse_website_html(html, source_url=source_url)
         self.assertEqual(len(records), 1)
