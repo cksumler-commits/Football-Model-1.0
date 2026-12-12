@@ -179,6 +179,26 @@ def _looks_like_header(line: str) -> bool:
     )
 
 
+def _infer_play_type_from_description(description: Any) -> str | None:
+    """Infer run/pass only from an explicit action; leave ambiguous plays unknown."""
+    text = _clean(description)
+    if re.search(
+        r"\b(?:pass(?:es|ed)?|throw(?:s|ing|n)?|incomplete|intercept(?:ed|ion)|"
+        r"sack(?:ed)?|spike(?:s|d)?)\b",
+        text,
+        re.I,
+    ):
+        return "pass"
+    if re.search(
+        r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|ran|scramble(?:s|d)?|"
+        r"kneel(?:s|ed)?|keeper|keep(?:s|t)|carr(?:y|ies|ied))\b",
+        text,
+        re.I,
+    ):
+        return "run"
+    return None
+
+
 def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
     """Extract useful fields while retaining the exact source line."""
     source_text = str(line or "").strip()
@@ -246,10 +266,9 @@ def _parse_free_text_line(line: str, order: int) -> dict[str, Any]:
         record["yards_gained"] = value
 
     lower = text.casefold()
-    if re.search(r"\b(pass|passes|passed|incomplete|intercept)\b", lower):
-        record["play_type"] = "pass"
-    elif re.search(r"\b(rush|rushes|rushed|run|runs|ran|scramble|kneel)\b", lower):
-        record["play_type"] = "run"
+    inferred_play_type = _infer_play_type_from_description(text)
+    if inferred_play_type:
+        record["play_type"] = inferred_play_type
     elif re.search(r"\bno play\b", lower):
         record["play_type"] = "no_play"
 
@@ -7894,9 +7913,13 @@ def _event_to_play_values(event: Mapping[str, Any], game_name: str):
     description = _clean(event.get("description"))
     play_type = _clean(event.get("play_type")).casefold()
     if event_type == EVENT_SCRIMMAGE:
-        if play_type not in {"run", "pass"}:
-            play_type = "pass" if re.search(r"\b(pass|incomplete|intercept)\b", description, re.I) else "run"
-        rpn = "P" if play_type == "pass" else "R"
+        if play_type in {"p", "pass", "passing", "pass_play"}:
+            play_type = "pass"
+        elif play_type in {"r", "run", "rush", "rushing", "run_play"}:
+            play_type = "run"
+        else:
+            play_type = _infer_play_type_from_description(description)
+        rpn = "P" if play_type == "pass" else "R" if play_type == "run" else None
     elif event_type == EVENT_NO_PLAY:
         rpn = "N"
     else:
