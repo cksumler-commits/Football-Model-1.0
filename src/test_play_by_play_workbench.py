@@ -178,6 +178,14 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                     "values": ["Jane Player", "12", "7"],
                 }],
             }],
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "source_table_index": 6,
+                "headers": ["Venue", "Attendance"],
+                "rows": [{
+                    "values": ["Stadium Field", "12,345"],
+                }],
+            }],
             "source_table_inventory": [{
                 "source_table_index": 5,
                 "section_type": "unknown",
@@ -199,7 +207,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         )
         self.assertEqual(by_label["Mystery Field"]["status"], "unresolved")
         self.assertEqual(by_label["Mystery Field"]["sample_values"], ["7"])
-        self.assertEqual(audit["field_count"], 6)
+        self.assertEqual(by_label["Venue"]["status"], "retained_structured")
+        self.assertEqual(
+            by_label["Venue"]["destination"], "source_sections.game_metadata"
+        )
+        self.assertEqual(audit["field_count"], 8)
+        self.assertEqual(audit["retained_structured_count"], 4)
         self.assertEqual(audit["unresolved_count"], 1)
         self.assertEqual(audit["unmapped_play_field_count"], 1)
 
