@@ -869,7 +869,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             table_context.get("source_table_id") or "",
             table_context.get("source_table_classes") or [],
         )
-        if context_section not in {"unknown", "play_by_play"}:
+        if context_section in {
+            "scoring_summary", "team_statistics", "player_statistics",
+            "drive_summary", "participation", "roster",
+        }:
             continue
         header_row, headers, header_index = _find_website_table_header(rows)
         if header_row is None:
@@ -991,7 +994,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["record_coverage_complete"] = False
     report["coverage_complete"] = False
     report["page_section_coverage_complete"] = False
-    report["extraction_mode"] = "html_visible_text_unclassified"
+    if not source_sections:
+        report["extraction_mode"] = "html_visible_text_unclassified"
     for record in report["records"]:
         record["source_document_text"] = source_text
         record["source_html"] = html or ""
