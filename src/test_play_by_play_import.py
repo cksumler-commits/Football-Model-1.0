@@ -1377,6 +1377,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
           <div>Start of 1st quarter, clock 15:00.</div>
           <div>1st and 10 at UAP25 - Jennings,Jaylen rush right for 6 yards gain to the UAP31 (Bostic,Justin).</div>
           <div>2nd and 4 at UAP31 - Schierholz,Jack pass complete short middle to Whitlock Jr.,Demetric for 12 yards to the UAP43 (Cole,Tylan), 1ST DOWN.</div>
+          <div>1st 13:05 UAP - #18 C.Barkate 61 yd pass from #10 D.Mensah (#22 J.Weinberg kick), 1-76, 00:14 7-0</div>
         </body></html>
         """
         report = parse_website_html_with_report(
@@ -1396,6 +1397,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(any("Schierholz,Jack pass complete" in value for value in descriptions))
         self.assertFalse(any(
             "First Downs" in value or "Rushing Net" in value
+            or "13:05 UAP" in value
             for value in descriptions
         ))
         parsed_records = parse_website_html(
