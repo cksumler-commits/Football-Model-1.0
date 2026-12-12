@@ -3170,7 +3170,7 @@ class PbpStatIntelligenceTests(unittest.TestCase):
                 "headers": ["Statistic", "PVAMU", "Opponent"],
                 "rows": [{
                     "source_row_index": 1,
-                    "values": ["Unfamiliar Team Passing Yardage", "120", "100"],
+                    "values": ["Aerial Production", "120", "100"],
                 }],
             }],
         }]
