@@ -105,8 +105,8 @@ class _PlayByPlayImportWorker(QObject):
                 # payload is written to either database.
                 omitted_source_fields = {
                     "source_document_text", "document_text", "source_html",
-                    "source_visible_text", "raw_html", "source_file_bytes",
-                    "source_document_content", "raw_payload",
+                    "source_visible_text", "source_page_text", "raw_html",
+                    "source_file_bytes", "source_document_content", "raw_payload",
                 }
                 preview_records = []
                 for index, record in enumerate(records, start=1):
