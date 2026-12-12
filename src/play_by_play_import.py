@@ -2877,6 +2877,24 @@ def _infer_participant_role(
         if prior_mentions else raw_prefix
     )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
+    # Many official play books omit "tackled by" and put the defender list
+    # in trailing parentheses after a completed rush/pass result:
+    # "... rush for 8 yards (#19 Defender; #47 Defender)". Read that layout
+    # as a tackle group, while leaving incomplete/intercepted passes alone.
+    open_parenthesis = description.rfind("(", 0, start)
+    close_parenthesis = description.find(")", end)
+    if open_parenthesis >= 0 and close_parenthesis >= end:
+        play_text_before_group = description[:open_parenthesis].casefold()
+        if (
+            re.search(
+                r"\\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass complete|"
+                r"caught|reception)\\b",
+                play_text_before_group, re.I,
+            )
+            and not re.search(r"\\b(?:incomplete|intercept(?:ed|ion))\\b", play_text_before_group, re.I)
+        ):
+            return "tackler", "defense"
+
     # A provider may list multiple defenders after one "tackled by" phrase,
     # separated only by commas, semicolons, or "and". Carry the relationship
     # across that list, but only when the intervening text contains no new
