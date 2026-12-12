@@ -2257,6 +2257,33 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(roles_by_player["J.Smith"], "kick_blocker")
         self.assertEqual(roles_by_player["T.Carter"], "kick_recovery")
 
+    def test_kickoff_and_punt_returns_use_specific_participant_roles(self):
+        kickoff = (
+            "Kickoff by #1 K.Kicker 65 yards to #21 T.Carter return 5 yards"
+        )
+        kickoff_actions = _extract_action_sequence(kickoff)
+        self.assertEqual(
+            [item["action_type"] for item in kickoff_actions],
+            ["kickoff", "kick_return"],
+        )
+        self.assertEqual(
+            [item["participant_role"] for item in kickoff_actions],
+            ["kickoff_kicker", "kick_returner"],
+        )
+
+        punt = (
+            "Punt by #1 P.Punter 45 yards to #21 T.Carter return 12 yards"
+        )
+        punt_actions = _extract_action_sequence(punt)
+        self.assertEqual(
+            [item["action_type"] for item in punt_actions],
+            ["punt", "punt_return"],
+        )
+        self.assertEqual(
+            [item["participant_role"] for item in punt_actions],
+            ["punter", "punt_returner"],
+        )
+
     def test_swac_multi_action_fumble_return_and_lateral_remain_one_play(self):
         description = (
             "No Huddle-Shotgun #21 T.Carter rush middle for 1 yard gain to the AMU02 "
