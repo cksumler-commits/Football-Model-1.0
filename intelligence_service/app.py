@@ -562,6 +562,62 @@ def interpret_field(request: FieldInterpretationRequest):
                                 "this exact organization/provider/layout/scope/group "
                                 "context and will not be automatically mapped."
                             )
+            if (
+                context == "college_football_pbp"
+                and source_domain
+                and request.organization_id
+                and not website_mapping_found
+                and stat_scope in {"player", "team"}
+                and stat_group and provider_family and extraction_mode
+                and header_signature
+            ):
+                cursor.execute(
+                    """
+                    SELECT e.source_url, d.scope
+                    FROM roster_import_events e
+                    JOIN LATERAL (
+                        SELECT decision_type, scope
+                        FROM roster_import_decisions
+                        WHERE event_id = e.id
+                        ORDER BY id DESC
+                        LIMIT 1
+                    ) d ON TRUE
+                    WHERE e.source_domain = %s
+                      AND e.context = 'college_football_pbp'
+                      AND e.record_type = 'source_stat_observation'
+                      AND lower(regexp_replace(btrim(e.source_label), '\\s+', ' ', 'g')) = %s
+                      AND e.evidence->>'organization_id' = %s
+                      AND e.evidence->>'stat_scope' = %s
+                      AND e.evidence->>'stat_group' = %s
+                      AND e.evidence->>'provider_family' = %s
+                      AND e.evidence->>'extraction_mode' = %s
+                      AND e.evidence->>'header_signature' = %s
+                      AND d.decision_type = 'reject'
+                      AND d.scope IN ('website', 'page')
+                    ORDER BY e.id DESC
+                    LIMIT 50
+                    """,
+                    (
+                        source_domain, normalized, request.organization_id,
+                        stat_scope, stat_group, provider_family,
+                        extraction_mode, header_signature,
+                    ),
+                )
+                rejected_evidence = cursor.fetchall()
+                current_path = urlparse(request.source_url).path or "/"
+                if any(
+                    scope == "website"
+                    or (scope == "page" and (urlparse(source_url or "").path or "/") == current_path)
+                    for source_url, scope in rejected_evidence
+                ):
+                    website_mapping_found = True
+                    status = "rejected"
+                    confidence = 1.0
+                    explanation = (
+                        "This source-stat label was previously rejected for the "
+                        "same organization, provider, extraction mode, table layout, "
+                        "player/team scope, and stat group."
+                    )
             if source_domain and not website_mapping_found:
                 cursor.execute(
                     """
@@ -2291,6 +2347,7 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                         or evidence.get("provider_family") != request.provider_family
                         or evidence.get("extraction_mode") != request.extraction_mode
                         or evidence.get("header_signature") != request.header_signature
+                        or evidence.get("organization_id") != request.organization_id
                     ):
                         raise HTTPException(
                             status_code=422,
