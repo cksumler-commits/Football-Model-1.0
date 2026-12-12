@@ -100,10 +100,11 @@ def _create_verified_database_backup(
         message = f"Verified {database_settings['dbname']} backup created:\n{final_file}"
         return True, message
     except Exception as error:
-        record_exception(
-            f"PostgreSQL backup failed for {database_settings.get('dbname', 'unknown database')}",
-            error,
-        )
+        if cancel_event is None or not cancel_event.is_set():
+            record_exception(
+                f"PostgreSQL backup failed for {database_settings.get('dbname', 'unknown database')}",
+                error,
+            )
         if temporary_file is not None:
             try:
                 temporary_file.unlink(missing_ok=True)
