@@ -133,7 +133,7 @@ def _build_source_field_audit(records):
         if destination:
             status = "mapped"
             target = destination
-        elif section_type == "unknown":
+        elif section_type in {"unknown", "unclassified_embedded_data"}:
             status = "unresolved"
             target = None
         elif section_type == "play_by_play":
@@ -1536,6 +1536,57 @@ class PbpWorkbenchWidget(QWidget):
                 lambda t=unknown_table: self._show_structured_detail(t, self.stats_detail)
             )
             self.stats_tabs.addTab(unknown_table, "Unclassified Source")
+
+        # Embedded JSON arrays with unknown semantics are shown separately
+        # from classified statistical sections; their rows remain source evidence,
+        # not approved plays or canonical statistics.
+        unknown_embedded = []
+        seen_embedded = set()
+        for record in self.records:
+            for item in record.get("source_sections") or []:
+                if item.get("section_type") != "unclassified_embedded_data":
+                    continue
+                identity = (
+                    item.get("source_json_script_index"),
+                    tuple(item.get("source_json_path") or ()),
+                )
+                if identity in seen_embedded:
+                    continue
+                seen_embedded.add(identity)
+                unknown_embedded.append((record, item))
+        if unknown_embedded:
+            embedded_table = QTableWidget(0, 5)
+            embedded_table.setHorizontalHeaderLabels([
+                "Embedded Section", "Rows", "Fields", "Field Names", "Sample Rows",
+            ])
+            embedded_table.setAlternatingRowColors(True)
+            embedded_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            embedded_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            embedded_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            embedded_table.horizontalHeader().setStretchLastSection(True)
+            for record, item in unknown_embedded:
+                headers = item.get("headers") or []
+                samples = []
+                for row in (item.get("rows") or [])[:3]:
+                    values = row.get("values") or []
+                    samples.append(" | ".join(
+                        str(value)[:100] for value in values[:10]
+                        if value not in (None, "")
+                    ))
+                self._add_row(embedded_table, [
+                    item.get("title") or ".".join(
+                        str(part) for part in item.get("source_json_path") or []
+                    ),
+                    item.get("row_count", len(item.get("rows") or [])),
+                    len(headers), " | ".join(str(value) for value in headers[:16]),
+                    " / ".join(samples),
+                ], {"source_record": record, "section": item})
+            embedded_table.itemSelectionChanged.connect(
+                lambda t=embedded_table: self._show_structured_detail(t, self.stats_detail)
+            )
+            self.stats_tabs.addTab(embedded_table, "Unclassified Embedded Data")
 
         role_labels = {
             "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
