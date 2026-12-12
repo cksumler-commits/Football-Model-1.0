@@ -2687,7 +2687,7 @@ _PBP_SUBJECT_ACTION_TERMS = (
     ("sack", r"\bsacks?\b"),
     ("receiver", r"\b(?:catches?|caught|receives?|reels? in)\b"),
     ("passer", r"\b(?:passes?|throws?|threw)\b"),
-    ("ball_carrier", r"\b(?:rushes?|runs?|ran|scrambles?)\b"),
+    ("ball_carrier", r"\b(?:rushes?|runs?|ran|scrambles?|carries?)\b"),
     ("returner", r"\breturns?\b"),
 )
 
