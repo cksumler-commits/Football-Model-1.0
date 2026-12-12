@@ -37,6 +37,7 @@ from play_by_play_import import (
     resolve_existing_player_candidate,
     parse_source,
     parse_clipboard_text,
+    resolve_source_stat_observation_identity,
     ImportCancelledError,
     backfill_legacy_source_documents,
 )
@@ -487,6 +488,9 @@ class PlayByPlayImportDialog(QDialog):
         )
         self.stat_observation_table.setMaximumHeight(190)
         self.stat_observation_table.horizontalHeader().setStretchLastSection(True)
+        self.stat_observation_table.itemSelectionChanged.connect(
+            self._show_selected_stat_detail
+        )
         layout.addWidget(self.stat_observation_table)
 
         self.detail_preview = QTextEdit()
@@ -516,6 +520,10 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button = QPushButton("Correct Selected")
         self.refresh_button = QPushButton("Refresh Review")
         self.resolve_player_button = QPushButton("Resolve / Create Missing Player")
+        self.resolve_source_stat_button = QPushButton("Resolve Source Stat Identity")
+        self.resolve_source_stat_button.clicked.connect(
+            self._resolve_selected_source_stat_identity
+        )
         self.accept_source_stats_button = QPushButton("Accept Selected Source Stats")
         self.reject_source_stats_button = QPushButton("Reject Selected Source Stats")
         self.accept_source_stats_button.clicked.connect(
@@ -534,6 +542,7 @@ class PlayByPlayImportDialog(QDialog):
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
             self.refresh_button, self.resolve_player_button,
+            self.resolve_source_stat_button,
             self.accept_source_stats_button, self.reject_source_stats_button,
         ):
             review_row.addWidget(button)
@@ -837,6 +846,128 @@ class PlayByPlayImportDialog(QDialog):
             if observation_id is not None:
                 observation_ids.append(int(observation_id))
         return observation_ids
+
+    def _show_selected_stat_detail(self):
+        observation_ids = self._selected_source_stat_ids()
+        if len(observation_ids) != 1:
+            return
+        try:
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT
+                            o.source_section_type, o.stat_group, o.stat_scope,
+                            o.source_team_label, o.team_id, o.source_player_name,
+                            o.source_jersey_number, o.source_stat_label,
+                            o.stat_code, o.raw_value, o.numeric_value,
+                            o.identity_status, o.mapping_status, o.review_status,
+                            o.source_row_payload, o.source_locator, o.notes,
+                            s.title, s.headers, s.rows
+                        FROM play_import_stat_observations o
+                        LEFT JOIN play_import_source_sections s
+                          ON s.id = o.source_section_id
+                         AND s.organization_id = o.organization_id
+                        WHERE o.id = %s AND o.organization_id = %s
+                        """,
+                        (observation_ids[0], self.organization_id),
+                    )
+                    row = cursor.fetchone()
+            if row is None:
+                return
+            detail = {
+                "section_type": row[0], "stat_group": row[1],
+                "scope": row[2], "source_team": row[3], "team_id": row[4],
+                "source_player": row[5], "source_jersey": row[6],
+                "source_stat_label": row[7], "mapped_stat_code": row[8],
+                "raw_value": row[9], "numeric_value": row[10],
+                "identity_status": row[11], "mapping_status": row[12],
+                "review_status": row[13], "source_row": row[14],
+                "source_locator": row[15], "notes": row[16],
+                "section_title": row[17], "section_headers": row[18],
+                "section_rows": row[19],
+            }
+            self.detail_preview.setPlainText(
+                json.dumps(detail, indent=2, ensure_ascii=False, default=str)
+            )
+        except Exception as error:
+            self.detail_preview.setPlainText(
+                f"Could not load source-stat details: {error}"
+            )
+
+    def _resolve_selected_source_stat_identity(self):
+        observation_ids = self._selected_source_stat_ids()
+        if len(observation_ids) != 1:
+            QMessageBox.information(
+                self, "Select One Source Statistic",
+                "Select exactly one source-stat row to resolve.",
+            )
+            return
+        try:
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT o.game_id, o.stat_scope, o.source_player_name,
+                               o.source_jersey_number, o.team_id,
+                               t.name
+                        FROM play_import_stat_observations o
+                        LEFT JOIN teams t
+                          ON t.id = o.team_id
+                         AND t.organization_id = o.organization_id
+                        WHERE o.id = %s AND o.organization_id = %s
+                        """,
+                        (observation_ids[0], self.organization_id),
+                    )
+                    observation = cursor.fetchone()
+                    if observation is None:
+                        raise ValueError("Source-stat observation was not found.")
+                    game_id, scope, player_name, jersey, current_team_id, current_team_name = observation
+                    cursor.execute(
+                        """
+                        SELECT t.id, t.name
+                        FROM games g
+                        JOIN teams t
+                          ON t.organization_id = g.organization_id
+                         AND t.id IN (g.home_team_id, g.away_team_id)
+                        WHERE g.organization_id = %s AND g.id = %s
+                        ORDER BY t.name
+                        """,
+                        (self.organization_id, game_id),
+                    )
+                    teams = cursor.fetchall()
+            if not teams:
+                raise ValueError("This game has no assigned home/away teams.")
+            labels = [item[1] for item in teams]
+            default_index = next(
+                (index for index, item in enumerate(teams)
+                 if item[0] == current_team_id),
+                0,
+            )
+            selected_name, accepted = QInputDialog.getItem(
+                self, "Resolve Source Statistic",
+                (
+                    f"Choose the team for {player_name or 'this team statistic'}"
+                    + (f" (#{jersey})" if jersey else "") + ":"
+                ),
+                labels, default_index, False,
+            )
+            if not accepted:
+                return
+            team_id = next(item[0] for item in teams if item[1] == selected_name)
+            result = resolve_source_stat_observation_identity(
+                self.get_connection, self.organization_id,
+                observation_ids[0], team_id, reviewer_user_id=self.user_id,
+            )
+            message = "Source-stat identity resolved."
+            if result.get("created_new_identity"):
+                message += (
+                    " A player record was created and flagged for identity verification."
+                )
+            self.status_label.setText(message)
+            self.refresh_review()
+        except Exception as error:
+            QMessageBox.warning(self, "Could Not Resolve Source Statistic", str(error))
 
     def _apply_selected_source_stats(self, decision):
         observation_ids = self._selected_source_stat_ids()
