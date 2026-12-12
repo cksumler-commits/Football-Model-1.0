@@ -1037,7 +1037,13 @@ class PlayByPlayParsingTests(unittest.TestCase):
             document.close()
 
             records = parse_pdf_file(path)
+            original_pdf_bytes = path.read_bytes()
 
+        archived_pdf, _pdf_digest, pdf_metadata = _prepare_source_document(
+            records, "pdf", supplied_content=original_pdf_bytes
+        )
+        self.assertEqual(archived_pdf, original_pdf_bytes)
+        self.assertEqual(pdf_metadata["section_index"], records[0]["source_sections"])
         self.assertEqual(len(records), 4)
         self.assertEqual([record["source_page"] for record in records], [1, 2, 3, 4])
         self.assertIn("QB rush", records[0]["source_page_text"])
