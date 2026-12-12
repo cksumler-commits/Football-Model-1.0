@@ -3158,6 +3158,33 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         self.assertEqual(report["review_labels"][0]["status"], "ambiguous")
         self.assertEqual(provider.candidates[0]["context"], "college_football_pbp")
 
+    def test_team_passing_mapping_uses_team_offense_catalog_category(self):
+        from play_by_play_intelligence import interpret_pbp_source_stats
+
+        provider = self.Provider(canonical="team_pass_yards")
+        records = [{
+            "source_sections": [{
+                "section_type": "team_statistics",
+                "stat_group": "passing",
+                "source_table_index": 3,
+                "headers": ["Statistic", "PVAMU", "Opponent"],
+                "rows": [{
+                    "source_row_index": 1,
+                    "values": ["Unfamiliar Team Passing Yardage", "120", "100"],
+                }],
+            }],
+        }]
+        report = interpret_pbp_source_stats(
+            records, source_type="website", provider=provider,
+        )
+        self.assertEqual(report["recognized_count"], 1)
+        self.assertEqual(report["service_recognized_count"], 1)
+        self.assertEqual(
+            report["recognized_mappings"][0]["canonical_stat_code"],
+            "team_pass_yards",
+        )
+        self.assertEqual(report["recognized_mappings"][0]["stat_scope"], "team")
+
     def test_shared_mapping_with_wrong_group_or_derived_stat_stays_in_review(self):
         from play_by_play_intelligence import interpret_pbp_source_stats
 
