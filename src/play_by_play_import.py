@@ -5349,6 +5349,15 @@ def backfill_legacy_source_documents(
                 ),
             )
             batches = cur.fetchall()
+            if selected_batch_ids is not None:
+                eligible_ids = {int(row[0]) for row in batches}
+                missing_or_ineligible = sorted(set(selected_batch_ids) - eligible_ids)
+                if missing_or_ineligible:
+                    raise ValueError(
+                        "These selected batches are not eligible for compaction "
+                        "in the active organization: "
+                        + ", ".join(str(value) for value in missing_or_ineligible)
+                    )
 
     for batch_id, organization_id, source_type in batches:
         if callable(cancel_callback) and cancel_callback():
