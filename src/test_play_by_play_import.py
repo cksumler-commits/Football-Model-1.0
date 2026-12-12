@@ -3431,6 +3431,28 @@ class PbpSentenceReadingRegressionTests(unittest.TestCase):
         self.assertIn("fumble_recovery", roles_by_player["17"])
         self.assertIn("defensive_returner", roles_by_player["17"])
 
+    def test_mississippi_state_compound_play_preserves_actor_action_order(self):
+        description = (
+            "2-7 ASU28 (09:09) No Huddle-Shotgun #22 C.McDonald Jr. "
+            "rush middle for 5 yards loss to the ASU23 fumbled by "
+            "#22 C.McDonald Jr. at ASU25 forced fumble by #25 R.Thomas "
+            "recovered by ASU #17 A.Washington at ASU23, End Of Play."
+        )
+        actions = _extract_action_sequence(description)
+        player_actions = [
+            (item["jersey_number"], item["participant_role"])
+            for item in actions if item.get("jersey_number")
+        ]
+        self.assertIn(("22", "ball_carrier"), player_actions)
+        self.assertIn(("25", "forced_fumble"), player_actions)
+        self.assertIn(("17", "fumble_recovery"), player_actions)
+        self.assertEqual(
+            [item["action_sequence"] for item in actions],
+            list(range(1, len(actions) + 1)),
+        )
+        # The source does not describe a defensive return in this play.
+        self.assertNotIn(("22", "defensive_returner"), player_actions)
+
     def test_plain_language_interception_and_tackle_variants_are_recognized(self):
         description = (
             "#7 J.Smith pass picked off by #12 D.Williams "
