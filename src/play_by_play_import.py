@@ -2893,6 +2893,15 @@ def _infer_participant_role(
             )
             and not re.search(r"\b(?:incomplete|intercept(?:ed|ion))\\b", play_text_before_group, re.I)
         ):
+            if prior_mentions and prior_mentions[-1]["start"] > open_parenthesis:
+                prior_role, _prior_side = _infer_participant_role(
+                    description,
+                    prior_mentions[-1]["start"],
+                    prior_mentions[-1]["end"],
+                    start,
+                )
+                if prior_role in {"tackler", "assisted_tackler"}:
+                    return "assisted_tackler", "defense"
             return "tackler", "defense"
 
     # A provider may list multiple defenders after one "tackled by" phrase,
