@@ -2788,7 +2788,11 @@ def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
     keys = (
         "source_sequence", "source_event_id", "source_page",
         "source_line_start", "source_line_end", "source_row_index",
-        "source_table_index", "source_record_index", "source_extraction_mode",
+        "source_table_index", "source_table_id", "source_record_index",
+        "source_url", "source_frame_url", "source_frame_kind",
+        "source_parent_page_url", "source_provider_family",
+        "source_provider_label", "source_provider_kind",
+        "source_extraction_mode",
     )
     return {key: record[key] for key in keys if record.get(key) is not None}
 
