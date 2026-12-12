@@ -5,6 +5,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from play_by_play_core import (
+    EVENT_ADMIN,
     EVENT_NO_PLAY,
     EVENT_SCRIMMAGE,
     EVENT_TIMEOUT,
@@ -1424,6 +1425,20 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
     def test_event_classifier_separates_timeline_and_no_play(self):
         self.assertEqual(classify_event("Team timeout"), EVENT_TIMEOUT)
+        self.assertEqual(classify_event("Change of possession"), EVENT_ADMIN)
+        self.assertEqual(classify_event("Injury timeout"), EVENT_ADMIN)
+        self.assertEqual(
+            classify_event("Interception by #2; change of possession"),
+            EVENT_SCRIMMAGE,
+        )
+        self.assertEqual(
+            classify_event("RB rush for 5 yards; injury timeout"),
+            EVENT_SCRIMMAGE,
+        )
+        self.assertEqual(
+            classify_event("QB rush for 4 yards", "unknown"),
+            EVENT_SCRIMMAGE,
+        )
         self.assertEqual(classify_event("No play, holding on offense"), EVENT_NO_PLAY)
         self.assertEqual(
             classify_event("No play - holding on the punt"),
