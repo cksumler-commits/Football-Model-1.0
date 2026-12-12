@@ -1440,6 +1440,269 @@ def _extract_website_source_sections(soup, cancel_callback=None):
     return sections, inventory
 
 
+def _json_value_name(value):
+    if isinstance(value, Mapping):
+        for key in ("displayName", "fullName", "name", "playerName", "athleteName", "shortName"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return _clean(candidate)
+    if isinstance(value, str):
+        return _clean(value)
+    return ""
+
+
+def _classify_embedded_json_section(key):
+    normalized = re.sub(r"[^a-z0-9]+", "", str(key or "").casefold())
+    if "drive" in normalized:
+        return "drive_summary"
+    if "scoring" in normalized or "scoreplay" in normalized:
+        return "scoring_summary"
+    if "teamstat" in normalized or normalized in {"teamstatistics", "boxscoreteam"}:
+        return "team_statistics"
+    if "playerstat" in normalized or normalized in {"playerstatistics", "athletestats"}:
+        return "player_statistics"
+    if "participat" in normalized or "lineup" in normalized:
+        return "participation"
+    if "roster" in normalized or normalized in {"players", "athletes"}:
+        return "roster"
+    if "gameinfo" in normalized or "metadata" in normalized:
+        return "game_metadata"
+    return "unknown"
+
+
+def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
+    """Discover structured game data embedded in JSON script elements."""
+    play_records = []
+    sections = []
+    inventory = []
+    seen_events = set()
+    seen_sections = set()
+    decoder = json.JSONDecoder()
+    action_pattern = re.compile(
+        r"\b(?:rush|rushed|run|ran|pass|passed|incomplete|complete|"
+        r"intercept|fumble|punt|punted|kickoff|field goal|return|"
+        r"sack|scramble|kneel|spike|touchdown|penalty|no play)\b",
+        re.I,
+    )
+    context_keys = {
+        "quarter", "period", "clock", "time", "down", "distance",
+        "yardline", "yardline100", "fieldposition", "playnumber",
+        "sequencenumber", "sequence", "playtype",
+    }
+
+    for script_index, script in enumerate(soup.find_all("script")):
+        _check_import_cancelled(cancel_callback)
+        raw = script.string or script.get_text() or ""
+        raw = str(raw).strip()
+        if not raw or len(raw) > 8_000_000:
+            continue
+        script_type = _clean(script.get("type")).casefold()
+        script_id = _clean(script.get("id"))
+        is_json_script = (
+            "json" in script_type
+            or script_id in {"__NEXT_DATA__", "__NUXT_DATA__", "__INITIAL_STATE__"}
+            or bool(re.search(
+                r"(?:__INITIAL_STATE__|__NEXT_DATA__|gameData|playByPlay|play_by_play)\s*=",
+                raw[:1200],
+                re.I,
+            ))
+        )
+        if not is_json_script:
+            continue
+        parsed = None
+        parse_offset = None
+        for match in re.finditer(r"[\[{]", raw):
+            try:
+                parsed, _end = decoder.raw_decode(raw[match.start():])
+                parse_offset = match.start()
+                break
+            except (json.JSONDecodeError, TypeError):
+                continue
+        if parsed is None:
+            inventory.append({
+                "script_index": script_index,
+                "script_id": script_id or None,
+                "script_type": script_type or None,
+                "status": "json_parse_failed",
+                "source_url": source_url,
+            })
+            continue
+
+        inventory.append({
+            "script_index": script_index,
+            "script_id": script_id or None,
+            "script_type": script_type or None,
+            "status": "json_parsed",
+            "source_url": source_url,
+            "payload_offset": parse_offset,
+        })
+
+        def walk(node, path=(), depth=0):
+            _check_import_cancelled(cancel_callback)
+            if depth > 14:
+                return
+            if isinstance(node, Mapping):
+                normalized_keys = {
+                    re.sub(r"[^a-z0-9]+", "", str(key).casefold()): key
+                    for key in node
+                }
+                description = ""
+                description_key = None
+                for key in (
+                    "description", "playText", "play_text", "text",
+                    "playDescription", "shortText", "summary",
+                ):
+                    value = node.get(key)
+                    if isinstance(value, str) and value.strip():
+                        description = _clean(value)
+                        description_key = key
+                        break
+                if (
+                    description
+                    and action_pattern.search(description)
+                    and any(key in normalized_keys for key in context_keys)
+                ):
+                    source_sequence = next((
+                        node.get(key) for key in (
+                            "sourceSequence", "sequence", "sequenceNumber",
+                            "playNumber", "playNo", "number",
+                        ) if node.get(key) not in (None, "")
+                    ), None)
+                    quarter = next((
+                        node.get(key) for key in ("quarter", "period", "periodNumber")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    clock = next((
+                        node.get(key) for key in ("clock", "gameClock", "time", "gameTime")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    down = node.get("down")
+                    distance = next((
+                        node.get(key) for key in ("distance", "yardsToGo", "toGo")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    yardline = next((
+                        node.get(key) for key in (
+                            "yardline", "yardLine", "fieldPosition",
+                            "yardLineText", "spot",
+                        ) if node.get(key) not in (None, "")
+                    ), None)
+                    yards = next((
+                        node.get(key) for key in ("yardsGained", "yards_gained", "netYards", "gain")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    possession = next((
+                        node.get(key) for key in (
+                            "possessionTeam", "possessionTeamName",
+                            "offenseTeam", "offensiveTeam", "offense",
+                        ) if node.get(key) not in (None, "")
+                    ), None)
+                    possession_name = _json_value_name(possession)
+                    record = {
+                        "record_kind": "event",
+                        "description": description,
+                        "source_sequence": str(source_sequence) if source_sequence is not None else None,
+                        "quarter": quarter,
+                        "clock": str(clock) if clock is not None else None,
+                        "down": down,
+                        "distance": distance,
+                        "yardline": _json_value_name(yardline) or (str(yardline) if yardline is not None else None),
+                        "yards_gained": yards,
+                        "result": node.get("result") or node.get("outcome"),
+                        "play_type": node.get("playType") or node.get("play_type"),
+                        "possession_team_name": possession_name or None,
+                        "source_event_id": next((
+                            str(node.get(key)) for key in ("eventId", "playId", "id")
+                            if node.get(key) not in (None, "")
+                        ), None),
+                        "source_url": source_url,
+                        "source_extraction_method": "embedded_json",
+                        "source_json_locator": {
+                            "script_index": script_index,
+                            "script_id": script_id or None,
+                            "json_path": list(path),
+                            "description_key": description_key,
+                        },
+                        "source_json_payload": dict(node),
+                        "source_text": description,
+                        "extraction_status": "extracted",
+                    }
+                    for target, aliases in {
+                        "passer": ("passer", "passerName", "thrower"),
+                        "receiver": ("receiver", "receiverName", "target", "targetName"),
+                        "rusher": ("rusher", "rusherName", "ballCarrier", "runner"),
+                        "kicker": ("kicker", "kickerName"),
+                        "punter": ("punter", "punterName"),
+                        "returner": ("returner", "returnerName"),
+                        "tackler": ("tackler", "tacklerName"),
+                        "interceptor": ("interceptor", "interceptorName"),
+                    }.items():
+                        player = next((
+                            node.get(key) for key in aliases
+                            if node.get(key) not in (None, "")
+                        ), None)
+                        name = _json_value_name(player)
+                        if name:
+                            record[target] = name
+                    identity = (
+                        record.get("source_event_id")
+                        or (record.get("source_sequence"), description.casefold())
+                    )
+                    if identity not in seen_events:
+                        seen_events.add(identity)
+                        record["source_record_index"] = len(play_records) + 1
+                        play_records.append(record)
+
+                for key, value in node.items():
+                    section_type = _classify_embedded_json_section(key)
+                    if (
+                        section_type != "unknown"
+                        and isinstance(value, list)
+                        and value
+                        and all(isinstance(item, Mapping) for item in value[:100])
+                    ):
+                        section_key = (script_index, tuple(path), str(key))
+                        if section_key not in seen_sections:
+                            seen_sections.add(section_key)
+                            headers = list(dict.fromkeys(
+                                str(field)
+                                for item in value[:100]
+                                for field in item.keys()
+                            ))
+                            sections.append({
+                                "section_type": section_type,
+                                "stat_group": _classify_website_stat_group(
+                                    str(key), "", headers
+                                ),
+                                "source_json_script_index": script_index,
+                                "source_json_path": list(path) + [str(key)],
+                                "headers": headers,
+                                "rows": [
+                                    {
+                                        "source_row_index": row_index,
+                                        "values": [
+                                            _json_value_name(item.get(header))
+                                            or item.get(header)
+                                            for header in headers
+                                        ],
+                                        "source_field_values": dict(item),
+                                    }
+                                    for row_index, item in enumerate(value, start=1)
+                                ],
+                                "extraction_status": "raw_section_extracted",
+                                "interpretation_status": "unreconciled",
+                            })
+                    if isinstance(value, (Mapping, list)):
+                        walk(value, path + (str(key),), depth + 1)
+            elif isinstance(node, list):
+                for index, item in enumerate(node[:50000]):
+                    if isinstance(item, (Mapping, list)):
+                        walk(item, path + (index,), depth + 1)
+
+        walk(parsed, (script_id or f"script-{script_index}",))
+    return play_records, sections, inventory
+
+
 def parse_website_html_with_report(html: str, cancel_callback=None, source_url: str | None = None) -> dict[str, Any]:
     """Extract structured PBP tables and report provider/page coverage honestly."""
     _check_import_cancelled(cancel_callback)
@@ -1450,6 +1713,12 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     source_sections, table_inventory = _extract_website_source_sections(
         soup, cancel_callback=cancel_callback
     )
+    json_records, json_sections, embedded_data_inventory = (
+        _extract_embedded_website_json(
+            soup, source_url=source_url, cancel_callback=cancel_callback
+        )
+    )
+    source_sections.extend(json_sections)
     recognized_tables = [
         section["source_table_index"] for section in source_sections
     ]
@@ -1528,6 +1797,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             recognized_tables.append(table_index)
             pbp_table_indices.append(table_index)
 
+    records.extend(json_records)
     unclassified_table_indices = [
         item["source_table_index"] for item in table_inventory
         if item.get("section_type") == "unknown"
@@ -1554,6 +1824,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "source_url": source_url,
             "source_sections": source_sections,
             "table_inventory": table_inventory,
+            "embedded_data_inventory": embedded_data_inventory,
+            "embedded_json_play_rows_extracted": len(json_records),
             "recognized_table_indices": recognized_tables,
             "unrecognized_table_count": max(0, table_count - len(recognized_tables)),
             "source_line_count": nonempty_lines,
