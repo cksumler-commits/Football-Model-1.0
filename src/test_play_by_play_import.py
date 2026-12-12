@@ -2930,7 +2930,7 @@ class PbpStatIntelligenceTests(unittest.TestCase):
                 "section_type": "player_statistics",
                 "stat_group": "passing",
                 "source_table_index": 4,
-                "headers": ["Player", "Comp", "Att", "Air Yards"],
+                "headers": ["Player", "Comp", "Att", "Total Passing Yards"],
                 "rows": [
                     {"source_row_index": 1, "values": ["T. Carter", "2", "3", "35"]},
                     {"source_row_index": 2, "values": ["D. Williams", "1", "2", "21"]},
@@ -2947,7 +2947,7 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         self.assertEqual(report["service_recognized_count"], 1)
         mapping = next(
             item for item in report["recognized_mappings"]
-            if item["source_label"] == "Air Yards"
+            if item["source_label"] == "Total Passing Yards"
         )
         self.assertEqual(mapping["canonical_stat_code"], "pass_yards")
         self.assertEqual(mapping["stat_scope"], "player")
@@ -2964,7 +2964,7 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         self.assertEqual(report["evidence_submission"]["count"], 6)
         air_yards_evidence = next(
             item for item in provider.evidence
-            if item["source_label"] == "Air Yards"
+            if item["source_label"] == "Total Passing Yards"
         )
         self.assertEqual(air_yards_evidence["proposed_field"], "pass_yards")
         self.assertEqual(air_yards_evidence["record_type"], "source_stat_observation")
@@ -2976,7 +2976,7 @@ class PbpStatIntelligenceTests(unittest.TestCase):
             "source_sections": [{
                 "section_type": "player_statistics",
                 "stat_group": "passing",
-                "headers": ["Player", "Air Yards"],
+                "headers": ["Player", "Total Passing Yards"],
                 "rows": [{"values": ["T. Carter", "35"]}],
             }],
         }]
@@ -2991,21 +2991,21 @@ class PbpStatIntelligenceTests(unittest.TestCase):
     def test_stat_mapping_application_is_scoped_to_group_and_player_team(self):
         from play_by_play_import import _source_stat_components
         mappings = {
-            "player|passing|air yards": "pass_yards",
+            "player|passing|total passing yards": "pass_yards",
         }
         mapped = _source_stat_components(
-            "passing", "player", "Air Yards", "35",
+            "passing", "player", "Total Passing Yards", "35",
             intelligence_mappings=mappings,
         )
         wrong_group = _source_stat_components(
-            "rushing", "player", "Air Yards", "35",
+            "rushing", "player", "Total Passing Yards", "35",
             intelligence_mappings=mappings,
         )
         wrong_scope = _source_stat_components(
-            "passing", "team", "Air Yards", "35",
+            "passing", "team", "Total Passing Yards", "35",
             intelligence_mappings=mappings,
         )
-        self.assertEqual(mapped, [("pass_yards", 35.0, "Air Yards")])
+        self.assertEqual(mapped, [("pass_yards", 35.0, "Total Passing Yards")])
         self.assertEqual(wrong_group[0][0], None)
         self.assertEqual(wrong_scope[0][0], None)
 
