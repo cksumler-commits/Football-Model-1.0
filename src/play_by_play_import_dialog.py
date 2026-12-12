@@ -430,11 +430,22 @@ class PbpIntelligenceReviewDialog(QDialog):
                 "cannot be recorded.",
             )
             return
+        scope, source_path = (
+            self._decision_scope(row)
+            if row["kind"] == "stat"
+            else ("import", None)
+        )
         try:
-            self.provider.decide_import_evidence(
-                row["event_ids"], "reject", scope="import",
+            decision_result = self.provider.decide_import_evidence(
+                row["event_ids"], "reject", scope=scope,
+                source_path=source_path,
                 context="college_football_pbp",
                 reason="Rejected as an invalid or inapplicable PBP source label.",
+                stat_scope=(row["scope"] if row["kind"] == "stat" and scope == "website" else None),
+                stat_group=(row["group"] if row["kind"] == "stat" and scope == "website" else None),
+                provider_family=(row["provider_family"] if row["kind"] == "stat" and scope == "website" else None),
+                extraction_mode=(row["extraction_mode"] if row["kind"] == "stat" and scope == "website" else None),
+                header_signature=(row["header_signature"] if row["kind"] == "stat" and scope == "website" else None),
             )
         except Exception as error:
             QMessageBox.critical(
@@ -442,7 +453,14 @@ class PbpIntelligenceReviewDialog(QDialog):
                 f"{type(error).__name__}: {error}",
             )
             return
-        row["status_item"].setText("Rejected in shared evidence")
+        if row["kind"] == "stat" and scope == "website":
+            row["status_item"].setText(
+                "Rejected; reusable provider/layout mapping disabled."
+                if decision_result.get("stat_mapping_deactivated")
+                else "Rejected in shared evidence; no active reusable mapping existed."
+            )
+        else:
+            row["status_item"].setText("Rejected in shared evidence")
         row["combo"].setEnabled(False)
 
 
