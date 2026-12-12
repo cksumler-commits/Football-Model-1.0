@@ -2930,6 +2930,10 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         from play_by_play_intelligence import interpret_pbp_source_stats
         provider = self.Provider()
         records = [{
+            "source_provider_family": "sidearm",
+            "source_provider_label": "SIDEARM Sports",
+            "source_provider_kind": "athletics_cms",
+            "source_extraction_mode": "html_tables_sidearm",
             "source_sections": [{
                 "section_type": "player_statistics",
                 "stat_group": "passing",
@@ -2964,6 +2968,14 @@ class PbpStatIntelligenceTests(unittest.TestCase):
         self.assertEqual(
             provider.interpret_calls[0][1]["structural_context"]["stat_group"],
             "passing",
+        )
+        self.assertEqual(
+            provider.interpret_calls[0][1]["structural_context"]["provider_family"],
+            "sidearm",
+        )
+        self.assertEqual(
+            provider.interpret_calls[0][1]["structural_context"]["extraction_mode"],
+            "html_tables_sidearm",
         )
         self.assertEqual(report["evidence_submission"]["count"], 6)
         air_yards_evidence = next(
