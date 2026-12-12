@@ -684,6 +684,10 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
         return "play_by_play"
     if re.search(r"drive chart|all drives|drive summary|drive details", combined):
         return "drive_summary"
+    if re.search(r"drive started.*drive ended|drive started drive ended", lower):
+        return "drive_summary", None
+    if re.search(r"participation report|players who participated", lower):
+        return "participation", None
     if re.search(r"participation|players who participated|participating players", combined):
         return "participation"
     if re.search(r"roster|depth chart", combined):
