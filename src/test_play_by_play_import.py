@@ -1385,6 +1385,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(len(report["recognized_table_indices"]), 3)
         self.assertEqual(report["unrecognized_table_count"], 0)
 
+        records = parse_website_html(html)
+        coverage = records[0]["source_coverage"]
+        self.assertEqual(coverage["pbp_rows_extracted"], 0)
+        self.assertEqual(coverage["pbp_tables_recognized"], 0)
+        self.assertEqual(coverage["non_play_sections_extracted"], 3)
+
     def test_box_score_only_website_is_retained_without_playwright(self):
         html = """
         <html><body>
