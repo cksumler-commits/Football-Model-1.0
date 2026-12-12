@@ -806,6 +806,7 @@ def interpret_pbp_source_stats(
                 ),
                 "record_type": "source_stat_observation",
                 "context": PBP_INTELLIGENCE_CONTEXT,
+                "organization_id": str(organization_id or ""),
                 "stat_scope": item["stat_scope"],
                 "stat_group": item.get("stat_group"),
                 "provider_family": provider_context["provider_family"],
