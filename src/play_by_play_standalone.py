@@ -250,7 +250,7 @@ class PbpWorkbenchWidget(QWidget):
              "Possession", "Ball Carrier", "Passer", "Receiver", "Tacklers",
              "Defensive Playmaker", "Returner", "Yards", "Result", "Review"])
         self.events_table = self._table(self.page_widgets[2][1],
-            ["Event #", "Event", "Qtr", "Clock", "Team", "Status", "Source Seq", "Review"])
+            ["Event #", "Event Type", "Qtr", "Clock", "Team", "Outcome", "Source Seq", "Review"])
         self.event_detail = QLabel("Select a timeline event to inspect its source evidence.")
         self.event_detail.setWordWrap(True)
         self.event_detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -515,7 +515,7 @@ class PbpWorkbenchWidget(QWidget):
             self._add_row(self.events_table, [
                 event.get("source_order"), event.get("event_type"), event.get("quarter"),
                 event.get("clock"), event.get("possession_team_name"),
-                event.get("event_type"), event.get("source_sequence"),
+                event.get("result"), event.get("source_sequence"),
                 event.get("review_status") or "Needs review",
             ], event)
 
@@ -906,7 +906,7 @@ class PbpWorkbenchWidget(QWidget):
         for record in self.records:
             for section in record.get("source_sections") or []:
                 kind = str(section.get("section_type") or "").casefold()
-                if "player" not in kind and "participant" not in kind and "participation" not in kind:
+                if "player" not in kind and "participant" not in kind and "participation" not in kind and "roster" not in kind:
                     continue
                 headers = section.get("headers") or []
                 for row in section.get("rows") or []:
