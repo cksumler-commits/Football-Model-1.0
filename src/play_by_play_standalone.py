@@ -62,7 +62,7 @@ def _football_signals(description: str) -> dict:
     return matches
 
 
-class PbpWorkbench(QMainWindow):
+class PbpWorkbenchWidget(QWidget):
     PAGES = [
         ("Overview", "Overview"),
         ("Plays", "Plays"),
@@ -77,8 +77,6 @@ class PbpWorkbench(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Football Model — Play-by-Play Workbench")
-        self.resize(1440, 900)
         self.records = []
         self.events = []
         self.raw_source = ""
@@ -155,7 +153,7 @@ class PbpWorkbench(QMainWindow):
         )
         footer.addWidget(self.import_button)
         outer.addLayout(footer)
-        self.setCentralWidget(root)
+        self.setLayout(outer)
         self._source_changed()
         self._build_pages()
 
@@ -450,7 +448,10 @@ class PbpWorkbench(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    window = PbpWorkbench()
+    window = QMainWindow()
+    window.setWindowTitle("Football Model — Play-by-Play Workbench")
+    window.resize(1440, 900)
+    window.setCentralWidget(PbpWorkbenchWidget())
     window.show()
     return app.exec()
 
