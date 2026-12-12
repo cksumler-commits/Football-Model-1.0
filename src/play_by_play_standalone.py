@@ -57,6 +57,7 @@ def _build_source_field_audit(records):
             "section_type": section_type or "unknown",
             "source_table_index": table_index,
             "observed_value_count": 0,
+            "sampled_value_count": 0,
             "sample_values": [],
         })
         if value is not None and str(value).strip():
@@ -64,6 +65,7 @@ def _build_source_field_audit(records):
             sample = str(value).strip()[:180]
             if sample not in item["sample_values"] and len(item["sample_values"]) < 4:
                 item["sample_values"].append(sample)
+            item["sampled_value_count"] = len(item["sample_values"])
 
     for record in records or []:
         for evidence in record.get("source_field_evidence") or []:
@@ -76,7 +78,15 @@ def _build_source_field_audit(records):
                 str(evidence.get("source_label") or "").strip().casefold(),
             )
             if key in fields:
-                fields[key]["sample_values"] = list(evidence.get("sample_values") or [])[:4]
+                samples = list(evidence.get("sample_values") or [])[:4]
+                fields[key]["sample_values"] = samples
+                fields[key]["sampled_value_count"] = len(samples)
+                evidence_count = evidence.get("observed_value_count")
+                if evidence_count is not None:
+                    fields[key]["observed_value_count"] = max(
+                        fields[key]["observed_value_count"],
+                        int(evidence_count or 0),
+                    )
         for label, value in (record.get("source_field_values") or {}).items():
             observe(label, "play_by_play", record.get("source_table_index"), value)
         for section in record.get("source_sections") or []:
@@ -99,6 +109,7 @@ def _build_source_field_audit(records):
                     fields[key]["sample_values"] = list(dict.fromkeys(
                         str(value).strip()[:180] for value in values if str(value).strip()
                     ))[:4]
+                    fields[key]["sampled_value_count"] = len(fields[key]["sample_values"])
         # The full inventory is authoritative. The compact coverage summary
         # intentionally limits sample tables, so use inventory headers here to
         # avoid silently omitting unknown columns beyond that display limit.
@@ -122,6 +133,7 @@ def _build_source_field_audit(records):
                     fields[key]["sample_values"] = list(dict.fromkeys(
                         fields[key]["sample_values"] + samples
                     ))[:4]
+                    fields[key]["sampled_value_count"] = len(fields[key]["sample_values"])
         for table in (record.get("source_coverage") or {}).get("unclassified_tables") or []:
             for label in table.get("headers") or []:
                 observe(label, "unknown", table.get("table_index"))
