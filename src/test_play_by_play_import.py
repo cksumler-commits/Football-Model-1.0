@@ -55,7 +55,10 @@ from play_by_play_import import (
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
-from play_by_play_standalone import _aggregate_football_signals
+from play_by_play_standalone import (
+    _aggregate_football_signals,
+    _reconstruct_explicit_possession_drives,
+)
 
 
 
@@ -87,6 +90,48 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_standalone_drive_candidates_use_only_explicit_possession_labels(self):
+        events = [
+            {
+                "source_order": 1, "event_type": "scrimmage",
+                "possession_team_name": "Team A", "yards_gained": 5,
+                "yardline": "A35",
+            },
+            {
+                "source_order": 2, "event_type": "scrimmage",
+                "possession_team_name": "Team A", "yards_gained": 3,
+                "yardline": "A40",
+            },
+            {
+                "source_order": 3, "event_type": "scrimmage",
+                "possession_team_name": "Team B", "yards_gained": -2,
+                "yardline": "B20",
+            },
+            {
+                "source_order": 4, "event_type": "scrimmage",
+                "possession_team_name": None, "yards_gained": 7,
+                "yardline": "B18",
+            },
+            {
+                "source_order": 5, "event_type": "scrimmage",
+                "possession_team_name": "Team B", "yards_gained": 4,
+                "yardline": "B25",
+            },
+        ]
+        drives = _reconstruct_explicit_possession_drives(events)
+        self.assertEqual(
+            [drive["possession_team_name"] for drive in drives],
+            ["Team A", "Team B", "Team B"],
+        )
+        self.assertEqual(drives[0]["play_count"], 2)
+        self.assertEqual(drives[0]["yards_gained"], 8)
+        self.assertTrue(all(
+            drive["review_status"] == "candidate_requires_drive_review"
+            for drive in drives
+        ))
+        self.assertNotIn("reconstructed_drive_number", events[3])
+        self.assertEqual(events[0]["reconstructed_drive_number"], 1)
+
     def test_standalone_signal_aggregation_counts_list_evidence(self):
         totals = _aggregate_football_signals([
             {"football_signals": {
