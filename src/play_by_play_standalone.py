@@ -488,10 +488,9 @@ class PbpWorkbenchWidget(QWidget):
                 event.get("down"), event.get("distance"), event.get("yardline"),
                 event.get("play_type") or event.get("event_type"),
                 event.get("possession_team_name"),
-                (event.get("source_record") or {}).get("rusher")
-                    or (event.get("source_record") or {}).get("ball_carrier"),
-                (event.get("source_record") or {}).get("passer"),
-                (event.get("source_record") or {}).get("receiver"),
+                "; ".join(self._participant_roles_for_event(event, participant_candidates).get("ball_carrier", [])),
+                "; ".join(self._participant_roles_for_event(event, participant_candidates).get("passer", [])),
+                "; ".join(self._participant_roles_for_event(event, participant_candidates).get("receiver", [])),
                 event.get("yards_gained"), event.get("result"),
                 event.get("review_status") or "Needs review",
             ], event)
@@ -937,6 +936,7 @@ class PbpWorkbenchWidget(QWidget):
 
         section_rows = []
         stat_headers = []
+        participant_candidates = self._source_player_candidates()
         for record_index, record in enumerate(self.records, start=1):
             sections = record.get("source_sections") or []
             for section in sections:
@@ -1034,26 +1034,24 @@ class PbpWorkbenchWidget(QWidget):
                 "row": source_row, "values": mapped,
             })
 
-        role_fields = {
-            "passer": "Passer", "rusher": "Ball carrier", "ball_carrier": "Ball carrier",
-            "receiver": "Receiver", "tackler": "Tackler", "interceptor": "Interceptor",
-            "kicker": "Kicker", "punter": "Punter", "returner": "Returner",
-            "player_name": "Unspecified",
+        role_labels = {
+            "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
+            "tackler": "Tackler", "assisted_tackler": "Assisted tackler",
+            "sack_player": "Sack", "interceptor": "Interceptor",
+            "defensive_returner": "Defensive returner", "punt_returner": "Punt returner",
+            "kick_returner": "Kick returner", "returner": "Returner",
+            "kicker": "Kicker", "punter": "Punter", "fumble_recovery": "Fumble recovery",
+            "forced_fumble": "Forced fumble",
         }
         for event in self.events:
-            source = event.get("source_record") or {}
-            for field, role in role_fields.items():
-                value = source.get(field)
-                if value in (None, ""):
-                    continue
-                for name in value if isinstance(value, (list, tuple)) else [value]:
+            roles = self._participant_roles_for_event(event, participant_candidates)
+            for role_code, names in roles.items():
+                for name in names:
                     self._add_row(self.participants_table, [
-                        event.get("source_order"),
-                        event.get("event_type"),
-                        name,
-                        role,
-                        "Unmatched · roster review required",
-                    ], {"event": event, "source_field": field, "name": name, "role": role})
+                        event.get("source_order"), event.get("event_type"), name,
+                        role_labels.get(role_code, role_code.replace("_", " ").title()),
+                        "Source evidence · roster identity review pending",
+                    ], {"event": event, "name": name, "role": role_code})
 
         if not self.drives_table.rowCount():
             self.drives_detail.setPlainText("No source drive-chart rows were extracted. Drive boundaries remain unresolved; none are invented.")
