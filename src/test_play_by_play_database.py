@@ -2702,11 +2702,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         }
         self.assertEqual(
             by_stat[("team", "team_first_downs", uapb_id, None)],
-            (18.0, "18", "mapped", "not_applicable"),
+            (18.0, "18", "mapped", "matched"),
         )
         self.assertEqual(
             by_stat[("team", "team_first_downs", pvu_id, None)],
-            (17.0, "17", "mapped", "not_applicable"),
+            (17.0, "17", "mapped", "matched"),
         )
         self.assertEqual(
             by_stat[("player", "pass_yards", pvu_id, player_id)],
