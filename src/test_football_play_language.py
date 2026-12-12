@@ -50,5 +50,24 @@ class FootballPlayLanguageTests(unittest.TestCase):
         self.assertIn("penalty", result["active_categories"])
 
 
+    def test_point_after_touchdown_does_not_create_touchdown_signal(self):
+        result = interpret_football_language("Point after touchdown is good")
+        self.assertIn("special_teams_action", result["active_categories"])
+        touchdown = [item for item in result["evidence"] if item["code"] == "touchdown"]
+        self.assertFalse(touchdown)
+
+    def test_safety_blitz_is_not_scoring_evidence(self):
+        result = interpret_football_language("Safety blitz pressures the quarterback")
+        self.assertNotIn("scoring_evidence", result["active_categories"])
+
+    def test_fumble_does_not_assign_defensive_phase(self):
+        result = interpret_football_language("Smith rushes for 4 yards and fumbles")
+        self.assertEqual(result["active_phases"], ["offense"])
+
+    def test_interception_return_is_not_assumed_to_be_special_teams(self):
+        result = interpret_football_language("Pass intercepted and returned 30 yards")
+        self.assertEqual(result["active_phases"], ["defense"])
+
+
 if ( __name__ == "__main__"):
     unittest.main()
