@@ -157,5 +157,10 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(payloads[0]["source_document_content"], "raw clipboard")
 
 
+    def test_host_cannot_enable_import_before_any_source_is_loaded(self):
+        self.widget.set_import_enabled(True)
+        self.assertFalse(self.widget.import_button.isEnabled())
+
+
 if __name__ == "__main__":
     unittest.main()
