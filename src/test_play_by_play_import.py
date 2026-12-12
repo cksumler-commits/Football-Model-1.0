@@ -55,6 +55,7 @@ from play_by_play_import import (
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
+from play_by_play_standalone import _aggregate_football_signals
 
 
 
@@ -86,6 +87,25 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_standalone_signal_aggregation_counts_list_evidence(self):
+        totals = _aggregate_football_signals([
+            {"football_signals": {
+                "tackle": ["tackled", "brought down"],
+                "turnover": ["intercepted"],
+                "numeric_signal": 3,
+            }},
+            {"football_signals": {
+                "tackle": ["stopped"],
+                "turnover": [],
+                "numeric_signal": 2,
+                "single_signal": "confirmed",
+            }},
+        ])
+        self.assertEqual(totals["tackle"], 3)
+        self.assertEqual(totals["turnover"], 1)
+        self.assertEqual(totals["numeric_signal"], 5)
+        self.assertEqual(totals["single_signal"], 1)
+
     def test_storage_reclamation_refuses_to_run_before_logical_compaction(self):
         cursor = MagicMock()
         cursor.fetchone.return_value = (1,)

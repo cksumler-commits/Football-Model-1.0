@@ -56,6 +56,22 @@ def _football_signals(description: str) -> dict:
         grouped["possession_status"] = ["change_evidence_with_named_actor"]
     return grouped
 
+def _aggregate_football_signals(events) -> Counter:
+    """Count signal evidence without treating list-valued evidence as counts."""
+    totals = Counter()
+    for event in events:
+        signals = event.get("football_signals") or {}
+        if not isinstance(signals, dict):
+            continue
+        for category, evidence in signals.items():
+            if isinstance(evidence, (list, tuple, set, frozenset)):
+                totals[category] += len(evidence)
+            elif isinstance(evidence, (int, float)) and not isinstance(evidence, bool):
+                totals[category] += evidence
+            elif evidence is not None:
+                totals[category] += 1
+    return totals
+
 class _PbpPreviewExtractionWorker(QObject):
     completed = Signal(object, str, str, object)
     failed = Signal(str, str)
@@ -521,9 +537,7 @@ class PbpWorkbenchWidget(QWidget):
             ], event)
 
         types = Counter(event["event_type"] for event in self.events)
-        signals = Counter()
-        for event in self.events:
-            signals.update(event.get("football_signals") or {})
+        signals = _aggregate_football_signals(self.events)
         self.overview_text.setPlainText(
             "GAME / SOURCE OVERVIEW\n\n"
             f"Source type: {self.source_kind}\n"
