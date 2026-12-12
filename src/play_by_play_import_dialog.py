@@ -537,6 +537,7 @@ class PlayByPlayImportDialog(QDialog):
         self.get_connection = get_connection
         self.user_id = user_id
         self.batch_id = None
+        self.source_intelligence_metadata = {}
         self.pdf_path = None
         self._import_thread = None
         self._import_worker = None
@@ -714,6 +715,12 @@ class PlayByPlayImportDialog(QDialog):
         action_row.addWidget(self.cancel_import_button)
         self.batch_label = QLabel("No import staged")
         action_row.addWidget(self.batch_label, 1)
+        self.review_intelligence_button = QPushButton("Review Source Intelligence")
+        self.review_intelligence_button.setEnabled(False)
+        self.review_intelligence_button.clicked.connect(
+            self._review_source_intelligence
+        )
+        action_row.addWidget(self.review_intelligence_button)
         layout.addLayout(action_row)
 
         self.table = QTableWidget(0, 7)
@@ -904,6 +911,20 @@ class PlayByPlayImportDialog(QDialog):
 
     def _on_import_completed(self, batch_id, record_count, metadata):
         self.batch_id = batch_id
+        self.source_intelligence_metadata = (
+            metadata.get("source_intelligence") or {}
+        )
+        field_review_count = len(
+            self.source_intelligence_metadata.get("review_labels") or []
+        )
+        stat_review_count = len(
+            (self.source_intelligence_metadata.get("stat_intelligence") or {}).get(
+                "review_labels"
+            ) or []
+        )
+        self.review_intelligence_button.setEnabled(
+            bool(field_review_count or stat_review_count)
+        )
         detected_names = metadata.get("detected_team_names") or []
         team_summary = (
             "Teams detected: " + " / ".join(detected_names)
@@ -943,6 +964,20 @@ class PlayByPlayImportDialog(QDialog):
         )
         self.refresh_review()
         self.status_label.setText("Extraction and staging completed.")
+
+    def _review_source_intelligence(self):
+        if not self.source_intelligence_metadata:
+            QMessageBox.information(
+                self, "No Source Intelligence",
+                "This import does not contain PBP source-intelligence evidence.",
+            )
+            return
+        dialog = PbpIntelligenceReviewDialog(
+            self.source_intelligence_metadata,
+            self.organization_id,
+            self,
+        )
+        dialog.exec()
 
     def _on_import_failed(self, message):
         self.status_label.setText("Import failed; no review batch was completed.")
