@@ -2737,6 +2737,39 @@ class PlayByPlayIntelligenceAdapterTests(unittest.TestCase):
 
 
 
+class PbpStatGroupInferenceTests(unittest.TestCase):
+    def test_distinctive_player_table_headers_identify_stat_groups(self):
+        from play_by_play_import import _infer_website_stat_group_from_headers
+
+        cases = [
+            (["Player", "Cmp", "Att", "YDS", "TD", "INT"], "passing"),
+            (["Player", "Car", "YDS", "TD"], "rushing"),
+            (["Player", "Rec", "Tgt", "YDS", "TD"], "receiving"),
+            (["Player", "Solo", "Ast", "TFL", "Sacks"], "defense"),
+            (["Player", "FGM", "FGA", "XPM", "XPA"], "kicking"),
+            (["Player", "Punts", "YDS", "Net", "In20"], "punting"),
+        ]
+        for headers, expected in cases:
+            with self.subTest(headers=headers):
+                self.assertEqual(
+                    _infer_website_stat_group_from_headers(headers),
+                    expected,
+                )
+
+    def test_generic_player_headers_are_not_guessed_into_a_stat_group(self):
+        from play_by_play_import import _infer_website_stat_group_from_headers
+
+        self.assertIsNone(
+            _infer_website_stat_group_from_headers(["Player", "YDS", "TD"])
+        )
+        self.assertIsNone(
+            _infer_website_stat_group_from_headers(
+                ["Player", "Cmp", "Att", "YDS", "TD", "INT"],
+                section_type="team_statistics",
+            )
+        )
+
+
 class PbpOfflineFieldIntelligenceTests(unittest.TestCase):
     class OfflineProvider:
         def interpret_field(self, *_args, **_kwargs):
