@@ -1827,6 +1827,13 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 away_team_id = cursor.fetchone()[0]
                 cursor.execute(
                     """
+                    INSERT INTO team_aliases (organization_id, team_id, alias)
+                    VALUES (%s, %s, %s)
+                    """,
+                    (organization_id, away_team_id, "PVU"),
+                )
+                cursor.execute(
+                    """
                     INSERT INTO games (
                         organization_id, name, season, location,
                         scouting_focus, home_team_id, away_team_id
