@@ -2679,16 +2679,16 @@ _PBP_ACTION_TERMS = {
 
 
 _PBP_SUBJECT_ACTION_TERMS = (
-    ("forced_fumble", r"\\b(?:forces? (?:the )?fumble|forced the ball loose|caused the fumble)\\b"),
-    ("fumble", r"\\b(?:fumbles?|loses the ball|lost the ball|coughs? up the ball)\\b"),
-    ("recovery", r"\\brecovers? (?:the )?(?:fumble|ball)\\b"),
-    ("interception", r"\\b(?:intercepts?|picks? off)\\b"),
-    ("tackle", r"\\b(?:tackles?|brings? down|stops?|wraps? up)\\b"),
-    ("sack", r"\\bsacks?\\b"),
-    ("receiver", r"\\b(?:catches?|caught|receives?|reels? in)\\b"),
-    ("passer", r"\\b(?:passes?|throws?|threw)\\b"),
-    ("ball_carrier", r"\\b(?:rushes?|runs?|ran|scrambles?)\\b"),
-    ("returner", r"\\breturns?\\b"),
+    ("forced_fumble", r"\b(?:forces? (?:the )?fumble|forced the ball loose|caused the fumble)\\b"),
+    ("fumble", r"\b(?:fumbles?|loses the ball|lost the ball|coughs? up the ball)\\b"),
+    ("recovery", r"\brecovers? (?:the )?(?:fumble|ball)\\b"),
+    ("interception", r"\b(?:intercepts?|picks? off)\\b"),
+    ("tackle", r"\b(?:tackles?|brings? down|stops?|wraps? up)\\b"),
+    ("sack", r"\bsacks?\\b"),
+    ("receiver", r"\b(?:catches?|caught|receives?|reels? in)\\b"),
+    ("passer", r"\b(?:passes?|throws?|threw)\\b"),
+    ("ball_carrier", r"\b(?:rushes?|runs?|ran|scrambles?)\\b"),
+    ("returner", r"\breturns?\\b"),
 )
 
 
