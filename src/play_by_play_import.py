@@ -813,7 +813,9 @@ _WEBSITE_PROVIDER_FAMILIES = {
     "sidearm": {
         "label": "SIDEARM Sports",
         "kind": "website_platform",
-        "domains": ("sidearmsports.com",),
+        # SIDEARM's production assets are also served from this known
+        # CloudFront distribution on some school sites (including Harding).
+        "domains": ("sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net"),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
             "statcollector.sidearmsports.com", "sidearm sports",
