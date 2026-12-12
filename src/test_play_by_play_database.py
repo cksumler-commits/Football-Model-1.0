@@ -1319,18 +1319,27 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     if item[2] in {"matched", "confirmed"}
                 ]
                 self.assertEqual(
-                    len(matched_action_participants), 7,
+                    len(matched_action_participants), 8,
                     msg=f"Action participant resolution: {action_participants!r}",
                 )
-                self.assertTrue(
-                    any(
-                        item[0] == "D.McDaniel"
-                        and item[1] == "tackler"
-                        and item[2] == "unmatched"
-                        for item in action_participants
-                    ),
-                    msg=f"Terminal tackler should be recognized but not credited without a roster match: {action_participants!r}",
+                terminal_tackler = next(
+                    item for item in action_participants
+                    if item[0] == "D.McDaniel" and item[1] == "tackler"
                 )
+                cursor.execute(
+                    """
+                    SELECT p.needs_identity_review, gp.participation_status
+                    FROM players p
+                    JOIN game_player_participation gp
+                      ON gp.player_id = p.id
+                     AND gp.organization_id = p.organization_id
+                    WHERE p.organization_id = %s AND p.id = %s
+                      AND gp.game_id = %s
+                    """,
+                    (organization_id, terminal_tackler[4], game_id),
+                )
+                terminal_identity = cursor.fetchone()
+                self.assertEqual(terminal_identity, (True, "unknown"))
 
                 cursor.execute(
                     """
