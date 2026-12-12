@@ -2854,9 +2854,9 @@ def _infer_participant_role(
         )
         return "lateral_receiver", lateral_side
 
-    # The role-specific prefix starts after the previous player mention and
-    # can therefore hide "forced by"/"fumbled by"/"recovered by". Inspect the
-    # full preceding text, but choose the latest explicit actor marker.
+    # The role-specific prefix is bounded by the prior player mention. This
+    # prevents old recovery markers from leaking into later return/tackle
+    # participants while retaining the marker immediately before this player.
     actor_context = prefix
     actor_markers = (
         ("forced by", actor_context.rfind("forced by")),
@@ -2872,17 +2872,12 @@ def _infer_participant_role(
         if (
             "blocked" in description.casefold()
             and re.search(
-                r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b",
+                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
                 description, re.I,
             )
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
-    if "return" in suffix and (
-        "fumble" in description.casefold() or "intercept" in description.casefold()
-    ):
-        return "defensive_returner", "defense"
-        return "ball_carrier", "offense"
     if "intercepted by" in prefix or "interception by" in prefix:
         return "interceptor", "defense"
     if "sacked by" in prefix:
@@ -2893,15 +2888,6 @@ def _infer_participant_role(
         return "pass_defender", "defense"
     if "tackled by" in prefix or "tackle by" in prefix:
         return "tackler", "defense"
-    if "lateral to" in prefix:
-        # A lateral during a fumble return belongs to the recovering side,
-        # not automatically to the original offense.
-        lateral_side = (
-            "unknown"
-            if "fumble" in description.casefold() and "return" in description.casefold()
-            else "offense"
-        )
-        return "lateral_receiver", lateral_side
     if "field goal" in suffix or "extra point" in suffix:
         return "kicker", "special_teams"
     if (
