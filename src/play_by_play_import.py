@@ -863,6 +863,17 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "page_section_coverage_complete": bool(report.get("page_section_coverage_complete", False)),
         "source_retained": bool(report.get("source_retained", True)),
         "extraction_mode": extraction_mode or report.get("extraction_mode"),
+        "source_url": report.get("source_url"),
+        "provider_family": (report.get("provider") or {}).get("provider_family"),
+        "provider_kind": (report.get("provider") or {}).get("provider_kind"),
+        "tables_discovered": int(report.get("tables_discovered") or report.get("table_count") or 0),
+        "tables_recognized": int(report.get("tables_recognized") or 0),
+        "pbp_tables_recognized": int(report.get("pbp_tables_recognized") or 0),
+        "pbp_rows_extracted": int(report.get("pbp_rows_extracted") or len(records)),
+        "non_play_sections_extracted": int(report.get("non_play_sections_extracted") or len(report.get("source_sections") or [])),
+        "unclassified_table_count": int(report.get("unclassified_table_count") or 0),
+        "unclassified_table_indices": list(report.get("unclassified_table_indices") or []),
+        "extraction_warnings": list(report.get("extraction_warnings") or []),
     }
     for record in records:
         record["source_coverage"] = dict(summary)
@@ -1324,6 +1335,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     recognized_tables = [
         section["source_table_index"] for section in source_sections
     ]
+    pbp_table_indices = []
     table_count = len(soup.find_all("table"))
 
     for table_index, table in enumerate(soup.find_all("table")):
@@ -1396,7 +1408,12 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             records.append(record)
         if len(records) > table_record_start:
             recognized_tables.append(table_index)
+            pbp_table_indices.append(table_index)
 
+    unclassified_table_indices = [
+        item["source_table_index"] for item in table_inventory
+        if item.get("section_type") == "unknown"
+    ]
     if records:
         for record in records:
             record["source_document_text"] = source_text
@@ -1407,6 +1424,16 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "source_text": source_text,
             "provider": provider,
             "table_count": table_count,
+            "tables_discovered": table_count,
+            "tables_recognized": len(set(recognized_tables)),
+            "pbp_table_indices": pbp_table_indices,
+            "pbp_tables_recognized": len(pbp_table_indices),
+            "pbp_rows_extracted": len(records),
+            "non_play_sections_extracted": len(source_sections),
+            "unclassified_table_indices": unclassified_table_indices,
+            "unclassified_table_count": len(unclassified_table_indices),
+            "extraction_warnings": [],
+            "source_url": source_url,
             "source_sections": source_sections,
             "table_inventory": table_inventory,
             "recognized_table_indices": recognized_tables,
@@ -1453,7 +1480,17 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
     report["source_text"] = source_text
     report["provider"] = provider
+    report["source_url"] = source_url
     report["table_count"] = table_count
+    report["tables_discovered"] = table_count
+    report["tables_recognized"] = len(set(recognized_tables))
+    report["pbp_table_indices"] = pbp_table_indices
+    report["pbp_tables_recognized"] = len(pbp_table_indices)
+    report["pbp_rows_extracted"] = len(report.get("records") or [])
+    report["non_play_sections_extracted"] = len(source_sections)
+    report["unclassified_table_indices"] = unclassified_table_indices
+    report["unclassified_table_count"] = len(unclassified_table_indices)
+    report["extraction_warnings"] = []
     report["source_sections"] = source_sections
     report["table_inventory"] = table_inventory
     report["recognized_table_indices"] = list(recognized_tables)
@@ -2281,6 +2318,49 @@ def parse_source(source_type: str, *, text: str | None = None,
         return parse_pdf_file(pdf_path, cancel_callback=cancel_callback)
     raise ValueError(f"Unsupported play-by-play source type: {source_type}")
 
+def _update_website_record_diagnostics(
+    records: list[dict[str, Any]],
+    *,
+    source_url: str,
+    extraction_mode: str,
+    frame_kind: str | None = None,
+    parent_page_url: str | None = None,
+    warning: str | None = None,
+) -> list[dict[str, Any]]:
+    """Attach consistent retrieval and extraction diagnostics to every staged row."""
+    for record in records:
+        record["source_url"] = source_url
+        record["source_extraction_mode"] = extraction_mode
+        if frame_kind:
+            record["source_frame_url"] = source_url
+            record["source_frame_kind"] = frame_kind
+        if parent_page_url:
+            record["source_parent_page_url"] = parent_page_url
+        coverage = record.setdefault("source_coverage", {})
+        if not isinstance(coverage, dict):
+            coverage = {}
+            record["source_coverage"] = coverage
+        coverage["source_url"] = source_url
+        coverage["source_extraction_mode"] = extraction_mode
+        coverage["frame_kind"] = frame_kind
+        coverage["frame_url"] = source_url if frame_kind else None
+        coverage["parent_page_url"] = parent_page_url
+        coverage["source_retained"] = bool(
+            record.get("source_static_html")
+            or record.get("source_rendered_html")
+            or record.get("source_html")
+            or record.get("source_document_text")
+            or record.get("source_visible_text")
+            or record.get("source_pdf_bytes")
+        )
+        if warning:
+            coverage.setdefault("extraction_warnings", [])
+            if warning not in coverage["extraction_warnings"]:
+                coverage["extraction_warnings"].append(warning)
+            record["extraction_warning"] = warning
+    return records
+
+
 def _parse_website_text_fallback(html: str, cancel_callback=None, source_url: str | None = None) -> list[dict[str, Any]]:
     """Parse visible page text when a provider does not expose PBP tables."""
     soup = BeautifulSoup(html or "", "html.parser")
@@ -2354,6 +2434,12 @@ def _mark_static_website_fallback(
     for record in records:
         record["extraction_warning"] = warning
         record["source_extraction_mode"] = "static_html_fallback"
+        coverage = record.setdefault("source_coverage", {})
+        if isinstance(coverage, dict):
+            coverage["source_extraction_mode"] = "static_html_fallback"
+            coverage.setdefault("extraction_warnings", [])
+            if warning not in coverage["extraction_warnings"]:
+                coverage["extraction_warnings"].append(warning)
     return records
 
 
@@ -2427,6 +2513,15 @@ def fetch_website_records(
         for record in static_records:
             _check_import_cancelled(cancel_callback)
             record["source_static_html"] = html
+        _update_website_record_diagnostics(
+            static_records,
+            source_url=normalized_url,
+            extraction_mode="static_html_tables" if any(
+                record.get("source_table_index") is not None for record in static_records
+            ) else "static_html_sections" if any(
+                record.get("record_kind") == "source_page_context" for record in static_records
+            ) else "static_html_text_fallback",
+        )
 
         # Static pages with actual football events do not need a browser.
         # Metadata-only shells and empty JavaScript app roots must continue to
@@ -2556,6 +2651,17 @@ def fetch_website_records(
                     record["source_parent_page_url"] = normalized_url
                     if html is not None:
                         record["source_static_html"] = html
+                _update_website_record_diagnostics(
+                    document_records,
+                    source_url=document_url,
+                    extraction_mode="rendered_html_tables" if any(
+                        record.get("source_table_index") is not None for record in document_records
+                    ) else "rendered_html_sections" if any(
+                        record.get("record_kind") == "source_page_context" for record in document_records
+                    ) else "rendered_html_text_fallback",
+                    frame_kind=document["kind"],
+                    parent_page_url=normalized_url,
+                )
                 rendered_records.extend(document_records)
             if rendered_records:
                 return _merge_website_record_sets(static_records, rendered_records)
