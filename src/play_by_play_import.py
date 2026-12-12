@@ -143,17 +143,22 @@ def _build_source_field_evidence(headers: list[str], rows: list[list[str]], *, e
         if not label:
             continue
         samples = []
+        observed_value_count = 0
         for row in rows:
             value = _clean(row[index]) if index < len(row) else ""
-            if value and value not in samples:
-                samples.append(value[:300])
-            if len(samples) >= 12:
-                break
+            if value:
+                observed_value_count += 1
+                if value not in samples and len(samples) < 12:
+                    samples.append(value[:300])
         nearby = [value for offset, value in enumerate(clean_headers)
                   if offset != index and abs(offset - index) <= 2 and value]
         evidence.append({
-            "source_label": label[:150], "sample_values": samples,
-            "nearby_headers": nearby[:8], "element_tag": element_tag,
+            "source_label": label[:150],
+            "sample_values": samples,
+            "sampled_value_count": len(samples),
+            "observed_value_count": observed_value_count,
+            "nearby_headers": nearby[:8],
+            "element_tag": element_tag,
             "element_classes": list(element_classes or [])[:12],
         })
     return evidence
