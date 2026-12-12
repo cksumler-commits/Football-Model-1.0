@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from backup_manager import create_backup
 from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
+from football_participant_roles import participant_role_options
 from roster_intelligence import ServiceIntelligenceProvider
 from play_by_play_core import EVENT_TYPES, normalize_event
 from play_by_play_intelligence import (
@@ -46,6 +47,7 @@ from play_by_play_import import (
     create_import_batch,
     create_missing_player_from_candidate,
     resolve_existing_player_candidate,
+    correct_participant_candidate_role,
     parse_source,
     parse_clipboard_text,
     resolve_source_stat_observation_identity,
@@ -1327,14 +1329,19 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button = QPushButton("Correct Selected")
         self.refresh_button = QPushButton("Refresh Review")
         self.resolve_player_button = QPushButton("Resolve / Create Missing Player")
+        self.correct_participant_role_button = QPushButton("Correct Participant Role")
         self.accept_button.clicked.connect(lambda: self._apply_selected("accepted"))
         self.reject_button.clicked.connect(lambda: self._apply_selected("rejected"))
         self.correct_button.clicked.connect(self._correct_selected)
         self.refresh_button.clicked.connect(self.refresh_review)
         self.resolve_player_button.clicked.connect(self._resolve_selected_player)
+        self.correct_participant_role_button.clicked.connect(
+            self._correct_selected_participant_role
+        )
         for button in (
             self.accept_button, self.reject_button, self.correct_button,
             self.refresh_button, self.resolve_player_button,
+            self.correct_participant_role_button,
         ):
             review_row.addWidget(button)
         review_layout.addLayout(review_row)
@@ -2126,6 +2133,7 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button.setEnabled(False)
         self.refresh_button.setEnabled(False)
         self.resolve_player_button.setEnabled(False)
+        self.correct_participant_role_button.setEnabled(False)
         self.close_button.setEnabled(False)
 
         self._review_thread = QThread(self)
@@ -2168,12 +2176,110 @@ class PlayByPlayImportDialog(QDialog):
         self.correct_button.setEnabled(True)
         self.refresh_button.setEnabled(True)
         self.resolve_player_button.setEnabled(True)
+        self.correct_participant_role_button.setEnabled(True)
         self.close_button.setEnabled(True)
         self._review_worker = None
         thread = self._review_thread
         self._review_thread = None
         if thread is not None:
             thread.deleteLater()
+
+
+    def _correct_selected_participant_role(self):
+        selected = self._selected_reconciliation_ids()
+        if len(selected) != 1:
+            QMessageBox.information(
+                self, "Select One Event",
+                "Select one play-by-play event before correcting a participant role.",
+            )
+            return
+        try:
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_record_id, decision_status
+                        FROM play_import_reconciliations
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (selected[0], self.organization_id),
+                    )
+                    reconciliation = cursor.fetchone()
+                    if reconciliation is None or reconciliation[0] is None:
+                        raise ValueError("This review item has no source participant records.")
+                    source_record_id, decision_status = reconciliation
+                    if decision_status != "pending":
+                        raise ValueError(
+                            "Participant roles can only be corrected before the play is accepted or rejected."
+                        )
+                    cursor.execute(
+                        """
+                        SELECT id, source_jersey_number, source_player_name,
+                               role_guess, side_of_ball, match_status
+                        FROM play_import_participant_candidates
+                        WHERE organization_id = %s
+                          AND source_record_id = %s
+                          AND match_status <> 'rejected'
+                        ORDER BY id
+                        """,
+                        (self.organization_id, source_record_id),
+                    )
+                    candidates = cursor.fetchall()
+            if not candidates:
+                QMessageBox.information(
+                    self, "No Participant Candidates",
+                    "No correctable participant candidates were extracted for this play.",
+                )
+                return
+            labels = [
+                f"#{row[1] or '?'} {row[2] or '[name not supplied]'} — "
+                f"{row[3] or 'unclassified'} ({row[5]})"
+                for row in candidates
+            ]
+            candidate_label, accepted = QInputDialog.getItem(
+                self, "Select Participant",
+                "Choose the participant whose action role needs correction:",
+                labels, 0, False,
+            )
+            if not accepted:
+                return
+            candidate = candidates[labels.index(candidate_label)]
+            options = participant_role_options()
+            role_labels = [label for label, _code in options]
+            current_index = next(
+                (index for index, (_label, code) in enumerate(options)
+                 if code == candidate[3]),
+                0,
+            )
+            role_label, accepted = QInputDialog.getItem(
+                self, "Correct Participant Role",
+                f"Select the correct football action role for {candidate[2]}:",
+                role_labels, current_index, False,
+            )
+            if not accepted:
+                return
+            role_code = options[role_labels.index(role_label)][1]
+            result = correct_participant_candidate_role(
+                self.get_connection,
+                self.organization_id,
+                candidate[0],
+                role_code,
+                reviewer_user_id=self.user_id,
+            )
+            self.refresh_review()
+            self._show_selected_detail()
+            if result["changed"]:
+                self.status_label.setText(
+                    f"Participant role corrected: {result['previous_role']} → {result['role']}. "
+                    "No coach-owned statistics were changed."
+                )
+            else:
+                self.status_label.setText("The participant already has that role.")
+        except Exception as error:
+            QMessageBox.warning(
+                self, "Participant Role Correction",
+                f"Could not correct this participant role.\n\n{error}",
+            )
 
 
     def _resolve_selected_player(self):
