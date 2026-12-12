@@ -10,12 +10,14 @@ import os
 import sys
 import threading
 import traceback
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 
 _LOGGER = logging.getLogger("football_model.errors")
 _INSTALLED = False
+_ACTIVE_LOG_PATH: Path | None = None
 
 
 def error_log_directory() -> Path:
@@ -25,21 +27,31 @@ def error_log_directory() -> Path:
 
 
 def error_log_path() -> Path:
-    return error_log_directory() / "application-errors.log"
+    return _ACTIVE_LOG_PATH or (error_log_directory() / "application-errors.log")
 
 
 def install_exception_reporting(application_name: str = "Football Model") -> Path:
     """Install process-level Python and Qt exception logging once per process."""
-    global _INSTALLED
-    directory = error_log_directory()
-    directory.mkdir(parents=True, exist_ok=True)
-
+    global _INSTALLED, _ACTIVE_LOG_PATH
     if not _LOGGER.handlers:
-        handler = logging.FileHandler(error_log_path(), encoding="utf-8")
-        handler.setFormatter(logging.Formatter(
-            "%(asctime)s | %(levelname)s | %(threadName)s | %(message)s"
-        ))
-        _LOGGER.addHandler(handler)
+        candidates = [
+            error_log_directory() / "application-errors.log",
+            Path(tempfile.gettempdir()) / "FootballModel" / "application-errors.log",
+        ]
+        for candidate in candidates:
+            try:
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                handler = logging.FileHandler(candidate, encoding="utf-8")
+                handler.setFormatter(logging.Formatter(
+                    "%(asctime)s | %(levelname)s | %(threadName)s | %(message)s"
+                ))
+                _LOGGER.addHandler(handler)
+                _ACTIVE_LOG_PATH = candidate
+                break
+            except OSError:
+                continue
+        if not _LOGGER.handlers:
+            _LOGGER.addHandler(logging.StreamHandler(sys.stderr))
         _LOGGER.setLevel(logging.ERROR)
         _LOGGER.propagate = False
 
