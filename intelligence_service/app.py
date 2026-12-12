@@ -585,6 +585,7 @@ def interpret_field(request: FieldInterpretationRequest):
                     WHERE e.source_domain = %s
                       AND e.context = 'college_football_pbp'
                       AND e.record_type = 'source_stat_observation'
+                      AND e.status = 'unresolved'
                       AND lower(regexp_replace(btrim(e.source_label), '\\s+', ' ', 'g')) = %s
                       AND e.evidence->>'organization_id' = %s
                       AND e.evidence->>'stat_scope' = %s
