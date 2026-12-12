@@ -2674,7 +2674,7 @@ _PBP_ACTION_TERMS = {
 def _has_pbp_action_term(category: str, text: str) -> bool:
     """Recognize a football phrase family inside the supplied local text span."""
     return any(
-        re.search(r"\\b(?:" + phrase + r")\\b", text, re.I)
+        re.search(r"\b(?:" + phrase + r")\\b", text, re.I)
         for phrase in _PBP_ACTION_TERMS.get(category, ())
     )
 
@@ -2876,8 +2876,8 @@ def _infer_participant_role(
     jersey_match = re.search(r"#(\\d{1,2})", description[start:end])
     prior_recovery_for_same_player = bool(
         jersey_match and re.search(
-            r"\\b(?:recovered by|intercepted by|interception by)\\b"
-            r"[^#]{0,80}#" + re.escape(jersey_match.group(1)) + r"\\b",
+            r"\b(?:recovered by|intercepted by|interception by)\\b"
+            r"[^#]{0,80}#" + re.escape(jersey_match.group(1)) + r"\b",
             description[max(0, start - 220):start], re.I,
         )
     )
@@ -2904,7 +2904,7 @@ def _infer_participant_role(
     if _has_pbp_action_term("recovery", prefix):
         if (
             "blocked" in description.casefold()
-            and re.search(r"\\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
+            and re.search(r"\b(?:punt|field goal|kickoff|extra point|PAT)\\b", description, re.I)
         ):
             return "kick_recovery", "special_teams"
         return "fumble_recovery", "unknown"
