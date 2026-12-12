@@ -2297,10 +2297,18 @@ def decide_roster_import_evidence(request: RosterImportDecisionRequest):
                             detail="The selected stat/provider/layout context does not match the submitted evidence.",
                         )
                     evidence_table_indices.add(evidence.get("source_table_index"))
-                if len(evidence_table_indices) != 1:
+                if (
+                    len(evidence_table_indices) != 1
+                    or None in evidence_table_indices
+                    or not isinstance(next(iter(evidence_table_indices)), int)
+                ):
                     raise HTTPException(
                         status_code=422,
-                        detail="A reusable PBP stat mapping decision must refer to one source table.",
+                        detail=(
+                            "A reusable PBP stat mapping decision must refer to one "
+                            "identified source table; missing or ambiguous table identity "
+                            "cannot be learned as a reusable mapping."
+                        ),
                     )
                 mapping_source_path = (
                     request.source_path if request.scope == "page" else "*"
