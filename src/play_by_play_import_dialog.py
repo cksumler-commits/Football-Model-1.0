@@ -773,7 +773,7 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(
                 self, "Could Not Preview Compaction",
-                f"No data was changed. The eligible import list could not be read.\\n\\n{error}",
+                f"No data was changed. The eligible import list could not be read.\n\n{error}",
             )
             return
         if not candidates:
@@ -795,9 +795,9 @@ class PlayByPlayImportDialog(QDialog):
         QMessageBox.information(
             self, "Eligible Legacy Imports",
             "These are the eligible batches in the active organization. "
-            "Preview only — nothing has been changed.\\n\\n"
-            + "\\n".join(candidate_lines)
-            + "\\n\\nEnter only the batch IDs you want to compact in the next step.",
+            "Preview only — nothing has been changed.\n\n"
+            + "\n".join(candidate_lines)
+            + "\n\nEnter only the batch IDs you want to compact in the next step.",
         )
         selected_text, accepted = QInputDialog.getText(
             self, "Select Import Batches",
@@ -833,7 +833,7 @@ class PlayByPlayImportDialog(QDialog):
             self,
             "Confirm Source Compaction",
             "This operation first creates a fresh database backup and verifies "
-            "that the backup can be read. Existing backups are never deleted.\\n\\n"
+            "that the backup can be read. Existing backups are never deleted.\n\n"
             "Only these selected batches will be compacted: "
             + ", ".join(str(value) for value in selected_ids)
             + ". Original source documents are archived and verified before "
@@ -1298,7 +1298,7 @@ class PlayByPlayImportDialog(QDialog):
         self.status_label.setText("Import failed; no review batch was completed.")
         QMessageBox.critical(
             self, "Play-by-Play Import Error",
-            f"Could not stage this source.\\n\\n{message}",
+            f"Could not stage this source.\n\n{message}",
         )
 
     def _on_import_cancelled(self):
@@ -1449,7 +1449,7 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.critical(
                 self, "Review Error",
-                f"Could not load reconciliation items.\\n\\n{error}",
+                f"Could not load reconciliation items.\n\n{error}",
             )
 
     def _selected_source_stat_ids(self):
@@ -1611,7 +1611,7 @@ class PlayByPlayImportDialog(QDialog):
         self.refresh_review()
         summary = f"{applied} source-stat observation(s) {decision}."
         if errors:
-            summary += "\\n\\nNot applied:\\n" + "\\n".join(errors[:12])
+            summary += "\n\nNot applied:\n" + "\n".join(errors[:12])
             QMessageBox.warning(self, "Source Statistics Review", summary)
         else:
             self.status_label.setText(summary)
@@ -1818,7 +1818,7 @@ class PlayByPlayImportDialog(QDialog):
         if errors:
             QMessageBox.warning(
                 self, "Some Items Need More Review",
-                "\\n\\n".join(errors[:5]),
+                "\n\n".join(errors[:5]),
             )
 
     def _on_review_thread_finished(self):
@@ -2122,7 +2122,7 @@ class PlayByPlayImportDialog(QDialog):
             except Exception as error:
                 QMessageBox.warning(
                     self, "Split Correction Error",
-                    f"Could not parse the separate play rows.\\n\\n{error}",
+                    f"Could not parse the separate play rows.\n\n{error}",
                 )
                 return
             if len(corrected_event) < 2:
@@ -2160,5 +2160,5 @@ class PlayByPlayImportDialog(QDialog):
         except Exception as error:
             QMessageBox.warning(
                 self, "Correction Not Applied",
-                f"This item still needs a valid correction.\\n\\n{error}",
+                f"This item still needs a valid correction.\n\n{error}",
             )
