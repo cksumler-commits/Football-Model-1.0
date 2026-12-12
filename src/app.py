@@ -4,7 +4,7 @@ import traceback
 
 # Install diagnostics before importing database, Qt, or application modules.
 # This ensures startup/import failures are written to the terminal and log.
-from error_reporting import install_exception_reporting
+from error_reporting import install_exception_reporting, record_exception
 install_exception_reporting("Football Model Desktop Application")
 
 import psycopg
@@ -97,14 +97,15 @@ class _StartupBackupWorker(QObject):
                             f"{expired_count}."
                         )
                 except Exception as retention_error:
-                    # Backup success must not be misreported because optional
-                    # retention maintenance could not run.
-                    print(
-                        "Source retention maintenance warning:",
+                    # Optional retention failure must be visible with its full
+                    # traceback, without changing the successful backup result.
+                    record_exception(
+                        "Startup backup succeeded but source-retention maintenance failed",
                         retention_error,
                     )
             self.completed.emit(bool(success), str(message or ""))
         except Exception as error:
+            record_exception("Unexpected startup backup worker failure", error)
             self.completed.emit(False, str(error))
 
 
