@@ -1707,6 +1707,8 @@ def _prepare_source_document(
             else "original_clipboard_text" if source_type == "clipboard"
             else "supplied_source_bytes"
         )
+        if records and records[0].get("source_sections"):
+            metadata["section_index"] = records[0]["source_sections"]
     else:
         pdf_sources = {
             bytes(record["source_pdf_bytes"])
