@@ -790,6 +790,7 @@ class PlayByPlayImportDialog(QDialog):
             )
             self.batch_label.setText(f"Staged workbench import #{self.batch_id}")
             self.refresh_review()
+            self.tabs.setCurrentWidget(self.review_tab)
 
     def _start_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
@@ -1262,6 +1263,7 @@ class PlayByPlayImportDialog(QDialog):
             f"{team_summary}{unresolved_summary}{coverage_summary}{warning_summary}"
         )
         self.refresh_review()
+        self.tabs.setCurrentWidget(self.review_tab)
         self.status_label.setText("Extraction and staging completed.")
 
     def _review_source_intelligence(self):
@@ -1536,8 +1538,33 @@ class PlayByPlayImportDialog(QDialog):
                 "section_title": row[17], "section_headers": row[18],
                 "section_rows": row[19],
             }
+            interpreted_event = dict(proposed or {})
+            for key in ("description", "source_text", "source_record", "raw_payload",
+                        "source_html", "source_document_text", "source_page_text"):
+                interpreted_event.pop(key, None)
+            review_detail = {
+                "issue": conflict,
+                "decision": decision,
+                "current_player_resolutions": source_detail["current_player_resolutions"],
+                "existing_play": before or {},
+                "interpreted_source_event": interpreted_event,
+            }
+            evidence_detail = {
+                "import_source": source_detail["import_source"],
+                "sequence": source_sequence,
+                "source_text": source_text,
+                "normalized_event_type": normalized_type,
+                "fingerprint": fingerprint,
+                "source_document_text_excerpt": source_detail["source_document_text_excerpt"],
+                "source_page_text_excerpt": source_detail["source_page_text_excerpt"],
+                "original_html_excerpt": source_detail["original_html_excerpt"],
+                "source_metadata": source_detail["source_metadata"],
+            }
             self.detail_preview.setPlainText(
-                json.dumps(detail, indent=2, ensure_ascii=False, default=str)
+                json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)
+            )
+            self.source_evidence_preview.setPlainText(
+                json.dumps(evidence_detail, indent=2, ensure_ascii=False, default=str)
             )
         except Exception as error:
             self.detail_preview.setPlainText(
@@ -1652,6 +1679,7 @@ class PlayByPlayImportDialog(QDialog):
         selected = self._selected_reconciliation_ids()
         if len(selected) != 1:
             self.detail_preview.clear()
+            self.source_evidence_preview.clear()
             return
         try:
             with self.get_connection() as connection:
@@ -1688,6 +1716,7 @@ class PlayByPlayImportDialog(QDialog):
                     row = cursor.fetchone()
             if row is None:
                 self.detail_preview.clear()
+                self.source_evidence_preview.clear()
                 return
             (
                 conflict, decision, before, proposed, source_record_id,
