@@ -1497,12 +1497,15 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
         stat_group = (
             _classify_website_stat_group(heading, "", headers)
             or _classify_website_stat_group(page_text[:500], "", headers)
-            or _infer_website_stat_group_from_headers(headers)
         )
         section_type = _classify_website_table_section(headers, heading, "", "", [])
         if section_type in {"unknown", "play_by_play"}:
             section_type = _classify_website_table_section(
                 headers, page_text[:500], "", "", []
+            )
+        if section_type == "player_statistics" and not stat_group:
+            stat_group = _infer_website_stat_group_from_headers(
+                headers, section_type
             )
         # Clemson-style player tables use the section label in the first
         # header cell (for example "RUSHING No. Gain Loss Net ...") rather
@@ -1616,12 +1619,15 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
         stat_group = (
             _classify_website_stat_group(heading, "", headers)
             or _classify_website_stat_group(page_text[:500], "", headers)
-            or _infer_website_stat_group_from_headers(headers)
         )
         section_type = _classify_website_table_section(headers, context, "", "", [])
         if section_type in {"unknown", "play_by_play"}:
             section_type = _classify_website_table_section(
                 headers, page_text[:500], "", "", []
+            )
+        if section_type == "player_statistics" and not stat_group:
+            stat_group = _infer_website_stat_group_from_headers(
+                headers, section_type
             )
         if section_type in {"unknown", "play_by_play"} and stat_group:
             section_type = "player_statistics"
