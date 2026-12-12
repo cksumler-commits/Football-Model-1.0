@@ -1480,6 +1480,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(coverage["source_url"], source_url)
         self.assertEqual(coverage["tables_discovered"], 2)
         self.assertEqual(coverage["unclassified_table_count"], 1)
+        self.assertEqual(len(coverage["unclassified_tables"]), 1)
+        self.assertEqual(
+            coverage["unclassified_tables"][0]["table_id"], "unrecognized"
+        )
+        self.assertEqual(
+            coverage["unclassified_tables"][0]["sample_rows"][0],
+            ["Special event notes"],
+        )
 
     def test_website_pbp_header_search_uses_thead_beyond_first_fifteen_rows(self):
         note_rows = "".join(
