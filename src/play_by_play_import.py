@@ -1059,6 +1059,34 @@ def _classify_website_stat_group(heading="", caption="", headers=None):
     return None
 
 
+def _infer_website_stat_group_from_headers(headers, section_type="player_statistics"):
+    """Infer a player-stat group only from distinctive multi-column signatures."""
+    if section_type != "player_statistics":
+        return None
+    keys = {_header_key(value) for value in (headers or [])}
+    if not keys:
+        return None
+
+    if keys & {"solo", "sol", "ast", "assists", "tfl", "pbu", "pd", "forced fumbles", "ff", "fumble recoveries", "fr"}:
+        return "defense"
+    if keys & {"fgm", "fg made", "fga", "fg att", "xpm", "pat made", "xpa", "pat att"}:
+        return "kicking"
+    if keys & {"punts", "punt attempts", "net yds", "net", "in20", "in 20"}:
+        if keys & {"in20", "in 20", "punt attempts", "punts"}:
+            return "punting"
+    if keys & {"kick returns", "kickoff returns", "kr"}:
+        return "kick_returns"
+    if keys & {"punt returns", "pr"}:
+        return "punt_returns"
+    if keys & {"rec", "receptions"} and keys & {"tgt", "tgts", "targets"}:
+        return "receiving"
+    if keys & {"car", "carries", "rush attempts", "rush"}:
+        return "rushing"
+    if keys & {"cmp", "comp", "completions"} and "att" in keys and keys & {"int", "ints", "interceptions"}:
+        return "passing"
+    return None
+
+
 def _extract_website_source_sections(soup, cancel_callback=None):
     """Capture non-play statistical tables as typed, provenance-bearing sections.
 
@@ -1141,8 +1169,9 @@ def _extract_website_source_sections(soup, cancel_callback=None):
             continue
         sections.append({
             "section_type": section_type,
-            "stat_group": _classify_website_stat_group(
-                heading, caption, headers
+            "stat_group": (
+                _classify_website_stat_group(heading, caption, headers)
+                or _infer_website_stat_group_from_headers(headers, section_type)
             ),
             "source_table_index": table_index,
             "source_table_id": table_id or None,
@@ -1465,6 +1494,7 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
         stat_group = (
             _classify_website_stat_group(heading, "", headers)
             or _classify_website_stat_group(page_text[:500], "", headers)
+            or _infer_website_stat_group_from_headers(headers)
         )
         section_type = _classify_website_table_section(headers, heading, "", "", [])
         if section_type in {"unknown", "play_by_play"}:
@@ -1583,6 +1613,7 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
         stat_group = (
             _classify_website_stat_group(heading, "", headers)
             or _classify_website_stat_group(page_text[:500], "", headers)
+            or _infer_website_stat_group_from_headers(headers)
         )
         section_type = _classify_website_table_section(headers, context, "", "", [])
         if section_type in {"unknown", "play_by_play"}:
