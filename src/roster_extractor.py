@@ -245,6 +245,7 @@ def normalize_position(position):
         "TE": "TE",
 
         "OFFENSIVE LINE": "OL",
+        "OFFENSIVE LINEMAN": "OL",
         "OL": "OL",
         "OFFENSIVE TACKLE": "OT",
         "OT": "OT",
@@ -255,6 +256,7 @@ def normalize_position(position):
         "C": "C",
 
         "DEFENSIVE LINE": "DL",
+        "DEFENSIVE LINEMAN": "DL",
         "DL": "DL",
         "DEFENSIVE END": "DE",
         "DE": "DE",
@@ -321,8 +323,17 @@ def normalize_position(position):
         "JACK": "JACK",
     }
 
+    if position in aliases:
+        return aliases[position]
+
+    # Some roster sources append abbreviations or measurements after
+    # the descriptive position label. Prefer the longest known prefix.
+    for label in sorted(aliases, key=len, reverse=True):
+        if position.startswith(label + " "):
+            return aliases[label]
+
     # Keep unfamiliar position labels rather than discarding them.
-    return aliases.get(position, position)
+    return position
     
 
 
