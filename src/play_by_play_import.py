@@ -4303,14 +4303,21 @@ def _source_stat_components(stat_group, stat_scope, header, raw_value):
             parts = [None] * len(spec)
         else:
             number = r"[+-]?\d+(?:\.\d+)?"
-            pattern = rf"\s*{number}(?:\s*(?:-|–|/|of)\s*{number}){{{len(spec) - 1}}}\s*%?\s*"
-            if not re.fullmatch(pattern, raw, re.I):
-                return [(None, None, label or "Unmapped compound value")]
+            primary_value = re.sub(
+                r"\\s*\\(\\s*[+-]?\\d+(?:\\.\\d+)?\\s*%\\s*\\)\\s*$",
+                "",
+                raw,
+            )
+            pattern = rf"\\s*{number}(?:\\s*(?:-|–|/|of)\\s*{number}){{{len(spec) - 1}}}\\s*%?\\s*"
+            if not re.fullmatch(pattern, primary_value, re.I):
+                return [
+                    (stat_code, None, f"{label} — {component_label}")
+                    for stat_code, component_label in spec
+                ]
             parts = [
                 float(value)
-                for value in re.findall(number, raw)
-            ]
-        return [
+                for value in re.findall(number, primary_value)
+            ]        return [
             (stat_code, value, f"{label} — {component_label}")
             for (stat_code, component_label), value in zip(spec, parts)
         ]
