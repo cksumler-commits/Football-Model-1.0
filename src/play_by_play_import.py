@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import re
+import shutil
 import zlib
 from pathlib import Path
 from typing import Any, Mapping
@@ -5814,6 +5815,190 @@ def backfill_legacy_source_documents(
             totals["cancelled"] = True
             break
     return totals
+
+
+
+def reclaim_compacted_source_storage(
+    connection_factory,
+    organization_id: int | None = None,
+    progress_callback=None,
+    cancel_callback=None,
+) -> dict[str, Any]:
+    """Physically reclaim PostgreSQL space after source payload compaction.
+
+    This operation is intentionally separate from logical compaction. VACUUM
+    FULL rewrites each affected table, takes an ACCESS EXCLUSIVE lock, and
+    needs additional free disk space. It is only started after the selected
+    organization's legacy source fields have been removed and a fresh backup
+    has already been verified by the maintenance workflow.
+    """
+    document_fields = list(_SOURCE_DOCUMENT_RECORD_FIELDS)
+    totals: dict[str, Any] = {
+        "tables_rewritten": [],
+        "bytes_before": 0,
+        "bytes_after": 0,
+        "bytes_reclaimed": 0,
+        "cancelled": False,
+    }
+    table_names = (
+        "play_import_source_records",
+        "play_import_reconciliations",
+        "play_actions",
+    )
+
+    with connection_factory() as connection:
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_import_batches
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND source_document_id IS NULL
+                  AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                  AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
+                """,
+                (organization_id, organization_id),
+            )
+            pending_batches = int(cur.fetchone()[0] or 0)
+            if pending_batches:
+                raise RuntimeError(
+                    f"Storage reclamation was stopped: {pending_batches:,} "
+                    "legacy import batch(es) still need source compaction."
+                )
+
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_import_source_records
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND (
+                      COALESCE(raw_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(normalized_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(raw_payload, '{}'::jsonb) ? 'raw_payload'
+                      OR COALESCE(normalized_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
+                """,
+                (organization_id, organization_id, document_fields, document_fields),
+            )
+            remaining_source_records = int(cur.fetchone()[0] or 0)
+
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_import_reconciliations
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND (
+                      COALESCE(proposed_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(proposed_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
+                """,
+                (organization_id, organization_id, document_fields),
+            )
+            remaining_reconciliations = int(cur.fetchone()[0] or 0)
+
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM play_actions
+                WHERE (%s::integer IS NULL OR organization_id = %s)
+                  AND (
+                      COALESCE(source_payload, '{}'::jsonb) ?| %s::text[]
+                      OR COALESCE(source_payload, '{}'::jsonb) ? 'raw_payload'
+                  )
+                """,
+                (organization_id, organization_id, document_fields),
+            )
+            remaining_actions = int(cur.fetchone()[0] or 0)
+
+            if any((
+                remaining_source_records,
+                remaining_reconciliations,
+                remaining_actions,
+            )):
+                raise RuntimeError(
+                    "Storage reclamation was stopped because oversized source "
+                    "fields remain in legacy records "
+                    f"(source records: {remaining_source_records:,}; "
+                    f"reconciliation proposals: {remaining_reconciliations:,}; "
+                    f"play actions: {remaining_actions:,}). "
+                    "The source archive compaction must finish first."
+                )
+
+            cur.execute(
+                """
+                SELECT c.relname,
+                       pg_total_relation_size(c.oid),
+                       CASE
+                           WHEN c.reltablespace = 0
+                           THEN current_setting('data_directory')
+                           ELSE pg_tablespace_location(c.reltablespace)
+                       END AS storage_path
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relname = ANY(%s::text[])
+                  AND c.relkind = 'r'
+                ORDER BY pg_total_relation_size(c.oid) DESC
+                """,
+                (list(table_names),),
+            )
+            relation_rows = cur.fetchall()
+
+    found_tables = {row[0] for row in relation_rows}
+    missing_tables = set(table_names) - found_tables
+    if missing_tables:
+        raise RuntimeError(
+            "Storage reclamation could not verify required tables: "
+            + ", ".join(sorted(missing_tables))
+        )
+
+    # VACUUM FULL rewrites one relation at a time. Require enough free space
+    # on each relation's actual tablespace volume for its largest rewrite.
+    for table_name, relation_bytes, storage_path in relation_rows:
+        disk = shutil.disk_usage(storage_path)
+        safety_margin = max(256 * 1024 * 1024, int(relation_bytes * 0.15))
+        required_free = int(relation_bytes) + safety_margin
+        if disk.free < required_free:
+            raise RuntimeError(
+                f"Storage reclamation was not started: {table_name} is "
+                f"{relation_bytes / (1024 ** 3):.2f} GB and its storage volume "
+                f"has only {disk.free / (1024 ** 3):.2f} GB free. "
+                f"At least {required_free / (1024 ** 3):.2f} GB free is "
+                "required for a safe table rewrite."
+            )
+        totals["bytes_before"] += int(relation_bytes)
+
+    for table_name, _relation_bytes, _storage_path in relation_rows:
+        if callable(cancel_callback) and cancel_callback():
+            totals["cancelled"] = True
+            break
+        if callable(progress_callback):
+            progress_callback(
+                f"Reclaiming PostgreSQL storage: rewriting {table_name}. "
+                "This table is temporarily locked; do not close the application."
+            )
+        # VACUUM cannot run inside a transaction block. Use a dedicated,
+        # autocommit connection and fixed allow-listed identifiers.
+        with connection_factory() as connection:
+            connection.autocommit = True
+            with connection.cursor() as cur:
+                # Fail rather than wait indefinitely behind another open view.
+                cur.execute("SET lock_timeout = '30s'")
+                cur.execute(f"VACUUM (FULL, ANALYZE) public.{table_name}")
+                cur.execute(
+                    "SELECT pg_total_relation_size(%s::regclass)",
+                    (f"public.{table_name}",),
+                )
+                after_bytes = int(cur.fetchone()[0] or 0)
+        totals["tables_rewritten"].append(table_name)
+        totals["bytes_after"] += after_bytes
+
+    if not totals["cancelled"] and len(totals["tables_rewritten"]) == len(relation_rows):
+        totals["bytes_reclaimed"] = max(
+            0, totals["bytes_before"] - totals["bytes_after"]
+        )
+    return totals
+
 
 
 def purge_expired_source_documents(
