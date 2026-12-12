@@ -3933,6 +3933,22 @@ def _persist_source_stat_observations(
                 if player_match and team_id is None:
                     team_id = player_match.get("team_id")
                     team_status = "matched" if team_id is not None else team_status
+                if (
+                    player_match is None and team_id is not None
+                    and player_name
+                    and identity_status in {"unmatched", "ambiguous"}
+                ):
+                    ensured = _ensure_import_player_membership(
+                        cur, organization_id, game_id, player_name,
+                        jersey, team_id,
+                    )
+                    if ensured.get("status") in {"created", "matched"}:
+                        player_match = {
+                            "player_id": ensured["player_id"],
+                            "participation_id": ensured["participation_id"],
+                            "team_id": ensured["team_id"],
+                        }
+                        identity_status = "matched"
 
             for column_index, (header, raw_value) in enumerate(zip(headers, values)):
                 label = _clean(header)
