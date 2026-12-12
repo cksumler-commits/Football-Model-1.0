@@ -483,14 +483,15 @@ class PbpWorkbenchWidget(QWidget):
         timeline = [event for event in self.events if event not in plays]
         self.plays_table.setRowCount(0)
         for event in plays:
+            roles = self._participant_roles_for_event(event, participant_candidates)
             self._add_row(self.plays_table, [
                 event.get("source_order"), event.get("quarter"), event.get("clock"),
                 event.get("down"), event.get("distance"), event.get("yardline"),
                 event.get("play_type") or event.get("event_type"),
                 event.get("possession_team_name"),
-                "; ".join(self._participant_roles_for_event(event, participant_candidates).get("ball_carrier", [])),
-                "; ".join(self._participant_roles_for_event(event, participant_candidates).get("passer", [])),
-                "; ".join(self._participant_roles_for_event(event, participant_candidates).get("receiver", [])),
+                "; ".join(roles.get("ball_carrier", [])),
+                "; ".join(roles.get("passer", [])),
+                "; ".join(roles.get("receiver", [])),
                 event.get("yards_gained"), event.get("result"),
                 event.get("review_status") or "Needs review",
             ], event)
@@ -920,12 +921,16 @@ class PbpWorkbenchWidget(QWidget):
             "punter": source.get("punter"),
         }
         roles = {key: [str(value)] if value not in (None, "") else [] for key, value in explicit.items()}
+        for role in ("assisted_tackler", "sack_player", "pass_defender",
+                     "punt_returner", "kick_returner", "returner",
+                     "fumble_recovery", "forced_fumble"):
+            roles.setdefault(role, [])
         for mention in _collect_player_mentions(description, candidates):
             role, _side = _infer_participant_role(
                 description, mention["start"], mention["end"], participants=candidates
             )
             name = mention.get("source_name")
-            if role in roles and name and name not in roles[role]:
+            if name and name not in roles.setdefault(role, []):
                 roles[role].append(name)
         return roles
 
@@ -1037,7 +1042,7 @@ class PbpWorkbenchWidget(QWidget):
         role_labels = {
             "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
             "tackler": "Tackler", "assisted_tackler": "Assisted tackler",
-            "sack_player": "Sack", "interceptor": "Interceptor",
+            "sack_player": "Sack", "pass_defender": "Pass defender", "interceptor": "Interceptor",
             "defensive_returner": "Defensive returner", "punt_returner": "Punt returner",
             "kick_returner": "Kick returner", "returner": "Returner",
             "kicker": "Kicker", "punter": "Punter", "fumble_recovery": "Fumble recovery",
