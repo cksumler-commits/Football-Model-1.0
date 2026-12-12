@@ -2713,13 +2713,19 @@ def _has_pbp_action_term(category: str, text: str) -> bool:
 def _latest_pbp_action_term(text: str, categories) -> str | None:
     """Return the last explicit actor/action phrase in a local clause span."""
     latest = None
-    latest_start = -1
+    latest_end = -1
+    latest_length = -1
     for category in categories:
         for phrase in _PBP_ACTION_TERMS.get(category, ()):
             for match in re.finditer(r"\b(?:" + phrase + r")\b", text, re.I):
-                if match.start() >= latest_start:
+                match_length = match.end() - match.start()
+                if (
+                    match.end() > latest_end
+                    or (match.end() == latest_end and match_length > latest_length)
+                ):
                     latest = category
-                    latest_start = match.start()
+                    latest_end = match.end()
+                    latest_length = match_length
     return latest
 
 
@@ -2754,6 +2760,21 @@ def _extract_action_sequence(
         )
         if role is None:
             continue
+        jersey_match = re.search(r"#(\d{1,2})", text[start:end])
+        prior_recovery_for_same_player = bool(
+            jersey_match and re.search(
+                r"\b(?:recovered by|intercepted by|interception by)\b"
+                r"[^#]{0,80}#" + re.escape(jersey_match.group(1)) + r"\b",
+                text[max(0, start - 220):start], re.I,
+            )
+        )
+        blocked_kick_recovery = bool(
+            "blocked" in text.casefold()
+            and re.search(
+                r"\b(?:punt|field goal|kickoff|extra point|PAT)\b",
+                text, re.I,
+            )
+        )
         subject_action = _first_pbp_subject_action(segment)
         action_type = (
             "fumble" if "fumbled by" in action_prefix else
@@ -2793,6 +2814,12 @@ def _extract_action_sequence(
                 "returner": "return",
             }.get(role, role))
         )
+        if subject_action == "returner":
+            action_type = {
+                "kick_returner": "kick_return",
+                "punt_returner": "punt_return",
+                "defensive_returner": "fumble_or_interception_return",
+            }.get(role, "return")
         yard_match = re.search(
             r"\b(?:return(?:ed)?\s+)?for\s+(-?\d+)\s+yards?\b|"
             r"\breturn(?:ed)?\s+(-?\d+)\s+yards?\b",
@@ -2825,7 +2852,11 @@ def _extract_action_sequence(
                 "source_context_after": _clean(segment[:180]),
                 "_source_offset": start - 1,
             })
-        elif role == "defensive_returner" and prior_recovery_for_same_player:
+        elif (
+            role == "defensive_returner"
+            and prior_recovery_for_same_player
+            and not blocked_kick_recovery
+        ):
             # One player can recover a fumble and then return it. Preserve both
             # football actions instead of collapsing the recovery into the
             # return role merely because the same jersey appears twice.
@@ -2950,7 +2981,10 @@ def _infer_participant_role(
     # "... rush for 8 yards (#19 Defender; #47 Defender)". Read that layout
     # as a tackle group, while leaving incomplete/intercepted passes alone.
     open_parenthesis = description.rfind("(", 0, start)
-    close_parenthesis = description.find(")", end)
+    close_parenthesis = (
+        description.find(")", open_parenthesis)
+        if open_parenthesis >= 0 else -1
+    )
     if open_parenthesis >= 0 and close_parenthesis >= end:
         # Restrict the trailing defender group to the most recent action
         # clause. Looking at the entire play would let an earlier sack
@@ -2959,7 +2993,7 @@ def _infer_participant_role(
         action_starts = list(re.finditer(
             r"\b(?:rush(?:es|ed)?|run(?:s|ning)?|pass(?:es|ed)?|"
             r"sacked?|return(?:ed)?|punt(?:s|ed)?|kickoff|"
-            r"fumble(?:s|d)?|intercept(?:ed|ion)|recovered)\\b",
+            r"fumble(?:s|d)?|intercept(?:ed|ion)|recovered)\b",
             preceding_text,
             re.I,
         ))
@@ -3071,9 +3105,9 @@ def _infer_participant_role(
     if subject_action == "ball_carrier":
         return "ball_carrier", "offense"
     if subject_action == "returner":
-        if re.search(r"\b(?:punt|punts|punted|punter)\\b", description, re.I):
+        if re.search(r"\b(?:punt|punts|punted|punter)\b", description, re.I):
             return "punt_returner", "special_teams"
-        if re.search(r"\b(?:kickoff|kicks off|kicked off)\\b", description, re.I):
+        if re.search(r"\b(?:kickoff|kicks off|kicked off)\b", description, re.I):
             return "kick_returner", "special_teams"
         return "returner", "special_teams"
 
@@ -3188,7 +3222,7 @@ def _analyze_pbp_sentence(
     )
 
     spots = list(re.finditer(
-        r"\b(?:at|to)\\s+(?:the\\s+)?([A-Z]{2,5}\\s*\\d{1,2})\\b",
+        r"\b(?:at|to)\s+(?:the\s+)?([A-Z]{2,5}\s*\\d{1,2})\b",
         text,
         re.I,
     ))
@@ -3199,11 +3233,11 @@ def _analyze_pbp_sentence(
 
     transition_evidence = []
     transition_patterns = (
-        ("interception", r"\b(?:intercepted by|picked off by|interception by)\\b", "explicit"),
-        ("turnover_on_downs", r"\bturnover on downs\\b", "explicit"),
-        ("fumble_recovery", r"\b(?:fumble by|fumbled by|fumble recovered by|recovered by)\\b", "requires_team_comparison"),
-        ("punt", r"\b(?:punt|punts|punted)\\b", "next_drive_expected"),
-        ("kickoff", r"\b(?:kickoff|kicks off|kicked off)\\b", "next_drive_expected"),
+        ("interception", r"\b(?:intercepted by|picked off by|interception by)\b", "explicit"),
+        ("turnover_on_downs", r"\bturnover on downs\b", "explicit"),
+        ("fumble_recovery", r"\b(?:fumble by|fumbled by|fumble recovered by|recovered by)\b", "requires_team_comparison"),
+        ("punt", r"\b(?:punt|punts|punted)\b", "next_drive_expected"),
+        ("kickoff", r"\b(?:kickoff|kicks off|kicked off)\b", "next_drive_expected"),
     )
     for reason, pattern, confidence in transition_patterns:
         for match in re.finditer(pattern, text, re.I):
@@ -3216,14 +3250,14 @@ def _analyze_pbp_sentence(
     transition_evidence.sort(key=lambda item: item["source_offset"])
 
     stopper_patterns = (
-        ("no_play", r"\bno play\\b"),
-        ("incomplete_pass", r"\bpass incomplete|\\bincomplete pass\\b"),
-        ("touchdown", r"\btouchdown\\b"),
-        ("out_of_bounds", r"\bout of bounds|\\bstepped out\\b"),
-        ("tackle", r"\btackled by|\\bbrought down by|\\btaken down by\\b"),
-        ("downed", r"\bdowned at\\b"),
-        ("end_of_play", r"\bend of play\\b|\\bplay ends?\\b"),
-        ("whistle", r"\bwhistle(?:d)?\\b"),
+        ("no_play", r"\bno play\b"),
+        ("incomplete_pass", r"\bpass incomplete|\bincomplete pass\b"),
+        ("touchdown", r"\btouchdown\b"),
+        ("out_of_bounds", r"\bout of bounds|\bstepped out\b"),
+        ("tackle", r"\btackled by|\bbrought down by|\btaken down by\b"),
+        ("downed", r"\bdowned at\b"),
+        ("end_of_play", r"\bend of play\b|\bplay ends?\b"),
+        ("whistle", r"\bwhistle(?:d)?\b"),
     )
     stoppers = []
     for stopper_type, pattern in stopper_patterns:
@@ -3894,8 +3928,24 @@ def _collect_player_mentions(
     occupied: list[tuple[int, int]] = []
 
     def add(start, end, jersey, source_name, mention_kind):
-        if any(start < other_end and end > other_start for other_start, other_end in occupied):
-            return
+        overlapping = [
+            item for item in mentions
+            if start < item["end"] and end > item["start"]
+        ]
+        if overlapping:
+            can_upgrade_surname = (
+                mention_kind == "roster_name"
+                and all(
+                    item["mention_kind"] == "roster_name"
+                    and item["end"] - item["start"] < end - start
+                    for item in overlapping
+                )
+            )
+            if not can_upgrade_surname:
+                return
+            for item in overlapping:
+                mentions.remove(item)
+                occupied.remove((item["start"], item["end"]))
         key = (start, end)
         if any((item["start"], item["end"]) == key for item in mentions):
             return
