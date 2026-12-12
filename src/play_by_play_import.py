@@ -3724,8 +3724,11 @@ def _source_section_player_identity(section, row, headers, participants, team_id
     }:
         return player_name or None, None, None, "not_applicable"
     jersey_index = next(
-        (keys[key] for key in ("#", "no", "number", "jersey")
-         if key in keys),
+        (
+            index for index, header in enumerate(headers)
+            if _header_key(header) in {"no", "number", "jersey"}
+            or _clean(header) == "#"
+        ),
         None,
     )
     jersey = (
@@ -3933,7 +3936,10 @@ def _persist_source_stat_observations(
 
             for column_index, (header, raw_value) in enumerate(zip(headers, values)):
                 label = _clean(header)
-                if not label or _header_key(label) in identity_headers:
+                if (
+                    not label or _clean(label) == "#"
+                    or _header_key(label) in identity_headers
+                ):
                     continue
                 raw_value = _clean(raw_value)
                 if not raw_value:
