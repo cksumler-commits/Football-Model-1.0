@@ -276,6 +276,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
               }],
               "teamStats": [{
                 "team": "Alpha", "firstDowns": 4, "totalYards": 12
+              }],
+              "coachInsights": [{
+                "category": "Personnel",
+                "note": "Boundary adjustment",
+                "confidence": 0.82
+              }, {
+                "category": "Coverage",
+                "note": "Late rotation"
               }]
             }
           }
@@ -293,8 +301,22 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(event["source_provider_family"], "unknown")
         self.assertEqual(
             {section["section_type"] for section in event["source_sections"]},
-            {"drive_summary", "team_statistics"},
+            {"drive_summary", "team_statistics", "unclassified_embedded_data"},
         )
+        unknown = next(
+            section for section in event["source_sections"]
+            if section["section_type"] == "unclassified_embedded_data"
+        )
+        self.assertEqual(unknown["title"], "coachInsights")
+        self.assertEqual(unknown["row_count"], 2)
+        self.assertEqual(unknown["headers"], ["category", "note", "confidence"])
+        self.assertEqual(unknown["rows"][0]["values"][1], "Boundary adjustment")
+        unknown_inventory = next(
+            item for item in report["embedded_data_inventory"]
+            if item.get("status") == "structured_section_unclassified"
+        )
+        self.assertEqual(unknown_inventory["source_json_path"][-1], "coachInsights")
+        self.assertEqual(unknown_inventory["sample_rows"][0]["values"][1], "Boundary adjustment")
         self.assertEqual(report["embedded_json_play_rows_extracted"], 1)
         self.assertEqual(report["embedded_data_inventory"][0]["status"], "json_parsed")
 
