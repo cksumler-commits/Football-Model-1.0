@@ -238,7 +238,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
                 result = backfill_legacy_source_documents(
                     self.connection_factory,
                     batch_limit=5,
-                    record_page_size=50,
+                    record_page_size=10,
                     progress_callback=self._report_progress,
                     cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
                     organization_id=self.organization_id,
