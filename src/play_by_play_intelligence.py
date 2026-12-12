@@ -1,6 +1,7 @@
 """Provider-neutral adapter between PBP source evidence and shared intelligence."""
 
 import re
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -224,42 +225,6 @@ def interpret_pbp_source_fields(
         "extraction_stage": "source_column_detection",
     }
 
-    # Preserve structured observations in the shared evidence/review workflow.
-    # Evidence submission is best-effort: it must never block a football import.
-    evidence_events = [{
-        "source_label": item["source_label"],
-        "sample_values": list(item["sample_values"]),
-        "nearby_headers": list(item["nearby_headers"]),
-        "occurrence_count": item["occurrence_count"],
-        "context": PBP_INTELLIGENCE_CONTEXT,
-        "stage": "source_column_detection",
-        "source_type": str(source_type or "unknown"),
-        "record_type": "source_field_observation",
-        "structural_context": structural_context,
-        "element_tag": item.get("element_tag"),
-        "element_classes": list(item.get("element_classes") or []),
-    } for item in observations[:60]]
-    submit_evidence = getattr(intelligence, "submit_import_evidence", None)
-    if callable(submit_evidence):
-        try:
-            evidence_result = submit_evidence(
-                batch_id=batch_id, source_url=source_url, events=evidence_events,
-            )
-            report["evidence_submission"] = {
-                "status": "submitted",
-                "count": int(evidence_result.get("count") or 0),
-                "event_ids": list(evidence_result.get("event_ids") or []),
-            }
-        except Exception as error:
-            report["evidence_submission"] = {
-                "status": "failed", "count": len(evidence_events),
-            }
-            report["errors"].append(
-                f"Evidence submission failed: {type(error).__name__}: {error}"
-            )
-    else:
-        report["evidence_submission"] = {"status": "unsupported", "count": 0}
-
     service_unavailable = False
 
     for observation in observations[:60]:
@@ -348,6 +313,76 @@ def interpret_pbp_source_fields(
 
     if service_unavailable and report["recognized_count"]:
         report["status"] = "partial"
+
+    # Match the shared intelligence evidence contract used by roster imports:
+    # one immutable source-label/value observation per sample, with the
+    # interpretation decision and football-specific context attached.
+    evidence_events = []
+    recognized_by_label = {
+        _normalized_label(item["source_label"]): item
+        for item in report["recognized_mappings"]
+    }
+    review_by_label = {
+        _normalized_label(item["source_label"]): item
+        for item in report["review_labels"]
+    }
+    for item in observations[:60]:
+        label_key = _normalized_label(item["source_label"])
+        interpretation = recognized_by_label.get(label_key)
+        review = review_by_label.get(label_key) or {}
+        samples = item["sample_values"] or [""]
+        for sample in samples:
+            nearby = ", ".join(item["nearby_headers"])
+            evidence_events.append({
+                "source_label": item["source_label"],
+                "source_value": sample,
+                "source_url": str(source_url or ""),
+                "source_domain": source_domain or "",
+                "batch_id": batch_id,
+                "stage": "source_column_detection",
+                "status": "accepted" if interpretation else "unresolved",
+                "reason": (
+                    "PBP source column evidence; nearby headers: " + nearby
+                    if nearby else "PBP source column evidence."
+                ),
+                "proposed_field": (
+                    interpretation["canonical_field"] if interpretation else None
+                ),
+                "interpretation_status": (
+                    "recognized" if interpretation else review.get("status", "unresolved")
+                ),
+                "interpretation_source": (
+                    interpretation.get("source") if interpretation else None
+                ),
+                "interpretation_explanation": (
+                    interpretation.get("explanation")
+                    if interpretation else review.get("explanation", "")
+                ),
+                "record_type": "play_by_play_record",
+                "context": PBP_INTELLIGENCE_CONTEXT,
+                "captured_at": datetime.now(timezone.utc).isoformat(),
+            })
+    submit_evidence = getattr(intelligence, "submit_import_evidence", None)
+    if callable(submit_evidence):
+        try:
+            evidence_result = submit_evidence(
+                batch_id=batch_id, source_url=source_url, events=evidence_events,
+            )
+            report["evidence_submission"] = {
+                "status": "submitted",
+                "count": int(evidence_result.get("count") or 0),
+                "event_ids": list(evidence_result.get("event_ids") or []),
+            }
+        except Exception as error:
+            report["evidence_submission"] = {
+                "status": "failed", "count": len(evidence_events),
+            }
+            report["errors"].append(
+                f"Evidence submission failed: {type(error).__name__}: {error}"
+            )
+    else:
+        report["evidence_submission"] = {"status": "unsupported", "count": 0}
+
     if len(observations) > 60:
         report["errors"].append(
             f"Only the first 60 of {len(observations)} unique source labels were interpreted."
