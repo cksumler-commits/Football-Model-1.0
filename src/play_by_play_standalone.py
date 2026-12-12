@@ -14,7 +14,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QFormLayout,
@@ -50,6 +50,38 @@ def _football_signals(description: str) -> dict:
         grouped["possession_status"] = ["recovery_or_interception_evidence_present"]
     return grouped
 
+class _PbpPreviewExtractionWorker(QObject):
+    completed = Signal(object)
+    failed = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, source_kind, source_value):
+        super().__init__()
+        self.source_kind = source_kind
+        self.source_value = source_value
+
+    def run(self):
+        try:
+            kwargs = {"text": self.source_value} if self.source_kind == "clipboard" else (
+                {"url": self.source_value} if self.source_kind == "website"
+                else {"pdf_path": self.source_value}
+            )
+            records = parse_source(
+                self.source_kind,
+                **kwargs,
+                cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
+            )
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
+            self.completed.emit(records)
+        except Exception as error:
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+            else:
+                self.failed.emit(str(error))
+
+
 class PbpWorkbenchWidget(QWidget):
     PAGES = [
         ("Overview", "Overview"),
@@ -72,6 +104,9 @@ class PbpWorkbenchWidget(QWidget):
         self.source_path = None
         self.intelligence = {}
         self.normalization_errors = []
+        self._extract_thread = None
+        self._extract_worker = None
+        self._pending_source = None
         self._build_shell()
 
     def _build_shell(self):
@@ -103,6 +138,10 @@ class PbpWorkbenchWidget(QWidget):
         self.extract_button.setDefault(True)
         self.extract_button.clicked.connect(self._extract)
         source_bar.addWidget(self.extract_button)
+        self.cancel_extract_button = QPushButton("Cancel")
+        self.cancel_extract_button.setEnabled(False)
+        self.cancel_extract_button.clicked.connect(self._cancel_extract)
+        source_bar.addWidget(self.cancel_extract_button)
         outer.addLayout(source_bar)
 
         body = QHBoxLayout()
