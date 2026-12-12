@@ -221,9 +221,9 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "source_sections": [{
                 "section_type": "unclassified_embedded_data",
                 "title": "coachInsights",
-                "headers": ["category", "note"],
+                "headers": ["category", "note", "Down"],
                 "rows": [{
-                    "values": ["Personnel", "Boundary adjustment"],
+                    "values": ["Personnel", "Boundary adjustment", "3"],
                 }],
             }],
         }])
@@ -231,7 +231,9 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(by_label["category"]["status"], "unresolved")
         self.assertIsNone(by_label["category"]["destination"])
         self.assertEqual(by_label["note"]["status"], "unresolved")
-        self.assertEqual(audit["unresolved_count"], 2)
+        self.assertEqual(by_label["Down"]["status"], "unresolved")
+        self.assertIsNone(by_label["Down"]["destination"])
+        self.assertEqual(audit["unresolved_count"], 3)
 
     def test_source_field_audit_is_in_system_preview_and_coverage_report(self):
         self.widget.records = [{
