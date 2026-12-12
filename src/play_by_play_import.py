@@ -24,6 +24,7 @@ from player_identity import (
 )
 from football_participant_roles import save_play_participant
 from statistics_repository import seed_global_stat_catalog
+from football_stat_catalog import STAT_BY_CODE
 
 from play_by_play_core import (
     EVENT_ADMIN,
@@ -4817,7 +4818,7 @@ _COMPOUND_SOURCE_STAT_COMPONENTS = {
 }
 
 
-def _source_stat_components(stat_group, stat_scope, header, raw_value):
+def _source_stat_components(stat_group, stat_scope, header, raw_value, intelligence_mappings=None):
     """Expand a provider's compound stat cell only when its header defines it.
 
     Each returned component retains the original raw cell and gets its own
@@ -4867,9 +4868,21 @@ def _source_stat_components(stat_group, stat_scope, header, raw_value):
             )]
         return [("time_of_possession_seconds", None, label)]
 
+    stat_code = _source_stat_header_code(group, label, stat_scope)
+    if not stat_code:
+        mappings = intelligence_mappings or {}
+        mapping_key = f"{stat_scope}|{group or ''}|{key}"
+        stat_code = mappings.get(mapping_key)
+        if not stat_code and stat_scope == "team":
+            stat_code = mappings.get(f"team||{key}")
+        if (
+            stat_code not in STAT_BY_CODE
+            or STAT_BY_CODE[stat_code].scope != stat_scope
+        ):
+            stat_code = None
     return [
         (
-            _source_stat_header_code(group, label, stat_scope),
+            stat_code,
             _source_stat_numeric_value(raw),
             label,
         )
@@ -5018,7 +5031,7 @@ def _persist_source_sections(
 def _persist_source_stat_observations(
     cur, connection, organization_id, game_id, batch_id,
     source_document_id, records, participants, game_teams,
-    source_section_ids=None,
+    source_section_ids=None, intelligence_mappings=None,
 ):
     """Persist typed box-score cells separately from chronological play events."""
     sections = records[0].get("source_sections") if records else None
@@ -5177,7 +5190,8 @@ def _persist_source_stat_observations(
                     if not raw_value:
                         continue
                     components = _source_stat_components(
-                        transposed_group, "team", row_stat_label, raw_value
+                        transposed_group, "team", row_stat_label, raw_value,
+                        intelligence_mappings=intelligence_mappings,
                     )
                     for component_index, (stat_code, numeric_value, component_label) in enumerate(components):
                         persist_observation(
@@ -5259,7 +5273,8 @@ def _persist_source_stat_observations(
                 if not raw_value:
                     continue
                 components = _source_stat_components(
-                    group, stat_scope, label, raw_value
+                    group, stat_scope, label, raw_value,
+                    intelligence_mappings=intelligence_mappings,
                 )
                 for component_index, (stat_code, numeric_value, component_label) in enumerate(components):
                     persist_observation(
@@ -6130,10 +6145,30 @@ def create_import_batch(
                 cur, organization_id, game_id, batch_id,
                 source_document_id, records,
             )
+            stat_intelligence = (
+                (source_intelligence_metadata or {}).get("stat_intelligence") or {}
+            )
+            intelligence_stat_mappings = {}
+            for mapping in stat_intelligence.get("recognized_mappings") or []:
+                stat_code = mapping.get("canonical_stat_code")
+                stat_scope = mapping.get("stat_scope")
+                stat_group = str(mapping.get("stat_group") or "").strip().casefold()
+                source_label = _clean(mapping.get("source_label"))
+                confidence = float(mapping.get("confidence") or 0.0)
+                if (
+                    confidence >= 0.95
+                    and stat_code in STAT_BY_CODE
+                    and STAT_BY_CODE[stat_code].scope == stat_scope
+                    and source_label
+                ):
+                    intelligence_stat_mappings[
+                        f"{stat_scope}|{stat_group}|{_header_key(source_label)}"
+                    ] = stat_code
             source_stat_observation_count = _persist_source_stat_observations(
                 cur, connection, organization_id, game_id, batch_id,
                 source_document_id, records, participants, game_teams,
                 source_section_ids=source_section_ids,
+                intelligence_mappings=intelligence_stat_mappings,
             )
             if source_stat_observation_count:
                 cur.execute(
