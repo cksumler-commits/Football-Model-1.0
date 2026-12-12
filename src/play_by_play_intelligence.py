@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from uuid import uuid4
 
 from roster_intelligence import ServiceIntelligenceProvider
-from football_stat_catalog import STAT_BY_CODE, validate_stat_value
+from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group, validate_stat_value
 
 PBP_INTELLIGENCE_CONTEXT = "college_football_pbp"
 PBP_CANONICAL_FIELDS = frozenset({
@@ -584,25 +584,11 @@ def _collect_pbp_stat_observations(records):
 def _stat_samples_fit(canonical_stat_code, stat_scope, stat_group, sample_values):
     stat = STAT_BY_CODE.get(canonical_stat_code)
     if (
-        stat is None
-        or stat.scope != stat_scope
-        or stat.derived
+        not stat_matches_scope_group(
+            stat, stat_scope, stat_group, require_group=True,
+        )
         or not sample_values
     ):
-        return False
-    group_categories = {
-        "passing": {"Passing"},
-        "rushing": {"Rushing"},
-        "receiving": {"Receiving"},
-        "defense": {"Defense", "Coverage"},
-        "punting": {"Punting"},
-        "kick_returns": {"Returns"},
-        "punt_returns": {"Returns"},
-        "kicking": {"Kicking"},
-        "scoring": {"Scoring"},
-    }
-    expected_categories = group_categories.get(str(stat_group or "").casefold())
-    if expected_categories and stat.category not in expected_categories:
         return False
     from play_by_play_import import _source_stat_numeric_value
     valid_count = 0
