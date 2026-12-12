@@ -66,6 +66,30 @@ def _normalized_label(value):
     return " ".join(str(value or "").casefold().split()).strip()
 
 
+def _source_provider_context(records):
+    """Collect provider/layout identity without assuming one provider per domain."""
+    for record in records or []:
+        if not isinstance(record, dict):
+            continue
+        family = str(record.get("source_provider_family") or "").strip().casefold()
+        label = str(record.get("source_provider_label") or "").strip()
+        kind = str(record.get("source_provider_kind") or "").strip().casefold()
+        extraction_mode = str(record.get("source_extraction_mode") or "").strip()
+        if family or label or kind or extraction_mode:
+            return {
+                "provider_family": family or "unknown",
+                "provider_label": label or "Unknown provider",
+                "provider_kind": kind or "unknown",
+                "extraction_mode": extraction_mode or "unknown",
+            }
+    return {
+        "provider_family": "unknown",
+        "provider_label": "Unknown provider",
+        "provider_kind": "unknown",
+        "extraction_mode": "unknown",
+    }
+
+
 def _sample_values_fit_field(canonical_field, sample_values):
     """Reject a label interpretation when its observed values contradict it."""
     values = [str(value or "").strip() for value in (sample_values or [])]
@@ -219,11 +243,13 @@ def interpret_pbp_source_fields(
     intelligence = provider or ServiceIntelligenceProvider(
         organization_id=organization_id, timeout=1.5,
     )
+    provider_context = _source_provider_context(records)
     structural_context = {
         "record_type": "play_by_play_record",
         "source_kind": PBP_INTELLIGENCE_CONTEXT,
         "source_type": str(source_type or "unknown"),
         "extraction_stage": "source_column_detection",
+        **provider_context,
     }
 
     service_unavailable = False
@@ -343,8 +369,11 @@ def interpret_pbp_source_fields(
                 "stage": "source_column_detection",
                 "status": "accepted" if interpretation else "unresolved",
                 "reason": (
-                    "PBP source column evidence; nearby headers: " + nearby
-                    if nearby else "PBP source column evidence."
+                    "PBP source column evidence; provider="
+                    + provider_context["provider_family"]
+                    + "; extraction="
+                    + provider_context["extraction_mode"]
+                    + ("; nearby headers: " + nearby if nearby else "")
                 ),
                 "proposed_field": (
                     interpretation["canonical_field"] if interpretation else None
@@ -572,6 +601,7 @@ def interpret_pbp_source_stats(
     intelligence = provider or ServiceIntelligenceProvider(
         organization_id=organization_id, timeout=1.5,
     )
+    provider_context = _source_provider_context(records)
     service_unavailable = False
 
     for item in observations[:120]:
@@ -606,6 +636,7 @@ def interpret_pbp_source_stats(
             "source_kind": PBP_INTELLIGENCE_CONTEXT,
             "source_type": str(source_type or "unknown"),
             "extraction_stage": "source_stat_label_interpretation",
+            **provider_context,
             "stat_scope": scope,
             "stat_group": group,
             "source_table_index": item.get("source_table_index"),
@@ -696,7 +727,11 @@ def interpret_pbp_source_stats(
                 "batch_id": batch_id,
                 "stage": "source_stat_label_interpretation",
                 "status": "accepted" if interpretation else "unresolved",
-                "reason": context_reason,
+                "reason": (
+                    context_reason
+                    + f"; provider={provider_context['provider_family']}"
+                    + f"; extraction={provider_context['extraction_mode']}"
+                ),
                 "proposed_field": (
                     interpretation["canonical_stat_code"] if interpretation else None
                 ),
