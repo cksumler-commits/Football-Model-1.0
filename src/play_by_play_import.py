@@ -5226,22 +5226,32 @@ def preview_legacy_source_document_compaction(
         with connection.cursor() as cur:
             cur.execute(
                 """
-                WITH source_sizes AS (
+                WITH eligible_batches AS (
+                    SELECT id, source_type, created_at, source_document_id
+                    FROM play_import_batches
+                    WHERE organization_id = %s
+                      AND source_document_id IS NULL
+                      AND COALESCE(source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
+                      AND COALESCE(source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
+                ),
+                source_sizes AS (
                     SELECT
-                        import_batch_id,
+                        sr.import_batch_id,
                         COUNT(*) AS record_count,
-                        COALESCE(SUM(pg_column_size(raw_payload)), 0) AS raw_bytes,
-                        COALESCE(SUM(pg_column_size(normalized_payload)), 0) AS normalized_bytes
-                    FROM play_import_source_records
-                    GROUP BY import_batch_id
+                        COALESCE(SUM(pg_column_size(sr.raw_payload)), 0) AS raw_bytes,
+                        COALESCE(SUM(pg_column_size(sr.normalized_payload)), 0) AS normalized_bytes
+                    FROM play_import_source_records sr
+                    JOIN eligible_batches eb ON eb.id = sr.import_batch_id
+                    GROUP BY sr.import_batch_id
                 ),
                 reconciliation_sizes AS (
                     SELECT
-                        import_batch_id,
+                        r.import_batch_id,
                         COUNT(*) AS reconciliation_count,
-                        COALESCE(SUM(pg_column_size(proposed_payload)), 0) AS proposed_bytes
-                    FROM play_import_reconciliations
-                    GROUP BY import_batch_id
+                        COALESCE(SUM(pg_column_size(r.proposed_payload)), 0) AS proposed_bytes
+                    FROM play_import_reconciliations r
+                    JOIN eligible_batches eb ON eb.id = r.import_batch_id
+                    GROUP BY r.import_batch_id
                 )
                 SELECT
                     b.id,
@@ -5253,13 +5263,9 @@ def preview_legacy_source_document_compaction(
                     COALESCE(s.normalized_bytes, 0),
                     COALESCE(r.proposed_bytes, 0),
                     b.source_document_id
-                FROM play_import_batches b
+                FROM eligible_batches b
                 LEFT JOIN source_sizes s ON s.import_batch_id = b.id
                 LEFT JOIN reconciliation_sizes r ON r.import_batch_id = b.id
-                WHERE b.organization_id = %s
-                  AND b.source_document_id IS NULL
-                  AND COALESCE(b.source_metadata->>'legacy_source_backfilled', 'false') <> 'true'
-                  AND COALESCE(b.source_metadata->>'legacy_source_compaction_skipped', 'false') <> 'true'
                 ORDER BY
                     COALESCE(s.raw_bytes, 0)
                     + COALESCE(s.normalized_bytes, 0)
