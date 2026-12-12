@@ -4121,6 +4121,12 @@ class _MaintenanceCursor:
         self.query = ""
         self.params = None
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return False
+
     def execute(self, query, params=None):
         self.query = query
         self.params = params
