@@ -91,9 +91,13 @@ def classify_player_fields(player):
                     token = class_match.group(1).casefold().replace(".", "")
                     class_labels = {
                         "fr": "Freshman", "r-fr": "Redshirt Freshman",
+                        "rfr": "Redshirt Freshman",
                         "so": "Sophomore", "r-so": "Redshirt Sophomore",
+                        "rso": "Redshirt Sophomore",
                         "jr": "Junior", "r-jr": "Redshirt Junior",
+                        "rjr": "Redshirt Junior",
                         "sr": "Senior", "r-sr": "Redshirt Senior",
+                        "rsr": "Redshirt Senior",
                         "gr": "Graduate", "graduate": "Graduate",
                         "5th": "Fifth Year", "5th year": "Fifth Year",
                     }
