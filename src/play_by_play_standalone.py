@@ -959,6 +959,8 @@ class PbpWorkbenchWidget(QWidget):
             role, _side = _infer_participant_role(
                 description, mention["start"], mention["end"], participants=candidates
             )
+            if not role:
+                continue
             name = mention.get("source_name")
             if name and name not in roles.setdefault(role, []):
                 roles[role].append(name)
