@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from types import ModuleType, SimpleNamespace
@@ -119,11 +120,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
             staged_records, "website"
         )
         self.assertIn("extracted_sections", archive_metadata["representations"])
-        archived_text = archive_bytes.decode("utf-8")
-        self.assertIn('"section_type":"scoring_summary"', archived_text)
-        self.assertIn('"section_type":"team_statistics"', archived_text)
-        self.assertIn('"section_type":"player_statistics"', archived_text)
-        self.assertIn('"section_type":"drive_summary"', archived_text)
+        archived_payload = json.loads(archive_bytes.decode("utf-8"))
+        archived_sections = json.loads(archived_payload["extracted_sections"])
+        self.assertEqual(
+            {section["section_type"] for section in archived_sections},
+            {"scoring_summary", "team_statistics", "player_statistics", "drive_summary"},
+        )
         event_payload = _strip_source_document_fields(staged_records[0])
         self.assertNotIn("source_sections", event_payload)
         self.assertNotIn("source_table_inventory", event_payload)
