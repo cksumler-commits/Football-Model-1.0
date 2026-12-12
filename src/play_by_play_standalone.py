@@ -387,17 +387,23 @@ class PbpWorkbenchWidget(QWidget):
 
     def _stat_summary(self):
         sections = []
-        for index, record in enumerate(self.records, start=1):
+        for record in self.records:
             for key in ("source_sections", "source_table_inventory"):
                 value = record.get(key)
                 if value and value not in sections:
                     sections.append(value)
-        if not sections:
+        stat_intelligence = (self.intelligence or {}).get("stats") or {}
+        if not sections and not stat_intelligence.get("recognized_mappings") and not stat_intelligence.get("review_labels"):
             return (
                 "SOURCE STATISTICS\n\nNo separate statistics sections were extracted "
                 "into the preview payload. This is not evidence that the game had no statistics."
             )
-        return json.dumps(sections, indent=2, ensure_ascii=False, default=str)
+        return json.dumps({
+            "extracted_source_sections": sections,
+            "source_stat_intelligence": stat_intelligence,
+            "warning": "Source-reported statistics are evidence only; they are not applied as coach-owned game stats.",
+        }, indent=2, ensure_ascii=False, default=str)
+
 
     def _populate_intelligence(self):
         self.intelligence_table.setRowCount(0)
