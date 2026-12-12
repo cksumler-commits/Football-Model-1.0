@@ -1961,6 +1961,117 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertIn("rendered full page", merged[0]["source_document_text"])
 
+    def test_website_merge_aggregates_coverage_across_page_and_frame_sources(self):
+        page_url = "https://school.example/football/stats"
+        unclassified = [{
+            "table_index": 0,
+            "table_id": "mystery",
+            "heading": "Additional information",
+            "row_count": 2,
+            "column_count": 1,
+            "headers": [],
+            "sample_rows": [["Special event notes"]],
+        }]
+        common_event = {
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "description": "QB rush for 4 yards",
+            "source_sequence": "1",
+            "record_kind": "event",
+        }
+        static = {
+            **common_event,
+            "source_url": page_url,
+            "source_coverage": {
+                "source_url": page_url,
+                "provider_family": "prestosports",
+                "provider_label": "PrestoSports",
+                "source_extraction_mode": "static_html_tables",
+                "tables_discovered": 2,
+                "tables_recognized": 1,
+                "pbp_tables_recognized": 1,
+                "pbp_rows_extracted": 1,
+                "non_play_sections_extracted": 1,
+                "unclassified_table_count": 1,
+                "unclassified_tables": unclassified,
+                "source_retained": True,
+                "record_coverage_complete": True,
+                "page_section_coverage_complete": False,
+                "coverage_complete": False,
+            },
+        }
+        rendered_main = {
+            **common_event,
+            "source_url": page_url,
+            "source_frame_url": page_url,
+            "source_frame_kind": "main_document",
+            "source_parent_page_url": page_url,
+            "source_coverage": {
+                "source_url": page_url,
+                "frame_url": page_url,
+                "frame_kind": "main_document",
+                "parent_page_url": page_url,
+                "provider_family": "prestosports",
+                "provider_label": "PrestoSports",
+                "source_extraction_mode": "rendered_html_tables",
+                "tables_discovered": 3,
+                "tables_recognized": 2,
+                "pbp_tables_recognized": 1,
+                "pbp_rows_extracted": 1,
+                "non_play_sections_extracted": 2,
+                "unclassified_table_count": 1,
+                "unclassified_tables": unclassified,
+                "source_retained": True,
+                "record_coverage_complete": True,
+                "page_section_coverage_complete": False,
+                "coverage_complete": False,
+            },
+        }
+        embedded = {
+            **common_event,
+            "source_frame_url": "https://prestolivestats.com/game/123",
+            "source_frame_kind": "embedded_frame",
+            "source_url": "https://prestolivestats.com/game/123",
+            "source_parent_page_url": page_url,
+            "source_coverage": {
+                "source_url": "https://prestolivestats.com/game/123",
+                "frame_url": "https://prestolivestats.com/game/123",
+                "frame_kind": "embedded_frame",
+                "parent_page_url": page_url,
+                "provider_family": "prestosports",
+                "provider_label": "PrestoSports",
+                "source_extraction_mode": "rendered_html_tables",
+                "tables_discovered": 1,
+                "tables_recognized": 1,
+                "pbp_tables_recognized": 1,
+                "pbp_rows_extracted": 1,
+                "non_play_sections_extracted": 0,
+                "unclassified_table_count": 0,
+                "unclassified_tables": [],
+                "source_retained": True,
+                "record_coverage_complete": True,
+                "page_section_coverage_complete": False,
+                "coverage_complete": False,
+            },
+        }
+        merged = _merge_website_record_sets([static], [rendered_main, embedded])
+        self.assertEqual(len(merged), 2)
+        coverage = merged[0]["source_coverage"]
+        self.assertEqual(coverage["provider_family"], "prestosports")
+        self.assertEqual(coverage["source_extraction_mode"], "mixed")
+        self.assertEqual(coverage["tables_discovered"], 4)
+        self.assertEqual(coverage["tables_recognized"], 3)
+        self.assertEqual(coverage["pbp_tables_recognized"], 2)
+        self.assertEqual(coverage["pbp_rows_extracted"], 2)
+        self.assertEqual(coverage["non_play_sections_extracted"], 2)
+        self.assertEqual(coverage["unclassified_table_count"], 1)
+        self.assertEqual(len(coverage["unclassified_tables"]), 1)
+        self.assertEqual(len(coverage["source_documents"]), 2)
+        self.assertEqual(len(coverage["source_frames"]), 2)
+        self.assertFalse(coverage["coverage_complete"])
+
     def test_website_merge_does_not_deduplicate_identical_rows_from_distinct_frames(self):
         shared = {
             "quarter": 1,
