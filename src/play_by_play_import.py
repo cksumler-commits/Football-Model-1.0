@@ -2877,6 +2877,23 @@ def _infer_participant_role(
         if prior_mentions else raw_prefix
     )
     suffix = description[end:context_end].casefold() if context_end is not None else description[end:end + 60].casefold()
+    # A provider may list multiple defenders after one "tackled by" phrase,
+    # separated only by commas, semicolons, or "and". Carry the relationship
+    # across that list, but only when the intervening text contains no new
+    # action phrase. The first defender is the primary tackler; later names
+    # are assisted tacklers.
+    if prior_mentions:
+        prior = prior_mentions[-1]
+        separator = description[prior["end"]:start]
+        if re.fullmatch(r"[\\s,;/&]*(?:and)?[\\s,;/&]*", separator, re.I):
+            prior_role, _prior_side = _infer_participant_role(
+                description, prior["start"], prior["end"], start
+            )
+            if prior_role in {"tackler", "assisted_tackler"}:
+                return "assisted_tackler", "defense"
+            if prior_role in {"pass_defender", "sack_player"}:
+                return prior_role, "defense"
+
     # Resolve the action associated with this specific player mention.
     # A player can appear multiple times in one play (carrier, recovery,
     # returner, lateral passer), so later actions must take precedence over
