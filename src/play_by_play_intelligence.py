@@ -363,15 +363,6 @@ def interpret_pbp_source_fields(
                 "context": PBP_INTELLIGENCE_CONTEXT,
                 "captured_at": datetime.now(timezone.utc).isoformat(),
             })
-            evidence_metadata.append({
-                "source_label": item["source_label"],
-                "source_value": sample,
-                "stat_scope": item["stat_scope"],
-                "stat_group": item.get("stat_group"),
-                "source_domain": source_domain,
-                "source_url": source_url,
-                "record_type": "source_stat_observation",
-            })
     submit_evidence = getattr(intelligence, "submit_import_evidence", None)
     if callable(submit_evidence):
         try:
@@ -723,6 +714,15 @@ def interpret_pbp_source_stats(
                 "context": PBP_INTELLIGENCE_CONTEXT,
                 "captured_at": datetime.now(timezone.utc).isoformat(),
             })
+            evidence_metadata.append({
+                "source_label": item["source_label"],
+                "source_value": sample,
+                "stat_scope": item["stat_scope"],
+                "stat_group": item.get("stat_group"),
+                "source_domain": source_domain,
+                "source_url": source_url,
+                "record_type": "source_stat_observation",
+            })
     submit_evidence = getattr(intelligence, "submit_import_evidence", None)
     if callable(submit_evidence):
         try:
@@ -757,4 +757,5 @@ def interpret_pbp_source_stats(
         )
     report["intelligence_batch_id"] = batch_id
     report["source_domain"] = source_domain
+    report["source_url"] = source_url
     return report
