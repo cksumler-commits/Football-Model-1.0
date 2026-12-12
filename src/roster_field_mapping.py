@@ -92,6 +92,13 @@ def classify_player_fields(player):
                     incoming = prefixed_number.group(2).strip()
             if not current:
                 player[target] = incoming
+            elif target == "position" and re.search(
+                r"\\b" + re.escape(current.upper()) + r"\\b",
+                incoming.upper(),
+            ):
+                # The source may append measurements after the same known
+                # position; that is enrichment, not a conflicting position.
+                continue
             elif current.casefold() != incoming.casefold():
                 conflicts = player.setdefault("source_conflicts", {}).setdefault(target, [])
                 if incoming not in conflicts:
