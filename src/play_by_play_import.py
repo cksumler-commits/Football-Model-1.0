@@ -2641,6 +2641,11 @@ def _event_payload(
     payload["action_sequence"] = _extract_action_sequence(
         event.description, team_labels=team_labels
     )
+    payload["sentence_structure"] = _analyze_pbp_sentence(
+        event.description,
+        team_labels=team_labels,
+        actions=payload["action_sequence"],
+    )
     return payload
 
 
@@ -3055,6 +3060,130 @@ def _infer_participant_role(
     if re.search(r"\b(?:pass|incomplete|complete)\b", suffix):
         return "passer", "offense"
     return None, "unknown"
+
+
+def _analyze_pbp_sentence(
+    description: str,
+    team_labels: Iterable[str] | None = None,
+    actions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Capture sentence structure and transition evidence without guessing stats.
+
+    The source row remains one play. This layer records who appears to initiate
+    it, the ordered participant actions, terminal field position/defenders, and
+    whether the wording indicates a dead ball or possible possession transition.
+    """
+    text = str(description or "")
+    actions = actions if actions is not None else _extract_action_sequence(
+        text, team_labels=team_labels
+    )
+    player_actions = [
+        item for item in actions
+        if item.get("jersey_number") is not None
+        or item.get("source_player_name")
+    ]
+    primary = next(
+        (
+            item for item in player_actions
+            if item.get("participant_role") in {
+                "ball_carrier", "passer", "receiver", "returner",
+                "defensive_returner", "kickoff_kicker", "kick_returner",
+                "punt_returner", "punter", "kicker",
+            }
+        ),
+        player_actions[0] if player_actions else None,
+    )
+
+    spots = list(re.finditer(
+        r"\\b(?:at|to)\\s+(?:the\\s+)?([A-Z]{2,5}\\s*\\d{1,2})\\b",
+        text,
+        re.I,
+    ))
+    terminal_spot = (
+        re.sub(r"\\s+", "", spots[-1].group(1).upper())
+        if spots else None
+    )
+
+    transition_evidence = []
+    transition_patterns = (
+        ("interception", r"\\b(?:intercepted by|picked off by|interception by)\\b", "explicit"),
+        ("turnover_on_downs", r"\\bturnover on downs\\b", "explicit"),
+        ("fumble_recovery", r"\\b(?:fumble by|fumbled by|fumble recovered by|recovered by)\\b", "requires_team_comparison"),
+        ("punt", r"\\b(?:punt|punts|punted)\\b", "next_drive_expected"),
+        ("kickoff", r"\\b(?:kickoff|kicks off|kicked off)\\b", "next_drive_expected"),
+    )
+    for reason, pattern, confidence in transition_patterns:
+        for match in re.finditer(pattern, text, re.I):
+            transition_evidence.append({
+                "reason": reason,
+                "evidence": _clean(match.group(0)),
+                "source_offset": match.start(),
+                "confidence": confidence,
+            })
+    transition_evidence.sort(key=lambda item: item["source_offset"])
+
+    stopper_patterns = (
+        ("no_play", r"\\bno play\\b"),
+        ("incomplete_pass", r"\\bpass incomplete|\\bincomplete pass\\b"),
+        ("touchdown", r"\\btouchdown\\b"),
+        ("out_of_bounds", r"\\bout of bounds|\\bstepped out\\b"),
+        ("tackle", r"\\btackled by|\\bbrought down by|\\btaken down by\\b"),
+        ("downed", r"\\bdowned at\\b"),
+        ("end_of_play", r"\\bend of play\\b|\\bplay ends?\\b"),
+        ("whistle", r"\\bwhistle(?:d)?\\b"),
+    )
+    stoppers = []
+    for stopper_type, pattern in stopper_patterns:
+        for match in re.finditer(pattern, text, re.I):
+            stoppers.append({
+                "type": stopper_type,
+                "evidence": _clean(match.group(0)),
+                "source_offset": match.start(),
+            })
+    stoppers.sort(key=lambda item: item["source_offset"])
+
+    terminal_defenders = [
+        {
+            "jersey_number": item.get("jersey_number"),
+            "source_player_name": item.get("source_player_name"),
+            "role": item.get("participant_role"),
+        }
+        for item in player_actions
+        if item.get("participant_role") in {
+            "tackler", "assisted_tackler", "sack_player",
+        }
+    ]
+    possession_change = (
+        "explicit"
+        if any(item["confidence"] == "explicit" for item in transition_evidence)
+        else "requires_team_comparison"
+        if any(item["confidence"] == "requires_team_comparison" for item in transition_evidence)
+        else "next_drive_expected"
+        if any(item["confidence"] == "next_drive_expected" for item in transition_evidence)
+        else "none_detected"
+    )
+    return {
+        "primary_subject": (
+            {
+                "jersey_number": primary.get("jersey_number"),
+                "source_player_name": primary.get("source_player_name"),
+                "role": primary.get("participant_role"),
+                "side_of_ball": primary.get("side_of_ball"),
+            }
+            if primary else None
+        ),
+        "ordered_action_count": len(actions),
+        "terminal_field_position": terminal_spot,
+        "terminal_defenders": terminal_defenders,
+        "play_stoppers": stoppers,
+        "possession_transition": possession_change,
+        "possession_transition_evidence": transition_evidence,
+        "interpretation_status": (
+            "needs_team_context"
+            if possession_change == "requires_team_comparison"
+            else "source_evidence_only"
+        ),
+    }
 
 
 def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
