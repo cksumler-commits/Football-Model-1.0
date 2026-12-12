@@ -2171,6 +2171,22 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertEqual(float(numeric_value), expected_value)
                 self.assertEqual(mapping_status, "mapped")
 
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_import_stat_observations
+                    WHERE organization_id = %s AND import_batch_id = %s
+                      AND source_stat_label = 'Avg. Per Rush'
+                      AND stat_code IS NULL
+                      AND mapping_status = 'unmapped'
+                    """,
+                    (organization_id, batch_id),
+                )
+                unknown_average_count = cursor.fetchone()[0]
+        self.assertEqual(unknown_average_count, 2)
+
         self.assertEqual(
             actual[(ulm_team_id, "team_first_downs")][0],
             19.0,
