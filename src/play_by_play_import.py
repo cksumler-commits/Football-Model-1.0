@@ -2631,6 +2631,7 @@ def _prepare_source_document(
 def _event_payload(
     event: NormalizedPbpEvent,
     team_labels: Iterable[str] | None = None,
+    participants: list[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     payload = event.to_dict()
     # The exact source is archived once at document scope. It must never be
@@ -2639,11 +2640,12 @@ def _event_payload(
     payload["fingerprint"] = event.fingerprint
     payload["combined_event_suspected"] = _is_combined_event(event.description)
     payload["action_sequence"] = _extract_action_sequence(
-        event.description, team_labels=team_labels
+        event.description, team_labels=team_labels, participants=participants
     )
     payload["sentence_structure"] = _analyze_pbp_sentence(
         event.description,
         team_labels=team_labels,
+        participants=participants,
         actions=payload["action_sequence"],
     )
     return payload
@@ -2700,6 +2702,7 @@ def _latest_pbp_action_term(text: str, categories) -> str | None:
 def _extract_action_sequence(
     description: str,
     team_labels: Iterable[str] | None = None,
+    participants: list[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Represent recognizable actions in source order without splitting the play.
 
@@ -2707,7 +2710,7 @@ def _extract_action_sequence(
     interpretation of the provider description, not an official stat ruling.
     """
     text = str(description or "")
-    mentions = _collect_player_mentions(text, [], team_labels=team_labels)
+    mentions = _collect_player_mentions(text, participants or [], team_labels=team_labels)
     actions: list[dict[str, Any]] = []
     for index, mention in enumerate(mentions):
         start = mention["start"]
@@ -2722,7 +2725,9 @@ def _extract_action_sequence(
         prefix = text[max(0, start - 100):start]
         action_prefix = text[previous_end:start].casefold()
         segment = text[end:next_start]
-        role, side = _infer_participant_role(text, start, end, next_start)
+        role, side = _infer_participant_role(
+            text, start, end, next_start, participants=participants
+        )
         if role is None:
             continue
         action_type = (
@@ -2889,12 +2894,16 @@ def _extract_action_sequence(
 
 
 def _infer_participant_role(
-    description: str, start: int, end: int, context_end: int | None = None
+    description: str,
+    start: int,
+    end: int,
+    context_end: int | None = None,
+    participants: list[Mapping[str, Any]] | None = None,
 ):
     raw_prefix = description[max(0, start - 100):start].casefold()
     # Use all recognized player references, not only jersey-tagged references,
     # so action verbs do not leak across unnumbered names.
-    prior_mentions = _collect_player_mentions(description[:start], [])
+    prior_mentions = _collect_player_mentions(description[:start], participants or [])
     prefix = (
         description[prior_mentions[-1]["end"]:start].casefold()
         if prior_mentions else raw_prefix
@@ -3080,6 +3089,7 @@ def _infer_participant_role(
 def _analyze_pbp_sentence(
     description: str,
     team_labels: Iterable[str] | None = None,
+    participants: list[Mapping[str, Any]] | None = None,
     actions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Capture sentence structure and transition evidence without guessing stats.
@@ -3090,7 +3100,7 @@ def _analyze_pbp_sentence(
     """
     text = str(description or "")
     actions = actions if actions is not None else _extract_action_sequence(
-        text, team_labels=team_labels
+        text, team_labels=team_labels, participants=participants
     )
     player_actions = [
         item for item in actions
@@ -3923,7 +3933,9 @@ def _participant_candidates(
             if mention_index + 1 < len(mentions)
             else len(text)
         )
-        role, side = _infer_participant_role(text, start, end, next_start)
+        role, side = _infer_participant_role(
+            text, start, end, next_start, participants=participants
+        )
         # Preserve mentions without a reliable action role as reviewable identity
         # evidence. This does not create an action or statistical credit.
         unresolved_role = role is None
