@@ -236,13 +236,13 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "sidearm",
             ),
             (
-                "https://www.prestosports.com/",
-                "<html><body><div>PrestoSports athletics statistics</div></body></html>",
+                "https://athletics.example.edu/football",
+                '<html><body><footer><a href="https://www.prestosports.com/">Powered by PrestoSports</a></footer></body></html>',
                 "prestosports",
             ),
             (
-                "https://wmt.digital/platforms/websites",
-                "<html><body><h1>WMT Digital</h1><p>Astra CMS</p></body></html>",
+                "https://clemsontigers.com/sports/football/stats",
+                '<html><body><footer><a href="https://wmt.digital/">Powered by WMT Digital</a></footer></body></html>',
                 "wmt_digital",
             ),
         ]
