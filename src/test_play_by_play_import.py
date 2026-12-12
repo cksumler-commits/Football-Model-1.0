@@ -2743,8 +2743,10 @@ class PbpStatGroupInferenceTests(unittest.TestCase):
 
         cases = [
             (["Player", "Cmp", "Att", "YDS", "TD", "INT"], "passing"),
+            (["Player", "Cmp", "Att", "YDS", "TD"], "passing"),
             (["Player", "Car", "YDS", "TD"], "rushing"),
             (["Player", "Rec", "Tgt", "YDS", "TD"], "receiving"),
+            (["Player", "Rec", "YDS", "TD"], "receiving"),
             (["Player", "Solo", "Ast", "TFL", "Sacks"], "defense"),
             (["Player", "FGM", "FGA", "XPM", "XPA"], "kicking"),
             (["Player", "Punts", "YDS", "Net", "In20"], "punting"),
