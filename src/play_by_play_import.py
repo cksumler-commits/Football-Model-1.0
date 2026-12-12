@@ -5392,6 +5392,7 @@ def backfill_legacy_source_documents(
                             VALUES (%s, %s, %s, 'zlib', %s, %s, %s, %s::jsonb)
                             ON CONFLICT (organization_id, content_sha256)
                             DO UPDATE SET
+                                content_encoding = EXCLUDED.content_encoding,
                                 content_bytes = EXCLUDED.content_bytes,
                                 original_size_bytes = EXCLUDED.original_size_bytes,
                                 compressed_size_bytes = EXCLUDED.compressed_size_bytes,
