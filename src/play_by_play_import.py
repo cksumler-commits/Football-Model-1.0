@@ -2070,6 +2070,72 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     return "unknown", None
 
 
+def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=None):
+    """Inventory every discoverable PDF table, including unclassified tables."""
+    inventory = []
+    try:
+        finder = page.find_tables()
+        tables = list(getattr(finder, "tables", []) or [])
+    except Exception:
+        tables = []
+    try:
+        blocks = page.get_text("blocks") or []
+    except Exception:
+        blocks = []
+    for local_index, table in enumerate(tables):
+        _check_import_cancelled(cancel_callback)
+        try:
+            extracted = table.extract() or []
+        except Exception:
+            extracted = []
+        rows = [[_clean(value) for value in (row or [])] for row in extracted]
+        rows = [row for row in rows if row and any(row)]
+        header_index, best_score = None, 0
+        for row_index, candidate in enumerate(rows[:6]):
+            keys = {_header_key(value) for value in candidate}
+            score = len(keys & {
+                "player", "player name", "name", "athlete", "team", "quarter",
+                "time", "score", "att", "yds", "yards", "tackles", "solo",
+                "ast", "gain", "loss", "net", "result", "drive", "plays",
+                "no", "down", "distance", "play", "description", "venue",
+                "date", "attendance", "weather",
+            })
+            if score > best_score and len(candidate) >= 2:
+                best_score, header_index = score, row_index
+        headers = rows[header_index] if header_index is not None else []
+        values_rows = rows[header_index + 1:] if header_index is not None else rows
+        bbox = getattr(table, "bbox", None)
+        heading_parts = []
+        if bbox and len(bbox) >= 2:
+            table_top = float(bbox[1])
+            for block in blocks:
+                if len(block) >= 5 and float(block[3]) <= table_top + 2 and table_top - float(block[3]) <= 90:
+                    value = _clean(block[4])
+                    if value:
+                        heading_parts.append(value)
+        heading = " ".join(heading_parts[-3:])[-500:]
+        section_type = _classify_website_table_section(headers, heading)
+        table_index = page_number * 1000 + local_index
+        inventory.append({
+            "source_table_index": table_index,
+            "source_page": page_number,
+            "source_table_heading": heading or None,
+            "section_type": section_type,
+            "row_count": len(values_rows),
+            "column_count": max((len(row) for row in values_rows), default=len(headers)),
+            "nonempty_cell_count": sum(bool(value) for row in values_rows for value in row),
+            "header_detected": header_index is not None,
+            "unclassified_headers": list(headers[:16]) if section_type == "unknown" else [],
+            "unclassified_sample_rows": (
+                [[str(value)[:120] for value in row[:10]] for row in values_rows[:3]]
+                if section_type == "unknown" else []
+            ),
+            "source_locator": {"kind": "pdf_table", "page": page_number,
+                               "table_index": table_index, "bbox": list(bbox) if bbox else None},
+        })
+    return inventory
+
+
 def _extract_pdf_source_sections(page, page_text, page_number, table_index_start=0, cancel_callback=None):
     """Extract identifiable PDF game-book tables as structured source sections.
 
@@ -2440,6 +2506,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     pdf_source_sections: list[dict[str, Any]] = []
+    pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
@@ -2469,6 +2536,9 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
+            pdf_table_inventory.extend(_build_pdf_table_inventory(
+                page, page_text, page_number, cancel_callback=cancel_callback
+            ))
             layout_sections = _extract_pdf_text_layout_sections(
                 page, page_text, page_number,
                 table_index_start=page_number * 1000,
@@ -2595,9 +2665,15 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "unreadable_pages": unreadable_pages,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+        "tables_discovered": len(pdf_table_inventory),
+        "tables_recognized": sum(1 for item in pdf_table_inventory if item.get("section_type") != "unknown"),
+        "unclassified_table_count": sum(1 for item in pdf_table_inventory if item.get("section_type") == "unknown"),
+        "unclassified_tables": [item for item in pdf_table_inventory if item.get("section_type") == "unknown"],
     }
     if records and pdf_source_sections:
         records[0]["source_sections"] = pdf_source_sections
+    if records and pdf_table_inventory:
+        records[0]["source_table_inventory"] = pdf_table_inventory
     if records and pdf_sections:
         records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
@@ -2663,6 +2739,9 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
+            pdf_table_inventory.extend(_build_pdf_table_inventory(
+                page, page_text, page_number, cancel_callback=cancel_callback
+            ))
             layout_sections = _extract_pdf_text_layout_sections(
                 page, page_text, page_number,
                 table_index_start=page_number * 1000,
