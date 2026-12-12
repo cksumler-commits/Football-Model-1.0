@@ -1456,7 +1456,9 @@ class PbpWorkbenchWidget(QWidget):
             "drive_summary", "participation", "roster",
         }
         other_sections = [
-            item for item in section_rows if item[4] not in standard_section_kinds
+            item for item in section_rows
+            if item[4] not in standard_section_kinds
+            and item[4] != "unclassified_embedded_data"
         ]
         if other_sections:
             other_table = QTableWidget(0, 4)
