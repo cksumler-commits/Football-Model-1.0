@@ -337,6 +337,31 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(result["provider_family"], "unknown")
         self.assertEqual(result["confidence"], 0.0)
 
+    def test_box_score_only_website_does_not_turn_stat_rows_into_plays(self):
+        html = """
+        <html><body>
+          <h2>Scoring Summary</h2>
+          <table><tr><th>Qtr</th><th>Time</th><th>Scoring Play</th><th>Score</th></tr>
+          <tr><td>1</td><td>02:11</td><td>TD Player 20 yd run</td><td>7-0</td></tr></table>
+          <h2>Team Statistics</h2>
+          <table><tr><th>Team</th><th>First Downs</th><th>Total Offense</th></tr>
+          <tr><td>UAPB</td><td>18</td><td>342</td></tr></table>
+          <h2>Defensive Statistics</h2>
+          <table><tr><th>#</th><th>Player</th><th>Solo</th><th>Ast</th><th>Tot</th></tr>
+          <tr><td>22</td><td>John Smith</td><td>4</td><td>2</td><td>6</td></tr></table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        self.assertEqual(len(report["records"]), 1)
+        self.assertEqual(report["records"][0]["record_kind"], "source_page_context")
+        self.assertEqual(
+            {section["section_type"] for section in report["source_sections"]},
+            {"scoring_summary", "team_statistics", "player_statistics"},
+        )
+        self.assertEqual(
+            report["extraction_mode"], "html_statistical_sections_without_pbp"
+        )
+
     def test_sidearm_style_compound_down_distance_and_heading_rows_are_parsed(self):
         html = """
         <html><head>
