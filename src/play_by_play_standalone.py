@@ -418,21 +418,37 @@ class PbpWorkbenchWidget(QWidget):
         return "\n".join(lines)
 
     def _participant_summary(self):
-        names = []
+        role_fields = {
+            "passer": "passer", "rusher": "ball_carrier",
+            "receiver": "receiver", "tackler": "tackler",
+            "interceptor": "interceptor", "kicker": "kicker",
+            "punter": "punter", "returner": "returner",
+            "player_name": "unspecified_source_identity",
+        }
+        rows = []
+        seen = set()
         for event in self.events:
             record = event.get("source_record") or {}
-            for key in ("player_name", "passer", "rusher", "receiver", "tackler",
-                        "interceptor", "kicker", "punter", "returner"):
-                value = record.get(key)
-                if value and str(value) not in names:
-                    names.append(str(value))
+            for source_field, role in role_fields.items():
+                value = record.get(source_field)
+                if not value:
+                    continue
+                names = value if isinstance(value, (list, tuple)) else [value]
+                for name in names:
+                    identity = (str(name), role, event.get("source_order"), source_field)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    rows.append(
+                        f"Play #{event.get('source_order')} | {str(name)} | {role} | source field: {source_field}"
+                    )
         return (
-            "PARTICIPANT EVIDENCE\n\n"
-            + (("\n".join(names)) if names else
+            "STRUCTURED PARTICIPANT EVIDENCE\\n\\n"
+            + ("\\n".join(rows) if rows else
                "No structured participant identity fields were supplied by this source.")
-            + "\n\nNames mentioned only in free text are not automatically assigned a role."
+            + "\\n\\nRole labels above come only from explicit source fields. "
+              "They are not roster identity matches, and names found only in free text are not assigned roles."
         )
-
     def _stat_summary(self):
         sections = []
         for record in self.records:
