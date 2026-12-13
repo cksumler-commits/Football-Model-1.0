@@ -10942,6 +10942,64 @@ def _apply_split_correction(
     return first_play_id
 
 
+def _append_reconciliation_review_history(
+    cur,
+    organization_id: int,
+    batch_id: int,
+    reconciliation_id: int,
+    source_record_id: int | None,
+    existing_play_id: int | None,
+    decision: str,
+    reviewer_user_id: int | None,
+    before_payload: Mapping[str, Any] | None,
+    after_payload: Mapping[str, Any] | None,
+):
+    """Append an immutable-in-practice review event to existing batch JSONB metadata.
+
+    This deliberately uses the existing batch metadata column so review history
+    survives without introducing a schema migration or overwriting source facts.
+    """
+    cur.execute(
+        """
+        UPDATE play_import_batches
+        SET source_metadata = jsonb_set(
+            COALESCE(source_metadata, '{}'::jsonb),
+            '{reconciliation_review_history}',
+            (
+                CASE
+                    WHEN jsonb_typeof(
+                        COALESCE(source_metadata->'reconciliation_review_history', '[]'::jsonb)
+                    ) = 'array'
+                    THEN COALESCE(source_metadata->'reconciliation_review_history', '[]'::jsonb)
+                    ELSE '[]'::jsonb
+                END
+                || jsonb_build_array(jsonb_build_object(
+                    'reconciliation_id', %s,
+                    'source_record_id', %s,
+                    'existing_play_id', %s,
+                    'decision', %s,
+                    'reviewer_user_id', %s,
+                    'reviewed_at', CURRENT_TIMESTAMP,
+                    'before_payload', %s::jsonb,
+                    'after_payload', %s::jsonb
+                ))
+            ),
+            TRUE
+        )
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            reconciliation_id, source_record_id, existing_play_id,
+            decision, reviewer_user_id,
+            json.dumps(before_payload or {}, default=str),
+            json.dumps(after_payload or {}, default=str),
+            batch_id, organization_id,
+        ),
+    )
+    if cur.rowcount != 1:
+        raise ValueError("The import batch could not retain reconciliation review history.")
+
+
 def apply_reconciliation_decision(
     connection_factory,
     organization_id: int,
@@ -11059,13 +11117,18 @@ def apply_reconciliation_decision(
                         """,
                         (batch_id, organization_id),
                     )
+                    _append_reconciliation_review_history(
+                        cur, organization_id, batch_id, reconciliation_id,
+                        source_record_id, existing_play_id, "rejected",
+                        reviewer_user_id, proposed_payload, {},
+                    )
                     _mark_source_document_preserved_if_batch_reviewed(
                         cur, organization_id, batch_id
                     )
                     return None
 
                 if proposed_action == "split" and decision == "corrected":
-                    return _apply_split_correction(
+                    play_id = _apply_split_correction(
                         connection,
                         cur,
                         organization_id,
@@ -11080,6 +11143,13 @@ def apply_reconciliation_decision(
                         overwrite_existing,
                         apply_participants,
                     )
+                    _append_reconciliation_review_history(
+                        cur, organization_id, batch_id, reconciliation_id,
+                        source_record_id, existing_play_id, "corrected",
+                        reviewer_user_id, proposed_payload,
+                        {"events": corrected_event} if isinstance(corrected_event, list) else corrected_event,
+                    )
+                    return play_id
 
                 event = dict(corrected_event) if decision == "corrected" else (
                     normalized_payload or proposed_payload or {}
@@ -11242,6 +11312,13 @@ def apply_reconciliation_decision(
                         reconciliation_id, organization_id,
                     ),
                 )
+                if current_decision == "pending":
+                    _append_reconciliation_review_history(
+                        cur, organization_id, batch_id, reconciliation_id,
+                        source_record_id, existing_play_id,
+                        "corrected" if decision == "corrected" else "accepted",
+                        reviewer_user_id, proposed_payload, event,
+                    )
                 if source_record_id is not None:
                     cur.execute(
                         """
