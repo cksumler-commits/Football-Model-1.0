@@ -2202,11 +2202,13 @@ class PbpWorkbenchWidget(QWidget):
             "schema_version": document.get("schema_version"),
             "source_kind": document.get("source_kind"),
             "teams": deepcopy(document.get("teams") or []),
+            "team_attributions": deepcopy(document.get("team_attributions") or []),
             "player_identities": deepcopy(document.get("player_identities") or []),
             "drive_context": deepcopy(document.get("drive_context") or []),
             "coverage": deepcopy(document.get("coverage") or {}),
             "fact_count": len(document.get("facts") or []),
             "section_count": len(document.get("sections") or []),
+            "table_inventory_count": len(document.get("table_inventory") or []),
         }
         return metadata
     def _system_preview_payload(self):
