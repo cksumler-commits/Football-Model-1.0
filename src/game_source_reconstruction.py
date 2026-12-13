@@ -833,6 +833,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         ),
         "mapped": sum(1 for fact in facts if fact.get("mapping_status") in {"mapped", "accepted"}),
         "unresolved": sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") == "unresolved"
+            or fact.get("mapping_status") == "unresolved"
+        ) + sum(
             1 for identity in identities.values()
             if identity.get("status") in {
                 "unmatched", "ambiguous", "identity_context_conflict",
@@ -849,6 +853,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "unsupported": sum(
             1 for table in table_inventory
             if table.get("coverage_status") == "unsupported"
+        ) + sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") == "unsupported"
+            or fact.get("mapping_status") == "unsupported"
         ),
         "excluded": sum(
             1 for fact in facts
