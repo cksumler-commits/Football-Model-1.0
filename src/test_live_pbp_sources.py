@@ -80,6 +80,20 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertIn("scoring_summary", section_types)
         self.assertIn("team_statistics", section_types)
         self.assertIn("player_statistics", section_types)
+        coverage = records[0].get("source_coverage") or {}
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 120)
+        quarters = {
+            normalize_event(record, source_order=index).quarter
+            for index, record in enumerate(records, start=1)
+            if record.get("record_kind") != "source_page_context"
+        }
+        self.assertTrue({1, 2, 3, 4}.issubset(quarters))
+        drive_rows = sum(
+            len(section.get("rows") or [])
+            for section in sections
+            if section.get("section_type") == "drive_summary"
+        )
+        self.assertGreaterEqual(drive_rows, 20)
         descriptions = " ".join(
             str(record.get("description") or record.get("source_text") or "")
             for record in records
