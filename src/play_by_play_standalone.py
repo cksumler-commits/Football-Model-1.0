@@ -2029,8 +2029,15 @@ class PbpWorkbenchWidget(QWidget):
         )
         pbp_rows = coverage.get("pbp_rows_extracted", len(self.events))
         field_audit = _build_source_field_audit(self.records)
+        sequence_non_play_indices = [
+            index for index, record in enumerate(self.records)
+            if record.get("record_kind") in {
+                "source_page_context", "source_stat_row", "source_section_context",
+            }
+        ]
         sequence_plan = build_reconciliation_plan(
-            normalize_import_event_records(self.records), []
+            normalize_import_event_records(self.records), [],
+            non_play_source_indices=sequence_non_play_indices,
         )
         sequence_anomalies = sequence_plan.get("sequence_anomalies") or []
         lines = [
