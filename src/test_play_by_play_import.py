@@ -59,6 +59,7 @@ from play_by_play_import import (
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
+from game_source_reconstruction import build_game_source_document
 from play_by_play_standalone import (
     _aggregate_football_signals,
     _reconstruct_explicit_possession_drives,
@@ -824,6 +825,77 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(
             sections[0]["source_locator"]["kind"], "pdf_text_layout"
         )
+
+    def test_website_and_pdf_adapters_share_reconstruction_contract(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest("PyMuPDF is not installed")
+
+        html = """
+        <html><body>
+          <h2>Rushing Statistics</h2>
+          <table id="rushing">
+            <tr><th>Player</th><th>Att</th><th>Yds</th><th>TD</th></tr>
+            <tr><td>John Smith</td><td>12</td><td>85</td><td>1</td></tr>
+          </table>
+        </body></html>
+        """
+        website_records = parse_website_html(html, source_url="https://school.example/game")
+        self.assertTrue(website_records)
+        website_document = build_game_source_document(
+            website_records, [], source_kind="website"
+        )
+
+        pdf = fitz.open()
+        page = pdf.new_page()
+        page.insert_text((50, 90), "Rushing Statistics")
+        x_positions = (50, 190, 270, 350, 430)
+        y_positions = (120, 150, 180)
+        for x in x_positions:
+            page.draw_line((x, y_positions[0]), (x, y_positions[-1]))
+        for y in y_positions:
+            page.draw_line((x_positions[0], y), (x_positions[-1], y))
+        cells = [
+            ("Player", "Att", "Yds", "TD"),
+            ("John Smith", "12", "85", "1"),
+        ]
+        for row_index, row in enumerate(cells):
+            for column_index, value in enumerate(row):
+                page.insert_text(
+                    (x_positions[column_index] + 5, y_positions[row_index] + 20),
+                    value,
+                )
+        pdf_bytes = pdf.tobytes()
+        pdf.close()
+
+        pdf_records = parse_pdf_bytes(pdf_bytes)
+        self.assertTrue(pdf_records)
+        pdf_document = build_game_source_document(pdf_records, [], source_kind="pdf")
+
+        def semantic_sections(document):
+            return [
+                {
+                    "section_type": section["section_type"],
+                    "stat_group": section.get("stat_group"),
+                    "headers": section["headers"],
+                    "rows": [
+                        [cell["source_value"] for cell in row["values"]]
+                        for row in section["rows"]
+                    ],
+                }
+                for section in document["sections"]
+                if section["section_type"] == "player_statistics"
+            ]
+
+        website_sections = semantic_sections(website_document)
+        pdf_sections = semantic_sections(pdf_document)
+        self.assertTrue(website_sections)
+        self.assertTrue(pdf_sections)
+        self.assertEqual(website_sections[0]["section_type"], pdf_sections[0]["section_type"])
+        self.assertEqual(website_sections[0]["stat_group"], pdf_sections[0]["stat_group"])
+        self.assertEqual(website_sections[0]["headers"], pdf_sections[0]["headers"])
+        self.assertEqual(website_sections[0]["rows"], pdf_sections[0]["rows"])
 
     def test_pdf_bytes_pipeline_attaches_extracted_gamebook_stat_rows(self):
         import fitz
