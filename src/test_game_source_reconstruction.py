@@ -652,7 +652,7 @@ class GameSourceReconstructionTests(unittest.TestCase):
         identity = document["player_identities"][0]
         self.assertEqual(identity["candidate_player_ids"], [101])
         self.assertEqual(identity["selected_player_id"], 101)
-        self.assertEqual(identity["status"], "matched")
+        self.assertEqual(identity["status"], "matched_team_unresolved")
         self.assertEqual(identity["confidence_basis"], "initial_abbreviation_only")
         self.assertLess(identity["confidence"], 0.88)
 
