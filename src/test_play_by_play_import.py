@@ -2285,6 +2285,81 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ["Special event notes"],
         )
 
+    def test_website_coverage_separates_table_recognition_from_visible_pbp_extraction(self):
+        # A source may expose many recognized statistical tables while its
+        # chronological PBP lives in ordinary page elements rather than a table.
+        tables = "".join(
+            f'<table id="player-stats-{index}">'
+            '<tr><th>Player</th><th>ATT</th><th>YDS</th></tr>'
+            f'<tr><td>Player {index}</td><td>4</td><td>22</td></tr>'
+            '</table>'
+            for index in range(30)
+        )
+        html = (
+            "<html><body>"
+            + tables
+            + "<h2>Play By Play</h2>"
+            + "<div>1st and 10 at UAP25 (15:00) - Player One rush for 4 yards.</div>"
+            + "<div>2nd and 6 at UAP29 (14:22) - Player Two pass complete for 8 yards.</div>"
+            + "</body></html>"
+        )
+        report = parse_website_html_with_report(html)
+
+        self.assertEqual(report["tables_discovered"], 30)
+        self.assertEqual(report["tables_recognized"], 30)
+        self.assertEqual(report["pbp_tables_recognized"], 0)
+        self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
+        self.assertEqual(report["table_coverage"]["tables_discovered"], 30)
+        self.assertEqual(report["table_coverage"]["tables_structurally_recognized"], 30)
+        self.assertEqual(report["table_coverage"]["tables_classified"], 30)
+        self.assertEqual(report["table_coverage"]["pbp_tables_identified"], 0)
+        self.assertEqual(report["table_coverage"]["tables_unclassified"], 0)
+        self.assertGreaterEqual(
+            report["pbp_extraction_sources"]["visible_text"], 2
+        )
+        self.assertEqual(report["pbp_extraction_sources"]["html_table"], 0)
+        self.assertTrue(all(
+            record.get("source_extraction_method") == "visible_text"
+            for record in report["records"]
+        ))
+
+    def test_website_table_inventory_exposes_each_processing_stage(self):
+        html = """
+        <html><body>
+          <table id="pbp">
+            <thead>
+              <tr><th>Qtr</th><th>Time</th><th>Down</th>
+                  <th>Distance</th><th>Play</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>12:00</td><td>1</td><td>10</td>
+                  <td>Quarterback rush for 4 yards</td></tr>
+            </tbody>
+          </table>
+          <table id="unknown">
+            <tr><td>Special notes</td></tr>
+            <tr><td>Unmapped source detail</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        inventory = {
+            item["source_table_id"]: item
+            for item in report["table_inventory"]
+        }
+
+        self.assertEqual(inventory["pbp"]["structural_status"], "header_detected")
+        self.assertEqual(inventory["pbp"]["classification_status"], "classified")
+        self.assertEqual(inventory["pbp"]["extraction_status"], "play_rows_extracted")
+        self.assertEqual(inventory["pbp"]["extracted_record_count"], 1)
+        self.assertEqual(inventory["pbp"]["interpretation_status"], "not_evaluated")
+        self.assertEqual(inventory["unknown"]["classification_status"], "unclassified")
+        self.assertEqual(
+            inventory["unknown"]["extraction_status"],
+            "not_structured_extracted",
+        )
+        self.assertEqual(report["pbp_extraction_sources"]["html_table"], 1)
+
     def test_website_pbp_header_search_uses_thead_beyond_first_fifteen_rows(self):
         note_rows = "".join(
             f"<tr><td>Source note {index}</td></tr>" for index in range(16)
