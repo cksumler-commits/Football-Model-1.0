@@ -1984,6 +1984,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(report["provider"]["provider_family"], "sidearm")
         self.assertEqual(report["extraction_mode"], "html_visible_pbp_with_structured_sections")
+        self.assertTrue(report["page_section_identified"])
+        self.assertEqual(
+            report["page_section_boundary_status"],
+            "start_heading_identified_end_unbounded",
+        )
+        self.assertFalse(report["page_section_coverage_complete"])
         self.assertEqual(report["non_play_sections_extracted"], 1)
         self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
         self.assertTrue(any(
@@ -2029,6 +2035,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(report["provider"]["provider_family"], "sidearm")
         self.assertEqual(report["extraction_mode"], "html_visible_pbp_sequence_fallback")
+        self.assertFalse(report["page_section_identified"])
+        self.assertEqual(
+            report["page_section_boundary_status"],
+            "sequence_start_inferred_end_unbounded",
+        )
         self.assertFalse(report["page_section_coverage_complete"])
         self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
         descriptions = [record.get("description", "") for record in report["records"]]
