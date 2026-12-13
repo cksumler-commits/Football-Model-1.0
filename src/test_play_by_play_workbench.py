@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 import play_by_play_standalone as standalone
 from play_by_play_core import normalize_event
+from play_by_play_import import _build_source_field_evidence
 from play_by_play_standalone import PbpWorkbenchWidget
 from play_by_play_import_dialog import PlayByPlayImportDialog
 
@@ -139,31 +140,53 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             self.assertFalse(dialog.workbench.import_button.isEnabled())
             stage_preview.assert_not_called()
 
-            original_source_record = {
+            context_record = {
+                "record_kind": "source_page_context",
+                "source_sections": [{"section_type": "game_metadata", "headers": ["Venue"]}],
+                "source_note": "preserve this context",
+            }
+            first_source_record = {
                 "record_kind": "event",
                 "description": "Smith rushes left for 5 yards",
                 "quarter": 1,
                 "distance": 10,
             }
+            second_source_record = {
+                "record_kind": "event",
+                "description": "Jones rushes right for 9 yards",
+                "quarter": 1,
+                "distance": 4,
+                "yards_gained": 9,
+            }
             dialog.workbench._load_preview(
                 "clipboard",
                 "sample source",
-                [original_source_record],
+                [context_record, first_source_record, second_source_record],
             )
             self.assertTrue(dialog.workbench.import_button.isEnabled())
+            self.assertEqual(
+                [event["source_order"] for event in dialog.workbench.events],
+                [2, 3],
+            )
             stage_preview.assert_not_called()
 
-            # A coach correction remains preview-only until the explicit handoff.
-            event = dialog.workbench.events[0]
-            dialog.workbench.selected_play = event
-            for field, editor in dialog.workbench.review_fields.items():
-                value = event.get(field)
-                editor.setText("" if value is None else str(value))
-            dialog.workbench.review_event_type.setCurrentText(event["event_type"])
-            dialog.workbench.review_fields["distance"].setText("7")
-            dialog.workbench._apply_play_review()
-            self.assertEqual(event["distance"], 7)
-            self.assertEqual(original_source_record["distance"], 10)
+            # Corrections to separate events remain preview-only until handoff.
+            first_event, second_event = dialog.workbench.events
+            for event, field, corrected_value in (
+                (first_event, "distance", "7"),
+                (second_event, "yards_gained", "11"),
+            ):
+                dialog.workbench.selected_play = event
+                for review_field, editor in dialog.workbench.review_fields.items():
+                    value = event.get(review_field)
+                    editor.setText("" if value is None else str(value))
+                dialog.workbench.review_event_type.setCurrentText(event["event_type"])
+                dialog.workbench.review_fields[field].setText(corrected_value)
+                dialog.workbench._apply_play_review()
+            self.assertEqual(first_event["distance"], 7)
+            self.assertEqual(second_event["yards_gained"], 11)
+            self.assertEqual(first_source_record["distance"], 10)
+            self.assertEqual(second_source_record["yards_gained"], 9)
             stage_preview.assert_not_called()
 
             dialog.workbench._source_document_content = "raw clipboard evidence"
@@ -175,14 +198,30 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             payload = stage_preview.call_args.args[3]
             self.assertFalse(payload["database_writes"])
             self.assertEqual(payload["source_document_content"], "raw clipboard evidence")
-            self.assertEqual(payload["source_record_count"], 1)
-            self.assertEqual(len(payload["reviewed_source_records"]), 1)
-            reviewed_record = payload["reviewed_source_records"][0]
-            self.assertEqual(reviewed_record["distance"], 7)
-            self.assertEqual(reviewed_record["preview_review_changes"][-1]["distance"], {
+            self.assertEqual(payload["source_record_count"], 3)
+            reviewed_records = payload["reviewed_source_records"]
+            self.assertEqual(len(reviewed_records), 3)
+            self.assertEqual(reviewed_records[0]["source_note"], "preserve this context")
+            self.assertNotIn("preview_review_changes", reviewed_records[0])
+            self.assertEqual(reviewed_records[1]["distance"], 7)
+            self.assertEqual(reviewed_records[1]["preview_review_changes"][-1]["distance"], {
                 "before": 10, "after": 7,
             })
-            self.assertEqual(original_source_record["distance"], 10)
+            self.assertEqual(reviewed_records[2]["yards_gained"], 11)
+            self.assertEqual(reviewed_records[2]["preview_review_changes"][-1]["yards_gained"], {
+                "before": 9, "after": 11,
+            })
+            self.assertEqual(context_record["source_note"], "preserve this context")
+            self.assertEqual(first_source_record["distance"], 10)
+            self.assertEqual(second_source_record["yards_gained"], 9)
+
+    def test_source_field_evidence_counts_all_values_but_bounds_unique_samples(self):
+        rows = [[str(index % 15)] for index in range(20)]
+        evidence = _build_source_field_evidence(["Down"], rows)
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["observed_value_count"], 20)
+        self.assertEqual(evidence[0]["sampled_value_count"], 12)
+        self.assertEqual(evidence[0]["sample_values"], [str(index) for index in range(12)])
 
     def test_source_field_audit_accounts_for_mapped_unmapped_and_unknown_columns(self):
         records = [{
