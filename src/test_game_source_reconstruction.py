@@ -220,6 +220,25 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["drive_context"][0]["possession_team_name"], "UAB")
 
 
+    def test_source_field_confidence_extraction_mapping_and_review_are_separate(self):
+        document = build_game_source_document([{
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "headers": ["Kickoff"],
+                "rows": [{"values": ["6:00 PM"]}],
+            }],
+        }], [])
+        fact = document["facts"][0]
+        self.assertEqual(fact["status"], "source_reported")
+        self.assertEqual(fact["confidence"], 1.0)
+        self.assertEqual(fact["extraction_status"], "extracted")
+        self.assertEqual(fact["interpretation_status"], "not_interpreted")
+        self.assertEqual(fact["mapping_status"], "not_evaluated")
+        self.assertEqual(fact["review_status"], "not_reviewed")
+        row_value = document["sections"][0]["rows"][0]["values"][0]
+        self.assertEqual(row_value["evidence_ref"], fact["evidence_ref"])
+        self.assertEqual(row_value["review_status"], "not_reviewed")
+
     def test_field_evidence_has_distinct_column_locators_and_source_metadata(self):
         records = [{
             "source_sections": [{
