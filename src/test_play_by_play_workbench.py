@@ -770,6 +770,69 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         finally:
             standalone.parse_source = original
 
+    def test_website_url_input_reaches_parser(self):
+        observed = {}
+        original = standalone.parse_source
+
+        def fake_parse_source(kind, **kwargs):
+            observed["kind"] = kind
+            observed["url"] = kwargs.get("url")
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 4 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(0)
+            self.widget.source_input.setText("https://example.test/football/boxscore")
+            self.assertFalse(self.widget.source_input.isHidden())
+            self.assertTrue(self.widget.clipboard_input.isHidden())
+            self.widget._extract()
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertEqual(observed["kind"], "website")
+            self.assertEqual(observed["url"], "https://example.test/football/boxscore")
+            self.assertEqual(len(self.widget.events), 1)
+        finally:
+            standalone.parse_source = original
+
+    def test_pdf_file_selection_reaches_parser_and_preserves_original_bytes(self):
+        observed = {}
+        original = standalone.parse_source
+        pdf_path = "synthetic-gamebook.pdf"
+        pdf_bytes = b"%PDF-1.7\\nsynthetic gamebook evidence"
+
+        def fake_parse_source(kind, **kwargs):
+            observed["kind"] = kind
+            observed["pdf_path"] = kwargs.get("pdf_path")
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 4 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(2)
+            self.widget.source_path = pdf_path
+            with mock.patch.object(standalone.Path, "read_bytes", return_value=pdf_bytes):
+                self.widget._extract()
+                deadline = time.monotonic() + 5
+                while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                self.app.processEvents()
+            self.assertEqual(observed["kind"], "pdf")
+            self.assertEqual(observed["pdf_path"], pdf_path)
+            self.assertEqual(self.widget._source_document_content, pdf_bytes)
+        finally:
+            standalone.parse_source = original
+
     def test_extract_runs_parser_off_the_ui_thread(self):
         main_thread = threading.current_thread()
         observed = {}
