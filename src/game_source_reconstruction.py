@@ -245,13 +245,13 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # phrases from descriptions; the possession team is not assigned to
     # defenders, returners, or other actors without explicit evidence.
     role_patterns = (
-        ("receiver", r"\bpass(?:ed)?(?:\s+complete)?\s+to\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("tackler", r"\btackled\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("interceptor", r"\bintercepted\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("sack_player", r"\bsacked\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("returner", r"\breturned\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("kicker", r"\b(?:kickoff|field goal|extra point)\s+(?:by|from)\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("punter", r"\bpunt(?:ed)?\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("receiver", r"\bpass(?:ed)?(?:[ ]+complete)?[ ]+to[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("tackler", r"\btackled[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("interceptor", r"\bintercepted[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("sack_player", r"\bsacked[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("returner", r"\breturned[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("kicker", r"\b(?:kickoff|field goal|extra point)[ ]+(?:by|from)[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("punter", r"\bpunt(?:ed)?[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
     )
     for event in events or []:
         source = event.get("source_record") or {}
