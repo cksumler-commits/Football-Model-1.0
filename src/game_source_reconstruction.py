@@ -184,6 +184,50 @@ def _player_name_keys(participant):
     return variants
 
 
+def _player_name_match_method(name, participant):
+    key = _norm(name)
+    first = participant.get("first_name")
+    middle = participant.get("middle_name")
+    last = participant.get("last_name")
+    suffix = participant.get("suffix")
+    exact_names = [
+        participant.get("full_name"),
+        " ".join(filter(None, (first, last))),
+        " ".join(filter(None, (first, middle, last))),
+        " ".join(filter(None, (first, last, suffix))),
+        " ".join(filter(None, (first, middle, last, suffix))),
+    ]
+    if key and key in {_norm(value) for value in exact_names if value}:
+        return "exact_name"
+
+    preferred = [
+        participant.get("preferred_name"),
+        participant.get("display_name"),
+    ]
+    if key and key in {_norm(value) for value in preferred if value}:
+        return "preferred_name"
+
+    aliases = participant.get("aliases") or participant.get("name_aliases") or []
+    if isinstance(aliases, (str, dict)):
+        aliases = [aliases]
+    alias_keys = set()
+    for alias in aliases:
+        if isinstance(alias, dict):
+            alias = alias.get("name") or alias.get("alias") or alias.get("value")
+        if alias:
+            alias_keys.add(_norm(alias))
+    if key and key in alias_keys:
+        return "verified_alias"
+
+    initials = {
+        _norm(f"{str(first).strip()[:1]}. {last}"),
+        _norm(f"{str(first).strip()[:1]} {last}"),
+    } if first and last else set()
+    if key and key in initials:
+        return "initial_abbreviation"
+    return "normalized_name_variant"
+
+
 def _match_player(name, participants, team_matches=None, jersey_number=None):
     """Return name candidates, narrowed only by corroborating jersey/team evidence."""
     key = _norm(name)
@@ -539,6 +583,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "source_name": name, "candidate_player_ids": [], "candidate_names": [],
             "candidate_team_ids": [], "candidate_teams": [],
             "roster_team_ids": [], "roster_teams": [], "roles": [],
+            "name_match_methods": [],
             "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
             "confidence_basis": "no_corresponding_roster_identity",
@@ -565,6 +610,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             if pname not in item["candidate_names"]:
                 item["candidate_names"].append(pname)
         for player in matched:
+            match_method = _player_name_match_method(name, player)
+            if match_method not in item["name_match_methods"]:
+                item["name_match_methods"].append(match_method)
             pid = player.get("player_id", player.get("id"))
             if pid is not None and pid not in item["candidate_player_ids"]:
                 item["candidate_player_ids"].append(pid)
@@ -622,13 +670,36 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             item["status"] = "matched" if team_count else "matched_team_unresolved"
             has_jersey = bool(item["jersey_numbers"])
             has_team = bool(item["candidate_team_ids"])
-            item["confidence"] = 0.98 if has_jersey and has_team else (
-                0.94 if has_jersey or has_team else 0.88
+            methods = set(item.get("name_match_methods") or [])
+            name_method = next((
+                method for method in (
+                    "exact_name", "preferred_name", "verified_alias",
+                    "normalized_name_variant", "initial_abbreviation",
+                )
+                if method in methods
+            ), "normalized_name_variant")
+            base_confidence = {
+                "exact_name": 0.88,
+                "preferred_name": 0.86,
+                "verified_alias": 0.86,
+                "normalized_name_variant": 0.82,
+                "initial_abbreviation": 0.78,
+            }[name_method]
+            context_boost = 0.10 if has_jersey and has_team else (
+                0.06 if has_jersey or has_team else 0.0
             )
+            item["confidence"] = min(0.98, base_confidence + context_boost)
+            confidence_label = {
+                "exact_name": "exact_name",
+                "preferred_name": "preferred_name",
+                "verified_alias": "verified_alias",
+                "normalized_name_variant": "normalized_name_variant",
+                "initial_abbreviation": "initial_abbreviation",
+            }[name_method]
             item["confidence_basis"] = (
-                "exact_name_plus_jersey_and_team" if has_jersey and has_team
-                else "exact_name_plus_jersey_or_team" if has_jersey or has_team
-                else "exact_name_only"
+                f"{confidence_label}_plus_jersey_and_team" if has_jersey and has_team
+                else f"{confidence_label}_plus_jersey_or_team" if has_jersey or has_team
+                else f"{confidence_label}_only"
             )
             item["team_assignment_status"] = "source_team_candidate" if team_count else "unresolved"
         elif team_count == 1:
