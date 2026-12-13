@@ -512,7 +512,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             })
         extraction_warnings.extend(record.get("extraction_warnings") or [])
         coverage_data = record.get("source_coverage") or {}
-        extraction_warnings.extend(coverage_data.get("warnings") or [])
+        extraction_warnings.extend(
+            coverage_data.get("extraction_warnings")
+            or coverage_data.get("warnings") or []
+        )
         for page in coverage_data.get("pages") or []:
             page_value = page.get("page_number", page.get("page")) if isinstance(page, dict) else page
             if page_value is not None:
