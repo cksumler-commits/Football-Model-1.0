@@ -2344,10 +2344,38 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
         if header_index is None or best_score < 2:
             continue
 
-        headers = normalized[header_index]
-        values_rows = normalized[header_index + 1:]
-        if not values_rows:
+        raw_headers = normalized[header_index]
+        raw_values_rows = normalized[header_index + 1:]
+        if not raw_values_rows:
             continue
+
+        # PDF table detection can create spacer columns between real columns
+        # when text is positioned near grid boundaries. Keep named columns
+        # aligned with the shared website contract, but never discard data
+        # found under an empty header: retain those cells as explicit
+        # unresolved source evidence on each row.
+        named_column_indexes = [
+            index for index, value in enumerate(raw_headers) if _clean(value)
+        ]
+        if len(named_column_indexes) < 2:
+            continue
+        headers = [raw_headers[index] for index in named_column_indexes]
+        unmapped_column_indexes = [
+            index for index, value in enumerate(raw_headers) if not _clean(value)
+        ]
+        values_rows = [
+            [row[index] if index < len(row) else "" for index in named_column_indexes]
+            for row in raw_values_rows
+        ]
+        unmapped_cells_by_row = [
+            [
+                {"source_column_index": index,
+                 "source_value": row[index][:500]}
+                for index in unmapped_column_indexes
+                if index < len(row) and row[index]
+            ]
+            for row in raw_values_rows
+        ]
         stat_group = (
             _classify_website_stat_group(heading, "", headers)
             or _classify_website_stat_group(page_text[:500], "", headers)
@@ -2394,6 +2422,7 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                         for column, value in enumerate(values)
                         if column < len(headers) and _clean(headers[column]) and value
                     },
+                    "source_unmapped_cells": unmapped_cells_by_row[row_index - 1],
                 }
                 for row_index, values in enumerate(values_rows, start=1)
             ],
