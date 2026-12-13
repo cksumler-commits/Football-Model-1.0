@@ -3538,15 +3538,24 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         # player's assigned team is the same team that already has possession.
         # This is the exact side-of-ball/team mismatch risk: the role says
         # defense, but the identity belongs to the current offense.
-        resolve_existing_player_candidate(
-            get_connection,
-            organization_id,
-            candidate_id,
-            player_id,
-            home_team_id,
-        )
         with get_connection() as connection:
             with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET team_id = %s
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (home_team_id, organization_id, candidate_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET team_id = %s
+                    WHERE organization_id = %s AND participant_candidate_id = %s
+                    """,
+                    (home_team_id, organization_id, candidate_id),
+                )
                 cursor.execute(
                     """
                     UPDATE play_actions
