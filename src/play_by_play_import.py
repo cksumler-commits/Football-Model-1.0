@@ -3475,7 +3475,23 @@ def _aggregate_website_source_coverage(
             "capture_modes": modes,
             "tables_discovered": max(count(item, "tables_discovered") for item in captures),
             "tables_recognized": max(count(item, "tables_recognized") for item in captures),
+            "tables_structurally_recognized": max(
+                count(item, "tables_structurally_recognized") for item in captures
+            ),
+            "tables_classified": max(count(item, "tables_classified") for item in captures),
             "pbp_tables_recognized": max(count(item, "pbp_tables_recognized") for item in captures),
+            "pbp_extraction_sources": {
+                method: max(
+                    count(item.get("pbp_extraction_sources") or {}, method)
+                    for item in captures
+                )
+                for method in ("html_table", "embedded_json", "visible_text", "other")
+            },
+            "table_coverage": next(
+                (dict(item.get("table_coverage") or {}) for item in captures
+                 if item.get("table_coverage")),
+                {},
+            ),
             "non_play_sections_extracted": max(
                 count(item, "non_play_sections_extracted") for item in captures
             ),
@@ -3505,6 +3521,17 @@ def _aggregate_website_source_coverage(
         "tables_discovered": sum(item["tables_discovered"] for item in source_documents),
         "tables_recognized": sum(item["tables_recognized"] for item in source_documents),
         "pbp_tables_recognized": sum(item["pbp_tables_recognized"] for item in source_documents),
+        "tables_structurally_recognized": sum(
+            item["tables_structurally_recognized"] for item in source_documents
+        ),
+        "tables_classified": sum(item["tables_classified"] for item in source_documents),
+        "pbp_extraction_sources": {
+            method: sum(
+                (item.get("pbp_extraction_sources") or {}).get(method, 0)
+                for item in source_documents
+            )
+            for method in ("html_table", "embedded_json", "visible_text", "other")
+        },
         "pbp_rows_extracted": sum(
             1 for record in merged_records
             if record.get("record_kind") != "source_page_context"
