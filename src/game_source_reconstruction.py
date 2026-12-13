@@ -844,7 +844,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         )
         matching_events = [
             event for event in events
-            if (
+            if table_index is not None
+            and (
                 event.get("source_table_index") == table_index
                 or (event.get("source_record") or {}).get("source_table_index") == table_index
             )
@@ -852,7 +853,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         ]
         matching_source_records = [
             source_record for source_record in records
-            if source_record.get("source_table_index") == table_index
+            if table_index is not None
+            and source_record.get("source_table_index") == table_index
             and source_record.get("record_kind") != "source_page_context"
         ]
         matching_sections = [
@@ -885,7 +887,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             )
         ]
         matching_extracted_rows = (
-            len(matching_events) + len(matching_source_records)
+            max(len(matching_events), len(matching_source_records))
             if table.get("section_type") == "play_by_play"
             else sum(len(section.get("rows") or []) for section in matching_sections)
         )
