@@ -4432,6 +4432,7 @@ class PbpStorageMaintenanceTests(unittest.TestCase):
             ("play_actions", 100, "/db"),
         ]
         connection = MagicMock()
+        connection.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         connection_factory = MagicMock(return_value=connection)
 
