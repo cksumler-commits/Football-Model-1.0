@@ -517,6 +517,34 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             page_value = page.get("page_number", page.get("page")) if isinstance(page, dict) else page
             if page_value is not None:
                 discovered_pages.add(str(page_value))
+        page_count = coverage_data.get("page_count") or record.get("source_document_page_count")
+        if isinstance(page_count, int) and page_count > 0:
+            discovered_pages.update(str(page_number) for page_number in range(1, page_count + 1))
+    known_table_keys = {
+        (item.get("record_index"), item.get("source_table_index"))
+        for item in table_inventory
+    }
+    for section in sections:
+        page_value = section.get("source_page")
+        if page_value is not None:
+            discovered_pages.add(str(page_value))
+        table_index = section.get("source_table_index")
+        if table_index is None:
+            continue
+        key = (section.get("record_index"), table_index)
+        if key in known_table_keys:
+            continue
+        known_table_keys.add(key)
+        table_inventory.append({
+            "record_index": section.get("record_index"),
+            "source_table_index": table_index,
+            "source_page": page_value,
+            "source_table_id": section.get("source_table_id"),
+            "title": section.get("source_table_heading") or section.get("source_table_caption") or section.get("title"),
+            "section_type": section.get("section_type") or "unknown",
+            "headers": list(section.get("headers") or []),
+            "recognized": (section.get("section_type") or "unknown") != "unknown",
+        })
     recognized_tables = sum(1 for table in table_inventory if table["recognized"])
     # Preserve explicit team attribution dimensions independently. Do not
     # derive offense/defense/return/credited teams from possession or play type.
