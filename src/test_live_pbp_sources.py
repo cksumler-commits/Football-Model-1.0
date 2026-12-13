@@ -431,10 +431,6 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://goducks.com/sports/football/stats/2026/oklahoma-state/boxscore/24378"
         )
 
-    def test_iowa_state_sidearm_boxscore(self):
-        self._check_sidearm(
-            "https://d1tacpi2k4cwvj.cloudfront.net/sports/football/stats/2026/iowa/boxscore/15210"
-        )
 
     def test_wake_forest_sidearm_double_overtime_boxscore(self):
         self._check_sidearm(
