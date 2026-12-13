@@ -288,6 +288,37 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(document["table_inventory"][0]["section_type"], "unknown")
         self.assertEqual(coverage["source_fact_count"], 1)
 
+    def test_explicit_team_attribution_dimensions_remain_separate(self):
+        records = [{
+            "record_kind": "event",
+            "source_order": 8,
+            "home_team": "UAB",
+            "away_team": "Florida A&M",
+            "possession_team_name": "UAB",
+            "defensive_team": "Florida A&M",
+            "credited_team": "Florida A&M",
+            "penalty_responsible_team": "UAB",
+            "return_team": "Florida A&M",
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        attributions = {
+            item["attribution_type"]: item
+            for item in document["team_attributions"]
+        }
+        self.assertEqual(attributions["home_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["away_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["possession_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["defensive_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["credited_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["penalty_responsible_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["return_team"]["candidate_team_ids"], [22])
+        self.assertNotEqual(
+            attributions["possession_team"]["attribution_type"],
+            attributions["defensive_team"]["attribution_type"],
+        )
+
     def test_optional_source_categories_are_not_required_for_valid_reconstruction(self):
         document = build_game_source_document([{
             "source_sections": [{
