@@ -709,6 +709,42 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("stat_intelligence", payload["source_intelligence_metadata"])
 
 
+    def test_multiline_clipboard_input_reaches_parser_and_preserves_original_text(self):
+        original_text = (
+            "Qtr | Time | Down | Distance | Play Description\\n"
+            "1 | 14:52 | 1 | 10 | Smith rushes left for 4 yards\\n"
+            "1 | 14:21 | 2 | 6 | Jones pass complete to Brown for 12 yards"
+        )
+        observed = {}
+        original = standalone.parse_source
+
+        def fake_parse_source(kind, **kwargs):
+            observed["kind"] = kind
+            observed["text"] = kwargs.get("text")
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 4 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(1)
+            self.widget.clipboard_input.setPlainText(original_text)
+            self.assertTrue(self.widget.clipboard_input.isVisible())
+            self.assertFalse(self.widget.source_input.isVisible())
+            self.widget._extract()
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertEqual(observed["kind"], "clipboard")
+            self.assertEqual(observed["text"], original_text)
+            self.assertEqual(self.widget._source_document_content, original_text)
+        finally:
+            standalone.parse_source = original
+
     def test_extract_runs_parser_off_the_ui_thread(self):
         main_thread = threading.current_thread()
         observed = {}
@@ -725,7 +761,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         standalone.parse_source = fake_parse_source
         try:
             self.widget.source_type.setCurrentIndex(1)
-            self.widget.source_input.setText("sample clipboard text")
+            self.widget.clipboard_input.setPlainText("sample clipboard text")
             self.widget._extract()
             self.assertFalse(self.widget.extract_button.isEnabled())
             deadline = time.monotonic() + 5
