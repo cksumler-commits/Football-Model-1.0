@@ -938,6 +938,11 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install Qt runtime libraries for the parser dependency graph
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1
+
       - name: Install PBP source parser dependencies
         run: |
           python -m pip install --upgrade pip
