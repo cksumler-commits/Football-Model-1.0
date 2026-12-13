@@ -5542,6 +5542,8 @@ def backfill_legacy_source_documents(
                     )
 
     for batch_id, organization_id, source_type in batches:
+        if callable(progress_callback):
+            progress_callback({**totals, "phase": "Starting batch; scanning legacy source evidence"}, batch_id)
         if callable(cancel_callback) and cancel_callback():
             totals["cancelled"] = True
             break
@@ -5644,6 +5646,8 @@ def backfill_legacy_source_documents(
                                     candidate_records.append({field: value})
                             last_source_record_id = candidate_id
 
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Reconstructing and validating source-document archive"}, batch_id)
                     if archive_context:
                         candidate_records.append(archive_context)
                     archive_content, archive_hash, archive_metadata = (
@@ -5675,6 +5679,8 @@ def backfill_legacy_source_documents(
                         )
                         continue
 
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Persisting and verifying source-document archive"}, batch_id)
                     source_document_id = None
                     if archive_content is not None and archive_hash is not None:
                         compressed = zlib.compress(archive_content, level=9)
@@ -5746,6 +5752,8 @@ def backfill_legacy_source_documents(
                         totals["original_bytes"] += len(archive_content)
                         totals["compressed_bytes"] += len(compressed)
 
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Compacting source records and reconciliation payloads"}, batch_id)
                     last_id = 0
                     while True:
                         cur.execute(
@@ -5860,6 +5868,8 @@ def backfill_legacy_source_documents(
                                 action_id, organization_id,
                             ),
                         )
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Finalizing batch metadata and preservation status"}, batch_id)
                     cur.execute(
                         """
                         UPDATE play_import_batches
