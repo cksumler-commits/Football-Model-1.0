@@ -879,24 +879,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             1 for fact in facts
             if fact.get("interpretation_status") == "unresolved"
             or fact.get("mapping_status") == "unresolved"
-        ) + sum(
-            1 for identity in identities.values()
-            if identity.get("status") in {
-                "unmatched", "ambiguous", "identity_context_conflict",
-                "team_identified_player_unmatched",
-            }
-        ) + sum(
-            1 for attribution in team_attributions
-            if attribution.get("status") == "source_reported"
-        ),
-        "discovered_not_extracted": sum(
-            1 for table in table_inventory
-            if table.get("coverage_status") == "discovered_not_extracted"
         ),
         "unsupported": sum(
-            1 for table in table_inventory
-            if table.get("coverage_status") == "unsupported"
-        ) + sum(
             1 for fact in facts
             if fact.get("interpretation_status") == "unsupported"
             or fact.get("mapping_status") == "unsupported"
@@ -906,7 +890,6 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             if fact.get("extraction_status") == "excluded"
             or fact.get("mapping_status") == "excluded"
         ),
-        "unavailable": len(unavailable_pages),
     }
     coverage = {
         "source_record_count": len(records),
@@ -927,6 +910,25 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "ambiguous_player_count": sum(1 for p in identities.values() if p["status"] == "ambiguous"),
         "unmatched_player_count": sum(1 for p in identities.values() if p["status"] in {"unmatched", "team_identified_player_unmatched"}),
         "coverage_statuses": fact_statuses,
+        "table_coverage_statuses": {
+            status: sum(1 for table in table_inventory if table.get("coverage_status") == status)
+            for status in {
+                "discovered_not_extracted", "extracted_not_interpreted", "unsupported"
+            }
+        },
+        "page_coverage_statuses": {
+            "unavailable": len(unavailable_pages),
+        },
+        "identity_coverage_statuses": {
+            "matched": sum(1 for item in identities.values() if item.get("status", "").startswith("matched")),
+            "ambiguous": sum(1 for item in identities.values() if item.get("status") == "ambiguous"),
+            "conflicting": sum(1 for item in identities.values() if item.get("status") == "identity_context_conflict"),
+            "unresolved": sum(1 for item in identities.values() if item.get("status") in {"unmatched", "team_identified_player_unmatched"}),
+        },
+        "team_attribution_coverage_statuses": {
+            "source_reported": len(team_attributions),
+            "unresolved": sum(1 for item in team_attributions if item.get("status") == "source_reported"),
+        },
         "coverage_statuses_not_assessable": [
             "not_present", "not_discovered",
         ],
@@ -1070,6 +1072,8 @@ def apply_source_intelligence_coverage(document, intelligence):
     inventory = document.get("table_inventory") or []
     statuses = document.setdefault("coverage", {}).setdefault("coverage_statuses", {})
     statuses.update({
+        "source_reported": sum(1 for fact in facts if fact.get("status") == "source_reported"),
+        "extracted": sum(1 for fact in facts if fact.get("extraction_status") == "extracted"),
         "extracted_not_interpreted": sum(
             1 for fact in facts
             if fact.get("extraction_status") == "extracted"
@@ -1090,20 +1094,8 @@ def apply_source_intelligence_coverage(document, intelligence):
             1 for fact in facts
             if fact.get("interpretation_status") == "unresolved"
             or fact.get("mapping_status") == "unresolved"
-        ) + sum(
-            1 for identity in identities
-            if identity.get("status") in {
-                "unmatched", "ambiguous", "identity_context_conflict",
-                "team_identified_player_unmatched",
-            }
-        ) + sum(
-            1 for attribution in attributions
-            if attribution.get("status") == "source_reported"
         ),
         "unsupported": sum(
-            1 for table in inventory
-            if table.get("coverage_status") == "unsupported"
-        ) + sum(
             1 for fact in facts
             if fact.get("interpretation_status") == "unsupported"
             or fact.get("mapping_status") == "unsupported"
