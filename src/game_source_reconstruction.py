@@ -245,7 +245,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # phrases from descriptions; the possession team is not assigned to
     # defenders, returners, or other actors without explicit evidence.
     role_patterns = (
-        ("receiver", r"\bpass(?:ed)?\s+to\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("receiver", r"\bpass(?:ed)?(?:\s+complete)?\s+to\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
         ("tackler", r"\btackled\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
         ("interceptor", r"\bintercepted\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
         ("sack_player", r"\bsacked\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
