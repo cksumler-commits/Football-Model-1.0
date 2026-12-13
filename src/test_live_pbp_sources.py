@@ -586,5 +586,90 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
 
+    def _check_game_page_provider_agnostic(self, url):
+        """Validate a real game page without assuming its vendor from its URL."""
+        try:
+            response = requests.get(
+                url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertGreaterEqual(
+            coverage.get("pbp_rows_extracted", 0), 10,
+            f"Expected chronological PBP rows from {url}; coverage={coverage}",
+        )
+        self.assertTrue(
+            records[0].get("source_sections"),
+            f"Expected source statistics/sections to be retained: {url}",
+        )
+        extraction_mode = (
+            coverage.get("source_extraction_mode")
+            or coverage.get("extraction_mode")
+            or ""
+        )
+        if extraction_mode == "html_visible_pbp_with_structured_sections":
+            self.assertTrue(
+                coverage.get("page_section_coverage_complete"),
+                f"The PBP section was not recognized as bounded: {url}; coverage={coverage}",
+            )
+        return records
+
+    # Additional official 2026 game pages from programs not yet represented
+    # above. These use provider-agnostic assertions so a school/domain name
+    # does not become a false assumption about the underlying stats vendor.
+    def test_north_dakota_fcs_playoff_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://fightinghawks.com/sports/football/stats/2026/"
+            "mercer-second-round-/boxscore/14872"
+        )
+
+    def test_tulane_overtime_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://tulanegreenwave.com/sports/football/stats/2026/"
+            "charlotte/boxscore/23456"
+        )
+
+    def test_baylor_big_12_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://baylorbears.com/sports/football/stats/2026/"
+            "ucf/boxscore/29751"
+        )
+
+    def test_tcu_big_12_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gofrogs.com/sports/football/stats/2026/"
+            "texas-tech/boxscore/20105"
+        )
+
+    def test_east_carolina_american_conference_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://ecupirates.com/sports/football/stats/2026/"
+            "temple/boxscore/14233"
+        )
+
+    def test_northwestern_state_fcs_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://nsudemons.com/sports/football/stats/2026/"
+            "louisiana-tech/boxscore/14611"
+        )
+
+    def test_florida_sec_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://floridagators.com/sports/football/stats/2026/"
+            "kentucky/boxscore/27912"
+        )
+
+    def test_unlv_mountain_west_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://unlvrebels.com/sports/football/stats/2026/"
+            "new-mexico/boxscore/17834"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
