@@ -468,5 +468,46 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertIn("kickoff", descriptions)
 
 
+    def test_utah_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://utahutes.com/sports/football/stats/2026/arkansas/boxscore/23182"
+        )
+
+    def test_rutgers_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://scarletknights.com/sports/football/stats/2026/boston-college/boxscore/16274"
+        )
+
+    def test_app_state_sidearm_review_overturn_boxscore(self):
+        self._check_sidearm(
+            "https://appstatesports.com/sports/football/stats/2026/nc-state/boxscore/9899"
+        )
+
+    def test_smu_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://smumustangs.com/sports/football/stats/2026/wake-forest/boxscore/14456"
+        )
+
+    def test_north_texas_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://meangreensports.com/sports/football/stats/2026/tulane/boxscore/7208"
+        )
+
+    def test_umass_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://umassathletics.com/sports/football/stats/2026/toledo/boxscore/16723"
+        )
+
+    def test_louisiana_tech_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://latechsports.com/sports/football/stats/2026/georgia-southern/boxscore/15456"
+        )
+
+    def test_iowa_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d1tacpi2k4cwvj.cloudfront.net/sports/football/stats/2026/iowa/boxscore/15210"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
