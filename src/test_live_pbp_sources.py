@@ -10,6 +10,7 @@ import unittest
 import requests
 
 from play_by_play_import import parse_website_html, parse_pdf_bytes
+from play_by_play_core import normalize_event
 
 
 @unittest.skipUnless(
@@ -50,6 +51,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             records[0].get("source_sections"),
             f"Expected the non-play statistical tables to be retained: {url}",
         )
+        return records
 
     def test_uapb_sidearm_boxscore(self):
         self._check_sidearm(
@@ -135,10 +137,15 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertTrue(records[0].get("source_sections"))
 
     def test_montana_state_fcs_sidearm_pbp_and_drive_chart(self):
-        self._check_sidearm(
+        records = self._check_sidearm(
             "https://msubobcats.com/sports/football/stats/2026/"
             "montana/boxscore/6242"
         )
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
 
     def test_unc_pembroke_division_two_drive_chart_and_special_teams(self):
         url = (
@@ -169,6 +176,19 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertIn("punt", descriptions)
         self.assertIn("kickoff", descriptions)
         self.assertIn("turnover on downs", descriptions)
+        drive_rows = sum(
+            len(section.get("rows") or [])
+            for section in records[0].get("source_sections") or []
+            if section.get("section_type") == "drive_summary"
+        )
+        self.assertGreaterEqual(drive_rows, 10)
+        normalized_types = {
+            normalize_event(record, source_order=index).event_type
+            for index, record in enumerate(records, start=1)
+            if record.get("record_kind") != "source_page_context"
+        }
+        self.assertIn("punt", normalized_types)
+        self.assertIn("kickoff", normalized_types)
 
     def test_clemson_wmt_gamebook_pdf(self):
         url = "https://data.clemsontigers.com/pdf/football/2026-27/BoxScores/CU261003.pdf"
