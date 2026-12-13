@@ -2171,7 +2171,7 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     # identified by their position at the start of a line.
     text = str(page_text or "").replace("\r\n", "\n").replace("\r", "\n")
     lower = text.casefold()
-    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play(?:\\s+report)?|game play by play)\s*$", lower):
+    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play(?:\s+report)?|game play by play)\s*$", lower):
         return "play_by_play", None
     if re.search(r"(?m)^\s*(?:scoring summary|scoring plays|score by quarter)\s*$", lower):
         return "scoring_summary", "scoring"
