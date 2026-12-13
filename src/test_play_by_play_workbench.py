@@ -953,7 +953,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             while time.monotonic() < deadline:
                 if cancel_callback and cancel_callback():
                     observed["cancelled"] = True
-                    raise standalone.ImportCancelledError("cancelled in test")
+                    raise RuntimeError("cancelled in test")
                 time.sleep(0.005)
             return [{
                 "record_kind": "event",
