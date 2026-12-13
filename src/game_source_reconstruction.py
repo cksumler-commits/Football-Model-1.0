@@ -887,16 +887,24 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 )
             )
         ]
+        section_row_count = sum(
+            len(section.get("rows") or []) for section in matching_sections
+        )
         matching_extracted_rows = (
-            max(len(matching_events), len(matching_source_records))
-            if table.get("section_type") == "play_by_play"
-            else sum(len(section.get("rows") or []) for section in matching_sections)
+            max(len(matching_events), len(matching_source_records), section_row_count)
+            if table.get("section_type") == "play_by_play" or not table["recognized"]
+            else section_row_count
         )
         if not table["recognized"]:
-            table["coverage_status"] = (
-                "unsupported" if matching_sections
-                else "discovered_not_extracted"
-            )
+            if matching_source_records or matching_sections:
+                table["coverage_status"] = "extracted_unclassified"
+            elif (
+                table.get("extraction_status") == "unsupported"
+                or table.get("interpretation_status") == "unsupported"
+            ):
+                table["coverage_status"] = "unsupported"
+            else:
+                table["coverage_status"] = "discovered_not_extracted"
         elif matching_extracted_rows or matching_sections:
             table["coverage_status"] = "extracted_not_interpreted"
         else:
@@ -1060,7 +1068,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "table_coverage_statuses": {
             status: sum(1 for table in table_inventory if table.get("coverage_status") == status)
             for status in {
-                "discovered_not_extracted", "extracted_not_interpreted", "unsupported"
+                "discovered_not_extracted", "extracted_not_interpreted",
+                "extracted_unclassified", "unsupported"
             }
         },
         "table_processing_stages": {
