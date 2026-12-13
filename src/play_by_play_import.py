@@ -1019,6 +1019,11 @@ _WEBSITE_PROVIDER_FAMILIES = {
             "sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net",
             "goccusports.com", "uabsports.com", "gohuskies.com",
             "broncosports.com", "famuathletics.com",
+            # Official athletics hosts confirmed by the live game-page
+            # matrix. Some embed StatBroadcast widgets for auxiliary live
+            # stats, but the game/boxscore pages themselves are Sidearm.
+            "bceagles.com", "georgiadogs.com", "gophersports.com",
+            "msubobcats.com", "ohiostatebuckeyes.com", "utmsports.com",
         ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
