@@ -4869,10 +4869,13 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
     # Preferred names and globally verified aliases are explicit identity
     # evidence. Provider-scoped or pending aliases are not loaded into this
     # participant context by _load_game_participants.
+    aliases = participant.get("aliases") or []
+    if isinstance(aliases, (str, Mapping)):
+        aliases = [aliases]
     alias_values = [
         participant.get("preferred_name"),
         participant.get("display_name"),
-        *(participant.get("aliases") or []),
+        *aliases,
     ]
     for alias in alias_values:
         if isinstance(alias, Mapping):
@@ -5567,10 +5570,13 @@ def _collect_player_mentions(
                 last = last or parts[-1]
         if full_name:
             variants.add(full_name)
+        aliases = participant.get("aliases") or []
+        if isinstance(aliases, (str, Mapping)):
+            aliases = [aliases]
         for alias in (
             participant.get("preferred_name"),
             participant.get("display_name"),
-            *(participant.get("aliases") or []),
+            *aliases,
         ):
             if isinstance(alias, Mapping):
                 alias = alias.get("name") or alias.get("alias") or alias.get("value")
