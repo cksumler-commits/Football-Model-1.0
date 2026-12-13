@@ -883,6 +883,50 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "game_metadata",
         )
 
+    def test_website_play_tables_inherit_quarter_from_table_headings(self):
+        html = """
+        <html><body>
+          <h2>Quarter #1 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Smith rushes left for 4 yards</td></tr>
+              <tr><td>2nd and 6</td><td>Jones pass complete to Brown for 8 yards</td></tr>
+            </tbody>
+          </table>
+          <h2>Quarter #2 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Smith rushes right for 5 yards</td></tr>
+              <tr><td>2nd and 5</td><td>Jones pass incomplete</td></tr>
+            </tbody>
+          </table>
+          <h2>Quarter #3 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Smith rushes middle for 3 yards</td></tr>
+            </tbody>
+          </table>
+          <h2>Quarter #4 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Jones pass complete to Brown for 11 yards</td></tr>
+            </tbody>
+          </table>
+        </body></html>
+        """
+        records = parse_website_html(
+            html,
+            source_url="https://famuathletics.com/sports/football/stats/2026/game/boxscore/1",
+        )
+        self.assertEqual(
+            [normalize_events([record])[0].quarter for record in records],
+            [1, 1, 2, 2, 3, 4],
+        )
+
     def test_website_drive_and_participation_tables_use_consistent_section_types(self):
         self.assertEqual(
             _classify_website_table_section(
