@@ -1835,6 +1835,7 @@ class PbpWorkbenchWidget(QWidget):
             f"{coverage.get('recognized_table_count', 0)} / "
             f"{coverage.get('unclassified_table_count', 0)}",
             f"Pages discovered: {', '.join(coverage.get('discovered_pages') or []) or 'Not reported'}",
+            f"Unavailable pages: {', '.join(coverage.get('unavailable_pages') or []) or 'None reported'}",
             f"Extraction warnings: {coverage.get('extraction_warning_count', 0)}",
             "",
             "SOURCE COVERAGE STATES",
