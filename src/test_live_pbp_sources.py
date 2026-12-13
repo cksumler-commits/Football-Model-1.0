@@ -560,5 +560,31 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertIn("no play", descriptions)
 
 
+    def test_louisville_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d36uvayrreleya.cloudfront.net/sports/football/stats/2026/kentucky/boxscore/26209"
+        )
+
+    def test_west_virginia_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://wvusports.com/sports/football/stats/2026/ut-martin/boxscore/18494"
+        )
+
+    def test_california_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d195hqvwre713v.cloudfront.net/sports/football/stats/2026/stanford/boxscore/38601"
+        )
+
+    def test_kansas_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://kuathletics.com/sports/football/stats/2026/missouri/boxscore/20530"
+        )
+
+    def test_ole_miss_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://olemisssports.com/sports/football/stats/2026/louisville/boxscore/14810"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
