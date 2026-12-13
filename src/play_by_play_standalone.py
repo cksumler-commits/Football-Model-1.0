@@ -566,7 +566,7 @@ class PbpWorkbenchWidget(QWidget):
         self.review_fields = {
             "quarter": QLineEdit(), "clock": QLineEdit(), "down": QLineEdit(),
             "distance": QLineEdit(), "yardline": QLineEdit(), "yards_gained": QLineEdit(),
-            "result": QLineEdit(),
+            "result": QLineEdit(), "possession_team_name": QLineEdit(),
         }
         for field, editor in self.review_fields.items():
             editor.setPlaceholderText("Leave blank if unknown")
@@ -795,6 +795,10 @@ class PbpWorkbenchWidget(QWidget):
         }
 
     def _refresh_views(self):
+        # Drive candidates depend on coach corrections to explicit possession
+        # labels. Rebuild them on every refresh so the review view never shows
+        # stale boundaries after a correction.
+        self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
         plays = [event for event in self.events if event["event_type"] in {
             "scrimmage", "kickoff", "punt", "field_goal", "try",
         }]
@@ -1916,11 +1920,96 @@ class PbpWorkbenchWidget(QWidget):
             "reviewed_event_count": sum(
                 1 for event in self.events if event.get("review_changes")
             ),
+            "review_readiness": self._review_readiness(),
+            "standalone_performance": self._performance_summary(),
             "normalization_errors": self.normalization_errors,
             "proposed_events": self.events,
             "intelligence": self.intelligence,
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
+        }
+
+    def _performance_summary(self):
+        source_performance = (
+            (self.records[0].get("standalone_performance") or {})
+            if self.records else {}
+        )
+        return {
+            **source_performance,
+            **deepcopy(getattr(self, "performance_timings", {})),
+            "record_count": len(self.records),
+            "normalized_event_count": len(self.events),
+        }
+
+    def _review_readiness(self):
+        """Report extraction/review risks without promoting candidates to facts."""
+        blocking = []
+        warnings = []
+        if not self.records:
+            blocking.append("No source records were extracted.")
+        if self.records and not self.events:
+            blocking.append("No records were normalized into reviewable events.")
+
+        if self.normalization_errors:
+            warnings.append(
+                f"{len(self.normalization_errors)} source record(s) failed normalization "
+                "and remain available only as source evidence."
+            )
+
+        first = self.records[0] if self.records else {}
+        coverage = first.get("source_coverage") or {}
+        if self.source_kind == "website":
+            if not coverage:
+                warnings.append("The website adapter did not provide structured coverage metadata.")
+            elif not coverage.get("page_section_coverage_complete", False):
+                warnings.append(
+                    "The adapter did not verify that the complete chronological PBP page section was bounded."
+                )
+        if coverage and not coverage.get(
+            "record_coverage_complete", coverage.get("coverage_complete", False)
+        ):
+            warnings.append(
+                "Source record coverage is incomplete or unverified; compare the extraction against the original source."
+            )
+
+        field_audit = _build_source_field_audit(self.records)
+        unresolved_fields = (
+            field_audit["unresolved_count"] + field_audit["unmapped_play_field_count"]
+        )
+        if unresolved_fields:
+            warnings.append(
+                f"{unresolved_fields} source field(s) remain unmapped or unclassified."
+            )
+
+        field_report = (self.intelligence.get("fields") or {})
+        stat_report = (self.intelligence.get("stats") or {})
+        unresolved_intelligence = (
+            len(field_report.get("review_labels") or [])
+            + len(stat_report.get("review_labels") or [])
+        )
+        if unresolved_intelligence:
+            warnings.append(
+                f"{unresolved_intelligence} source/statistic intelligence label(s) need review."
+            )
+
+        if not any(
+            section.get("section_type") == "drive_summary"
+            for record in self.records
+            for section in record.get("source_sections") or []
+        ) and not getattr(self, "reconstructed_drives", []):
+            warnings.append(
+                "No source drive chart or explicit-possession candidate was available; drive boundaries remain unresolved."
+            )
+
+        status = "blocked" if blocking else (
+            "review_required" if warnings else "coach_review_required"
+        )
+        return {
+            "status": status,
+            "blocking_issues": blocking,
+            "warnings": warnings,
+            "automatic_approval": False,
+            "coach_approval_required": True,
         }
 
     def _system_preview_text(self):
