@@ -491,6 +491,47 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["selected_player_id"], 404)
         self.assertEqual(identity["status"], "matched")
 
+    def test_player_identity_uses_middle_name_suffix_and_preferred_name_variants(self):
+        participants = [{
+            "player_id": 505,
+            "full_name": "Michael J Smith Jr.",
+            "first_name": "Michael",
+            "middle_name": "J",
+            "last_name": "Smith",
+            "suffix": "Jr.",
+            "preferred_name": "Mike Smith",
+            "team_id": 11,
+            "team_name": "UAB",
+        }]
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player", "Team"],
+                "rows": [
+                    {"values": ["Michael Smith", "UAB"]},
+                    {"values": ["Mike Smith", "UAB"]},
+                ],
+            }],
+        }]
+        document = build_game_source_document(records, [], teams=self.teams, participants=participants)
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["candidate_player_ids"], [505])
+        self.assertEqual(identity["selected_player_id"], 505)
+        self.assertEqual(identity["status"], "matched")
+
+    def test_near_spelling_is_not_fuzzy_auto_matched(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player"],
+                "rows": [{"values": ["Deuce Baily"]}],
+            }],
+        }]
+        document = build_game_source_document(records, [], teams=self.teams, participants=self.participants)
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["status"], "unmatched")
+        self.assertIsNone(identity["selected_player_id"])
+
     def test_team_attribution_is_extracted_from_source_table_fields(self):
         records = [{
             "source_sections": [{
