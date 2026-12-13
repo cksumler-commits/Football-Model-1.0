@@ -176,8 +176,17 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
         if extraction_mode == "html_visible_pbp_with_structured_sections":
             self.assertTrue(
+                coverage.get("page_section_identified"),
+                f"The PBP section heading was not identified: {url}",
+            )
+            self.assertEqual(
+                coverage.get("page_section_boundary_status"),
+                "start_heading_identified_end_unbounded",
+                f"Unexpected PBP section boundary diagnostics: {url}",
+            )
+            self.assertFalse(
                 coverage.get("page_section_coverage_complete"),
-                f"The PBP section was not recognized as a bounded page section: {url}",
+                f"A heading alone must not imply complete section coverage: {url}",
             )
         self.assertTrue(
             records[0].get("source_sections"),
@@ -221,7 +230,12 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             or ""
         )
         if extraction_mode == "html_visible_pbp_with_structured_sections":
-            self.assertTrue(coverage.get("page_section_coverage_complete"))
+            self.assertTrue(coverage.get("page_section_identified"))
+            self.assertFalse(coverage.get("page_section_coverage_complete"))
+            self.assertEqual(
+                coverage.get("page_section_boundary_status"),
+                "start_heading_identified_end_unbounded",
+            )
         self.assertTrue(records[0].get("source_sections"))
         sections = records[0].get("source_sections") or []
         section_types = {section.get("section_type") for section in sections}
@@ -745,8 +759,16 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
         if extraction_mode == "html_visible_pbp_with_structured_sections":
             self.assertTrue(
+                coverage.get("page_section_identified"),
+                f"The PBP section heading was not identified: {url}; coverage={coverage}",
+            )
+            self.assertFalse(
                 coverage.get("page_section_coverage_complete"),
-                f"The PBP section was not recognized as bounded: {url}; coverage={coverage}",
+                f"A heading alone must not imply complete section coverage: {url}; coverage={coverage}",
+            )
+            self.assertEqual(
+                coverage.get("page_section_boundary_status"),
+                "start_heading_identified_end_unbounded",
             )
         self._assert_meaningful_pbp(records, url)
         return records
