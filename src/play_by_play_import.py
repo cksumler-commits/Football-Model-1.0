@@ -5958,10 +5958,19 @@ def reclaim_compacted_source_storage(
             # tables but keeps the live payloads intact. Any source payload not
             # tied to that exact preservation state still blocks reclamation.
             skipped_batch_predicate = """
-                b.id IS NOT NULL
-                AND b.source_document_id IS NULL
-                AND b.source_metadata->>'legacy_source_compaction_skipped' = 'true'
-                AND b.source_metadata->>'legacy_source_archive_status' = 'no_document_snapshot_found'
+                COALESCE(
+                    b.id IS NOT NULL
+                    AND b.source_document_id IS NULL
+                    AND COALESCE(
+                        b.source_metadata->>'legacy_source_compaction_skipped',
+                        'false'
+                    ) = 'true'
+                    AND COALESCE(
+                        b.source_metadata->>'legacy_source_archive_status',
+                        ''
+                    ) = 'no_document_snapshot_found',
+                    FALSE
+                )
             """
 
             cur.execute(
