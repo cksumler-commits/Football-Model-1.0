@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import defaultdict
 
 
 _METADATA_TERMS = {
@@ -165,9 +164,18 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         "source_label": label,
                         "source_value": value,
                         "normalized_key": _key(label),
-                        "destination_hint": (
+                        "destination_hint": {
+                            "player_statistics": "player_statistics",
+                            "team_statistics": "team_statistics",
+                            "scoring_summary": "scoring",
+                            "drive_summary": "drives",
+                            "participation": "game_participation",
+                            "roster": "game_participation",
+                            "game_events": "game_events",
+                        }.get(
+                            section_type,
                             "game_context" if section_type in _METADATA_TERMS
-                            else "source_section"
+                            else "source_section",
                         ),
                         "confidence": 1.0,
                         "confidence_basis": "verbatim_source_value",
