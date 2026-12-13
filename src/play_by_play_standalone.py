@@ -814,7 +814,9 @@ class PbpWorkbenchWidget(QWidget):
         self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
         self.game_source_document = build_game_source_document(
             self.records, self.events, teams=self.game_teams,
-            participants=self._analysis_participants(), drives=self.reconstructed_drives,
+            # Only host/game roster identities count as canonical matches.
+            # Source-only names remain evidence candidates, not fake player IDs.
+            participants=self.game_participants, drives=self.reconstructed_drives,
             source_kind=self.source_kind,
         )
         normalization_seconds = time.perf_counter() - normalization_started
