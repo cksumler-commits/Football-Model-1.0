@@ -881,6 +881,9 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "storage_tables_rewritten": [],
             "storage_bytes_reclaimed": 0,
             "storage_reclamation_skipped_reason": "",
+            "storage_preserved_skipped_source_records": 0,
+            "storage_preserved_skipped_reconciliations": 0,
+            "storage_preserved_skipped_actions": 0,
             "cancelled": False,
         }
         try:
@@ -970,6 +973,35 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         totals["storage_tables_rewritten"] = (
                             storage_result.get("tables_rewritten", [])
                         )
+                        for total_key, result_key in (
+                            (
+                                "storage_preserved_skipped_source_records",
+                                "preserved_skipped_source_records",
+                            ),
+                            (
+                                "storage_preserved_skipped_reconciliations",
+                                "preserved_skipped_reconciliations",
+                            ),
+                            (
+                                "storage_preserved_skipped_actions",
+                                "preserved_skipped_actions",
+                            ),
+                        ):
+                            totals[total_key] = int(storage_result.get(result_key) or 0)
+                        preserved_evidence = (
+                            totals["storage_preserved_skipped_source_records"],
+                            totals["storage_preserved_skipped_reconciliations"],
+                            totals["storage_preserved_skipped_actions"],
+                        )
+                        if any(preserved_evidence):
+                            self._log(
+                                "Preserved no-snapshot evidence remains in the database "
+                                "(not deleted or archived): "
+                                f"source records={preserved_evidence[0]:,}; "
+                                f"reconciliation proposals={preserved_evidence[1]:,}; "
+                                f"play actions={preserved_evidence[2]:,}. "
+                                "These live rows are retained during VACUUM FULL."
+                            )
                         self._log(
                             "Storage rewrite result: "
                             + (", ".join(totals["storage_tables_rewritten"]) or "no tables rewritten")
