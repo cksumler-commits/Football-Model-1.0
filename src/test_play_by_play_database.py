@@ -2975,7 +2975,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 cursor.execute(
                     """
                     SELECT b.import_status, sd.intelligence_status,
-                           sd.content_bytes, sd.content_encoding
+                           sd.content_bytes, sd.content_encoding,
+                           b.source_metadata
                     FROM play_import_batches b
                     JOIN source_documents sd
                       ON sd.id = b.source_document_id
@@ -2984,8 +2985,19 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """,
                     (organization_id, batch_id),
                 )
-                batch_status, archive_status, archived_bytes, encoding = cursor.fetchone()
+                (
+                    batch_status, archive_status, archived_bytes,
+                    encoding, batch_metadata,
+                ) = cursor.fetchone()
 
+        if isinstance(batch_metadata, str):
+            batch_metadata = json.loads(batch_metadata)
+        reconciliation_history = batch_metadata.get("reconciliation_review_history") or []
+        self.assertTrue(any(
+            item.get("reconciliation_id") == reconciliation_ids[0]
+            and item.get("decision") == "accepted"
+            for item in reconciliation_history
+        ), reconciliation_history)
         self.assertIsNotNone(play)
         play_id, possession_team_id, quarter, clock, down, distance, yards = play
         self.assertEqual(possession_team_id, pvu_team_id)
