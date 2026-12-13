@@ -3900,9 +3900,35 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (stat_record_id, organization_id),
                 )
                 accepted_credit = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT source_metadata -> 'review_history',
+                           source_metadata -> 'game_source_document'
+                    FROM play_import_batches
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                review_history, reconstructed_metadata = cursor.fetchone()
         self.assertEqual(float(accepted_credit[0]), 30.0)
         self.assertEqual(accepted_credit[1], "official_box_score")
         self.assertEqual(accepted_credit[2], "accepted")
+        self.assertGreaterEqual(
+            reconstructed_metadata["coverage"]["coverage_statuses"]["mapped"], 1
+        )
+        self.assertTrue(any(
+            item.get("action") == "mapping_applied"
+            and unknown_observation[0] in (
+                (item.get("after_payload") or {}).get("mapped_observation_ids") or []
+            )
+            for item in review_history
+        ), review_history)
+        self.assertTrue(any(
+            item.get("item_type") == "source_stat_observation"
+            and item.get("item_id") == unknown_observation[0]
+            and item.get("action") == "accepted"
+            for item in review_history
+        ), review_history)
 
 
 if __name__ == "__main__":
