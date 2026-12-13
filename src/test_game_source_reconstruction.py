@@ -168,6 +168,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["source_name"], "Deuce Bailey")
         self.assertIn("receiver", identity["roles"])
         self.assertEqual(identity["status"], "matched_team_unresolved")
+        self.assertEqual(identity["candidate_team_ids"], [])
+        self.assertEqual(identity["roster_team_ids"], [11])
 
     def test_known_player_mentioned_as_rusher_in_event_is_retained(self):
         events = [{
@@ -183,6 +185,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["candidate_player_ids"], [101])
         self.assertIn("ball_carrier", identity["roles"])
         self.assertEqual(identity["status"], "matched_team_unresolved")
+        self.assertEqual(identity["candidate_team_ids"], [])
+        self.assertEqual(identity["roster_team_ids"], [11])
 
     def test_multiword_role_extraction_handles_real_whitespace(self):
         events = [{
