@@ -688,6 +688,8 @@ def _attach_drive_context_to_records(records, raw_lines):
             record_line = int(record.get("source_line_start") or 0)
             if not record_line or record_line > line_number:
                 break
+            if current_quarter and record.get("quarter") in (None, ""):
+                record["quarter"] = current_quarter
             if current_drive and not record.get("drive_context"):
                 record["drive_context"] = dict(current_drive)
             record_index += 1
