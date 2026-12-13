@@ -918,25 +918,31 @@ class _SourceArchiveMaintenanceWorker(QObject):
             self.progress.emit(
                 "Recovery backup verified. Compacting only the batches you selected..."
             )
-            result = backfill_legacy_source_documents(
-                self.connection_factory,
-                batch_limit=min(len(self.batch_ids), 25),
-                record_page_size=50,
-                progress_callback=self._report_progress,
-                cancel_callback=lambda: (
-                    self.cancel_event.is_set()
-                    or QThread.currentThread().isInterruptionRequested()
-                ),
-                organization_id=self.organization_id,
-                batch_ids=self.batch_ids,
-            )
-            for key in (
-                "batches_processed", "records_compacted",
-                "documents_archived", "original_bytes", "compressed_bytes",
-                "batches_skipped_no_source_document",
-            ):
-                totals[key] += int(result.get(key) or 0)
-            totals["cancelled"] = bool(result.get("cancelled"))
+            if self.batch_ids:
+                result = backfill_legacy_source_documents(
+                    self.connection_factory,
+                    batch_limit=min(len(self.batch_ids), 25),
+                    record_page_size=50,
+                    progress_callback=self._report_progress,
+                    cancel_callback=lambda: (
+                        self.cancel_event.is_set()
+                        or QThread.currentThread().isInterruptionRequested()
+                    ),
+                    organization_id=self.organization_id,
+                    batch_ids=self.batch_ids,
+                )
+                for key in (
+                    "batches_processed", "records_compacted",
+                    "documents_archived", "original_bytes", "compressed_bytes",
+                    "batches_skipped_no_source_document",
+                ):
+                    totals[key] += int(result.get(key) or 0)
+                totals["cancelled"] = bool(result.get("cancelled"))
+            else:
+                self._log(
+                    "No eligible legacy batches selected. Running the "
+                    "backup-verified physical storage reclamation check only."
+                )
             if not totals["cancelled"]:
                 self._set_phase("Checking whether all eligible legacy batches are complete")
                 try:
