@@ -623,6 +623,15 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertFalse(readiness["automatic_approval"])
         self.assertTrue(readiness["coach_approval_required"])
         self.assertIsInstance(readiness["warnings"], list)
+        staged_metadata = self.widget._source_intelligence_metadata()
+        self.assertEqual(staged_metadata["workbench_review"], readiness)
+        self.assertEqual(
+            staged_metadata["workbench_performance"]["record_count"], 1
+        )
+        self.assertIn(
+            "analysis_total_seconds",
+            staged_metadata["workbench_performance"],
+        )
 
     def test_preview_correction_preserves_original_source_record(self):
         source_record = {
