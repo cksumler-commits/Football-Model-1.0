@@ -3416,7 +3416,6 @@ def fetch_website_records(
         for record in static_records:
             _check_import_cancelled(cancel_callback)
             record["source_static_html"] = html
-        _compact_repeated_source_payloads(static_records)
         _update_website_record_diagnostics(
             static_records,
             source_url=normalized_url,
@@ -3426,6 +3425,7 @@ def fetch_website_records(
                 record.get("record_kind") == "source_page_context" for record in static_records
             ) else "static_html_text_fallback",
         )
+        _compact_repeated_source_payloads(static_records)
 
         # Static pages with actual football events do not need a browser.
         # Metadata-only shells and empty JavaScript app roots must continue to
