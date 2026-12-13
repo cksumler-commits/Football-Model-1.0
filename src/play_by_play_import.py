@@ -2137,9 +2137,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
 def parse_website_html(html: str, cancel_callback=None, source_url: str | None = None) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable HTML parser."""
     report = parse_website_html_with_report(html, cancel_callback=cancel_callback, source_url=source_url)
-    return _attach_source_coverage(
+    return _compact_repeated_source_payloads(_attach_source_coverage(
         report["records"], report, extraction_mode=report.get("extraction_mode", "website_html")
-    )
+    ))
 
 
 def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
