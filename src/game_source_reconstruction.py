@@ -769,6 +769,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "title": table.get("title") or table.get("heading") or table.get("caption"),
                 "section_type": table.get("section_type") or "unknown",
                 "headers": list(table.get("headers") or []),
+                "structural_status": table.get("structural_status") or (
+                    "header_detected" if table.get("header_detected") else "header_not_detected"
+                ),
+                "classification_status": table.get("classification_status") or (
+                    "classified" if (table.get("section_type") or "unknown") != "unknown"
+                    else "unclassified"
+                ),
+                "extraction_status": table.get("extraction_status") or "not_reported",
+                "extracted_record_count": int(table.get("extracted_record_count") or 0),
+                "extracted_section_count": int(table.get("extracted_section_count") or 0),
+                "interpretation_status": table.get("interpretation_status") or "not_evaluated",
                 "recognized": (table.get("section_type") or "unknown") != "unknown",
             })
         extraction_warnings.extend(record.get("extraction_warnings") or [])
@@ -810,6 +821,15 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "title": section.get("source_table_heading") or section.get("source_table_caption") or section.get("title"),
             "section_type": section.get("section_type") or "unknown",
             "headers": list(section.get("headers") or []),
+            "structural_status": "header_detected" if section.get("headers") else "header_not_detected",
+            "classification_status": (
+                "classified" if (section.get("section_type") or "unknown") != "unknown"
+                else "unclassified"
+            ),
+            "extraction_status": "structured_section_extracted",
+            "extracted_record_count": 0,
+            "extracted_section_count": 1,
+            "interpretation_status": section.get("interpretation_status") or "not_evaluated",
             "recognized": (section.get("section_type") or "unknown") != "unknown",
         })
     # Give every discovered table an explicit source-relative extraction
@@ -822,6 +842,19 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         has_stable_locator = bool(
             table_index is not None or table_id or table_heading or table_caption
         )
+        matching_events = [
+            event for event in events
+            if (
+                event.get("source_table_index") == table_index
+                or (event.get("source_record") or {}).get("source_table_index") == table_index
+            )
+            and event.get("source_order") is not None
+        ]
+        matching_source_records = [
+            source_record for source_record in records
+            if source_record.get("source_table_index") == table_index
+            and source_record.get("record_kind") != "source_page_context"
+        ]
         matching_sections = [
             section for section in sections
             if has_stable_locator
@@ -851,16 +884,32 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 )
             )
         ]
-        if not matching_sections:
-            table["coverage_status"] = "discovered_not_extracted"
-        elif not table["recognized"] or not any(
-            section.get("section_type") != "unknown"
-            for section in matching_sections
-        ):
-            table["coverage_status"] = "unsupported"
-        else:
+        matching_extracted_rows = (
+            len(matching_events) + len(matching_source_records)
+            if table.get("section_type") == "play_by_play"
+            else sum(len(section.get("rows") or []) for section in matching_sections)
+        )
+        if not table["recognized"]:
+            table["coverage_status"] = (
+                "unsupported" if matching_sections
+                else "discovered_not_extracted"
+            )
+        elif matching_extracted_rows or matching_sections:
             table["coverage_status"] = "extracted_not_interpreted"
+        else:
+            table["coverage_status"] = "discovered_not_extracted"
         table["matched_section_count"] = len(matching_sections)
+        table["matched_event_count"] = len(matching_events)
+        table["matched_source_record_count"] = len(matching_source_records)
+        table["extracted_record_count"] = max(
+            table.get("extracted_record_count", 0),
+            matching_extracted_rows,
+        )
+        if matching_extracted_rows:
+            table["extraction_status"] = (
+                "play_rows_extracted" if table.get("section_type") == "play_by_play"
+                else "structured_section_extracted"
+            )
 
     recognized_tables = sum(1 for table in table_inventory if table["recognized"])
     # Preserve explicit team attribution dimensions independently. Do not
@@ -1010,6 +1059,27 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             for status in {
                 "discovered_not_extracted", "extracted_not_interpreted", "unsupported"
             }
+        },
+        "table_processing_stages": {
+            "discovered": len(table_inventory),
+            "structurally_recognized": sum(
+                1 for table in table_inventory
+                if table.get("structural_status") == "header_detected"
+            ),
+            "classified": recognized_tables,
+            "pbp_tables_identified": sum(
+                1 for table in table_inventory
+                if table.get("section_type") == "play_by_play"
+            ),
+            "rows_extracted": sum(
+                table.get("extracted_record_count", 0)
+                or table.get("matched_event_count", 0)
+                for table in table_inventory
+            ),
+            "unclassified": sum(
+                1 for table in table_inventory
+                if table.get("classification_status") == "unclassified"
+            ),
         },
         "page_coverage_statuses": {
             "unavailable": len(unavailable_pages),
