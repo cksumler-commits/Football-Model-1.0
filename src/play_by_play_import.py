@@ -1011,6 +1011,7 @@ _WEBSITE_PROVIDER_FAMILIES = {
         "domains": (
             "sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net",
             "goccusports.com", "uabsports.com", "gohuskies.com",
+            "broncosports.com",
         ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
