@@ -1635,8 +1635,9 @@ class PlayByPlayImportDialog(QDialog):
                 f" Workbench readiness: {workbench_review.get('status', 'unknown')}; "
                 "coach approval required; automatic approval disabled."
             )
-            readiness_warnings = workbench_review.get("blocking_issues") or []
-            readiness_warnings += workbench_review.get("warnings") or []
+            readiness_warnings = list(
+                workbench_review.get("blocking_issues") or []
+            ) + list(workbench_review.get("warnings") or [])
             if readiness_warnings:
                 readiness_summary += " Review notes: " + " ".join(readiness_warnings[:4])
         performance = (
