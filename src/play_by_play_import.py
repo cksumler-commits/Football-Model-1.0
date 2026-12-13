@@ -8115,10 +8115,10 @@ def _append_batch_review_event(
                     ELSE '[]'::jsonb
                 END
                 || jsonb_build_array(jsonb_build_object(
-                    'item_type', %s,
-                    'item_id', %s,
-                    'action', %s,
-                    'reviewer_user_id', %s,
+                    'item_type', %s::text,
+                    'item_id', %s::bigint,
+                    'action', %s::text,
+                    'reviewer_user_id', %s::integer,
                     'reviewed_at', CURRENT_TIMESTAMP,
                     'before_payload', %s::jsonb,
                     'after_payload', %s::jsonb
@@ -11259,11 +11259,11 @@ def _append_reconciliation_review_history(
                     ELSE '[]'::jsonb
                 END
                 || jsonb_build_array(jsonb_build_object(
-                    'reconciliation_id', %s,
-                    'source_record_id', %s,
-                    'existing_play_id', %s,
-                    'decision', %s,
-                    'reviewer_user_id', %s,
+                    'reconciliation_id', %s::bigint,
+                    'source_record_id', %s::bigint,
+                    'existing_play_id', %s::bigint,
+                    'decision', %s::text,
+                    'reviewer_user_id', %s::integer,
                     'reviewed_at', CURRENT_TIMESTAMP,
                     'before_payload', %s::jsonb,
                     'after_payload', %s::jsonb
