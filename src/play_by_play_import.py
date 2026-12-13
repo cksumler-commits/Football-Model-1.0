@@ -2405,7 +2405,10 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
             x0, y0, x1, y1 = map(float, word[:4])
         except (TypeError, ValueError):
             continue
-        positioned.append((y0, x0, x1, _clean(word[4])))
+        token = _clean(word[4])
+        if not token:
+            continue
+        positioned.append((y0, x0, x1, token))
     positioned.sort(key=lambda item: (item[0], item[1]))
 
     lines = []
