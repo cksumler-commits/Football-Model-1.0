@@ -205,6 +205,18 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "source_rendered_html", "source_document_text", "document_text",
             "source_text", "raw_html", "html", "url", "source_url",
             "source_record", "proposed_events", "description", "text", "record_kind",
+            "source_page", "source_pages", "source_sequence", "source_order",
+            "source_line_start", "source_line_end", "source_table_index",
+            "source_table_id", "source_record_index", "source_provider_family",
+            "source_provider_label", "source_provider_kind", "source_extraction_mode",
+            "source_delivery_format", "source_coverage", "source_extraction_warnings",
+            "source_pdf_page_sections", "source_pages_with_records",
+            "source_pages_without_records", "source_document_page_count",
+            "source_document_sha256", "source_page_text", "source_visible_text",
+            "source_html", "source_static_html", "source_rendered_html",
+            "source_pdf_bytes", "source_field_values", "source_field_evidence",
+            "source_embedded_data_inventory", "source_page_sections",
+            "source_section_type", "source_stat_group", "extraction_status",
         }
         for label, value in record.items():
             if record.get("record_kind") == "event":
