@@ -777,6 +777,10 @@ class PbpWorkbenchWidget(QWidget):
             "preview_render_seconds": round(preview_seconds, 3),
             "analysis_total_seconds": round(time.perf_counter() - analysis_started, 3),
         }
+        # The first render happens before its duration is known. Publish the
+        # completed timing snapshot once the render has finished.
+        self.system_text.setPlainText(self._system_preview_text())
+        self.preview_updated.emit(self._system_preview_payload())
         self.navigation.setCurrentRow(0)
         self.import_button.setEnabled(self._host_import_enabled and bool(self.records))
 
