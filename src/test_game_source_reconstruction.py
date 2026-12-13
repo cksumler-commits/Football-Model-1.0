@@ -1,6 +1,9 @@
 import unittest
 
-from game_source_reconstruction import build_game_source_document
+from game_source_reconstruction import (
+    apply_source_intelligence_coverage,
+    build_game_source_document,
+)
 
 
 class GameSourceReconstructionTests(unittest.TestCase):
@@ -362,6 +365,61 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertIn("Page 6 could not be read.", coverage["extraction_warnings"])
         self.assertEqual(document["table_inventory"][0]["section_type"], "unknown")
         self.assertEqual(coverage["source_fact_count"], 1)
+
+    def test_field_and_stat_intelligence_updates_distinct_coverage_states(self):
+        document = build_game_source_document([{
+            "source_sections": [{
+                "section_type": "game_events",
+                "source_table_index": 1,
+                "headers": ["Down", "Mystery"],
+                "rows": [{"values": ["1", "opaque value"]}],
+            }, {
+                "section_type": "player_statistics",
+                "source_table_index": 2,
+                "stat_group": "rushing",
+                "headers": ["Player", "ATT", "YDS"],
+                "rows": [{"values": ["Jane Player", "5", "42"]}],
+            }],
+        }], [])
+        intelligence = {
+            "fields": {
+                "recognized_mappings": [{
+                    "source_label": "Down",
+                    "canonical_field": "down",
+                    "source": "local_rules",
+                    "confidence": 0.99,
+                }],
+                "review_labels": [{
+                    "source_label": "Mystery",
+                    "status": "ambiguous",
+                    "explanation": "Could be one of several provider fields.",
+                }],
+            },
+            "stats": {
+                "recognized_mappings": [{
+                    "source_label": "YDS",
+                    "stat_scope": "player",
+                    "stat_group": "rushing",
+                    "source_table_index": 2,
+                    "canonical_stat_code": "rushing_yards",
+                    "source": "local_stat_catalog",
+                    "confidence": 0.99,
+                }],
+                "review_labels": [],
+            },
+        }
+        apply_source_intelligence_coverage(document, intelligence)
+        facts = {fact["source_label"]: fact for fact in document["facts"]}
+        self.assertEqual(facts["Down"]["mapping_status"], "mapped")
+        self.assertEqual(facts["Down"]["canonical_field"], "down")
+        self.assertEqual(facts["YDS"]["mapping_status"], "mapped")
+        self.assertEqual(facts["YDS"]["canonical_stat_code"], "rushing_yards")
+        self.assertEqual(facts["Mystery"]["interpretation_status"], "interpreted")
+        self.assertEqual(facts["Mystery"]["mapping_status"], "unmapped")
+        statuses = document["coverage"]["coverage_statuses"]
+        self.assertEqual(statuses["mapped"], 2)
+        self.assertEqual(statuses["interpreted_unmapped"], 1)
+        self.assertGreater(statuses["extracted_not_interpreted"], 0)
 
     def test_coverage_states_distinguish_unsupported_and_not_extracted_tables(self):
         records = [{
