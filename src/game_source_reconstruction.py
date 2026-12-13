@@ -244,14 +244,18 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # Use only explicit structured actor fields and conservative named-role
     # phrases from descriptions; the possession team is not assigned to
     # defenders, returners, or other actors without explicit evidence.
+    # Stop at the first football-description connector after a player name
+    # (for yards, at the line, after contact, etc.). The lazy capture alone is
+    # insufficient because the patterns run case-insensitively.
+    name_capture = r"([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3}?)(?=\s+(?:for|at|on|in|after|before|with|and)\b|[,.!?;:]|$)"
     role_patterns = (
-        ("receiver", r"\bpass(?:ed)?(?:[ ]+complete)?[ ]+to[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("tackler", r"\btackled[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("interceptor", r"\bintercepted[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("sack_player", r"\bsacked[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("returner", r"\breturned[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("kicker", r"\b(?:kickoff|field goal|extra point)[ ]+(?:by|from)[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("punter", r"\bpunt(?:ed)?[ ]+by[ ]+([A-Z][A-Za-z.'-]+(?:[ ]+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("receiver", r"\bpass(?:ed)?(?:[ ]+complete)?[ ]+to[ ]+" + name_capture),
+        ("tackler", r"\btackled[ ]+by[ ]+" + name_capture),
+        ("interceptor", r"\bintercepted[ ]+by[ ]+" + name_capture),
+        ("sack_player", r"\bsacked[ ]+by[ ]+" + name_capture),
+        ("returner", r"\breturned[ ]+by[ ]+" + name_capture),
+        ("kicker", r"\b(?:kickoff|field goal|extra point)[ ]+(?:by|from)[ ]+" + name_capture),
+        ("punter", r"\bpunt(?:ed)?[ ]+by[ ]+" + name_capture),
     )
     for event in events or []:
         source = event.get("source_record") or {}
