@@ -66,6 +66,9 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(document["player_identities"][0]["candidate_player_ids"], [71])
         payload = self.widget._system_preview_payload()
         self.assertIn("game_source_document", payload)
+        self.assertEqual(payload["game_source_document"]["fact_count"], 3)
+        self.assertNotIn("facts", payload["game_source_document"])
+        self.assertNotIn("sections", payload["game_source_document"])
         metadata = self.widget._source_intelligence_metadata()["game_source_document"]
         self.assertEqual(metadata["fact_count"], 3)
         self.assertIn("team_attributions", metadata)
