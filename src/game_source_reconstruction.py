@@ -633,6 +633,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # from the subset of tables that the adapters classified into sections.
     table_inventory = []
     discovered_pages = set()
+    unavailable_pages = set()
     extraction_warnings = []
     for record_index, record in enumerate(records, start=1):
         for page in record.get("source_pages") or record.get("pages") or []:
@@ -656,6 +657,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             coverage_data.get("extraction_warnings")
             or coverage_data.get("warnings") or []
         )
+        for page in coverage_data.get("unreadable_pages") or coverage_data.get("unavailable_pages") or []:
+            unavailable_pages.add(str(page))
+            discovered_pages.add(str(page))
         for page in coverage_data.get("pages") or []:
             page_value = page.get("page_number", page.get("page")) if isinstance(page, dict) else page
             if page_value is not None:
@@ -835,9 +839,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             if fact.get("extraction_status") == "excluded"
             or fact.get("mapping_status") == "excluded"
         ),
-        "unavailable": len(list(dict.fromkeys(
-            str(warning) for warning in extraction_warnings if warning
-        ))),
+        "unavailable": len(unavailable_pages),
     }
     coverage = {
         "source_record_count": len(records),
@@ -848,6 +850,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "unclassified_table_count": len(table_inventory) - recognized_tables,
         "discovered_page_count": len(discovered_pages),
         "discovered_pages": sorted(discovered_pages),
+        "unavailable_pages": sorted(unavailable_pages),
         "extraction_warning_count": len(extraction_warnings),
         "extraction_warnings": list(dict.fromkeys(str(warning) for warning in extraction_warnings if warning)),
         "source_sections_discovered": sum(len(record.get("source_sections") or []) for record in records),
