@@ -223,11 +223,10 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertIn("bates,cam return 72 yards", descriptions)
         self.assertTrue(records[0].get("source_sections"))
 
-    def test_montana_state_fcs_statbroadcast_pbp_and_drive_chart(self):
-        records = self._check_provider(
+    def test_montana_state_fcs_sidearm_pbp_and_drive_chart(self):
+        records = self._check_sidearm(
             "https://msubobcats.com/sports/football/stats/2026/"
-            "montana/boxscore/6242",
-            "statbroadcast",
+            "montana/boxscore/6242"
         )
         section_types = {
             section.get("section_type")
@@ -303,10 +302,9 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
     # Additional official Division I game sources discovered during the
     # independent coverage review. These intentionally exercise distinct
     # school sites and game pages, not just repeated fixtures from one host.
-    def test_ut_martin_statbroadcast_boxscore(self):
-        self._check_provider(
-            "https://utmsports.com/sports/football/stats/2026/west-virginia/boxscore/13541",
-            "statbroadcast",
+    def test_ut_martin_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://utmsports.com/sports/football/stats/2026/west-virginia/boxscore/13541"
         )
 
     def test_hawaii_sidearm_boxscore(self):
@@ -314,10 +312,9 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://hawaiiathletics.com/sports/football/stats/2026/new-mexico-state/boxscore/31550"
         )
 
-    def test_montana_state_statbroadcast_second_game(self):
-        self._check_provider(
-            "https://msubobcats.com/sports/football/stats/2026/mercer/boxscore/8112",
-            "statbroadcast",
+    def test_montana_state_sidearm_second_game(self):
+        self._check_sidearm(
+            "https://msubobcats.com/sports/football/stats/2026/mercer/boxscore/8112"
         )
 
     def test_boston_college_sidearm_boxscore(self):
