@@ -571,12 +571,18 @@ class _PlayByPlayImportWorker(QObject):
                 records, source_type=self.source_type, source_url=source_url,
                 organization_id=self.organization_id, batch_id=str(uuid4()),
             )
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
             apply_confirmed_pbp_field_mappings(records, intelligence_report)
             stat_intelligence_report = interpret_pbp_source_stats(
                 records, source_type=self.source_type, source_url=source_url,
                 organization_id=self.organization_id,
                 batch_id=intelligence_report.get("intelligence_batch_id"),
             )
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
             intelligence_report["stat_intelligence"] = stat_intelligence_report
             self.progress.emit(
                 f"PBP intelligence: {intelligence_report.get('recognized_count', 0)} "
@@ -589,6 +595,12 @@ class _PlayByPlayImportWorker(QObject):
                 f"Extracted {len(records)} source records. Building player/team "
                 "matches and the game reconciliation plan..."
             )
+            # Do not begin persistent staging after a cancellation request.
+            # Once create_import_batch starts, its transaction is allowed to
+            # finish atomically rather than being interrupted mid-write.
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
             batch_id = create_import_batch(
                 self.connection_factory,
                 self.organization_id,
