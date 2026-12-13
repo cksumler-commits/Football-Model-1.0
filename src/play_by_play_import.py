@@ -8207,6 +8207,55 @@ def map_source_stat_observations(
                 }
 
 
+def _append_batch_review_event(
+    cur,
+    organization_id: int,
+    batch_id: int,
+    item_type: str,
+    item_id: int,
+    action: str,
+    reviewer_user_id: int | None,
+    before_payload: Mapping[str, Any] | None = None,
+    after_payload: Mapping[str, Any] | None = None,
+):
+    """Append a review event to the existing import-batch metadata archive."""
+    cur.execute(
+        """
+        UPDATE play_import_batches
+        SET source_metadata = jsonb_set(
+            COALESCE(source_metadata, '{}'::jsonb),
+            '{review_history}',
+            (
+                CASE
+                    WHEN jsonb_typeof(COALESCE(source_metadata->'review_history', '[]'::jsonb)) = 'array'
+                    THEN COALESCE(source_metadata->'review_history', '[]'::jsonb)
+                    ELSE '[]'::jsonb
+                END
+                || jsonb_build_array(jsonb_build_object(
+                    'item_type', %s,
+                    'item_id', %s,
+                    'action', %s,
+                    'reviewer_user_id', %s,
+                    'reviewed_at', CURRENT_TIMESTAMP,
+                    'before_payload', %s::jsonb,
+                    'after_payload', %s::jsonb
+                ))
+            ),
+            TRUE
+        )
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            item_type, item_id, action, reviewer_user_id,
+            json.dumps(before_payload or {}, default=str),
+            json.dumps(after_payload or {}, default=str),
+            batch_id, organization_id,
+        ),
+    )
+    if cur.rowcount != 1:
+        raise ValueError("The import batch could not retain review history.")
+
+
 def apply_source_stat_observation_decision(
     connection_factory, organization_id, observation_id, decision,
     reviewer_user_id=None,
@@ -8361,6 +8410,19 @@ def apply_source_stat_observation_decision(
                     (observation_id, organization_id),
                 )
                 batch_id = cur.fetchone()[0]
+                _append_batch_review_event(
+                    cur, organization_id, batch_id,
+                    "source_stat_observation", observation_id, decision,
+                    reviewer_user_id,
+                    {
+                        "stat_scope": scope, "team_id": team_id,
+                        "game_player_participation_id": participation_id,
+                        "stat_definition_id": definition_id,
+                        "numeric_value": value, "source_stat_label": label,
+                        "raw_value": raw_value, "review_status_before": status,
+                    },
+                    {"accepted_stat_record_id": stat_record_id, "review_status": decision},
+                )
                 cur.execute(
                     """
                     UPDATE play_import_batches b
@@ -8413,7 +8475,7 @@ def resolve_source_stat_observation_identity(
             with connection.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT game_id, stat_scope, source_player_name,
+                    SELECT import_batch_id, game_id, stat_scope, source_player_name,
                            source_jersey_number, review_status
                     FROM play_import_stat_observations
                     WHERE id = %s AND organization_id = %s
@@ -8424,7 +8486,7 @@ def resolve_source_stat_observation_identity(
                 row = cur.fetchone()
                 if row is None:
                     raise ValueError("Source-stat observation was not found.")
-                game_id, scope, player_name, jersey, review_status = row
+                batch_id, game_id, scope, player_name, jersey, review_status = row
                 if review_status != "pending":
                     raise ValueError("Only pending source-stat observations can be resolved.")
                 cur.execute(
@@ -8476,6 +8538,24 @@ def resolve_source_stat_observation_identity(
                         ),
                         observation_id, organization_id,
                     ),
+                )
+                _append_batch_review_event(
+                    cur, organization_id, batch_id,
+                    "source_stat_observation", observation_id, "identity_resolved",
+                    reviewer_user_id,
+                    {
+                        "source_player_name": player_name,
+                        "source_jersey_number": jersey,
+                        "review_status": review_status,
+                    },
+                    {
+                        "team_id": team_id,
+                        "player_id": player_match.get("player_id") if player_match else None,
+                        "game_player_participation_id": (
+                            player_match.get("participation_id") if player_match else None
+                        ),
+                        "identity_status": "matched",
+                    },
                 )
                 return {
                     "status": "resolved",
