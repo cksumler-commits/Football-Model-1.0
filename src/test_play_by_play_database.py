@@ -2743,6 +2743,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, batch_id),
                 )
                 batch_metadata = cursor.fetchone()[0]
+        if isinstance(batch_metadata, str):
+            batch_metadata = json.loads(batch_metadata)
 
         self.assertEqual(
             stored_sections,
