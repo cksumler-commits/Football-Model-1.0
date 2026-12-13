@@ -31,7 +31,8 @@ from play_by_play_core import EVENT_TYPES, normalize_event
 from play_by_play_import import (
     parse_source, _event_payload, _extract_action_sequence, _name_matches,
     _load_game_participants, _load_game_team_context, stage_reviewed_pbp_preview,
-    _HEADER_ALIASES, _header_key,
+    _HEADER_ALIASES, _header_key, build_reconciliation_plan,
+    normalize_import_event_records,
 )
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
@@ -1952,6 +1953,10 @@ class PbpWorkbenchWidget(QWidget):
         )
         pbp_rows = coverage.get("pbp_rows_extracted", len(self.events))
         field_audit = _build_source_field_audit(self.records)
+        sequence_plan = build_reconciliation_plan(
+            normalize_import_event_records(self.records), []
+        )
+        sequence_anomalies = sequence_plan.get("sequence_anomalies") or []
         lines = [
             "SOURCE EXTRACTION COVERAGE",
             "",
@@ -1959,6 +1964,7 @@ class PbpWorkbenchWidget(QWidget):
             f"Extraction method: {coverage.get('extraction_mode') or first.get('source_extraction_mode') or self.source_kind}",
             f"Source records retained: {len(self.records)}",
             f"Play/event records normalized: {len(self.events)}",
+            f"Source sequence anomalies: {len(sequence_anomalies)}",
             "",
             "DISCOVERY AND EXTRACTION",
             f"Tables discovered: {discovered if discovered is not None else 'Not reported'}",
@@ -2028,6 +2034,17 @@ class PbpWorkbenchWidget(QWidget):
             if key in stage_timings:
                 lines.append(f"{label}: {stage_timings[key]} seconds")
         warnings = coverage.get("extraction_warnings") or []
+        lines.extend(["", "SEQUENCE ANOMALIES"])
+        if sequence_anomalies:
+            for anomaly in sequence_anomalies:
+                lines.append(
+                    f"• {anomaly.get('anomaly_type')} · source row "
+                    f"{anomaly.get('source_index')} · related row "
+                    f"{anomaly.get('related_source_index')} · "
+                    f"sequence {anomaly.get('source_sequence')}"
+                )
+        else:
+            lines.append("No duplicate or out-of-order numeric source sequences were detected.")
         lines.extend(["", "WARNINGS"])
         lines.extend(f"• {warning}" for warning in warnings)
         if not warnings:
