@@ -1880,7 +1880,6 @@ class PbpWorkbenchWidget(QWidget):
                 f"Showing first 100 of {len(inventory)} discovered tables in this view."
             )
         lines.extend(["", "GAME TEAMS"])
-        ]
         for team in document.get("teams") or []:
             lines.append(
                 f"{team.get('name') or 'Unknown team'}"
