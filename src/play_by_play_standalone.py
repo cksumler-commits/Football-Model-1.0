@@ -2027,6 +2027,7 @@ class PbpWorkbenchWidget(QWidget):
         # required and the intelligence reviewer can safely ignore them.
         metadata["workbench_review"] = self._review_readiness()
         metadata["workbench_performance"] = self._performance_summary()
+        metadata["game_source_document"] = deepcopy(self.game_source_document)
         return metadata
     def _system_preview_payload(self):
         return {
