@@ -1074,8 +1074,16 @@ class PlayByPlayImportDialog(QDialog):
                     self, "Source Intelligence",
                     f"Could not load staged source-intelligence metadata.\\n\\n{error}",
                 )
+            field_review_count = len(
+                self.source_intelligence_metadata.get("review_labels") or []
+            )
+            stat_review_count = len(
+                (self.source_intelligence_metadata.get("stat_intelligence") or {}).get(
+                    "review_labels"
+                ) or []
+            )
             self.review_intelligence_button.setEnabled(
-                bool(self.source_intelligence_metadata)
+                bool(field_review_count or stat_review_count)
             )
             self.batch_label.setText(f"Staged workbench import #{self.batch_id}")
             self.refresh_review()
@@ -1684,10 +1692,19 @@ class PlayByPlayImportDialog(QDialog):
         self.status_label.setText("Extraction and staging completed.")
 
     def _review_source_intelligence(self):
-        if not self.source_intelligence_metadata:
+        field_review_count = len(
+            self.source_intelligence_metadata.get("review_labels") or []
+        )
+        stat_review_count = len(
+            (self.source_intelligence_metadata.get("stat_intelligence") or {}).get(
+                "review_labels"
+            ) or []
+        )
+        if not (field_review_count or stat_review_count):
             QMessageBox.information(
                 self, "No Source Intelligence",
-                "This import does not contain PBP source-intelligence evidence.",
+                "This import has no unresolved source-field or statistic labels. "
+                "Workbench readiness and performance remain available in the staged source metadata.",
             )
             return
         dialog = PbpIntelligenceReviewDialog(
