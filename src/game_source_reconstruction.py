@@ -720,20 +720,40 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # Give every discovered table an explicit source-relative extraction
     # state. Unknown classification is not the same as a failed extraction.
     for table in table_inventory:
+        table_index = table.get("source_table_index")
+        table_id = table.get("source_table_id")
+        table_heading = _norm(table.get("source_table_heading") or table.get("title"))
+        table_caption = _norm(table.get("source_table_caption"))
+        has_stable_locator = bool(
+            table_index is not None or table_id or table_heading or table_caption
+        )
         matching_sections = [
             section for section in sections
-            if section.get("record_index") == table.get("record_index")
-            and (
-                table.get("source_table_index") is None
-                or section.get("source_table_index") == table.get("source_table_index")
-            )
+            if has_stable_locator
+            and section.get("record_index") == table.get("record_index")
             and (
                 table.get("source_page") is None
                 or str(section.get("source_page")) == str(table.get("source_page"))
             )
             and (
-                table.get("source_table_id") is None
-                or section.get("source_table_id") == table.get("source_table_id")
+                (
+                    table_index is not None
+                    and section.get("source_table_index") == table_index
+                )
+                or (
+                    table_index is None and table_id
+                    and section.get("source_table_id") == table_id
+                )
+                or (
+                    table_index is None and not table_id
+                    and table_heading
+                    and _norm(section.get("source_table_heading") or section.get("title")) == table_heading
+                )
+                or (
+                    table_index is None and not table_id and not table_heading
+                    and table_caption
+                    and _norm(section.get("source_table_caption")) == table_caption
+                )
             )
         ]
         if not matching_sections:
