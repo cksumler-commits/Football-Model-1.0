@@ -421,5 +421,52 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
 
+    def test_oklahoma_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://soonersports.com/sports/football/stats/2026/michigan/boxscore/10719"
+        )
+
+    def test_oregon_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://goducks.com/sports/football/stats/2026/oklahoma-state/boxscore/24378"
+        )
+
+    def test_iowa_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d1tacpi2k4cwvj.cloudfront.net/sports/football/stats/2026/iowa/boxscore/15210"
+        )
+
+    def test_wake_forest_sidearm_double_overtime_boxscore(self):
+        self._check_sidearm(
+            "https://godeacs.com/sports/football/stats/2026/purdue/boxscore/14640"
+        )
+
+    def test_texas_am_pdf_play_by_play_report(self):
+        url = (
+            "https://storage.googleapis.com/12thman-com-prod/2026/09/06/"
+            "gxHGOZxT9I1ciOEhT2lcPptDvXseZnXgNFaAZNbF.pdf"
+        )
+        try:
+            response = requests.get(
+                url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live gamebook unavailable from this runner: {error}")
+
+        records = parse_pdf_bytes(response.content)
+        self.assertGreaterEqual(len(records), 20)
+        self.assertTrue(
+            any(record.get("record_kind") != "source_page_context" for record in records),
+            "Expected extracted play-by-play records from the official Texas A&M PDF",
+        )
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("touchdown", descriptions)
+        self.assertIn("kickoff", descriptions)
+
+
 if __name__ == "__main__":
     unittest.main()
