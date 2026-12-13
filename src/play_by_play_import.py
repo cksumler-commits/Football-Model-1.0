@@ -9820,8 +9820,15 @@ def _persist_play_action_sequence(
         possession_after = current_possession
         transition_reason = None
         transition_confidence = None
+        action_supports_transition = (
+            role == "interceptor"
+            and action_type in {"interception", "fumble_or_interception_return"}
+        ) or (
+            role == "fumble_recovery"
+            and action_type in {"fumble_recovery", "fumble_or_interception_return"}
+        )
         if (
-            role in {"fumble_recovery", "interceptor"}
+            action_supports_transition
             and team_id is not None
             and current_possession is not None
             and int(team_id) != int(current_possession)
@@ -9943,6 +9950,7 @@ def _refresh_action_possession_transitions_for_candidate(
             SELECT
                 a.id,
                 a.action_sequence,
+                a.action_type,
                 a.possession_team_before_id,
                 transition.participant_role,
                 transition.team_id,
@@ -9974,13 +9982,20 @@ def _refresh_action_possession_transitions_for_candidate(
         if not actions:
             continue
         current_possession = actions[0][2]
-        for action_id, _sequence, _old_before, role, team_id, match_status, confidence in actions:
+        for action_id, _sequence, action_type, _old_before, role, team_id, match_status, confidence in actions:
             possession_before = current_possession
             possession_after = current_possession
             transition_reason = None
             transition_confidence = None
+            action_supports_transition = (
+                role == "interceptor"
+                and action_type in {"interception", "fumble_or_interception_return"}
+            ) or (
+                role == "fumble_recovery"
+                and action_type in {"fumble_recovery", "fumble_or_interception_return"}
+            )
             if (
-                role in {"fumble_recovery", "interceptor"}
+                action_supports_transition
                 and team_id is not None
                 and current_possession is not None
                 and int(team_id) != int(current_possession)
