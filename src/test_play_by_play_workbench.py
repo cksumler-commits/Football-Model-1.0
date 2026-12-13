@@ -711,8 +711,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
 
     def test_multiline_clipboard_input_reaches_parser_and_preserves_original_text(self):
         original_text = (
-            "Qtr | Time | Down | Distance | Play Description\\n"
-            "1 | 14:52 | 1 | 10 | Smith rushes left for 4 yards\\n"
+            "Qtr | Time | Down | Distance | Play Description\n"
+            "1 | 14:52 | 1 | 10 | Smith rushes left for 4 yards\n"
             "1 | 14:21 | 2 | 6 | Jones pass complete to Brown for 12 yards"
         )
         observed = {}
