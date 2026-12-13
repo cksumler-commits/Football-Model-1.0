@@ -779,6 +779,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "extraction_status": table.get("extraction_status") or "not_reported",
                 "extracted_record_count": int(table.get("extracted_record_count") or 0),
                 "extracted_section_count": int(table.get("extracted_section_count") or 0),
+                "extracted_row_count": int(table.get("extracted_row_count") or 0),
                 "interpretation_status": table.get("interpretation_status") or "not_evaluated",
                 "recognized": (table.get("section_type") or "unknown") != "unknown",
             })
@@ -1074,7 +1075,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 if table.get("section_type") == "play_by_play"
             ),
             "rows_extracted": sum(
-                table.get("extracted_record_count", 0)
+                table.get("extracted_row_count", 0)
+                or table.get("extracted_record_count", 0)
                 or table.get("matched_event_count", 0)
                 for table in table_inventory
             ),
