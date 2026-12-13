@@ -100,6 +100,39 @@ def _team_candidates(value, teams):
     return matches
 
 
+def _player_name_keys(participant):
+    """Return explicit roster-name variants without fuzzy-merging identities."""
+    names = [
+        participant.get("full_name"),
+        " ".join(filter(None, (
+            participant.get("first_name"), participant.get("last_name")
+        ))),
+        participant.get("preferred_name"),
+        participant.get("display_name"),
+    ]
+    aliases = participant.get("aliases") or participant.get("name_aliases") or []
+    if isinstance(aliases, (str, dict)):
+        aliases = [aliases]
+    for alias in aliases:
+        if isinstance(alias, dict):
+            alias = alias.get("name") or alias.get("alias") or alias.get("value")
+        if alias:
+            names.append(alias)
+    suffixes = {"jr", "sr", "ii", "iii", "iv", "v"}
+    variants = set()
+    for name in names:
+        normalized = _norm(name)
+        if not normalized:
+            continue
+        variants.add(normalized)
+        tokens = normalized.split()
+        if len(tokens) > 1 and tokens[-1] in suffixes:
+            variants.add(" ".join(tokens[:-1]))
+        if len(tokens) > 1:
+            variants.add(" ".join(reversed(tokens)))
+    return variants
+
+
 def _match_player(name, participants, team_matches=None, jersey_number=None):
     """Return name candidates, narrowed only by corroborating jersey/team evidence."""
     key = _norm(name)
@@ -107,14 +140,10 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
         return [], [], False
     matches = []
     for participant in participants:
-        full = _norm(participant.get("full_name") or " ".join(filter(None, (
-            participant.get("first_name"), participant.get("last_name")
-        ))))
-        if not full:
-            continue
-        reverse = " ".join(reversed(full.split()))
-        if key == full or key == reverse or (
-            len(key.split()) >= 2 and set(key.split()) == set(full.split())
+        variants = _player_name_keys(participant)
+        if key in variants or (
+            len(key.split()) >= 2
+            and any(set(key.split()) == set(variant.split()) for variant in variants)
         ):
             matches.append(participant)
 
