@@ -15,6 +15,8 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    _append_batch_review_event,
+    _append_reconciliation_review_history,
     _name_matches,
     _attach_drive_context_to_records,
     normalize_import_event_records,
@@ -95,7 +97,43 @@ class _WeakIdentityCursor:
         return None
 
 
+class _ReviewHistoryCursor:
+    def __init__(self):
+        self.query = None
+        self.params = None
+        self.rowcount = 1
+
+    def execute(self, query, params=None):
+        self.query = query
+        self.params = params
+
+
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_review_history_helpers_append_to_existing_batch_json_metadata(self):
+        cursor = _ReviewHistoryCursor()
+        _append_reconciliation_review_history(
+            cursor, 1, 20, 30, 40, 50, "corrected", 7,
+            {"yards_gained": 4}, {"yards_gained": 9},
+        )
+        self.assertIn("jsonb_set", cursor.query)
+        self.assertIn("reconciliation_review_history", cursor.query)
+        self.assertIn("jsonb_build_array", cursor.query)
+        self.assertEqual(cursor.params[0:5], (30, 40, 50, "corrected", 7))
+        self.assertEqual(cursor.params[-2:], (20, 1))
+
+        _append_batch_review_event(
+            cursor, 1, 20, "source_stat_observation", 60,
+            "identity_resolved", 7,
+            {"identity_status": "unmatched"},
+            {"identity_status": "matched"},
+        )
+        self.assertIn("review_history", cursor.query)
+        self.assertIn("jsonb_set", cursor.query)
+        self.assertEqual(cursor.params[0:4], (
+            "source_stat_observation", 60, "identity_resolved", 7,
+        ))
+        self.assertEqual(cursor.params[-2:], (20, 1))
+
     def test_verified_player_aliases_match_across_play_and_stat_context(self):
         participant = {
             "player_id": 71,
