@@ -4970,7 +4970,10 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
             gp.jersey_number_snapshot,
             p.full_name,
             p.first_name,
+            p.middle_name,
             p.last_name,
+            p.suffix,
+            p.preferred_name,
             t.name AS team_name
         FROM game_player_participation gp
         JOIN players p
@@ -4989,7 +4992,9 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
     participants = [dict(zip(columns, row)) for row in cur.fetchall()]
     cur.execute(
         """
-        SELECT p.id, p.full_name, p.first_name, p.last_name
+        SELECT
+            p.id, p.full_name, p.first_name, p.middle_name,
+            p.last_name, p.suffix, p.preferred_name
         FROM players p
         JOIN games g
           ON g.organization_id = p.organization_id
@@ -5021,7 +5026,10 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
         """,
         (game_id, organization_id),
     )
-    for player_id, full_name, first_name, last_name in cur.fetchall():
+    for (
+        player_id, full_name, first_name, middle_name,
+        last_name, suffix, preferred_name,
+    ) in cur.fetchall():
         participants.append({
             "participation_id": None,
             "player_id": player_id,
@@ -5029,7 +5037,10 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
             "jersey_number_snapshot": None,
             "full_name": full_name,
             "first_name": first_name,
+            "middle_name": middle_name,
             "last_name": last_name,
+            "suffix": suffix,
+            "preferred_name": preferred_name,
             "team_name": None,
             "identity_only": True,
         })
