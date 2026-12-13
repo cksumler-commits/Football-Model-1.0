@@ -946,6 +946,8 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         ),
         "coverage_complete": bool(report.get("coverage_complete", False)),
         "record_coverage_complete": bool(report.get("record_coverage_complete", report.get("coverage_complete", False))),
+        "page_section_identified": bool(report.get("page_section_identified", False)),
+        "page_section_boundary_status": report.get("page_section_boundary_status") or "not_reported",
         "page_section_coverage_complete": bool(report.get("page_section_coverage_complete", False)),
         "source_retained": bool(report.get("source_retained", True)),
         "extraction_mode": extraction_mode or report.get("extraction_mode"),
@@ -2134,6 +2136,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "unclassified_record_count": 0,
             "coverage_complete": False,
             "record_coverage_complete": True,
+            "page_section_identified": False,
+            "page_section_boundary_status": "not_applicable_structured_table_extraction",
             "page_section_coverage_complete": False,
             "source_retained": True,
             "extraction_mode": f"html_tables_{provider['provider_family']}",
@@ -2226,7 +2230,17 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             report["source_sections"] = source_sections
             report["table_inventory"] = table_inventory
             report["non_play_sections_extracted"] = len(source_sections)
-            report["page_section_coverage_complete"] = bool(heading_matches)
+            # A heading proves that a section start was found, not that its
+            # end boundary or all of its contents were captured. The current
+            # visible-text fallback parses through the remaining page text, so
+            # completeness must remain false until a real end boundary is
+            # identified and enforced.
+            report["page_section_identified"] = bool(heading_matches)
+            report["page_section_boundary_status"] = (
+                "start_heading_identified_end_unbounded"
+                if heading_matches else "sequence_start_inferred_end_unbounded"
+            )
+            report["page_section_coverage_complete"] = False
         else:
             # Statistical-only pages remain useful input; do not manufacture
             # chronological plays from scoring or box-score table rows.
@@ -2246,6 +2260,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                 "unclassified_record_count": 1,
                 "coverage_complete": False,
                 "record_coverage_complete": False,
+                "page_section_identified": False,
+                "page_section_boundary_status": "not_identified",
                 "page_section_coverage_complete": False,
                 "source_retained": True,
                 "extraction_mode": "html_statistical_sections_without_pbp",
@@ -2300,8 +2316,18 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     )
     report["record_coverage_complete"] = False
     report["coverage_complete"] = False
+    report["page_section_identified"] = bool(
+        report.get("page_section_identified", False)
+    )
+    report["page_section_boundary_status"] = (
+        report.get("page_section_boundary_status") or "not_reported"
+    )
+    # Keep this false unless the parser has both identified and enforced a
+    # concrete section end boundary. A heading alone is not completeness.
     report["page_section_coverage_complete"] = bool(
         report.get("page_section_coverage_complete", False)
+        and report.get("page_section_identified", False)
+        and report.get("page_section_boundary_status") == "bounded"
     )
     if not source_sections:
         report["extraction_mode"] = "html_visible_text_unclassified"
