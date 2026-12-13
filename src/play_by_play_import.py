@@ -9679,8 +9679,8 @@ def resolve_existing_player_candidate(
                 cur.execute(
                     """
                     SELECT
-                        game_id, source_player_name, source_jersey_number,
-                        match_status, notes
+                        game_id, source_record_id, source_player_name,
+                        source_jersey_number, match_status, notes
                     FROM play_import_participant_candidates
                     WHERE id = %s AND organization_id = %s
                     FOR UPDATE
@@ -9690,7 +9690,7 @@ def resolve_existing_player_candidate(
                 candidate = cur.fetchone()
                 if candidate is None:
                     raise ValueError("The player candidate was not found.")
-                game_id, source_name, jersey, match_status, previous_notes = candidate
+                game_id, source_record_id, source_name, jersey, match_status, previous_notes = candidate
                 if match_status not in {"ambiguous", "unmatched"}:
                     raise ValueError(
                         "Only unresolved or ambiguous player candidates can be manually bound."
@@ -9762,6 +9762,34 @@ def resolve_existing_player_candidate(
                 _refresh_action_possession_transitions_for_candidate(
                     cur, organization_id, participant_candidate_id
                 )
+                if source_record_id is not None:
+                    cur.execute(
+                        """
+                        SELECT import_batch_id
+                        FROM play_import_source_records
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (source_record_id, organization_id),
+                    )
+                    batch_row = cur.fetchone()
+                    if batch_row:
+                        _append_batch_review_event(
+                            cur, organization_id, batch_row[0],
+                            "player_identity_candidate", participant_candidate_id,
+                            "identity_resolved",
+                            reviewer_user_id,
+                            {
+                                "source_name": source_name,
+                                "source_jersey_number": jersey,
+                                "previous_match_status": match_status,
+                            },
+                            {
+                                "player_id": result["player_id"],
+                                "team_id": result["team_id"],
+                                "game_player_participation_id": result["participation_id"],
+                                "match_status": "confirmed",
+                            },
+                        )
                 cur.execute(
                     """
                     SELECT name
@@ -9872,6 +9900,27 @@ def correct_participant_candidate_role(
                 _refresh_action_possession_transitions_for_candidate(
                     cur, organization_id, participant_candidate_id
                 )
+                if source_record_id is not None:
+                    cur.execute(
+                        """
+                        SELECT import_batch_id
+                        FROM play_import_source_records
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (source_record_id, organization_id),
+                    )
+                    batch_row = cur.fetchone()
+                    if batch_row:
+                        _append_batch_review_event(
+                            cur, organization_id, batch_row[0],
+                            "participant_role", participant_candidate_id,
+                            "role_corrected", reviewer_user_id,
+                            {
+                                "role": previous_role,
+                                "side_of_ball": previous_side,
+                            },
+                            {"role": role_code, "side_of_ball": side},
+                        )
                 return {
                     "changed": True,
                     "previous_role": previous_role,
