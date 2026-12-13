@@ -2201,17 +2201,19 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
         return "participation", None
     if re.search(r"(?m)^\s*(?:roster|team roster)\s*$", lower):
         return "roster", None
-    stat_group = _classify_website_stat_group(text)
-    if stat_group:
-        return "player_statistics", stat_group
-    # Clemson-style game books often use compact rows such as:
-    # "1-10 CLE37 (01:47) ..." without a repeated PBP heading on each page.
+    # Detect chronological down-and-distance rows before broad statistical
+    # vocabulary. A game-book PBP page may also contain a running header/footer
+    # mentioning rushing or passing statistics; that must not mask the plays.
+    # Clemson-style game books use compact rows such as "1-10 CLE37 (01:47)".
     if re.search(
         r"(?m)^\s*(?:[1-4]\s*[-–]\s*\d{1,2}\s+[A-Z]{2,5}\d{1,2}\b"
         r"|[1-4](?:st|nd|rd|th)\s+(?:and|&)\s+\d{1,2}\b)",
         text, re.I,
     ):
         return "play_by_play", None
+    stat_group = _classify_website_stat_group(text)
+    if stat_group:
+        return "player_statistics", stat_group
     if re.search(r"(?m)^\s*(?:Q[1-4]|[1-4](?:st|nd|rd|th) quarter)\b", text, re.I):
         if re.search(r"\b(?:rush|pass|punt|kickoff|sack|incomplete|touchdown)\b", lower):
             return "play_by_play", None
