@@ -106,9 +106,30 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             for index, record in enumerate(records, start=1)
             if record.get("record_kind") != "source_page_context"
         }
+        if not {1, 2, 3, 4}.issubset(quarters):
+            record_samples = [
+                {
+                    "line": record.get("source_line_start"),
+                    "quarter": record.get("quarter"),
+                    "description": str(record.get("description") or "")[:120],
+                }
+                for record in records[:12]
+            ]
+            page_heading_counts = {
+                token: response.text.casefold().count(token)
+                for token in (
+                    "start of quarter", "1st quarter", "2nd quarter",
+                    "3rd quarter", "4th quarter", "play-by-play",
+                )
+            }
+        else:
+            record_samples = []
+            page_heading_counts = {}
         self.assertTrue(
             {1, 2, 3, 4}.issubset(quarters),
-            f"Normalized quarter values extracted from FAMU PBP: {sorted(quarters, key=str)}",
+            "Normalized quarter values extracted from FAMU PBP: "
+            f"{sorted(quarters, key=str)}; sample records={record_samples}; "
+            f"raw HTML heading counts={page_heading_counts}",
         )
         drive_rows = sum(
             len(section.get("rows") or [])
