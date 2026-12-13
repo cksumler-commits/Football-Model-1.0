@@ -2734,12 +2734,29 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, batch_id),
                 )
                 pending_plays = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    SELECT source_metadata
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                batch_metadata = cursor.fetchone()[0]
 
         self.assertEqual(
             stored_sections,
             {"team_statistics": 1, "player_statistics": 1},
         )
         self.assertEqual(pending_plays, 1)
+        reconstructed = batch_metadata["game_source_document"]
+        self.assertEqual(reconstructed["source_kind"], "website")
+        self.assertGreater(reconstructed["section_count"], 0)
+        self.assertGreater(reconstructed["fact_count"], 0)
+        self.assertTrue(reconstructed["team_attributions"])
+        self.assertTrue(reconstructed["player_identities"])
+        self.assertNotIn("facts", reconstructed)
+        self.assertNotIn("sections", reconstructed)
         by_stat = {
             (scope, code, team, player): (float(value), raw, mapping, identity)
             for scope, code, value, raw, team, player, mapping, identity in observations
