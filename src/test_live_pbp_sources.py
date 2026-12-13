@@ -351,5 +351,58 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
 
+    # Broader 2026 Division I source coverage. Each URL is an official
+    # game-specific box-score page exposing play-by-play and drive-chart data.
+    def test_illinois_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://fightingillini.com/sports/football/stats/2026/duke/boxscore/29207"
+        )
+
+    def test_arizona_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d11rxijfksshz7.cloudfront.net/sports/football/stats/2026/byu/boxscore/31650"
+        )
+
+    def test_colorado_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://cubuffs.com/sports/football/stats/2026/houston/boxscore/17950"
+        )
+
+    def test_usc_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d3jycsk0m72ya7.cloudfront.net/sports/football/stats/2026/ohio-state/boxscore/35255"
+        )
+
+    def test_florida_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://seminoles.com/sports/football/stats/2026/-10-alabama/boxscore/16675"
+        )
+
+    def test_texas_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://texaslonghorns.com/sports/football/stats/2026/georgia/boxscore/24006"
+        )
+
+    def test_tennessee_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://utsports.com/sports/football/stats/2026/lsu/boxscore/29985"
+        )
+
+    def test_uni_sidearm_fcs_boxscore(self):
+        self._check_sidearm(
+            "https://unipanthers.com/sports/football/stats/2026/drake/boxscore/8400"
+        )
+
+    def test_texas_at_texas_am_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://texaslonghorns.com/sports/football/stats/2026/texas-am/boxscore/22505"
+        )
+
+    def test_georgia_at_texas_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://texaslonghorns.com/sports/football/stats/2026/georgia/boxscore/24006"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
