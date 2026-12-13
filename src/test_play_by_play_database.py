@@ -2700,6 +2700,15 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             records,
             source_url=source_url,
             source_document_content=html,
+            source_intelligence_metadata={
+                "recognized_mappings": [{
+                    "source_label": "Down",
+                    "canonical_field": "down",
+                    "source": "local_rules",
+                    "confidence": 0.99,
+                }],
+                "stat_intelligence": {"recognized_mappings": [], "review_labels": []},
+            },
         )
 
         with get_connection() as connection:
@@ -2757,6 +2766,9 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertGreater(reconstructed["fact_count"], 0)
         self.assertTrue(reconstructed["team_attributions"])
         self.assertTrue(reconstructed["player_identities"])
+        self.assertGreaterEqual(
+            reconstructed["coverage"]["coverage_statuses"]["mapped"], 1
+        )
         self.assertNotIn("facts", reconstructed)
         self.assertNotIn("sections", reconstructed)
         by_stat = {
