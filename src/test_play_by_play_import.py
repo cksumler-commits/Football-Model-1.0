@@ -1999,6 +1999,24 @@ class PlayByPlayParsingTests(unittest.TestCase):
         descriptions = [record.get("description", "") for record in report["records"]]
         self.assertTrue(any("Jennings,Jaylen rush" in value for value in descriptions))
         self.assertTrue(any("Schierholz,Jack pass complete" in value for value in descriptions))
+        first_play = next(
+            record for record in report["records"]
+            if "Jennings,Jaylen rush" in record.get("description", "")
+        )
+        second_play = next(
+            record for record in report["records"]
+            if "Schierholz,Jack pass complete" in record.get("description", "")
+        )
+        self.assertEqual(first_play.get("down"), "1")
+        self.assertEqual(first_play.get("distance"), "10")
+        self.assertEqual(first_play.get("yardline"), "UAP25")
+        self.assertEqual(first_play.get("yards_gained"), "6")
+        self.assertEqual(normalize_event(first_play).quarter, 1)
+        self.assertEqual(normalize_event(first_play).event_type, "scrimmage")
+        self.assertLess(
+            report["records"].index(first_play),
+            report["records"].index(second_play),
+        )
         self.assertFalse(any(
             "First Downs" in value or "Rushing Net" in value
             or "13:05 UAP" in value
