@@ -2237,7 +2237,8 @@ class PlayByPlayImportDialog(QDialog):
                             s.source_text, s.normalized_event_type,
                             s.source_fingerprint, s.raw_payload,
                             b.source_type, b.source_reference, b.source_url,
-                            b.source_file_name, b.created_at
+                            b.source_file_name, b.created_at,
+                            b.source_metadata
                         FROM play_import_reconciliations r
                         JOIN play_import_batches b
                           ON b.id = r.import_batch_id
@@ -2258,8 +2259,16 @@ class PlayByPlayImportDialog(QDialog):
                 conflict, decision, before, proposed, source_record_id,
                 source_sequence, source_text, normalized_type, fingerprint,
                 raw_payload, source_type, source_reference, source_url,
-                source_file_name, imported_at,
+                source_file_name, imported_at, batch_source_metadata,
             ) = row
+            if isinstance(batch_source_metadata, str):
+                try:
+                    batch_source_metadata = json.loads(batch_source_metadata)
+                except (TypeError, ValueError):
+                    batch_source_metadata = {}
+            batch_source_metadata = batch_source_metadata or {}
+            if not isinstance(batch_source_metadata, dict):
+                batch_source_metadata = {}
             if isinstance(raw_payload, str):
                 try:
                     raw_payload = json.loads(raw_payload)
@@ -2333,6 +2342,20 @@ class PlayByPlayImportDialog(QDialog):
                         "source_html", "source_static_html", "source_rendered_html",
                     }
                 },
+                "reconciliation_review_history": [
+                    item for item in batch_source_metadata.get("reconciliation_review_history", [])
+                    if item.get("reconciliation_id") == selected[0]
+                ],
+                "other_batch_review_history": (
+                    batch_source_metadata.get("review_history", [])[-100:]
+                    if isinstance(batch_source_metadata.get("review_history", []), list)
+                    else []
+                ),
+                "batch_review_history_total": len(
+                    batch_source_metadata.get("review_history", [])
+                    if isinstance(batch_source_metadata.get("review_history", []), list)
+                    else []
+                ),
             }
             self.detail_preview.setPlainText(
                 json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)
