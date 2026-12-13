@@ -472,6 +472,22 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(attributions["kick_return_team"]["candidate_team_ids"], [22])
         self.assertEqual(attributions["credited_team"]["candidate_team_ids"], [22])
 
+    def test_table_without_stable_locator_is_not_assumed_extracted(self):
+        document = build_game_source_document([{
+            "source_table_inventory": [{
+                "section_type": "team_statistics",
+                "headers": ["First Downs"],
+            }],
+            "source_sections": [{
+                "section_type": "team_statistics",
+                "headers": ["First Downs"],
+                "rows": [{"values": ["18"]}],
+            }],
+        }], [])
+        table = document["table_inventory"][0]
+        self.assertEqual(table["coverage_status"], "discovered_not_extracted")
+        self.assertEqual(table["matched_section_count"], 0)
+
     def test_unavailable_pages_are_not_inferred_from_generic_warnings(self):
         records = [{
             "source_coverage": {
