@@ -6604,6 +6604,9 @@ def reclaim_compacted_source_storage(
         "bytes_before": 0,
         "bytes_after": 0,
         "bytes_reclaimed": 0,
+        "preserved_skipped_source_records": 0,
+        "preserved_skipped_reconciliations": 0,
+        "preserved_skipped_actions": 0,
         "cancelled": False,
     }
     table_names = (
@@ -6632,49 +6635,108 @@ def reclaim_compacted_source_storage(
                     "legacy import batch(es) still need source compaction."
                 )
 
+            # A batch explicitly marked as skipped because no recoverable
+            # document snapshot exists must retain its original evidence. Those
+            # rows are safe to carry through VACUUM FULL: PostgreSQL rewrites the
+            # tables but keeps the live payloads intact. Any source payload not
+            # tied to that exact preservation state still blocks reclamation.
+            skipped_batch_predicate = """
+                COALESCE(
+                    b.id IS NOT NULL
+                    AND b.source_document_id IS NULL
+                    AND COALESCE(
+                        b.source_metadata->>'legacy_source_compaction_skipped',
+                        'false'
+                    ) = 'true'
+                    AND COALESCE(
+                        b.source_metadata->>'legacy_source_archive_status',
+                        ''
+                    ) = 'no_document_snapshot_found',
+                    FALSE
+                )
+            """
+
             cur.execute(
-                """
-                SELECT COUNT(*)
-                FROM play_import_source_records
-                WHERE (%s::integer IS NULL OR organization_id = %s)
+                f"""
+                SELECT
+                    COUNT(*) FILTER (
+                        WHERE NOT ({skipped_batch_predicate})
+                    ),
+                    COUNT(*) FILTER (
+                        WHERE {skipped_batch_predicate}
+                    )
+                FROM play_import_source_records sr
+                LEFT JOIN play_import_batches b
+                  ON b.id = sr.import_batch_id
+                 AND b.organization_id = sr.organization_id
+                WHERE (%s::integer IS NULL OR sr.organization_id = %s)
                   AND (
-                      COALESCE(raw_payload, '{}'::jsonb) ?| %s::text[]
-                      OR COALESCE(normalized_payload, '{}'::jsonb) ?| %s::text[]
-                      OR COALESCE(raw_payload, '{}'::jsonb) ? 'raw_payload'
-                      OR COALESCE(normalized_payload, '{}'::jsonb) ? 'raw_payload'
+                      COALESCE(sr.raw_payload, '{{}}'::jsonb) ?| %s::text[]
+                      OR COALESCE(sr.normalized_payload, '{{}}'::jsonb) ?| %s::text[]
+                      OR COALESCE(sr.raw_payload, '{{}}'::jsonb) ? 'raw_payload'
+                      OR COALESCE(sr.normalized_payload, '{{}}'::jsonb) ? 'raw_payload'
                   )
                 """,
                 (organization_id, organization_id, document_fields, document_fields),
             )
-            remaining_source_records = int(cur.fetchone()[0] or 0)
+            source_counts = cur.fetchone() or (0, 0)
+            remaining_source_records = int(source_counts[0] or 0)
+            totals["preserved_skipped_source_records"] = int(source_counts[1] or 0)
 
             cur.execute(
-                """
-                SELECT COUNT(*)
-                FROM play_import_reconciliations
-                WHERE (%s::integer IS NULL OR organization_id = %s)
+                f"""
+                SELECT
+                    COUNT(*) FILTER (
+                        WHERE NOT ({skipped_batch_predicate})
+                    ),
+                    COUNT(*) FILTER (
+                        WHERE {skipped_batch_predicate}
+                    )
+                FROM play_import_reconciliations r
+                LEFT JOIN play_import_batches b
+                  ON b.id = r.import_batch_id
+                 AND b.organization_id = r.organization_id
+                WHERE (%s::integer IS NULL OR r.organization_id = %s)
                   AND (
-                      COALESCE(proposed_payload, '{}'::jsonb) ?| %s::text[]
-                      OR COALESCE(proposed_payload, '{}'::jsonb) ? 'raw_payload'
+                      COALESCE(r.proposed_payload, '{{}}'::jsonb) ?| %s::text[]
+                      OR COALESCE(r.proposed_payload, '{{}}'::jsonb) ? 'raw_payload'
                   )
                 """,
                 (organization_id, organization_id, document_fields),
             )
-            remaining_reconciliations = int(cur.fetchone()[0] or 0)
+            reconciliation_counts = cur.fetchone() or (0, 0)
+            remaining_reconciliations = int(reconciliation_counts[0] or 0)
+            totals["preserved_skipped_reconciliations"] = int(
+                reconciliation_counts[1] or 0
+            )
 
             cur.execute(
-                """
-                SELECT COUNT(*)
-                FROM play_actions
-                WHERE (%s::integer IS NULL OR organization_id = %s)
+                f"""
+                SELECT
+                    COUNT(*) FILTER (
+                        WHERE NOT ({skipped_batch_predicate})
+                    ),
+                    COUNT(*) FILTER (
+                        WHERE {skipped_batch_predicate}
+                    )
+                FROM play_actions pa
+                LEFT JOIN play_import_source_records sr
+                  ON sr.id = pa.source_record_id
+                 AND sr.organization_id = pa.organization_id
+                LEFT JOIN play_import_batches b
+                  ON b.id = sr.import_batch_id
+                 AND b.organization_id = sr.organization_id
+                WHERE (%s::integer IS NULL OR pa.organization_id = %s)
                   AND (
-                      COALESCE(source_payload, '{}'::jsonb) ?| %s::text[]
-                      OR COALESCE(source_payload, '{}'::jsonb) ? 'raw_payload'
+                      COALESCE(pa.source_payload, '{{}}'::jsonb) ?| %s::text[]
+                      OR COALESCE(pa.source_payload, '{{}}'::jsonb) ? 'raw_payload'
                   )
                 """,
                 (organization_id, organization_id, document_fields),
             )
-            remaining_actions = int(cur.fetchone()[0] or 0)
+            action_counts = cur.fetchone() or (0, 0)
+            remaining_actions = int(action_counts[0] or 0)
+            totals["preserved_skipped_actions"] = int(action_counts[1] or 0)
 
             if any((
                 remaining_source_records,

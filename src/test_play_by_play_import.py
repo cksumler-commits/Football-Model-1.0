@@ -4696,6 +4696,84 @@ class PbpStorageMaintenanceTests(unittest.TestCase):
                 batch_ids=list(range(1, 27)),
             )
 
+    def test_storage_reclamation_preserves_explicit_no_snapshot_evidence(self):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            (0,),       # No eligible batches remain.
+            (0, 76),    # 76 source rows are preserved skipped evidence.
+            (0, 76),    # 76 reconciliation rows are preserved skipped evidence.
+            (0, 0),     # No play actions contain source fields.
+            (100,), (100,), (100,),  # Relation sizes after each rewrite.
+        ]
+        cursor.fetchall.return_value = [
+            ("play_import_source_records", 100, "/db"),
+            ("play_import_reconciliations", 100, "/db"),
+            ("play_actions", 100, "/db"),
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_factory = MagicMock(return_value=connection)
+
+        with patch(
+            "play_by_play_import.shutil.disk_usage",
+            return_value=SimpleNamespace(free=10**9),
+        ):
+            result = reclaim_compacted_source_storage(
+                connection_factory, organization_id=7
+            )
+
+        self.assertEqual(
+            result["preserved_skipped_source_records"], 76
+        )
+        self.assertEqual(
+            result["preserved_skipped_reconciliations"], 76
+        )
+        self.assertEqual(result["preserved_skipped_actions"], 0)
+        self.assertEqual(
+            result["tables_rewritten"],
+            [
+                "play_import_source_records",
+                "play_import_reconciliations",
+                "play_actions",
+            ],
+        )
+        self.assertEqual(result["bytes_reclaimed"], 0)
+        statements = [
+            str(call.args[0]) for call in cursor.execute.call_args_list
+        ]
+        self.assertTrue(
+            all("legacy_source_compaction_skipped" in statement
+                for statement in statements[1:4])
+        )
+        self.assertFalse(any("DELETE FROM" in statement for statement in statements))
+
+    def test_storage_reclamation_still_blocks_unpreserved_source_fields(self):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            (0,),  # No eligible batches remain.
+            (1, 0),  # One source row is not tied to an explicit no-snapshot skip.
+            (0, 0),  # No unpreserved reconciliation payloads.
+            (0, 0),  # No unpreserved play-action payloads.
+        ]
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_factory = MagicMock(return_value=connection)
+
+        with self.assertRaisesRegex(
+            RuntimeError, "source records: 1"
+        ):
+            reclaim_compacted_source_storage(
+                connection_factory, organization_id=7
+            )
+
+        statements = [
+            str(call.args[0]) for call in cursor.execute.call_args_list
+        ]
+        self.assertIn("legacy_source_archive_status", statements[1])
+        self.assertFalse(any("VACUUM" in statement for statement in statements))
+
 
 if __name__ == "__main__":
     unittest.main()

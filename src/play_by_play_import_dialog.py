@@ -883,6 +883,9 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "storage_tables_rewritten": [],
             "storage_bytes_reclaimed": 0,
             "storage_reclamation_skipped_reason": "",
+            "storage_preserved_skipped_source_records": 0,
+            "storage_preserved_skipped_reconciliations": 0,
+            "storage_preserved_skipped_actions": 0,
             "cancelled": False,
         }
         try:
@@ -912,30 +915,42 @@ class _SourceArchiveMaintenanceWorker(QObject):
                     "backup could not be created and verified.\n\n"
                     + str(backup_message or "Backup verification failed.")
                 )
-            self._set_phase("Recovery backup verified; preparing selected batches")
-            self._log(f"Selected batch IDs: {', '.join(map(str, self.batch_ids))}")
-            self.progress.emit(
-                "Recovery backup verified. Compacting only the batches you selected..."
-            )
-            result = backfill_legacy_source_documents(
-                self.connection_factory,
-                batch_limit=min(len(self.batch_ids), 25),
-                record_page_size=50,
-                progress_callback=self._report_progress,
-                cancel_callback=lambda: (
-                    self.cancel_event.is_set()
-                    or QThread.currentThread().isInterruptionRequested()
-                ),
-                organization_id=self.organization_id,
-                batch_ids=self.batch_ids,
-            )
-            for key in (
-                "batches_processed", "records_compacted",
-                "documents_archived", "original_bytes", "compressed_bytes",
-                "batches_skipped_no_source_document",
-            ):
-                totals[key] += int(result.get(key) or 0)
-            totals["cancelled"] = bool(result.get("cancelled"))
+            self._set_phase("Recovery backup verified; preparing maintenance")
+            if self.batch_ids:
+                self._log(f"Selected batch IDs: {', '.join(map(str, self.batch_ids))}")
+                self.progress.emit(
+                    "Recovery backup verified. Compacting only the batches you selected..."
+                )
+            else:
+                self._log("No eligible batch IDs selected; this is a storage-reclamation-only retry.")
+                self.progress.emit(
+                    "Recovery backup verified. Checking preserved source evidence and reclaiming storage..."
+                )
+            if self.batch_ids:
+                result = backfill_legacy_source_documents(
+                    self.connection_factory,
+                    batch_limit=min(len(self.batch_ids), 25),
+                    record_page_size=50,
+                    progress_callback=self._report_progress,
+                    cancel_callback=lambda: (
+                        self.cancel_event.is_set()
+                        or QThread.currentThread().isInterruptionRequested()
+                    ),
+                    organization_id=self.organization_id,
+                    batch_ids=self.batch_ids,
+                )
+                for key in (
+                    "batches_processed", "records_compacted",
+                    "documents_archived", "original_bytes", "compressed_bytes",
+                    "batches_skipped_no_source_document",
+                ):
+                    totals[key] += int(result.get(key) or 0)
+                totals["cancelled"] = bool(result.get("cancelled"))
+            else:
+                self._log(
+                    "No eligible legacy batches selected. Running the "
+                    "backup-verified physical storage reclamation check only."
+                )
             if not totals["cancelled"]:
                 self._set_phase("Checking whether all eligible legacy batches are complete")
                 try:
@@ -972,6 +987,35 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         totals["storage_tables_rewritten"] = (
                             storage_result.get("tables_rewritten", [])
                         )
+                        for total_key, result_key in (
+                            (
+                                "storage_preserved_skipped_source_records",
+                                "preserved_skipped_source_records",
+                            ),
+                            (
+                                "storage_preserved_skipped_reconciliations",
+                                "preserved_skipped_reconciliations",
+                            ),
+                            (
+                                "storage_preserved_skipped_actions",
+                                "preserved_skipped_actions",
+                            ),
+                        ):
+                            totals[total_key] = int(storage_result.get(result_key) or 0)
+                        preserved_evidence = (
+                            totals["storage_preserved_skipped_source_records"],
+                            totals["storage_preserved_skipped_reconciliations"],
+                            totals["storage_preserved_skipped_actions"],
+                        )
+                        if any(preserved_evidence):
+                            self._log(
+                                "Preserved no-snapshot evidence remains in the database "
+                                "(not deleted or archived): "
+                                f"source records={preserved_evidence[0]:,}; "
+                                f"reconciliation proposals={preserved_evidence[1]:,}; "
+                                f"play actions={preserved_evidence[2]:,}. "
+                                "These live rows are retained during VACUUM FULL."
+                            )
                         self._log(
                             "Storage rewrite result: "
                             + (", ".join(totals["storage_tables_rewritten"]) or "no tables rewritten")
@@ -1115,60 +1159,78 @@ class PlayByPlayImportDialog(QDialog):
                 f"No data was changed. The eligible import list could not be read.\n\n{error}",
             )
             return
-        if not candidates:
-            QMessageBox.information(
-                self, "Nothing to Compact",
-                "No eligible legacy imports were found for this organization.",
+        reclaim_only = not candidates
+        if reclaim_only:
+            selected_ids = []
+            confirmation_title = "Retry Physical Storage Reclamation"
+            confirmation_message = (
+                "No eligible legacy import batches remain to compact. This will "
+                "create and verify a fresh recovery backup, then recheck whether "
+                "all remaining source-document fields are either absent or belong "
+                "only to batches explicitly skipped because no recoverable source "
+                "snapshot exists. Those skipped rows will remain untouched and "
+                "will be retained by PostgreSQL. If the safety checks pass, the "
+                "application will run VACUUM FULL on the affected tables. That "
+                "step locks each entire table (including other organizations' "
+                "rows), needs temporary free disk space, and may take several "
+                "minutes. Do not run another app instance or database work during "
+                "the rewrite. Continue?"
             )
-            return
+        else:
+            preview_dialog = _LegacyCompactionPreviewDialog(candidates, self)
+            preview_dialog.exec()
+            selected_text, accepted = QInputDialog.getText(
+                self, "Select Import Batches",
+                "Batch IDs to compact (comma or space separated):",
+            )
+            if not accepted:
+                return
+            try:
+                selected_ids = sorted({
+                    int(value) for value in selected_text.replace(",", " ").split()
+                })
+            except ValueError:
+                QMessageBox.warning(
+                    self, "Invalid Batch IDs",
+                    "Enter positive numeric batch IDs separated by commas or spaces.",
+                )
+                return
+            eligible_ids = {int(item["batch_id"]) for item in candidates}
+            if not selected_ids or any(
+                value <= 0 or value not in eligible_ids for value in selected_ids
+            ):
+                QMessageBox.warning(
+                    self, "Invalid Batch Selection",
+                    "Choose one or more IDs from the eligible-batch preview. No data was changed.",
+                )
+                return
+            if len(selected_ids) > 25:
+                QMessageBox.warning(
+                    self, "Too Many Batches",
+                    "Select no more than 25 batches at a time.",
+                )
+                return
 
-        preview_dialog = _LegacyCompactionPreviewDialog(candidates, self)
-        preview_dialog.exec()
-        selected_text, accepted = QInputDialog.getText(
-            self, "Select Import Batches",
-            "Batch IDs to compact (comma or space separated):",
-        )
-        if not accepted:
-            return
-        try:
-            selected_ids = sorted({
-                int(value) for value in selected_text.replace(",", " ").split()
-            })
-        except ValueError:
-            QMessageBox.warning(
-                self, "Invalid Batch IDs",
-                "Enter positive numeric batch IDs separated by commas or spaces.",
+            confirmation_title = "Confirm Source Compaction"
+            confirmation_message = (
+                "This operation first creates a fresh database backup and verifies "
+                "that the backup can be read. Existing backups are never deleted.\n\n"
+                "Only these selected batches will be compacted: "
+                + ", ".join(str(value) for value in selected_ids)
+                + ". Original source documents are archived and verified before "
+                "duplicate event-level copies are removed. If this completes all "
+                "eligible legacy batches, PostgreSQL will then run VACUUM FULL on "
+                "the affected tables to reclaim disk space. That final step locks "
+                "each entire table (including other organizations' rows), needs "
+                "temporary free disk space, and may take several minutes. Do not "
+                "run another app instance or database work during that step. "
+                "Cancellation is checked between table rewrites. Continue?"
             )
-            return
-        eligible_ids = {int(item["batch_id"]) for item in candidates}
-        if not selected_ids or any(value <= 0 or value not in eligible_ids for value in selected_ids):
-            QMessageBox.warning(
-                self, "Invalid Batch Selection",
-                "Choose one or more IDs from the eligible-batch preview. No data was changed.",
-            )
-            return
-        if len(selected_ids) > 25:
-            QMessageBox.warning(
-                self, "Too Many Batches",
-                "Select no more than 25 batches at a time.",
-            )
-            return
 
         answer = QMessageBox.question(
             self,
-            "Confirm Source Compaction",
-            "This operation first creates a fresh database backup and verifies "
-            "that the backup can be read. Existing backups are never deleted.\n\n"
-            "Only these selected batches will be compacted: "
-            + ", ".join(str(value) for value in selected_ids)
-            + ". Original source documents are archived and verified before "
-            "duplicate event-level copies are removed. If this completes all "
-            "eligible legacy batches, PostgreSQL will then run VACUUM FULL on "
-            "the affected tables to reclaim disk space. That final step locks "
-            "each entire table (including other organizations' rows), needs "
-            "temporary free disk space, and may take several minutes. Do not "
-            "run another app instance or database work during that step. "
-            "Cancellation is checked between table rewrites. Continue?",
+            confirmation_title,
+            confirmation_message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1179,7 +1241,11 @@ class PlayByPlayImportDialog(QDialog):
         self.parse_button.setEnabled(False)
         self.archive_diagnostics.clear()
         self._append_archive_diagnostic(
-            "Maintenance requested for batches: " + ", ".join(map(str, selected_ids))
+            (
+                "Physical storage reclamation retry requested (no batches to compact)."
+                if reclaim_only else
+                "Maintenance requested for batches: " + ", ".join(map(str, selected_ids))
+            )
         )
         self.archive_status_label.setText(
             "Starting safe source compaction in the background..."
@@ -1227,6 +1293,12 @@ class PlayByPlayImportDialog(QDialog):
             f"original_bytes={totals.get('original_bytes', 0)}; "
             f"compressed_bytes={totals.get('compressed_bytes', 0)}; "
             f"batches_skipped_no_snapshot={totals.get('batches_skipped_no_source_document', 0)}; "
+            f"preserved_skipped_source_records="
+            f"{totals.get('storage_preserved_skipped_source_records', 0)}; "
+            f"preserved_skipped_reconciliations="
+            f"{totals.get('storage_preserved_skipped_reconciliations', 0)}; "
+            f"preserved_skipped_actions="
+            f"{totals.get('storage_preserved_skipped_actions', 0)}; "
             f"tables_rewritten={', '.join(totals.get('storage_tables_rewritten') or []) or 'none'}; "
             f"bytes_reclaimed={totals.get('storage_bytes_reclaimed', 0)}; "
             f"cancelled={bool(totals.get('cancelled'))}"
