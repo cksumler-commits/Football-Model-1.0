@@ -484,11 +484,11 @@ class GameSourceReconstructionTests(unittest.TestCase):
         }]
         document = build_game_source_document(records, [], teams=self.teams, participants=self.participants)
         statuses = {item["source_table_index"]: item["coverage_status"] for item in document["table_inventory"]}
-        self.assertEqual(statuses[9], "unsupported")
+        self.assertEqual(statuses[9], "extracted_unclassified")
         self.assertEqual(statuses[10], "discovered_not_extracted")
         self.assertEqual(statuses[11], "extracted_not_interpreted")
         counts = document["coverage"]["table_coverage_statuses"]
-        self.assertEqual(counts["unsupported"], 1)
+        self.assertEqual(counts["extracted_unclassified"], 1)
         self.assertEqual(counts["discovered_not_extracted"], 1)
         self.assertEqual(counts["extracted_not_interpreted"], 1)
         self.assertIn("not_present", document["coverage"]["coverage_statuses_not_assessable"])
@@ -515,6 +515,32 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(attributions["punting_team"]["candidate_team_ids"], [11])
         self.assertEqual(attributions["kick_return_team"]["candidate_team_ids"], [22])
         self.assertEqual(attributions["credited_team"]["candidate_team_ids"], [22])
+
+    def test_unclassified_table_rows_are_reported_as_extracted_not_missing(self):
+        records = [{
+            "record_kind": "event",
+            "source_table_index": 14,
+            "description": "Unfamiliar source row with preserved evidence",
+            "source_table_inventory": [{
+                "source_table_index": 14,
+                "section_type": "unknown",
+                "headers": ["Sequence", "Unfamiliar Detail"],
+                "row_count": 1,
+                "header_detected": True,
+            }],
+        }]
+        document = build_game_source_document(records, [])
+        table = next(
+            item for item in document["table_inventory"]
+            if item.get("source_table_index") == 14
+        )
+        self.assertEqual(table["coverage_status"], "extracted_unclassified")
+        self.assertEqual(table["matched_source_record_count"], 1)
+        self.assertEqual(table["extracted_record_count"], 1)
+        self.assertEqual(
+            document["coverage"]["table_coverage_statuses"]["extracted_unclassified"],
+            1,
+        )
 
     def test_table_without_stable_locator_is_not_assumed_extracted(self):
         document = build_game_source_document([{
