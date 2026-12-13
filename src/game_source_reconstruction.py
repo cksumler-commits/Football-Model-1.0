@@ -303,6 +303,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "source_table_caption": section.get("source_table_caption"),
                 "source_table_classes": list(section.get("source_table_classes") or []),
                 "source_section_index": section.get("source_section_index", section_index),
+                "stat_group": section.get("stat_group"),
             }
             section_entry = {
                 "evidence_ref": section_ref,
@@ -923,3 +924,141 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "Source-reported facts are not automatically approved database values.",
         ],
     }
+
+def apply_source_intelligence_coverage(document, intelligence):
+    """Attach explicit field/stat interpretation outcomes to reconstructed facts.
+
+    Raw source values and locators remain unchanged. Only the derived review
+    state is enriched from the separate intelligence reports.
+    """
+    document = document if isinstance(document, dict) else {}
+    intelligence = intelligence if isinstance(intelligence, dict) else {}
+    fields = intelligence.get("fields") or {}
+    stats = intelligence.get("stats") or {}
+
+    def label_key(value):
+        return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
+
+    field_mappings = {
+        label_key(item.get("source_label")): item
+        for item in fields.get("recognized_mappings") or []
+    }
+    field_reviews = {
+        label_key(item.get("source_label")): item
+        for item in fields.get("review_labels") or []
+    }
+
+    def stat_key(item):
+        return (
+            label_key(item.get("source_label")),
+            str(item.get("stat_scope") or "").casefold(),
+            str(item.get("stat_group") or "").casefold(),
+            item.get("source_table_index"),
+        )
+
+    stat_mappings = {
+        stat_key(item): item
+        for item in stats.get("recognized_mappings") or []
+    }
+    stat_reviews = {
+        stat_key(item): item
+        for item in stats.get("review_labels") or []
+    }
+
+    for fact in document.get("facts") or []:
+        key = label_key(fact.get("source_label"))
+        field_mapping = field_mappings.get(key)
+        section_type = fact.get("section_type")
+        stat_scope = (
+            "player" if section_type in {"player_statistics", "participation", "roster"}
+            else "team" if section_type == "team_statistics"
+            else ""
+        )
+        stat_group = str(fact.get("stat_group") or "").casefold()
+        table_index = fact.get("source_table_index")
+        stat_lookup = (key, stat_scope, stat_group, table_index)
+        stat_mapping = stat_mappings.get(stat_lookup)
+        field_review = field_reviews.get(key)
+        stat_review = stat_reviews.get(stat_lookup)
+
+        if field_mapping:
+            fact["interpretation_status"] = "interpreted"
+            fact["mapping_status"] = "mapped"
+            fact["canonical_field"] = field_mapping.get("canonical_field")
+            fact["interpretation_source"] = field_mapping.get("source")
+            fact["interpretation_confidence"] = field_mapping.get("confidence")
+            fact["interpretation_explanation"] = field_mapping.get("explanation")
+        elif stat_mapping:
+            fact["interpretation_status"] = "interpreted"
+            fact["mapping_status"] = "mapped"
+            fact["canonical_stat_code"] = stat_mapping.get("canonical_stat_code")
+            fact["interpretation_source"] = stat_mapping.get("source")
+            fact["interpretation_confidence"] = stat_mapping.get("confidence")
+            fact["interpretation_explanation"] = stat_mapping.get("explanation")
+        elif field_review or stat_review:
+            review = field_review or stat_review
+            review_status = str(review.get("status") or "unrecognized")
+            fact["interpretation_review_status"] = review_status
+            fact["interpretation_explanation"] = review.get("explanation")
+            if review_status == "ambiguous":
+                fact["interpretation_status"] = "interpreted"
+                fact["mapping_status"] = "unmapped"
+            elif review_status in {"unsupported", "rejected"}:
+                fact["interpretation_status"] = "unsupported"
+                fact["mapping_status"] = "unsupported"
+            else:
+                fact["interpretation_status"] = "not_interpreted"
+                fact["mapping_status"] = "not_evaluated"
+
+    facts = document.get("facts") or []
+    identities = document.get("player_identities") or []
+    attributions = document.get("team_attributions") or []
+    inventory = document.get("table_inventory") or []
+    statuses = document.setdefault("coverage", {}).setdefault("coverage_statuses", {})
+    statuses.update({
+        "extracted_not_interpreted": sum(
+            1 for fact in facts
+            if fact.get("extraction_status") == "extracted"
+            and fact.get("interpretation_status") in {
+                "not_interpreted", "not_evaluated", None,
+            }
+        ),
+        "interpreted_unmapped": sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") in {"interpreted", "resolved"}
+            and fact.get("mapping_status") not in {"mapped", "accepted"}
+        ),
+        "mapped": sum(
+            1 for fact in facts
+            if fact.get("mapping_status") in {"mapped", "accepted"}
+        ),
+        "unresolved": sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") == "unresolved"
+            or fact.get("mapping_status") == "unresolved"
+        ) + sum(
+            1 for identity in identities
+            if identity.get("status") in {
+                "unmatched", "ambiguous", "identity_context_conflict",
+                "team_identified_player_unmatched",
+            }
+        ) + sum(
+            1 for attribution in attributions
+            if attribution.get("status") == "source_reported"
+        ),
+        "unsupported": sum(
+            1 for table in inventory
+            if table.get("coverage_status") == "unsupported"
+        ) + sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") == "unsupported"
+            or fact.get("mapping_status") == "unsupported"
+        ),
+        "excluded": sum(
+            1 for fact in facts
+            if fact.get("extraction_status") == "excluded"
+            or fact.get("mapping_status") == "excluded"
+        ),
+    })
+    return document
+
