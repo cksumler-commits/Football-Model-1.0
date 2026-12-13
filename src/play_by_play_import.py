@@ -11356,7 +11356,11 @@ def apply_reconciliation_decision(
                     _append_reconciliation_review_history(
                         cur, organization_id, batch_id, reconciliation_id,
                         source_record_id, existing_play_id, "rejected",
-                        reviewer_user_id, proposed_payload, {},
+                        reviewer_user_id, proposed_payload,
+                        {
+                            "proposed_action": proposed_action,
+                            "record_status": "rejected",
+                        },
                     )
                     _mark_source_document_preserved_if_batch_reviewed(
                         cur, organization_id, batch_id
@@ -11383,7 +11387,10 @@ def apply_reconciliation_decision(
                         cur, organization_id, batch_id, reconciliation_id,
                         source_record_id, existing_play_id, "corrected",
                         reviewer_user_id, proposed_payload,
-                        {"events": corrected_event} if isinstance(corrected_event, list) else corrected_event,
+                        {
+                            "proposed_action": "split",
+                            "events": corrected_event if isinstance(corrected_event, list) else [corrected_event],
+                        },
                     )
                     return play_id
 
@@ -11553,7 +11560,15 @@ def apply_reconciliation_decision(
                         cur, organization_id, batch_id, reconciliation_id,
                         source_record_id, existing_play_id,
                         "corrected" if decision == "corrected" else "accepted",
-                        reviewer_user_id, proposed_payload, event,
+                        reviewer_user_id, proposed_payload,
+                        {
+                            "proposed_action": proposed_action,
+                            "record_status": (
+                                "ignored" if proposed_action in {"ignore", "unmatched"}
+                                else decision
+                            ),
+                            "event": event,
+                        },
                     )
                 if source_record_id is not None:
                     cur.execute(
