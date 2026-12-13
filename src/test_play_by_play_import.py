@@ -2011,8 +2011,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(first_play.get("distance"), "10")
         self.assertEqual(first_play.get("yardline"), "UAP25")
         self.assertEqual(first_play.get("yards_gained"), "6")
-        self.assertEqual(normalize_event(first_play).quarter, 1)
-        self.assertEqual(normalize_event(first_play).event_type, "scrimmage")
+        normalized_first_play = normalize_events([first_play])[0]
+        self.assertEqual(normalized_first_play.quarter, 1)
+        self.assertEqual(normalized_first_play.event_type, "scrimmage")
         self.assertLess(
             report["records"].index(first_play),
             report["records"].index(second_play),
