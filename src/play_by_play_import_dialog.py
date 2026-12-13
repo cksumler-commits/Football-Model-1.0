@@ -1626,6 +1626,31 @@ class PlayByPlayImportDialog(QDialog):
             " Extraction warning: " + " ".join(warnings)
             if warnings else ""
         )
+        workbench_review = (
+            self.source_intelligence_metadata.get("workbench_review") or {}
+        )
+        readiness_summary = ""
+        if workbench_review:
+            readiness_summary = (
+                f" Workbench readiness: {workbench_review.get('status', 'unknown')}; "
+                "coach approval required; automatic approval disabled."
+            )
+            readiness_warnings = workbench_review.get("blocking_issues") or []
+            readiness_warnings += workbench_review.get("warnings") or []
+            if readiness_warnings:
+                readiness_summary += " Review notes: " + " ".join(readiness_warnings[:4])
+        performance = (
+            self.source_intelligence_metadata.get("workbench_performance") or {}
+        )
+        performance_summary = ""
+        if performance:
+            performance_summary = (
+                f" Workbench performance: {performance.get('record_count', 0)} "
+                f"records / {performance.get('normalized_event_count', 0)} events; "
+                f"normalization {performance.get('normalization_seconds', 'n/a')}s; "
+                f"intelligence {performance.get('intelligence_seconds', 'n/a')}s; "
+                f"render {performance.get('preview_render_seconds', 'n/a')}s."
+            )
         coverage = metadata.get("extraction_coverage") or {}
         if coverage.get("page_count") is not None:
             coverage_summary = (
@@ -1686,6 +1711,7 @@ class PlayByPlayImportDialog(QDialog):
         )
         self.extraction_report_label.setText(
             f"{team_summary}{unresolved_summary}{coverage_summary}{warning_summary}"
+            f"{readiness_summary}{performance_summary}"
         )
         self.refresh_review()
         self.tabs.setCurrentWidget(self.review_tab)
