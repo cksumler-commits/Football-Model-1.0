@@ -1837,7 +1837,30 @@ class PbpWorkbenchWidget(QWidget):
             f"Pages discovered: {', '.join(coverage.get('discovered_pages') or []) or 'Not reported'}",
             f"Extraction warnings: {coverage.get('extraction_warning_count', 0)}",
             "",
-            "GAME TEAMS",
+            "SOURCE COVERAGE STATES",
+        ]
+        for status, count in sorted((coverage.get("coverage_statuses") or {}).items()):
+            lines.append(f"{status.replace('_', ' ').title()}: {count}")
+        not_assessable = coverage.get("coverage_statuses_not_assessable") or []
+        if not_assessable:
+            lines.append(
+                "Not assessable without a source-specific expected-field manifest: "
+                + ", ".join(not_assessable)
+            )
+        lines.extend(["", "TABLE INVENTORY COVERAGE"])
+        inventory = document.get("table_inventory") or []
+        for table in inventory[:100]:
+            lines.append(
+                f"Table {table.get('source_table_index')} · page {table.get('source_page')} · "
+                f"{table.get('title') or 'Untitled'} · {table.get('section_type')} · "
+                f"{table.get('coverage_status', 'status unavailable')} · "
+                f"{table.get('matched_section_count', 0)} extracted section(s)"
+            )
+        if len(inventory) > 100:
+            lines.append(
+                f"Showing first 100 of {len(inventory)} discovered tables in this view."
+            )
+        lines.extend(["", "GAME TEAMS"])
         ]
         for team in document.get("teams") or []:
             lines.append(
