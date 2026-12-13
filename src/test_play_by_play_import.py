@@ -245,16 +245,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
             },
         ]
         events = normalize_import_event_records(records)
-        self.assertEqual(len(events), 2)
-        self.assertEqual([event.source_order for event in events], [2, 3])
-        self.assertTrue(all(event.event_type != "unknown" for event in events))
+        self.assertEqual(len(events), 3)
+        self.assertEqual([event.source_order for event in events], [1, 2, 3])
+        self.assertEqual(events[0].event_type, "unknown")
+        self.assertTrue(all(event.event_type != "unknown" for event in events[1:]))
 
-    def test_context_only_source_has_no_fake_unknown_event(self):
+    def test_context_only_source_keeps_aligned_unknown_envelope(self):
         events = normalize_import_event_records([{
             "record_kind": "source_page_context",
             "source_sections": [{"section_type": "team_statistics", "rows": []}],
         }])
-        self.assertEqual(events, [])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_type, "unknown")
+        self.assertEqual(events[0].source_order, 1)
 
     def test_embedded_json_website_extracts_plays_and_non_play_sections(self):
         html = """
