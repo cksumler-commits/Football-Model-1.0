@@ -462,6 +462,34 @@ class GameSourceReconstructionTests(unittest.TestCase):
             attributions["defensive_team"]["attribution_type"],
         )
 
+    def test_generic_team_columns_use_their_source_section_context(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "scoring_summary",
+                "source_table_index": 1,
+                "headers": ["Quarter", "Team", "Scoring Play"],
+                "rows": [{"values": ["1", "UAB", "Smith 12 yd pass"]}],
+            }, {
+                "section_type": "team_statistics",
+                "source_table_index": 2,
+                "headers": ["Team", "First Downs"],
+                "rows": [{"values": ["Florida A&M", "18"]}],
+            }, {
+                "section_type": "player_statistics",
+                "source_table_index": 3,
+                "headers": ["Player", "Team", "YDS"],
+                "rows": [{"values": ["Deuce Bailey", "UAB", "120"]}],
+            }],
+        }]
+        document = build_game_source_document(records, [], teams=self.teams, participants=self.participants)
+        by_type = {}
+        for item in document["team_attributions"]:
+            by_type.setdefault(item["attribution_type"], []).append(item)
+        self.assertEqual(by_type["scoring_team"][0]["candidate_team_ids"], [11])
+        self.assertEqual(by_type["credited_team"][0]["candidate_team_ids"], [22])
+        self.assertEqual(by_type["player_stat_team"][0]["candidate_team_ids"], [11])
+        self.assertNotIn("possession_team", by_type)
+
     def test_multiple_player_role_columns_preserve_each_actor_and_role(self):
         records = [{
             "source_sections": [{
