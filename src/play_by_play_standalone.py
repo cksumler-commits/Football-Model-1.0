@@ -1854,6 +1854,18 @@ class PbpWorkbenchWidget(QWidget):
                 "Not assessable without a source-specific expected-field manifest: "
                 + ", ".join(not_assessable)
             )
+        lines.extend(["", "TABLE COVERAGE STATES"])
+        for status, count in sorted((coverage.get("table_coverage_statuses") or {}).items()):
+            lines.append(f"{status.replace('_', ' ').title()}: {count}")
+        lines.extend(["", "PAGE COVERAGE STATES"])
+        for status, count in sorted((coverage.get("page_coverage_statuses") or {}).items()):
+            lines.append(f"{status.replace('_', ' ').title()}: {count}")
+        lines.extend(["", "PLAYER IDENTITY COVERAGE STATES"])
+        for status, count in sorted((coverage.get("identity_coverage_statuses") or {}).items()):
+            lines.append(f"{status.replace('_', ' ').title()}: {count}")
+        lines.extend(["", "TEAM ATTRIBUTION COVERAGE STATES"])
+        for status, count in sorted((coverage.get("team_attribution_coverage_statuses") or {}).items()):
+            lines.append(f"{status.replace('_', ' ').title()}: {count}")
         lines.extend(["", "TABLE INVENTORY COVERAGE"])
         inventory = document.get("table_inventory") or []
         for table in inventory[:100]:
