@@ -220,5 +220,86 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["drive_context"][0]["possession_team_name"], "UAB")
 
 
+    def test_field_evidence_has_distinct_column_locators_and_source_metadata(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "source_table_index": 3,
+                "source_page": 2,
+                "source_table_id": "game-info",
+                "source_table_heading": "Game Information",
+                "source_table_caption": "Official game details",
+                "source_table_classes": ["stats", "compact"],
+                "source_section_index": 7,
+                "headers": ["Kickoff", "Stadium"],
+                "rows": [{
+                    "source_row_index": 12,
+                    "values": ["6:00 PM", "Memorial Stadium"],
+                }],
+            }],
+        }]
+        document = build_game_source_document(records, [], source_kind="pdf")
+        facts = document["facts"]
+        self.assertEqual(len(facts), 2)
+        self.assertNotEqual(facts[0]["evidence_ref"], facts[1]["evidence_ref"])
+        self.assertIn("/row:12/column:0", facts[0]["evidence_ref"])
+        self.assertIn("/row:12/column:1", facts[1]["evidence_ref"])
+        for fact in facts:
+            self.assertEqual(fact["source_table_index"], 3)
+            self.assertEqual(fact["source_page"], 2)
+            self.assertEqual(fact["source_table_id"], "game-info")
+            self.assertEqual(fact["source_table_heading"], "Game Information")
+            self.assertEqual(fact["source_table_caption"], "Official game details")
+            self.assertEqual(fact["source_table_classes"], ["stats", "compact"])
+            self.assertEqual(fact["source_section_index"], 7)
+        self.assertEqual(document["sections"][0]["source_table_index"], 3)
+        self.assertEqual(document["sections"][0]["rows"][0]["source_row_index"], 12)
+        self.assertEqual(
+            [value["source_column_index"] for value in document["sections"][0]["rows"][0]["values"]],
+            [0, 1],
+        )
+
+    def test_coverage_inventory_preserves_unknown_tables_and_page_warnings(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "unknown",
+                "source_table_index": 9,
+                "headers": ["Unmapped metric"],
+                "rows": [{"values": ["42"]}],
+            }],
+            "source_table_inventory": [
+                {"source_table_index": 9, "source_page": 4, "section_type": "unknown",
+                 "headers": ["Unmapped metric"]},
+                {"source_table_index": 10, "source_page": 5, "section_type": "team_statistics",
+                 "headers": ["First Downs"]},
+            ],
+            "source_coverage": {
+                "pages": [{"page_number": 4}, {"page_number": 5}],
+                "warnings": ["Page 6 could not be read."],
+            },
+        }]
+        document = build_game_source_document(records, [], source_kind="pdf")
+        coverage = document["coverage"]
+        self.assertEqual(coverage["discovered_table_count"], 2)
+        self.assertEqual(coverage["recognized_table_count"], 1)
+        self.assertEqual(coverage["unclassified_table_count"], 1)
+        self.assertEqual(coverage["discovered_pages"], ["4", "5"])
+        self.assertIn("Page 6 could not be read.", coverage["extraction_warnings"])
+        self.assertEqual(document["table_inventory"][0]["section_type"], "unknown")
+        self.assertEqual(coverage["source_fact_count"], 1)
+
+    def test_optional_source_categories_are_not_required_for_valid_reconstruction(self):
+        document = build_game_source_document([{
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "headers": ["Opponent"],
+                "rows": [{"values": ["UAB"]}],
+            }],
+        }], [], source_kind="clipboard")
+        self.assertEqual(document["coverage"]["source_fact_count"], 1)
+        self.assertEqual(document["coverage"]["extraction_warning_count"], 0)
+        self.assertEqual(document["coverage"]["unclassified_table_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
