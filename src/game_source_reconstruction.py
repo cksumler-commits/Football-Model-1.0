@@ -175,6 +175,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "confidence": 1.0,
                 "confidence_basis": "verbatim_source_value",
                 "status": "source_reported",
+                "extraction_status": "extracted",
+                "interpretation_status": "not_interpreted",
+                "mapping_status": "not_evaluated",
+                "review_status": "not_reviewed",
             })
         for section_index, section in enumerate(record.get("source_sections") or [], start=1):
             if not isinstance(section, dict):
@@ -254,6 +258,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         "confidence": 1.0,
                         "confidence_basis": "verbatim_source_value",
                         "status": "source_reported",
+                        "extraction_status": "extracted",
+                        "interpretation_status": "not_interpreted",
+                        "mapping_status": "not_evaluated",
+                        "review_status": "not_reviewed",
                     })
                 section_entry["rows"].append({
                     "source_row_index": source_row_index,
@@ -387,7 +395,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "roster_team_ids": [], "roster_teams": [], "roles": [],
             "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
+            "confidence_basis": "no_corresponding_roster_identity",
             "status": "unmatched",
+            "identity_review_status": "not_reviewed",
+            "team_assignment_status": "unresolved",
         })
         matched, original_matches, context_conflict = _match_player(
             name, participants, mention.get("team_matches"),
@@ -428,6 +439,16 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             item["status"] = "matched" if team_count else "matched_team_unresolved"
             item["confidence"] = 0.98 if mention.get("jersey_number") not in (None, "") and mention.get("team_matches") else (
                 0.94 if mention.get("jersey_number") not in (None, "") or mention.get("team_matches") else 0.88
+            )
+            item["confidence_basis"] = (
+                "exact_name_plus_jersey_and_team"
+                if mention.get("jersey_number") not in (None, "") and mention.get("team_matches")
+                else "exact_name_plus_jersey_or_team"
+                if mention.get("jersey_number") not in (None, "") or mention.get("team_matches")
+                else "exact_name_only"
+            )
+            item["team_assignment_status"] = (
+                "source_team_candidate" if team_count else "unresolved"
             )
         elif player_count > 1 or team_count > 1:
             item["status"] = "ambiguous"
@@ -533,6 +554,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     ),
                     "confidence": 1.0,
                     "confidence_basis": "explicit_source_field",
+                    "extraction_status": "extracted",
+                    "interpretation_status": "not_interpreted",
+                    "mapping_status": "not_evaluated",
+                    "review_status": "not_reviewed",
                 })
 
     coverage = {
