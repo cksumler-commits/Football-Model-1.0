@@ -1275,6 +1275,21 @@ class PlayByPlayImportDialog(QDialog):
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
         self.archive_diagnostics.append(f"[{timestamp}] {message}")
 
+    def _copy_archive_diagnostics(self):
+        from PySide6.QtWidgets import QApplication
+
+        diagnostic_text = self.archive_diagnostics.toPlainText()
+        if not diagnostic_text.strip():
+            QMessageBox.information(
+                self, "No Diagnostics Yet",
+                "There are no compaction diagnostics to copy yet.",
+            )
+            return
+        QApplication.clipboard().setText(diagnostic_text)
+        self.archive_status_label.setText(
+            "Complete compaction diagnostics copied to the clipboard."
+        )
+
     def _cancel_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
             if self._archive_worker is not None:
@@ -1395,6 +1410,7 @@ class PlayByPlayImportDialog(QDialog):
         )
         archive_row.addWidget(self.archive_status_label, 1)
         layout.addLayout(archive_row)
+        diagnostics_row = QHBoxLayout()
         self.archive_diagnostics = QTextEdit()
         self.archive_diagnostics.setReadOnly(True)
         self.archive_diagnostics.setMaximumHeight(170)
@@ -1402,7 +1418,25 @@ class PlayByPlayImportDialog(QDialog):
             "Compaction diagnostics will appear here, including each phase, "
             "batch progress, database errors, and full Python traceback."
         )
-        layout.addWidget(self.archive_diagnostics)
+        diagnostics_row.addWidget(self.archive_diagnostics, 1)
+        diagnostics_actions = QVBoxLayout()
+        copy_diagnostics_button = QPushButton("Copy Diagnostics")
+        copy_diagnostics_button.setToolTip(
+            "Copy the complete timestamped compaction log, including any traceback."
+        )
+        copy_diagnostics_button.clicked.connect(self._copy_archive_diagnostics)
+        diagnostics_actions.addWidget(copy_diagnostics_button)
+        select_diagnostics_button = QPushButton("Select All")
+        select_diagnostics_button.setToolTip(
+            "Select all diagnostic text so you can copy only the portion you need."
+        )
+        select_diagnostics_button.clicked.connect(
+            self.archive_diagnostics.selectAll
+        )
+        diagnostics_actions.addWidget(select_diagnostics_button)
+        diagnostics_actions.addStretch()
+        diagnostics_row.addLayout(diagnostics_actions)
+        layout.addLayout(diagnostics_row)
 
         source_row = QHBoxLayout()
         source_row.addWidget(QLabel("Source:"))
