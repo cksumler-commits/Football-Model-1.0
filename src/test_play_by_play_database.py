@@ -3723,6 +3723,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     "stat_scope": "player",
                     "stat_group": "passing",
                     "canonical_stat_code": "pass_yards",
+                    "source_table_index": 1,
                     "confidence": 0.99,
                     "source": "shared_intelligence",
                     "explanation": "Contextual passing-yard mapping.",
