@@ -69,6 +69,86 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171"
         )
 
+    def test_florida_am_sidearm_boxscore_hosted_on_famu_site(self):
+        # This is a required acceptance source, not an optional sample. Do not
+        # silently skip it when the official site is unreachable from CI.
+        url = (
+            "https://famuathletics.com/sports/football/stats/2026/"
+            "arkansas-pine-bluff/boxscore/5491"
+        )
+        response = requests.get(
+            url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+        )
+        response.raise_for_status()
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 120)
+        extraction_mode = (
+            coverage.get("source_extraction_mode")
+            or coverage.get("extraction_mode")
+            or ""
+        )
+        if extraction_mode == "html_visible_pbp_with_structured_sections":
+            self.assertTrue(coverage.get("page_section_coverage_complete"))
+        self.assertTrue(records[0].get("source_sections"))
+        sections = records[0].get("source_sections") or []
+        section_types = {section.get("section_type") for section in sections}
+        self.assertIn("drive_summary", section_types)
+        self.assertIn("scoring_summary", section_types)
+        self.assertIn("team_statistics", section_types)
+        self.assertIn("player_statistics", section_types)
+        coverage = records[0].get("source_coverage") or {}
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 120)
+        quarters = {
+            normalize_event(record, source_order=index).quarter
+            for index, record in enumerate(records, start=1)
+            if record.get("record_kind") != "source_page_context"
+        }
+        if not {1, 2, 3, 4}.issubset(quarters):
+            record_samples = [
+                {
+                    "line": record.get("source_line_start"),
+                    "quarter": record.get("quarter"),
+                    "description": str(record.get("description") or "")[:120],
+                    "table_index": record.get("source_table_index"),
+                    "table_heading": record.get("source_table_heading"),
+                    "table_caption": record.get("source_table_caption"),
+                    "table_id": record.get("source_table_id"),
+                    "table_classes": record.get("source_table_classes"),
+                }
+                for record in records[:12]
+            ]
+            page_heading_counts = {
+                token: response.text.casefold().count(token)
+                for token in (
+                    "start of quarter", "1st quarter", "2nd quarter",
+                    "3rd quarter", "4th quarter", "play-by-play",
+                )
+            }
+        else:
+            record_samples = []
+            page_heading_counts = {}
+        self.assertTrue(
+            {1, 2, 3, 4}.issubset(quarters),
+            "Normalized quarter values extracted from FAMU PBP: "
+            f"{sorted(quarters, key=str)}; sample records={record_samples}; "
+            f"raw HTML heading counts={page_heading_counts}",
+        )
+        drive_rows = sum(
+            len(section.get("rows") or [])
+            for section in sections
+            if section.get("section_type") == "drive_summary"
+        )
+        self.assertGreaterEqual(drive_rows, 20)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        for evidence in ("punt", "kickoff", "touchdown", "penalty", "field goal"):
+            self.assertIn(evidence, descriptions)
+
     def test_washington_sidearm_tabbed_boxscore(self):
         self._check_sidearm(
             "https://gohuskies.com/sports/football/stats/2026/utah-state/boxscore/25199"

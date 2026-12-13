@@ -686,8 +686,15 @@ def _attach_drive_context_to_records(records, raw_lines):
         while record_index < len(ordered):
             record = ordered[record_index]
             record_line = int(record.get("source_line_start") or 0)
-            if not record_line or record_line > line_number:
+            if not record_line:
+                # Context-only records without a line locator cannot inherit
+                # line-specific context, but must not block later located rows.
+                record_index += 1
+                continue
+            if record_line > line_number:
                 break
+            if current_quarter and record.get("quarter") in (None, ""):
+                record["quarter"] = current_quarter
             if current_drive and not record.get("drive_context"):
                 record["drive_context"] = dict(current_drive)
             record_index += 1
@@ -1011,7 +1018,7 @@ _WEBSITE_PROVIDER_FAMILIES = {
         "domains": (
             "sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net",
             "goccusports.com", "uabsports.com", "gohuskies.com",
-            "broncosports.com",
+            "broncosports.com", "famuathletics.com",
         ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
@@ -1864,6 +1871,12 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             element_classes=list(table.get("class") or [])[:12],
         )
         context = _table_context(table, table_index)
+        table_quarter = _quarter_heading_number(" ".join((
+            context.get("source_table_heading") or "",
+            context.get("source_table_caption") or "",
+            context.get("source_table_id") or "",
+            " ".join(context.get("source_table_classes") or []),
+        )))
         table_record_start = len(records)
         for row_index, row in enumerate(rows[header_index + 1:], start=1):
             _check_import_cancelled(cancel_callback)
@@ -1873,6 +1886,11 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             ]
             if not values or not any(values):
                 continue
+            # Quarter labels may be headings inside a single table or a
+            # separate heading for each quarter-specific table.
+            row_quarter = _quarter_heading_number(" ".join(values))
+            if row_quarter:
+                table_quarter = row_quarter
             # Skip repeated header rows and obvious section labels.
             if values == headers or (
                 len(values) == 1 and _header_key(values[0]) in {
@@ -1881,6 +1899,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             ):
                 continue
             record = _mapped_row(headers, values)
+            if table_quarter and record.get("quarter") in (None, ""):
+                record["quarter"] = table_quarter
             compound = next((
                 value for header, value in zip(headers, values)
                 if _HEADER_ALIASES.get(_header_key(header)) == "down_distance"

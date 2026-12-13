@@ -15,6 +15,7 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    _attach_drive_context_to_records,
     normalize_import_event_records,
     stage_reviewed_pbp_preview,
     _stat_values_for_participant,
@@ -435,6 +436,27 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(section["section_type"], "team_statistics")
         self.assertEqual(section["headers"][1], "Statistic")
         self.assertEqual(section["rows"][1]["values"][1], "PENALTIES: NUMBER-YARDS")
+
+    def test_quarter_headings_propagate_to_records_with_source_line_locations(self):
+        records = [
+            {"description": "Unlocated page context"},
+            {"source_line_start": 2, "description": "First-quarter rush"},
+            {"source_line_start": 4, "description": "Second-quarter pass"},
+            {"source_line_start": 6, "description": "Preserve explicit quarter", "quarter": 4},
+        ]
+        raw_lines = [
+            "Start of 1st quarter",
+            "1st and 10 at A25 | Team A rush for 4 yards",
+            "Start of Quarter #2",
+            "1st and 10 at A30 | Team A pass complete to Smith for 8 yards",
+            "Start of Quarter #3",
+            "1st and 10 at A38 | Team A rush for 3 yards",
+        ]
+        _attach_drive_context_to_records(records, raw_lines)
+        self.assertNotIn("quarter", records[0])
+        self.assertEqual(records[1]["quarter"], "1")
+        self.assertEqual(records[2]["quarter"], "2")
+        self.assertEqual(records[3]["quarter"], 4)
 
     def test_clipboard_drive_chart_merges_multilevel_headers(self):
         source = (
@@ -859,6 +881,50 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 ["Date", "Kickoff Time", "Venue", "Attendance", "Weather"]
             ),
             "game_metadata",
+        )
+
+    def test_website_play_tables_inherit_quarter_from_table_headings(self):
+        html = """
+        <html><body>
+          <h2>Quarter #1 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Smith rushes left for 4 yards</td></tr>
+              <tr><td>2nd and 6</td><td>Jones pass complete to Brown for 8 yards</td></tr>
+            </tbody>
+          </table>
+          <h2>Quarter #2 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Smith rushes right for 5 yards</td></tr>
+              <tr><td>2nd and 5</td><td>Jones pass incomplete</td></tr>
+            </tbody>
+          </table>
+          <h2>Quarter #3 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Smith rushes middle for 3 yards</td></tr>
+            </tbody>
+          </table>
+          <h2>Quarter #4 Plays</h2>
+          <table>
+            <thead><tr><th>Down &amp; Distance</th><th>Play Description</th></tr></thead>
+            <tbody>
+              <tr><td>1st and 10</td><td>Jones pass complete to Brown for 11 yards</td></tr>
+            </tbody>
+          </table>
+        </body></html>
+        """
+        records = parse_website_html(
+            html,
+            source_url="https://famuathletics.com/sports/football/stats/2026/game/boxscore/1",
+        )
+        self.assertEqual(
+            [normalize_events([record])[0].quarter for record in records],
+            [1, 1, 2, 2, 3, 4],
         )
 
     def test_website_drive_and_participation_tables_use_consistent_section_types(self):

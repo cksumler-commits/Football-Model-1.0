@@ -78,6 +78,16 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "down": 2,
             "distance": 7,
             "yards_gained": 12,
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "rushing",
+                "headers": ["Player", "ATT", "YDS"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["Bailey, Deuce", "5", "22"]},
+                    {"source_row_index": 2, "values": ["Coppock, Clayton", "2", "8"]},
+                    {"source_row_index": 3, "values": ["Unknown Player", "1", "3"]},
+                ],
+            }],
         }
         self.widget._load_preview("clipboard", "sample source", [source_record])
 
@@ -95,6 +105,21 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "Clayton Coppock",
         )
         self.assertEqual(self.widget.game_team_labels, ["Team A", "TMA", "A", "Team B", "TMB", "B"])
+        identity_headers = [
+            self.widget.participants_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.participants_table.columnCount())
+        ]
+        status_column = identity_headers.index("Identity status")
+        self.assertIn("Matched · Deuce Bailey · #7", self.widget.participants_table.item(0, status_column).text())
+        self.assertIn("Matched · Clayton Coppock · #21", self.widget.participants_table.item(1, status_column).text())
+        self.assertEqual(
+            self.widget.participants_table.item(2, status_column).text(),
+            "Unmatched · roster review required",
+        )
+        self.assertEqual(
+            self.widget.participants_table.item(0, 0).data(256)["matched_game_player_id"],
+            101,
+        )
 
     def test_host_handoff_stages_only_after_explicit_import_click(self):
         class FakeCursor:
@@ -709,6 +734,134 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("stat_intelligence", payload["source_intelligence_metadata"])
 
 
+    def test_standalone_participant_review_requires_unique_game_roster_match(self):
+        self.widget.game_participants = [{
+            "player_id": 101,
+            "full_name": "Deuce Bailey",
+            "first_name": "Deuce",
+            "last_name": "Bailey",
+            "jersey_number_snapshot": "7",
+        }]
+        participant, status = self.widget._match_game_roster_participant("Deuce Bailey")
+        self.assertEqual(participant["player_id"], 101)
+        self.assertIn("Matched", status)
+        self.assertIn("#7", status)
+
+        self.widget.game_participants.append({
+            "player_id": 102,
+            "full_name": "Deuce Bailey",
+            "first_name": "Deuce",
+            "last_name": "Bailey",
+            "jersey_number_snapshot": "17",
+        })
+        participant, status = self.widget._match_game_roster_participant("Deuce Bailey")
+        self.assertIsNone(participant)
+        self.assertIn("Ambiguous", status)
+
+        self.widget.game_participants = []
+        participant, status = self.widget._match_game_roster_participant("Unknown Player")
+        self.assertIsNone(participant)
+        self.assertIn("Unmatched", status)
+
+    def test_multiline_clipboard_input_reaches_parser_and_preserves_original_text(self):
+        original_text = (
+            "Qtr | Time | Down | Distance | Play Description\n"
+            "1 | 14:52 | 1 | 10 | Smith rushes left for 4 yards\n"
+            "1 | 14:21 | 2 | 6 | Jones pass complete to Brown for 12 yards"
+        )
+        observed = {}
+        original = standalone.parse_source
+
+        def fake_parse_source(kind, **kwargs):
+            observed["kind"] = kind
+            observed["text"] = kwargs.get("text")
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 4 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(1)
+            self.widget.clipboard_input.setPlainText(original_text)
+            self.assertFalse(self.widget.clipboard_input.isHidden())
+            self.assertTrue(self.widget.source_input.isHidden())
+            self.widget._extract()
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertEqual(observed["kind"], "clipboard")
+            self.assertEqual(observed["text"], original_text)
+            self.assertEqual(self.widget._source_document_content, original_text)
+        finally:
+            standalone.parse_source = original
+
+    def test_website_url_input_reaches_parser(self):
+        observed = {}
+        original = standalone.parse_source
+
+        def fake_parse_source(kind, **kwargs):
+            observed["kind"] = kind
+            observed["url"] = kwargs.get("url")
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 4 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(0)
+            self.widget.source_input.setText("https://example.test/football/boxscore")
+            self.assertFalse(self.widget.source_input.isHidden())
+            self.assertTrue(self.widget.clipboard_input.isHidden())
+            self.widget._extract()
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertEqual(observed["kind"], "website")
+            self.assertEqual(observed["url"], "https://example.test/football/boxscore")
+            self.assertEqual(len(self.widget.events), 1)
+        finally:
+            standalone.parse_source = original
+
+    def test_pdf_file_selection_reaches_parser_and_preserves_original_bytes(self):
+        observed = {}
+        original = standalone.parse_source
+        pdf_path = "synthetic-gamebook.pdf"
+        pdf_bytes = b"%PDF-1.7\\nsynthetic gamebook evidence"
+
+        def fake_parse_source(kind, **kwargs):
+            observed["kind"] = kind
+            observed["pdf_path"] = kwargs.get("pdf_path")
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 4 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = fake_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(2)
+            self.widget.source_path = pdf_path
+            with mock.patch.object(standalone.Path, "read_bytes", return_value=pdf_bytes):
+                self.widget._extract()
+                deadline = time.monotonic() + 5
+                while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                self.app.processEvents()
+            self.assertEqual(observed["kind"], "pdf")
+            self.assertEqual(observed["pdf_path"], pdf_path)
+            self.assertEqual(self.widget._source_document_content, pdf_bytes)
+        finally:
+            standalone.parse_source = original
+
     def test_extract_runs_parser_off_the_ui_thread(self):
         main_thread = threading.current_thread()
         observed = {}
@@ -725,7 +878,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         standalone.parse_source = fake_parse_source
         try:
             self.widget.source_type.setCurrentIndex(1)
-            self.widget.source_input.setText("sample clipboard text")
+            self.widget.clipboard_input.setPlainText("sample clipboard text")
             self.widget._extract()
             self.assertFalse(self.widget.extract_button.isEnabled())
             deadline = time.monotonic() + 5

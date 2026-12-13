@@ -412,8 +412,12 @@ class PbpWorkbenchWidget(QWidget):
         self.source_type.currentIndexChanged.connect(self._source_changed)
         source_bar.addWidget(self.source_type)
         self.source_input = QLineEdit()
-        self.source_input.setPlaceholderText("Paste a public play-by-play URL or clipboard text")
+        self.source_input.setPlaceholderText("Paste a public play-by-play URL")
         source_bar.addWidget(self.source_input, 1)
+        self.clipboard_input = QTextEdit()
+        self.clipboard_input.setPlaceholderText("Paste the complete copied play-by-play, including all rows and line breaks")
+        self.clipboard_input.setFixedHeight(76)
+        source_bar.addWidget(self.clipboard_input, 1)
         self.choose_pdf = QPushButton("Choose PDF")
         self.choose_pdf.clicked.connect(self._choose_pdf)
         source_bar.addWidget(self.choose_pdf)
@@ -613,6 +617,25 @@ class PbpWorkbenchWidget(QWidget):
             participants.append(source_candidate)
         return participants
 
+    def _match_game_roster_participant(self, source_name):
+        """Resolve a source name only when it uniquely matches this game's roster."""
+        if not source_name:
+            return None, "Unmatched · roster review required"
+        matches = [
+            participant for participant in self.game_participants
+            if _name_matches(str(source_name), participant)
+        ]
+        if len(matches) > 1:
+            return None, "Ambiguous · multiple game-roster matches"
+        if not matches:
+            return None, "Unmatched · roster review required"
+        participant = matches[0]
+        jersey = participant.get("jersey_number_snapshot")
+        jersey_label = f" · #{jersey}" if jersey not in (None, "") else ""
+        return participant, (
+            f"Matched · {participant.get('full_name') or source_name}{jersey_label}"
+        )
+
     def _copy_error_log(self):
         path = error_log_path()
         try:
@@ -639,11 +662,8 @@ class PbpWorkbenchWidget(QWidget):
     def _source_changed(self, *_):
         kind = self.source_type.currentData()
         self.choose_pdf.setVisible(kind == "pdf")
-        self.source_input.setVisible(kind != "pdf")
-        self.source_input.setPlaceholderText(
-            "Paste a public play-by-play URL" if kind == "website"
-            else "Paste copied play-by-play text"
-        )
+        self.source_input.setVisible(kind == "website")
+        self.clipboard_input.setVisible(kind == "clipboard")
 
     def _choose_pdf(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose play-by-play PDF", "", "PDF files (*.pdf)")
@@ -655,20 +675,29 @@ class PbpWorkbenchWidget(QWidget):
         if self._extract_thread is not None and self._extract_thread.isRunning():
             return
         kind = self.source_type.currentData()
-        value = self.source_input.text().strip()
-        if kind == "pdf":
+        if kind == "website":
+            value = self.source_input.text().strip()
+            if not value:
+                QMessageBox.warning(self, "Source required", "Enter a public play-by-play URL.")
+                return
+        elif kind == "clipboard":
+            # Keep the complete multiline clipboard payload unchanged for parsing
+            # and source-document provenance; only use strip() for emptiness.
+            value = self.clipboard_input.toPlainText()
+            if not value.strip():
+                QMessageBox.warning(self, "Source required", "Paste the complete play-by-play text.")
+                return
+        else:
             value = self.source_path
             if not value:
                 QMessageBox.warning(self, "PDF required", "Choose a PDF before extracting.")
                 return
-        elif not value:
-            QMessageBox.warning(self, "Source required", "Enter a URL or paste play-by-play text.")
-            return
         self._pending_source = (kind, value)
         self.extract_button.setEnabled(False)
         self.import_button.setEnabled(False)
         self.source_type.setEnabled(False)
         self.source_input.setEnabled(False)
+        self.clipboard_input.setEnabled(False)
         self.choose_pdf.setEnabled(False)
         self.cancel_extract_button.setEnabled(True)
         self.status.setText("Extracting source in the background…")
@@ -725,6 +754,7 @@ class PbpWorkbenchWidget(QWidget):
         self.extract_button.setEnabled(True)
         self.source_type.setEnabled(True)
         self.source_input.setEnabled(True)
+        self.clipboard_input.setEnabled(True)
         self.choose_pdf.setEnabled(True)
         self.cancel_extract_button.setEnabled(False)
         self._source_changed()
@@ -1389,13 +1419,21 @@ class PbpWorkbenchWidget(QWidget):
                         identity = next((value for key, value in mapped.items()
                                          if any(token in str(key).casefold()
                                                 for token in ("player", "athlete", "name"))), None)
+                        matched_participant, identity_status = self._match_game_roster_participant(identity)
                         self._add_row(self.participants_table, [
                             source_row.get("source_row_index") if isinstance(source_row, dict) else None,
                             section.get("stat_group") or section.get("source_table_heading") or kind,
                             identity,
                             "Source statistical roster row",
-                            "Unmatched · roster review required",
-                        ], {"source_record": record, "section": section, "row": source_row, "values": mapped})
+                            identity_status,
+                        ], {
+                            "source_record": record, "section": section,
+                            "row": source_row, "values": mapped,
+                            "matched_game_player_id": (
+                                matched_participant.get("player_id")
+                                if matched_participant else None
+                            ),
+                        })
 
             self._add_row(self.source_table, [
                 record_index,
@@ -1632,11 +1670,18 @@ class PbpWorkbenchWidget(QWidget):
             roles = self._participant_roles_for_event(event, participant_candidates)
             for role_code, names in roles.items():
                 for name in names:
+                    matched_participant, identity_status = self._match_game_roster_participant(name)
                     self._add_row(self.participants_table, [
                         event.get("source_order"), event.get("event_type"), name,
                         role_labels.get(role_code, role_code.replace("_", " ").title()),
-                        "Source evidence · roster identity review pending",
-                    ], {"event": event, "name": name, "role": role_code})
+                        identity_status,
+                    ], {
+                        "event": event, "name": name, "role": role_code,
+                        "matched_game_player_id": (
+                            matched_participant.get("player_id")
+                            if matched_participant else None
+                        ),
+                    })
 
         self.drives_detail.setPlainText(self._drive_summary())
         if not self.drives_table.rowCount():
