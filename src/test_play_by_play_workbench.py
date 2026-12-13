@@ -68,6 +68,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("game_source_document", payload)
         metadata = self.widget._source_intelligence_metadata()["game_source_document"]
         self.assertEqual(metadata["fact_count"], 3)
+        self.assertIn("team_attributions", metadata)
+        self.assertTrue(metadata["team_attributions"])
         self.assertNotIn("facts", metadata)
         self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
                                               for i in range(self.widget.navigation.count())])
