@@ -233,8 +233,16 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 continue
             section_type = str(section.get("section_type") or "unknown")
             headers = list(section.get("headers") or [])
-            identity = (record_index, section.get("source_table_index"), section_type,
-                        str(section.get("title") or ""), tuple(headers))
+            identity = (
+                record_index,
+                section.get("source_table_index"),
+                section.get("source_page", section.get("page_number")),
+                section.get("source_table_id"),
+                section.get("source_section_index"),
+                section_type,
+                str(section.get("title") or ""),
+                tuple(headers),
+            )
             if identity in seen_sections:
                 continue
             seen_sections.add(identity)
