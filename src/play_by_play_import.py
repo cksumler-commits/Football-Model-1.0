@@ -1003,9 +1003,9 @@ def _attach_source_coverage(records, report, extraction_mode=None):
 def parse_clipboard_text(text: str, cancel_callback=None) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable parser."""
     report = parse_clipboard_text_with_report(text, cancel_callback=cancel_callback)
-    return _attach_source_coverage(
+    return _compact_repeated_source_payloads(_attach_source_coverage(
         report["records"], report, extraction_mode="clipboard_text"
-    )
+    ))
 
 
 
@@ -3007,7 +3007,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
         record["source_coverage"] = dict(coverage)
-    return records
+    return _compact_repeated_source_payloads(records)
 
 
 def parse_source(source_type: str, *, text: str | None = None,
