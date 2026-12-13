@@ -2266,6 +2266,32 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(any(p["proposed_action"] == "insert" for p in plan["proposals"]))
         self.assertFalse(plan["missing_existing"])
 
+    def test_reconciliation_reports_duplicate_and_out_of_order_source_sequences(self):
+        events = normalize_events([
+            {
+                "source_sequence": "1", "quarter": 1, "clock": "12:00",
+                "description": "QB rush for 4 yards",
+            },
+            {
+                "source_sequence": "3", "quarter": 1, "clock": "11:30",
+                "description": "QB pass complete for 8 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "description": "RB rush for 3 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "description": "RB rush for 3 yards",
+            },
+        ])
+        plan = build_reconciliation_plan(events, [])
+        anomaly_types = [item["anomaly_type"] for item in plan["sequence_anomalies"]]
+        self.assertIn("source_sequence_out_of_order", anomaly_types)
+        self.assertIn("duplicate_source_sequence", anomaly_types)
+        self.assertIn("duplicate_source_play_suspected", anomaly_types)
+        self.assertEqual(len(plan["proposals"]), 4)
+
     def test_timeline_event_is_not_treated_as_a_play(self):
         events = normalize_events([
             {"description": "Team timeout", "quarter": 1, "clock": "10:00"},
