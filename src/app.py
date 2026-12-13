@@ -82,7 +82,7 @@ from player_identity import normalize_team_name, resolve_team, save_team_alias
 
 
 
-class _StartupBackupWorker(QObject):
+class _DatabaseBackupWorker(QObject):
     completed = Signal(bool, str)
 
     def __init__(self, cancel_event=None):
@@ -106,12 +106,12 @@ class _StartupBackupWorker(QObject):
                     # Optional retention failure must be visible with its full
                     # traceback, without changing the successful backup result.
                     record_exception(
-                        "Startup backup succeeded but source-retention maintenance failed",
+                        "Final backup succeeded but source-retention maintenance failed",
                         retention_error,
                     )
             self.completed.emit(bool(success), str(message or ""))
         except Exception as error:
-            record_exception("Unexpected startup backup worker failure", error)
+            record_exception("Unexpected database backup worker failure", error)
             self.completed.emit(False, str(error))
 
 
@@ -6974,28 +6974,8 @@ class FootballApp(QMainWindow):
 
 
 
-    def _finish_startup_backup(self, success, message):
-        """Handle startup-backup completion on the GUI thread."""
-        self.statusBar().clearMessage()
-        cancel_event = getattr(self, "_startup_backup_cancel_event", None)
-        if not success and not (
-            cancel_event is not None and cancel_event.is_set()
-        ):
-            QMessageBox.warning(
-                self,
-                "Backup Warning",
-                message or "The startup recovery backup could not be completed.",
-            )
-
     def _record_final_backup_result(self, success, message):
         self._final_backup_result = (bool(success), str(message or ""))
-
-    def _close_after_startup_backup_cancelled(self):
-        self._startup_backup_thread = None
-        self._startup_backup_worker = None
-        self._final_backup_complete = True
-        self.statusBar().clearMessage()
-        self.close()
 
     def _finish_final_backup_close(self):
         result = self._final_backup_result
@@ -7037,34 +7017,6 @@ class FootballApp(QMainWindow):
             event.accept()
             return
 
-        # Do not run two large pg_dump operations at the same time. If the
-        # startup recovery backup is still running, wait for it to finish,
-        # then take a fresh final backup reflecting the latest edits.
-        startup_thread = getattr(self, "_startup_backup_thread", None)
-        if startup_thread is not None and startup_thread.isRunning():
-            choice = QMessageBox.question(
-                self,
-                "Backup Still Running",
-                "The recovery backup is still running. Cancel it and close "
-                "the application without waiting for another backup?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
-            )
-            if choice == QMessageBox.StandardButton.Yes:
-                cancel_event = getattr(self, "_startup_backup_cancel_event", None)
-                if cancel_event is not None:
-                    cancel_event.set()
-                self.statusBar().showMessage(
-                    "Cancelling the recovery backup before closing..."
-                )
-                startup_thread.finished.connect(
-                    self._close_after_startup_backup_cancelled
-                )
-            elif hasattr(self, "_autosave_timer"):
-                self._autosave_timer.start()
-            event.ignore()
-            return
-
         final_thread = getattr(self, "_final_backup_thread", None)
         if final_thread is not None:
             choice = QMessageBox.question(
@@ -7086,12 +7038,12 @@ class FootballApp(QMainWindow):
 
         event.ignore()
         self.statusBar().showMessage(
-            "Creating and verifying a final database backup before closing..."
+            "Creating and verifying a recovery backup before closing..."
         )
         self._final_backup_result = None
         self._final_backup_cancel_event = threading.Event()
         self._final_backup_thread = QThread(self)
-        self._final_backup_worker = _StartupBackupWorker(
+        self._final_backup_worker = _DatabaseBackupWorker(
             self._final_backup_cancel_event
         )
         self._final_backup_worker.moveToThread(self._final_backup_thread)
@@ -8256,41 +8208,5 @@ if __name__ == "__main__":
 
     window = FootballApp(current_user)
     window.show()
-
-    def start_startup_backup():
-        # The user may close the window before this zero-delay callback runs.
-        # In that case, the final-close backup already owns recovery.
-        final_thread = getattr(window, "_final_backup_thread", None)
-        if getattr(window, "_final_backup_complete", False):
-            return
-        if final_thread is not None and final_thread.isRunning():
-            return
-        # A multi-gigabyte database backup must never block the main window.
-        window.statusBar().showMessage(
-            "Creating a database recovery backup in the background..."
-        )
-        backup_thread = QThread(app)
-        window._startup_backup_cancel_event = threading.Event()
-        backup_worker = _StartupBackupWorker(
-            window._startup_backup_cancel_event
-        )
-        backup_worker.moveToThread(backup_thread)
-        backup_thread.started.connect(backup_worker.run)
-
-        # A bound QObject method keeps widget work on the GUI thread.
-        backup_worker.completed.connect(window._finish_startup_backup)
-        backup_worker.completed.connect(backup_thread.quit)
-        backup_worker.completed.connect(backup_worker.deleteLater)
-        backup_thread.finished.connect(backup_thread.deleteLater)
-        def release_backup_references():
-            window._startup_backup_thread = None
-            window._startup_backup_worker = None
-
-        backup_thread.finished.connect(release_backup_references)
-        window._startup_backup_thread = backup_thread
-        window._startup_backup_worker = backup_worker
-        backup_thread.start()
-
-    QTimer.singleShot(0, start_startup_backup)
 
     sys.exit(app.exec())

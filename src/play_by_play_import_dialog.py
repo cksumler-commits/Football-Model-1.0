@@ -2,6 +2,8 @@
 
 import json
 import threading
+import time
+import traceback
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -829,6 +831,7 @@ class _LegacyCompactionPreviewDialog(QDialog):
 
 class _SourceArchiveMaintenanceWorker(QObject):
     progress = Signal(str)
+    diagnostic = Signal(str)
     completed = Signal(object)
     failed = Signal(str)
 
@@ -838,10 +841,34 @@ class _SourceArchiveMaintenanceWorker(QObject):
         self.organization_id = organization_id
         self.batch_ids = list(batch_ids)
         self.cancel_event = threading.Event()
+        self.current_phase = "Not started"
+        self.current_batch_id = None
+
+    def _log(self, message):
+        self.diagnostic.emit(str(message))
+
+    def _set_phase(self, phase, batch_id=None):
+        self.current_phase = str(phase)
+        if batch_id is not None:
+            self.current_batch_id = batch_id
+        batch_text = (
+            f" | batch {self.current_batch_id}"
+            if self.current_batch_id is not None else ""
+        )
+        self._log(f"PHASE: {self.current_phase}{batch_text}")
+
+    def _report_storage_progress(self, message):
+        self.progress.emit(str(message))
+        self._log(str(message))
 
     def _report_progress(self, totals, batch_id):
+        phase = totals.get("phase")
+        if phase:
+            self._set_phase(phase, batch_id)
+        else:
+            self.current_batch_id = batch_id
         self.progress.emit(
-            f"Compacted {totals['records_compacted']:,} records across "
+            f"{totals['records_compacted']:,} records compacted across "
             f"{totals['batches_processed']:,} imports; current batch {batch_id}."
         )
 
@@ -859,22 +886,36 @@ class _SourceArchiveMaintenanceWorker(QObject):
             "cancelled": False,
         }
         try:
+            self._set_phase("Creating fresh recovery backup")
             self.progress.emit(
-                "Creating and verifying a fresh database backup before compaction..."
+                "Creating and verifying a fresh recovery backup before compaction..."
             )
+            self._log(
+                "Backup required: compaction will not begin unless a fresh dump "
+                "is created and passes pg_restore --list verification."
+            )
+            # A previously verified dump may predate newer imports, edits, or
+            # reconciliation decisions. Compaction removes recoverable source
+            # copies, so only a fresh backup of the current database state is
+            # an acceptable recovery point for this operation.
             backup_success, backup_message = create_backup(self.cancel_event)
             if self.cancel_event.is_set():
                 totals["cancelled"] = True
                 self.completed.emit(totals)
                 return
+            if backup_success:
+                self._log("Fresh recovery backup completed and passed archive readability verification.")
+                self._log(str(backup_message or "Backup verification succeeded."))
             if not backup_success:
                 raise RuntimeError(
-                    "Source compaction was not started because the required "
-                    "database backup could not be verified.\n\n"
+                    "Source compaction was not started because a fresh recovery "
+                    "backup could not be created and verified.\n\n"
                     + str(backup_message or "Backup verification failed.")
                 )
+            self._set_phase("Recovery backup verified; preparing selected batches")
+            self._log(f"Selected batch IDs: {', '.join(map(str, self.batch_ids))}")
             self.progress.emit(
-                "Database backup verified. Compacting only the batches you selected..."
+                "Recovery backup verified. Compacting only the batches you selected..."
             )
             result = backfill_legacy_source_documents(
                 self.connection_factory,
@@ -896,6 +937,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
                 totals[key] += int(result.get(key) or 0)
             totals["cancelled"] = bool(result.get("cancelled"))
             if not totals["cancelled"]:
+                self._set_phase("Checking whether all eligible legacy batches are complete")
                 try:
                     remaining = preview_legacy_source_document_compaction(
                         self.connection_factory,
@@ -903,11 +945,16 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         limit=1,
                     )
                     if remaining:
+                        self._set_phase("Logical compaction finished; physical reclaim deferred")
+                        self._log(
+                            "Eligible batches still remain. No VACUUM FULL was attempted."
+                        )
                         totals["storage_reclamation_skipped_reason"] = (
                             "More eligible legacy batches remain. Complete their "
                             "logical compaction before reclaiming PostgreSQL storage."
                         )
                     else:
+                        self._set_phase("Verifying remaining payload fields and disk space")
                         self.progress.emit(
                             "All eligible legacy batches are compacted. Verifying "
                             "remaining source fields and available disk space before "
@@ -916,7 +963,7 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         storage_result = reclaim_compacted_source_storage(
                             self.connection_factory,
                             organization_id=self.organization_id,
-                            progress_callback=self.progress.emit,
+                            progress_callback=self._report_storage_progress,
                             cancel_callback=lambda: (
                                 self.cancel_event.is_set()
                                 or QThread.currentThread().isInterruptionRequested()
@@ -924,6 +971,11 @@ class _SourceArchiveMaintenanceWorker(QObject):
                         )
                         totals["storage_tables_rewritten"] = (
                             storage_result.get("tables_rewritten", [])
+                        )
+                        self._log(
+                            "Storage rewrite result: "
+                            + (", ".join(totals["storage_tables_rewritten"]) or "no tables rewritten")
+                            + f"; reclaimed {int(storage_result.get('bytes_reclaimed') or 0):,} bytes."
                         )
                         totals["storage_bytes_reclaimed"] = int(
                             storage_result.get("bytes_reclaimed") or 0
@@ -936,15 +988,28 @@ class _SourceArchiveMaintenanceWorker(QObject):
                                 storage_result["error"]
                             )
                 except Exception as storage_error:
+                    self._log(
+                        "PHYSICAL STORAGE RECLAMATION ERROR: "
+                        f"{type(storage_error).__name__}: {storage_error}\n"
+                        + traceback.format_exc()
+                    )
                     # Logical compaction is already committed. A failed or
                     # unsafe physical rewrite must not misreport that work
                     # as failed or roll it back.
                     totals["storage_reclamation_skipped_reason"] = str(
                         storage_error
                     )
+            self._set_phase("Maintenance finished")
             self.completed.emit(totals)
         except Exception as error:
-            self.failed.emit(str(error))
+            detail = (
+                f"Compaction failed during phase: {self.current_phase}\n"
+                f"Current batch: {self.current_batch_id if self.current_batch_id is not None else 'not assigned'}\n\n"
+                f"{type(error).__name__}: {error}\n\n"
+                f"Full traceback:\n{traceback.format_exc()}"
+            )
+            self._log("FATAL ERROR:\n" + detail)
+            self.failed.emit(detail)
 
 
 class PlayByPlayImportDialog(QDialog):
@@ -1104,6 +1169,10 @@ class PlayByPlayImportDialog(QDialog):
         self.archive_maintenance_button.setEnabled(False)
         self.cancel_archive_button.setEnabled(True)
         self.parse_button.setEnabled(False)
+        self.archive_diagnostics.clear()
+        self._append_archive_diagnostic(
+            "Maintenance requested for batches: " + ", ".join(map(str, selected_ids))
+        )
         self.archive_status_label.setText(
             "Starting safe source compaction in the background..."
         )
@@ -1114,6 +1183,7 @@ class PlayByPlayImportDialog(QDialog):
         self._archive_worker.moveToThread(self._archive_thread)
         self._archive_thread.started.connect(self._archive_worker.run)
         self._archive_worker.progress.connect(self.archive_status_label.setText)
+        self._archive_worker.diagnostic.connect(self._append_archive_diagnostic)
         self._archive_worker.completed.connect(
             self._source_archive_maintenance_completed
         )
@@ -1127,6 +1197,10 @@ class PlayByPlayImportDialog(QDialog):
         self._archive_thread.finished.connect(self._archive_thread.deleteLater)
         self._archive_thread.start()
 
+    def _append_archive_diagnostic(self, message):
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.archive_diagnostics.append(f"[{timestamp}] {message}")
+
     def _cancel_source_archive_maintenance(self):
         if self._archive_thread is not None and self._archive_thread.isRunning():
             if self._archive_worker is not None:
@@ -1137,6 +1211,18 @@ class PlayByPlayImportDialog(QDialog):
             )
 
     def _source_archive_maintenance_completed(self, totals):
+        self._append_archive_diagnostic(
+            "FINAL SUMMARY: "
+            f"batches={totals.get('batches_processed', 0)}; "
+            f"records_compacted={totals.get('records_compacted', 0)}; "
+            f"documents_archived={totals.get('documents_archived', 0)}; "
+            f"original_bytes={totals.get('original_bytes', 0)}; "
+            f"compressed_bytes={totals.get('compressed_bytes', 0)}; "
+            f"batches_skipped_no_snapshot={totals.get('batches_skipped_no_source_document', 0)}; "
+            f"tables_rewritten={', '.join(totals.get('storage_tables_rewritten') or []) or 'none'}; "
+            f"bytes_reclaimed={totals.get('storage_bytes_reclaimed', 0)}; "
+            f"cancelled={bool(totals.get('cancelled'))}"
+        )
         reclaimed_bytes = int(totals.get("storage_bytes_reclaimed") or 0)
         rewritten_tables = totals.get("storage_tables_rewritten") or []
         skipped_reason = str(
@@ -1188,6 +1274,7 @@ class PlayByPlayImportDialog(QDialog):
 
     def _source_archive_maintenance_failed(self, message):
         self.archive_status_label.setText("Source compaction stopped because an error occurred.")
+        self._append_archive_diagnostic("Worker reported a fatal maintenance error. Full details are shown below.")
         QMessageBox.critical(
             self, "Source Compaction Error",
             f"Completed batches remain committed and safe.\n\n{message}",
@@ -1228,6 +1315,14 @@ class PlayByPlayImportDialog(QDialog):
         )
         archive_row.addWidget(self.archive_status_label, 1)
         layout.addLayout(archive_row)
+        self.archive_diagnostics = QTextEdit()
+        self.archive_diagnostics.setReadOnly(True)
+        self.archive_diagnostics.setMaximumHeight(170)
+        self.archive_diagnostics.setPlaceholderText(
+            "Compaction diagnostics will appear here, including each phase, "
+            "batch progress, database errors, and full Python traceback."
+        )
+        layout.addWidget(self.archive_diagnostics)
 
         source_row = QHBoxLayout()
         source_row.addWidget(QLabel("Source:"))

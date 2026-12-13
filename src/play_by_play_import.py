@@ -3720,11 +3720,49 @@ def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _strip_source_document_fields(record: Mapping[str, Any]) -> dict[str, Any]:
-    """Remove document/page blobs from event-level JSON while retaining evidence."""
-    return {
-        key: value for key, value in dict(record).items()
-        if key not in _SOURCE_DOCUMENT_RECORD_FIELDS
-    }
+    """Recursively remove archived document blobs from legacy JSON payloads.
+
+    Older imports sometimes wrapped the original source object in nested
+    raw_payload objects. Flatten those wrappers while preserving non-document
+    evidence, then remove document/page fields at every depth.
+    """
+    def clean(value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if not isinstance(value, Mapping):
+            return value
+
+        cleaned = {}
+        nested_payload = value.get("raw_payload")
+        for key, item in value.items():
+            if key in _SOURCE_DOCUMENT_RECORD_FIELDS or key == "raw_payload":
+                continue
+            cleaned[key] = clean(item)
+
+        # Preserve legacy wrapper fields without retaining the wrapper itself.
+        if isinstance(nested_payload, str):
+            try:
+                decoded_nested = json.loads(nested_payload)
+            except (TypeError, ValueError):
+                decoded_nested = None
+            if isinstance(decoded_nested, (Mapping, list)):
+                nested_payload = decoded_nested
+            else:
+                cleaned.setdefault("legacy_raw_payload_text", nested_payload)
+                nested_payload = None
+        if isinstance(nested_payload, (Mapping, list)):
+            nested = clean(nested_payload)
+            if isinstance(nested, Mapping):
+                for key, item in nested.items():
+                    cleaned.setdefault(key, item)
+            elif isinstance(nested, list):
+                cleaned.setdefault("source_items", nested)
+        return cleaned
+
+    result = clean(record)
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def _prepare_source_document(
@@ -6186,6 +6224,8 @@ def backfill_legacy_source_documents(
                     )
 
     for batch_id, organization_id, source_type in batches:
+        if callable(progress_callback):
+            progress_callback({**totals, "phase": "Starting batch; scanning legacy source evidence"}, batch_id)
         if callable(cancel_callback) and cancel_callback():
             totals["cancelled"] = True
             break
@@ -6224,16 +6264,29 @@ def backfill_legacy_source_documents(
                                 normalized_payload = json.loads(normalized_payload)
 
                             payloads = [raw_payload, normalized_payload]
-                            for container in (raw_payload, normalized_payload):
-                                if isinstance(container, Mapping):
-                                    nested = container.get("raw_payload")
-                                    if isinstance(nested, str):
-                                        try:
-                                            nested = json.loads(nested)
-                                        except (TypeError, ValueError):
-                                            nested = None
-                                    if isinstance(nested, Mapping):
-                                        payloads.append(nested)
+                            pending_payloads = list(payloads)
+                            while pending_payloads:
+                                container = pending_payloads.pop()
+                                if not isinstance(container, Mapping):
+                                    continue
+                                nested = container.get("raw_payload")
+                                if isinstance(nested, str):
+                                    try:
+                                        nested = json.loads(nested)
+                                    except (TypeError, ValueError):
+                                        nested = None
+                                if isinstance(nested, Mapping):
+                                    payloads.append(nested)
+                                    pending_payloads.append(nested)
+                                elif isinstance(nested, list):
+                                    payloads.extend(
+                                        item for item in nested
+                                        if isinstance(item, Mapping)
+                                    )
+                                    pending_payloads.extend(
+                                        item for item in nested
+                                        if isinstance(item, Mapping)
+                                    )
 
                             for payload in payloads:
                                 if not isinstance(payload, Mapping):
@@ -6275,6 +6328,8 @@ def backfill_legacy_source_documents(
                                     candidate_records.append({field: value})
                             last_source_record_id = candidate_id
 
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Reconstructing and validating source-document archive"}, batch_id)
                     if archive_context:
                         candidate_records.append(archive_context)
                     archive_content, archive_hash, archive_metadata = (
@@ -6306,6 +6361,8 @@ def backfill_legacy_source_documents(
                         )
                         continue
 
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Persisting and verifying source-document archive"}, batch_id)
                     source_document_id = None
                     if archive_content is not None and archive_hash is not None:
                         compressed = zlib.compress(archive_content, level=9)
@@ -6377,6 +6434,8 @@ def backfill_legacy_source_documents(
                         totals["original_bytes"] += len(archive_content)
                         totals["compressed_bytes"] += len(compressed)
 
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Compacting source records and reconciliation payloads"}, batch_id)
                     last_id = 0
                     while True:
                         cur.execute(
@@ -6408,10 +6467,9 @@ def backfill_legacy_source_documents(
                             if source_sequence is not None:
                                 locator.setdefault("source_sequence", source_sequence)
                             compact_raw = _strip_source_document_fields(raw_payload)
-                            compact_normalized = dict(normalized_payload)
-                            compact_normalized.pop("raw_payload", None)
-                            for field in _SOURCE_DOCUMENT_RECORD_FIELDS:
-                                compact_normalized.pop(field, None)
+                            compact_normalized = _strip_source_document_fields(
+                                normalized_payload
+                            )
                             cur.execute(
                                 """
                                 UPDATE play_import_source_records
@@ -6434,41 +6492,66 @@ def backfill_legacy_source_documents(
 
                     cur.execute(
                         """
-                        UPDATE play_import_reconciliations r
-                        SET proposed_payload =
-                            (COALESCE(r.proposed_payload, '{}'::jsonb)
-                                - 'raw_payload'
-                                - %s::text[])
-                            || jsonb_build_object(
-                                'source_locator',
-                                COALESCE((
-                                    SELECT sr.source_locator
-                                    FROM play_import_source_records sr
-                                    WHERE sr.id = r.source_record_id
-                                      AND sr.import_batch_id = r.import_batch_id
-                                ), '{}'::jsonb)
-                            )
+                        SELECT r.id, r.proposed_payload, sr.source_locator
+                        FROM play_import_reconciliations r
+                        LEFT JOIN play_import_source_records sr
+                          ON sr.id = r.source_record_id
+                         AND sr.import_batch_id = r.import_batch_id
                         WHERE r.import_batch_id = %s
                           AND r.organization_id = %s
                         """,
-                        (
-                            list(_SOURCE_DOCUMENT_RECORD_FIELDS),
-                            batch_id, organization_id,
-                        ),
+                        (batch_id, organization_id),
                     )
+                    for reconciliation_id, proposed_payload, source_locator in cur.fetchall():
+                        compact_proposal = _strip_source_document_fields(
+                            proposed_payload or {}
+                        )
+                        compact_proposal["source_locator"] = source_locator or {}
+                        cur.execute(
+                            """
+                            UPDATE play_import_reconciliations
+                            SET proposed_payload = %s::jsonb
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                json.dumps(compact_proposal, ensure_ascii=False, default=str),
+                                reconciliation_id, organization_id,
+                            ),
+                        )
+
                     cur.execute(
                         """
-                        UPDATE play_actions a
-                        SET source_payload = COALESCE(a.source_payload, '{}'::jsonb)
-                            - 'raw_payload'
-                            - %s::text[]
-                        WHERE a.source_record_id IN (
+                        SELECT id, source_payload
+                        FROM play_actions
+                        WHERE source_record_id IN (
                             SELECT id FROM play_import_source_records
                             WHERE import_batch_id = %s
                         )
+                          AND organization_id = %s
                         """,
-                        (list(_SOURCE_DOCUMENT_RECORD_FIELDS), batch_id),
+                        (batch_id, organization_id),
                     )
+                    for action_id, source_payload in cur.fetchall():
+                        compact_action_payload = _strip_source_document_fields(
+                            source_payload or {}
+                        )
+                        cur.execute(
+                            """
+                            UPDATE play_actions
+                            SET source_payload = %s::jsonb
+                            WHERE id = %s AND organization_id = %s
+                            """,
+                            (
+                                json.dumps(
+                                    compact_action_payload,
+                                    ensure_ascii=False,
+                                    default=str,
+                                ),
+                                action_id, organization_id,
+                            ),
+                        )
+                    if callable(progress_callback):
+                        progress_callback({**totals, "phase": "Finalizing batch metadata and preservation status"}, batch_id)
                     cur.execute(
                         """
                         UPDATE play_import_batches

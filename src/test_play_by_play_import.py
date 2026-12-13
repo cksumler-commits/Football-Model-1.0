@@ -1117,6 +1117,40 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {"description", "source_text", "source_line_start"},
         )
 
+    def test_source_document_cleanup_recursively_flattens_legacy_wrappers(self):
+        payload = {
+            "description": "QB rush for 4 yards",
+            "source_text": '{"drive": 1}',
+            "raw_payload": json.dumps({
+                "source_html": "<html>large page</html>",
+                "down": 2,
+                "nested": {
+                    "source_document_text": "large nested document",
+                    "yards": 4,
+                },
+                "raw_payload": {
+                    "source_visible_text": "another duplicate",
+                    "player": "Quarterback",
+                },
+            }),
+            "actions": [
+                {"action": "rush", "source_static_html": "<html>duplicate</html>"}
+            ],
+        }
+
+        compact = _strip_source_document_fields(payload)
+
+        self.assertNotIn("raw_payload", compact)
+        self.assertNotIn("source_html", compact)
+        self.assertNotIn("source_document_text", compact["nested"])
+        self.assertNotIn("source_visible_text", compact)
+        self.assertNotIn("source_static_html", compact["actions"][0])
+        self.assertEqual(compact["description"], "QB rush for 4 yards")
+        self.assertEqual(compact["source_text"], '{"drive": 1}')
+        self.assertEqual(compact["nested"]["yards"], 4)
+        self.assertEqual(compact["player"], "Quarterback")
+        self.assertEqual(compact["actions"][0]["action"], "rush")
+
     def test_source_archive_preserves_structured_indexes_from_later_records(self):
         records = [
             {"source_document_text": "source page text"},
