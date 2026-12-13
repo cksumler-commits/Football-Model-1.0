@@ -65,10 +65,22 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
     def test_florida_am_sidearm_official_boxscore(self):
-        self._check_sidearm(
+        records = self._check_sidearm(
             "https://famuathletics.com/sports/football/stats/2026/"
             "miami-fla-/boxscore/5485"
         )
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
+        normalized_types = {
+            normalize_event(record, source_order=index).event_type
+            for index, record in enumerate(records, start=1)
+            if record.get("record_kind") != "source_page_context"
+        }
+        self.assertIn("punt", normalized_types)
+        self.assertIn("kickoff", normalized_types)
 
     def test_coastal_carolina_sidearm_tabbed_pbp(self):
         self._check_sidearm(
