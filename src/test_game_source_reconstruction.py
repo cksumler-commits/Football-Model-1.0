@@ -366,6 +366,50 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(document["table_inventory"][0]["section_type"], "unknown")
         self.assertEqual(coverage["source_fact_count"], 1)
 
+    def test_pbp_table_coverage_matches_extracted_events_without_section_rows(self):
+        # PBP tables are represented as event records, not non-play sections.
+        # Coverage must not incorrectly call those tables "not extracted".
+        records = [{
+            "record_kind": "event",
+            "source_table_index": 3,
+            "description": "Quarterback rush for 7 yards",
+            "source_table_inventory": [{
+                "source_table_index": 3,
+                "source_table_id": "game-pbp",
+                "section_type": "play_by_play",
+                "header_detected": True,
+                "structural_status": "header_detected",
+                "classification_status": "classified",
+                "extraction_status": "play_rows_extracted",
+                "extracted_record_count": 1,
+                "interpretation_status": "not_evaluated",
+                "headers": ["Qtr", "Time", "Down", "Play"],
+            }],
+        }]
+        events = [{
+            "source_order": 1,
+            "description": "Quarterback rush for 7 yards",
+            "source_record": {"source_table_index": 3},
+        }]
+
+        document = build_game_source_document(records, events)
+        table = document["table_inventory"][0]
+
+        self.assertEqual(table["structural_status"], "header_detected")
+        self.assertEqual(table["classification_status"], "classified")
+        self.assertEqual(table["extraction_status"], "play_rows_extracted")
+        self.assertEqual(table["coverage_status"], "extracted_not_interpreted")
+        self.assertEqual(table["matched_event_count"], 1)
+        self.assertEqual(table["extracted_record_count"], 1)
+        self.assertEqual(
+            document["coverage"]["table_processing_stages"]["pbp_tables_identified"],
+            1,
+        )
+        self.assertEqual(
+            document["coverage"]["table_processing_stages"]["rows_extracted"],
+            1,
+        )
+
     def test_field_and_stat_intelligence_updates_distinct_coverage_states(self):
         document = build_game_source_document([{
             "source_sections": [{
