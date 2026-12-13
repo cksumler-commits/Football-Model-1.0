@@ -1899,6 +1899,11 @@ class PbpWorkbenchWidget(QWidget):
     def _source_intelligence_metadata(self):
         metadata = deepcopy(self.intelligence.get("fields") or {})
         metadata["stat_intelligence"] = deepcopy(self.intelligence.get("stats") or {})
+        # These audit records travel with the staged batch through the
+        # existing JSON source-metadata contract; no schema migration is
+        # required and the intelligence reviewer can safely ignore them.
+        metadata["workbench_review"] = self._review_readiness()
+        metadata["workbench_performance"] = self._performance_summary()
         return metadata
     def _system_preview_payload(self):
         return {
