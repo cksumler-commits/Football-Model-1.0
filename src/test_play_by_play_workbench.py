@@ -537,6 +537,93 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("does not create drive boundaries", summary)
         self.assertIn("Possible possession changes awaiting sequence/team evidence: 1", summary)
 
+    def test_possession_correction_rebuilds_drive_candidates(self):
+        records = [
+            {
+                "record_kind": "event",
+                "description": "Alpha rush left for 4 yards",
+                "quarter": 1,
+                "possession_team_name": "Team A",
+                "yards_gained": 4,
+            },
+            {
+                "record_kind": "event",
+                "description": "Bravo rush right for 3 yards",
+                "quarter": 1,
+                "possession_team_name": "Team B",
+                "yards_gained": 3,
+            },
+            {
+                "record_kind": "event",
+                "description": "Charlie rush middle for 2 yards",
+                "quarter": 1,
+                "possession_team_name": "Team B",
+                "yards_gained": 2,
+            },
+        ]
+        self.widget._load_preview("clipboard", "sample source", records)
+        self.assertEqual(len(self.widget.reconstructed_drives), 2)
+
+        corrected_event = self.widget.events[1]
+        self.widget.selected_play = corrected_event
+        for field, editor in self.widget.review_fields.items():
+            value = corrected_event.get(field)
+            editor.setText("" if value is None else str(value))
+        self.widget.review_event_type.setCurrentText(corrected_event["event_type"])
+        self.widget.review_fields["possession_team_name"].setText("Team A")
+
+        self.widget._apply_play_review()
+
+        self.assertEqual(corrected_event["possession_team_name"], "Team A")
+        self.assertEqual(len(self.widget.reconstructed_drives), 1)
+        self.assertEqual(self.widget.reconstructed_drives[0]["play_count"], 3)
+        self.assertEqual(
+            self.widget._system_preview_payload()["review_readiness"]["automatic_approval"],
+            False,
+        )
+
+    def test_large_preview_exposes_stage_performance_metrics(self):
+        records = [
+            {
+                "record_kind": "event",
+                "description": f"Player {index} rushes left for 2 yards",
+                "quarter": 1 + ((index // 60) % 4),
+                "distance": 10,
+                "yards_gained": 2,
+            }
+            for index in range(200)
+        ]
+        self.widget._load_preview("clipboard", "synthetic performance fixture", records)
+
+        performance = self.widget._system_preview_payload()["standalone_performance"]
+        self.assertEqual(performance["record_count"], 200)
+        self.assertEqual(performance["normalized_event_count"], 200)
+        for metric in (
+            "normalization_seconds",
+            "intelligence_seconds",
+            "preview_render_seconds",
+            "analysis_total_seconds",
+        ):
+            self.assertIn(metric, performance)
+            self.assertGreaterEqual(performance[metric], 0)
+
+    def test_review_readiness_never_claims_automatic_approval(self):
+        self.widget._load_preview(
+            "clipboard",
+            "sample source",
+            [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+                "yards_gained": 5,
+            }],
+        )
+        readiness = self.widget._review_readiness()
+        self.assertIn(readiness["status"], {"review_required", "coach_review_required"})
+        self.assertFalse(readiness["automatic_approval"])
+        self.assertTrue(readiness["coach_approval_required"])
+        self.assertIsInstance(readiness["warnings"], list)
+
     def test_preview_correction_preserves_original_source_record(self):
         source_record = {
             "record_kind": "event",
