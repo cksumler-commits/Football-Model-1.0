@@ -2067,10 +2067,6 @@ class PbpWorkbenchWidget(QWidget):
         ]
         warnings = list(readiness.get("blocking_issues") or [])
         warnings.extend(readiness.get("warnings") or [])
-        if self.normalization_errors:
-            warnings.append("Some source records could not be normalized.")
-        if unresolved_fields or unresolved_stats:
-            warnings.append("Some source labels still need intelligence mapping.")
         if not self.participants_table.rowCount():
             warnings.append("No structured participant identities were extracted.")
         if not self.drives_table.rowCount():
