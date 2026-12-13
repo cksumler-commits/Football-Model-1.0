@@ -24,7 +24,7 @@ _PLAYER_FIELDS = {
 _TEAM_FIELDS = {"team", "team name", "school", "squad", "possession", "offense", "defense"}
 _JERSEY_FIELDS = {"no", "number", "jersey", "jersey number", "#"}
 _ROLE_FIELDS = {
-    "passer": "passer", "qb": "passer", "rusher": "ball_carrier",
+    "passer": "passer", "qb": "passer", "rusher": "ball_carrier", "ball_carrier": "ball_carrier",
     "ball carrier": "ball_carrier", "receiver": "receiver", "target": "target",
     "tackler": "tackler", "sack": "sack_player", "interceptor": "interceptor",
     "returner": "returner", "kick returner": "kick_returner",
@@ -106,6 +106,29 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     player_mentions = []
     seen_sections = set()
     for record_index, record in enumerate(records, start=1):
+        # Preserve useful top-level game facts too; exclude transport/debug blobs.
+        excluded_root_fields = {
+            "source_sections", "source_table_inventory", "source_coverage",
+            "source_rendered_html", "source_document_text", "document_text",
+            "source_text", "raw_html", "html", "url", "source_url",
+            "source_record", "proposed_events", "description", "text",
+        }
+        for label, value in record.items():
+            if label in excluded_root_fields or value in (None, ""):
+                continue
+            if isinstance(value, (dict, list, tuple, bytes)):
+                continue
+            facts.append({
+                "evidence_ref": f"record:{record_index}/field:{label}",
+                "section_type": "record_metadata",
+                "source_label": str(label),
+                "source_value": value,
+                "normalized_key": _key(label),
+                "destination_hint": "game_context",
+                "confidence": 1.0,
+                "confidence_basis": "verbatim_source_value",
+                "status": "source_reported",
+            })
         for section_index, section in enumerate(record.get("source_sections") or [], start=1):
             if not isinstance(section, dict):
                 continue
@@ -180,8 +203,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 continue
             for name in value if isinstance(value, (list, tuple)) else [value]:
                 player_mentions.append({
-                    "name": str(name), "team_source_value": source.get("team_name"),
-                    "team_matches": _team_candidates(source.get("team_name"), teams),
+                    "name": str(name), "team_source_value": source.get("team_name") or source.get("possession_team_name"),
+                    "team_matches": _team_candidates(source.get("team_name") or source.get("possession_team_name"), teams),
                     "jersey_number": None, "source_role": role,
                     "evidence_ref": f"event:{event.get('source_order')}",
                 })
