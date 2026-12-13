@@ -426,6 +426,65 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(self.widget.events[0]["source_order"], 2)
         self.assertEqual(self.widget.events[0]["event_type"], "scrimmage")
 
+    def test_handoff_maps_later_corrections_after_middle_record_normalization_error(self):
+        source_records = [
+            {
+                "record_kind": "event",
+                "description": "Opening play",
+                "quarter": 1,
+                "distance": 10,
+            },
+            {
+                "record_kind": "event",
+                "description": "Malformed source record",
+                "source_payload": object(),
+            },
+            {
+                "record_kind": "event",
+                "description": "Later play",
+                "quarter": 2,
+                "distance": 8,
+            },
+        ]
+        real_normalize = normalize_event
+
+        def normalize_with_middle_failure(record, source_order=None):
+            if source_order == 2:
+                raise ValueError("intentional normalization regression fixture")
+            return real_normalize(record, source_order=source_order)
+
+        with mock.patch.object(
+            standalone, "normalize_event", side_effect=normalize_with_middle_failure
+        ):
+            self.widget._run_intelligence = lambda: None
+            self.widget._refresh_views = lambda: None
+            self.widget._load_preview("clipboard", "sample source", source_records)
+
+        self.assertEqual(
+            [event["source_order"] for event in self.widget.events], [1, 3]
+        )
+        self.assertEqual(
+            [error["source_order"] for error in self.widget.normalization_errors], [2]
+        )
+        later_event = next(
+            event for event in self.widget.events if event["source_order"] == 3
+        )
+        later_event["distance"] = 5
+        later_event["review_changes"] = [{"distance": {"before": 8, "after": 5}}]
+
+        reviewed = self.widget._reviewed_source_records()
+        self.assertEqual(reviewed[0]["distance"], 10)
+        self.assertEqual(
+            reviewed[1]["description"], "Malformed source record"
+        )
+        self.assertNotIn("preview_review_changes", reviewed[1])
+        self.assertEqual(reviewed[2]["distance"], 5)
+        self.assertEqual(
+            reviewed[2]["preview_review_changes"][-1]["distance"],
+            {"before": 8, "after": 5},
+        )
+        self.assertEqual(source_records[2]["distance"], 8)
+
     def test_drive_page_displays_source_chart_without_claiming_possession(self):
         self.widget.records = [{
             "record_kind": "source_page_context",
