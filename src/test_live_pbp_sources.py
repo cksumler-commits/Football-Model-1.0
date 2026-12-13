@@ -505,5 +505,60 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
 
+    def test_maryland_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://umterps.com/sports/football/stats/2026/uconn/boxscore/19899"
+        )
+
+    def test_duke_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://goduke.com/sports/football/stats/2026/illinois/boxscore/24823"
+        )
+
+    def test_penn_state_pdf_play_by_play_report(self):
+        url = (
+            "https://storage.googleapis.com/gopsusports-prod/2026/09/12/"
+            "PIZD0S5BZptkqwbBAA6QvpRCC66abNkc04oJSWU5.pdf"
+        )
+        try:
+            response = requests.get(
+                url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live gamebook unavailable from this runner: {error}")
+
+        records = parse_pdf_bytes(response.content)
+        self.assertGreaterEqual(len(records), 20)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("touchdown", descriptions)
+        self.assertIn("kickoff", descriptions)
+
+    def test_virginia_tech_pdf_play_by_play_report(self):
+        url = (
+            "https://storage.googleapis.com/virginiatech-prod/2026/09/06/"
+            "GH6PjQUG4tYRzmvQjuak28K0plNfRa5OWu9Y3GKv.pdf"
+        )
+        try:
+            response = requests.get(
+                url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live gamebook unavailable from this runner: {error}")
+
+        records = parse_pdf_bytes(response.content)
+        self.assertGreaterEqual(len(records), 20)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("touchdown", descriptions)
+        self.assertIn("no play", descriptions)
+
+
 if __name__ == "__main__":
     unittest.main()
