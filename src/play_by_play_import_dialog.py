@@ -2129,6 +2129,9 @@ class PlayByPlayImportDialog(QDialog):
                 "review_history": [
                     item for item in batch_metadata.get("review_history", [])
                     if item.get("item_id") == observation_ids[0]
+                    or observation_ids[0] in (
+                        (item.get("after_payload") or {}).get("mapped_observation_ids") or []
+                    )
                 ] if isinstance(batch_metadata.get("review_history", []), list) else [],
             }
             self.stat_detail_preview.setPlainText(
