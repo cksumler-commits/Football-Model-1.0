@@ -943,6 +943,42 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             standalone.parse_source = original
 
 
+    def test_cancel_requests_worker_interruption_and_cleans_up_thread(self):
+        original = standalone.parse_source
+        observed = {"cancelled": False}
+
+        def cancellable_parse_source(kind, **kwargs):
+            cancel_callback = kwargs.get("cancel_callback")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if cancel_callback and cancel_callback():
+                    observed["cancelled"] = True
+                    raise standalone.ImportCancelledError("cancelled in test")
+                time.sleep(0.005)
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = cancellable_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(1)
+            self.widget.clipboard_input.setPlainText("sample clipboard text")
+            self.widget._extract()
+            self.widget._cancel_extract()
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertTrue(observed["cancelled"])
+            self.assertIsNone(self.widget._extract_thread)
+            self.assertTrue(self.widget.extract_button.isEnabled())
+            self.assertIn("cancelled", self.widget.status.text().casefold())
+        finally:
+            standalone.parse_source = original
+
     def test_host_import_handoff_emits_preview_without_writing(self):
         payloads = []
         self.widget.import_requested.connect(payloads.append)
