@@ -1814,7 +1814,10 @@ class PbpWorkbenchWidget(QWidget):
             lines.append(
                 f"{attribution.get('attribution_type')} · "
                 f"{attribution.get('source_label')}: {attribution.get('source_value')} · "
-                f"{attribution.get('status')} · candidates: {candidates} · "
+                f"{attribution.get('status')} · confidence "
+                f"{attribution.get('confidence', 0):.2f} "
+                f"({attribution.get('confidence_basis')}) · candidates: {candidates} · "
+                f"review {attribution.get('review_status', 'not_reviewed')} · "
                 f"{attribution.get('evidence_ref')}"
             )
         if not document.get("team_attributions"):
