@@ -57,22 +57,31 @@ def _rows(section):
 
 
 def _team_candidates(value, teams):
+    """Resolve explicit team labels conservatively; never substring-match short aliases."""
     text = _norm(value)
     if not text:
         return []
     matches = []
     for team in teams:
         aliases = [team.get("name"), team.get("abbreviation"), *(team.get("aliases") or [])]
-        if any(_norm(alias) and (_norm(alias) == text or _norm(alias) in text.split())
-               for alias in aliases):
-            matches.append(team)
+        for alias in aliases:
+            normalized = _norm(alias)
+            if not normalized:
+                continue
+            # Full team names may appear inside a longer source label. Short
+            # abbreviations must match the complete normalized value.
+            if normalized == text or (len(normalized) >= 5 and
+                                      re.search(rf"\\b{re.escape(normalized)}\\b", text)):
+                matches.append(team)
+                break
     return matches
 
 
-def _match_player(name, participants):
+def _match_player(name, participants, team_matches=None, jersey_number=None):
+    """Return name candidates, narrowed only by corroborating jersey/team evidence."""
     key = _norm(name)
     if not key:
-        return []
+        return [], []
     matches = []
     for participant in participants:
         full = _norm(participant.get("full_name") or " ".join(filter(None, (
@@ -80,16 +89,28 @@ def _match_player(name, participants):
         ))))
         if not full:
             continue
-        # Exact normalized match or comma-order equivalent; avoid substring matches.
         reverse = " ".join(reversed(full.split()))
-        if key == full or key == reverse:
+        if key == full or key == reverse or (
+            len(key.split()) >= 2 and set(key.split()) == set(full.split())
+        ):
             matches.append(participant)
-            continue
-        tokens = set(key.split())
-        full_tokens = set(full.split())
-        if len(tokens) >= 2 and tokens == full_tokens:
-            matches.append(participant)
-    return matches
+
+    original = list(matches)
+    jersey = str(jersey_number).strip().lstrip("#") if jersey_number not in (None, "") else ""
+    if jersey:
+        by_number = [
+            player for player in matches
+            if str(player.get("jersey_number_snapshot") or player.get("jersey_number") or "").strip().lstrip("#") == jersey
+        ]
+        if by_number:
+            matches = by_number
+
+    source_team_ids = {team.get("id") for team in (team_matches or []) if team.get("id") is not None}
+    if source_team_ids:
+        by_team = [player for player in matches if player.get("team_id") in source_team_ids]
+        if by_team:
+            matches = by_team
+    return matches, original
 
 
 def build_game_source_document(records, events, *, teams=None, participants=None, drives=None,
@@ -189,7 +210,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
 
                 lower = {_norm(k): v for k, v in row_map.items()}
                 player_label = next((k for k in row_map if _norm(k) in _PLAYER_FIELDS), None)
-                if player_label and row_map.get(player_label) not in (None, ""):
+                # A generic "Name" column is only a player field inside a
+                # player-oriented section; otherwise it may be an official,
+                # coach, venue contact, or unrelated metadata.
+                player_section = any(token in section_type for token in (
+                    "player", "participation", "roster"
+                )) or any(token in _norm(section.get("title") or "") for token in (
+                    "player", "participation", "roster"
+                ))
+                if player_label and (
+                    _norm(player_label) != "name" or player_section
+                ) and row_map.get(player_label) not in (None, ""):
                     name = str(row_map[player_label]).strip()
                     team_label = next((k for k in row_map if _norm(k) in _TEAM_FIELDS), None)
                     number_label = next((k for k in row_map if _norm(k) in _JERSEY_FIELDS), None)
@@ -204,18 +235,29 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     })
             sections.append(section_entry)
 
-    # Shared football-language actions provide source-linked actor mentions.
-    # They are identity candidates, not automatic proof of team or role.
+    # Event adapters do not currently expose an action_sequence contract.
+    # Use only explicit structured actor fields and conservative named-role
+    # phrases from descriptions; the possession team is not assigned to
+    # defenders, returners, or other actors without explicit evidence.
+    role_patterns = (
+        ("receiver", r"\\bpass(?:ed)?\\s+to\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("tackler", r"\\btackled\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("interceptor", r"\\bintercepted\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("sack_player", r"\\bsacked\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("returner", r"\\breturned\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("kicker", r"\\b(?:kickoff|field goal|extra point)\\s+(?:by|from)\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("punter", r"\\bpunt(?:ed)?\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+    )
     for event in events or []:
-        for action in event.get("action_sequence") or []:
-            name = action.get("source_player_name") or action.get("participant_reference")
-            if name:
+        source = event.get("source_record") or {}
+        description = str(event.get("description") or source.get("description") or "")
+        for role, pattern in role_patterns:
+            for match in re.finditer(pattern, description):
                 player_mentions.append({
-                    "name": str(name), "team_source_value": event.get("possession_team_name"),
-                    "team_matches": _team_candidates(event.get("possession_team_name"), teams),
-                    "jersey_number": None,
-                    "source_role": action.get("participant_role") or "action_actor",
-                    "evidence_ref": f"event:{event.get('source_order')}/action",
+                    "name": match.group(1).strip(), "team_source_value": None,
+                    "team_matches": [], "jersey_number": None,
+                    "source_role": role,
+                    "evidence_ref": f"event:{event.get('source_order')}/text:{match.start()}-{match.end()}",
                 })
 
     # Explicit player fields on events are stronger than names inferred from prose.
@@ -242,10 +284,14 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         item = identities.setdefault(key, {
             "source_name": name, "candidate_player_ids": [], "candidate_names": [],
             "candidate_team_ids": [], "candidate_teams": [], "roles": [],
+            "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
             "status": "unmatched",
         })
-        matched = _match_player(name, participants)
+        matched, original_matches = _match_player(
+            name, participants, mention.get("team_matches"),
+            mention.get("jersey_number"),
+        )
         for player in matched:
             pid = player.get("player_id", player.get("id"))
             if pid is not None and pid not in item["candidate_player_ids"]:
@@ -274,11 +320,22 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         player_count = len(item["candidate_player_ids"])
         team_count = len(item["candidate_team_ids"])
         if player_count == 1 and team_count <= 1:
-            item["status"] = "matched" if item["candidate_team_ids"] else "matched_team_unresolved"
-            item["confidence"] = 0.96 if team_count else 0.88
+            item["selected_player_id"] = item["candidate_player_ids"][0]
+            item["status"] = "matched" if team_count else "matched_team_unresolved"
+            item["confidence"] = 0.98 if jersey and mention.get("team_matches") else (
+                0.94 if jersey or mention.get("team_matches") else 0.88
+            )
         elif player_count > 1 or team_count > 1:
             item["status"] = "ambiguous"
             item["confidence"] = 0.35
+        elif original_matches and not matched:
+            item["status"] = "identity_context_conflict"
+            item["candidate_player_ids"] = [
+                player.get("player_id", player.get("id"))
+                for player in original_matches
+                if player.get("player_id", player.get("id")) is not None
+            ]
+            item["confidence"] = 0.20
         elif team_count == 1:
             item["status"] = "team_identified_player_unmatched"
             item["confidence"] = 0.72
@@ -329,7 +386,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "coverage": coverage,
         "limitations": [
             "Drive context is supporting evidence, not proof of player identity.",
-            "Team possession, offensive attribution, defensive credit, and penalty responsibility remain separate concepts.",
+            "Team possession, offense, defense, return team, credited team, and penalty responsibility remain separate concepts.",
+            "Name-only player matches are narrowed by jersey/team evidence only when corroborating participant data exists; unresolved conflicts remain visible.",
+            "Free-text role extraction is conservative and does not assign an actor's team from possession context.",
             "Source-reported facts are not automatically approved database values.",
         ],
     }
