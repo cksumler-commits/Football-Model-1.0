@@ -10,6 +10,7 @@ import unittest
 import requests
 
 from play_by_play_import import parse_website_html, parse_pdf_bytes
+from play_by_play_core import normalize_event
 
 
 @unittest.skipUnless(
@@ -19,7 +20,7 @@ from play_by_play_import import parse_website_html, parse_pdf_bytes
 class LiveNcaPbpSourceTests(unittest.TestCase):
     USER_AGENT = "FootballModel/1.0 live-source-regression"
 
-    def _check_sidearm(self, url):
+    def _check_provider(self, url, expected_provider):
         try:
             response = requests.get(
                 url, timeout=25, headers={"User-Agent": self.USER_AGENT}
@@ -31,7 +32,10 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         records = parse_website_html(response.text, source_url=url)
         self.assertTrue(records, f"No records extracted from {url}")
         coverage = records[0].get("source_coverage") or {}
-        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertEqual(
+            coverage.get("provider_family"), expected_provider,
+            f"Provider classification mismatch for {url}; coverage={coverage}",
+        )
         self.assertGreaterEqual(
             coverage.get("pbp_rows_extracted", 0), 10,
             f"Expected chronological PBP rows from {url}; coverage={coverage}",
@@ -50,6 +54,10 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             records[0].get("source_sections"),
             f"Expected the non-play statistical tables to be retained: {url}",
         )
+        return records
+
+    def _check_sidearm(self, url):
+        return self._check_provider(url, "sidearm")
 
     def test_uapb_sidearm_boxscore(self):
         self._check_sidearm(
@@ -65,6 +73,29 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self._check_sidearm(
             "https://gohuskies.com/sports/football/stats/2026/utah-state/boxscore/25199"
         )
+
+    def test_indiana_power_four_statbroadcast_boxscore_and_drive_chart(self):
+        url = (
+            "https://iuhoosiers.com/sports/football/stats/2026/"
+            "howard/boxscore/28504"
+        )
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "statbroadcast")
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
 
     def test_fvsu_sidearm_boxscore(self):
         self._check_sidearm(
@@ -85,6 +116,87 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self._check_sidearm(
             "https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394"
         )
+
+    def test_boise_state_group_of_six_sidearm_pbp_and_return_touchdown(self):
+        url = (
+            "https://broncosports.com/sports/football/stats/2026/"
+            "memphis/boxscore/21270"
+        )
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("tuck,harrison punt 43 yards", descriptions)
+        self.assertIn("bates,cam return 72 yards", descriptions)
+        self.assertTrue(records[0].get("source_sections"))
+
+    def test_montana_state_fcs_statbroadcast_pbp_and_drive_chart(self):
+        records = self._check_provider(
+            "https://msubobcats.com/sports/football/stats/2026/"
+            "montana/boxscore/6242",
+            "statbroadcast",
+        )
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
+
+    def test_unc_pembroke_division_two_drive_chart_and_special_teams(self):
+        url = (
+            "https://uncpbraves.com/sports/football/stats/2026/"
+            "-1-ferris-state/boxscore/16113"
+        )
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("punt", descriptions)
+        self.assertIn("kickoff", descriptions)
+        self.assertIn("turnover on downs", descriptions)
+        drive_rows = sum(
+            len(section.get("rows") or [])
+            for section in records[0].get("source_sections") or []
+            if section.get("section_type") == "drive_summary"
+        )
+        self.assertGreaterEqual(drive_rows, 10)
+        normalized_types = {
+            normalize_event(record, source_order=index).event_type
+            for index, record in enumerate(records, start=1)
+            if record.get("record_kind") != "source_page_context"
+        }
+        self.assertIn("punt", normalized_types)
+        self.assertIn("kickoff", normalized_types)
 
     def test_clemson_wmt_gamebook_pdf(self):
         url = "https://data.clemsontigers.com/pdf/football/2026-27/BoxScores/CU261003.pdf"

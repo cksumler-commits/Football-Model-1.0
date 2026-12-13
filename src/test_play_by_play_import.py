@@ -43,7 +43,9 @@ from play_by_play_import import (
     _team_stat_label_column,
     _source_stat_numeric_value,
     _source_section_player_identity,
+    _classify_embedded_json_section,
     _extract_pdf_source_sections,
+    _build_pdf_table_inventory,
     _extract_pdf_text_layout_sections,
     _classify_pdf_page_section,
     _classify_website_table_section,
@@ -55,6 +57,10 @@ from play_by_play_import import (
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
+from play_by_play_standalone import (
+    _aggregate_football_signals,
+    _reconstruct_explicit_possession_drives,
+)
 
 
 
@@ -86,6 +92,67 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_standalone_drive_candidates_use_only_explicit_possession_labels(self):
+        events = [
+            {
+                "source_order": 1, "event_type": "scrimmage",
+                "possession_team_name": "Team A", "yards_gained": 5,
+                "yardline": "A35",
+            },
+            {
+                "source_order": 2, "event_type": "scrimmage",
+                "possession_team_name": "Team A", "yards_gained": 3,
+                "yardline": "A40",
+            },
+            {
+                "source_order": 3, "event_type": "scrimmage",
+                "possession_team_name": "Team B", "yards_gained": -2,
+                "yardline": "B20",
+            },
+            {
+                "source_order": 4, "event_type": "scrimmage",
+                "possession_team_name": None, "yards_gained": 7,
+                "yardline": "B18",
+            },
+            {
+                "source_order": 5, "event_type": "scrimmage",
+                "possession_team_name": "Team B", "yards_gained": 4,
+                "yardline": "B25",
+            },
+        ]
+        drives = _reconstruct_explicit_possession_drives(events)
+        self.assertEqual(
+            [drive["possession_team_name"] for drive in drives],
+            ["Team A", "Team B", "Team B"],
+        )
+        self.assertEqual(drives[0]["play_count"], 2)
+        self.assertEqual(drives[0]["yards_gained"], 8)
+        self.assertTrue(all(
+            drive["review_status"] == "candidate_requires_drive_review"
+            for drive in drives
+        ))
+        self.assertNotIn("reconstructed_drive_number", events[3])
+        self.assertEqual(events[0]["reconstructed_drive_number"], 1)
+
+    def test_standalone_signal_aggregation_counts_list_evidence(self):
+        totals = _aggregate_football_signals([
+            {"football_signals": {
+                "tackle": ["tackled", "brought down"],
+                "turnover": ["intercepted"],
+                "numeric_signal": 3,
+            }},
+            {"football_signals": {
+                "tackle": ["stopped"],
+                "turnover": [],
+                "numeric_signal": 2,
+                "single_signal": "confirmed",
+            }},
+        ])
+        self.assertEqual(totals["tackle"], 3)
+        self.assertEqual(totals["turnover"], 1)
+        self.assertEqual(totals["numeric_signal"], 5)
+        self.assertEqual(totals["single_signal"], 1)
+
     def test_storage_reclamation_refuses_to_run_before_logical_compaction(self):
         cursor = MagicMock()
         cursor.fetchone.return_value = (1,)
@@ -186,6 +253,111 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "source_sections": [{"section_type": "team_statistics", "rows": []}],
         }])
         self.assertEqual(events, [])
+
+    def test_embedded_json_website_extracts_plays_and_non_play_sections(self):
+        html = """
+        <html><head>
+          <script id="__NEXT_DATA__" type="application/json">
+          {
+            "game": {
+              "plays": [{
+                "id": "play-1",
+                "sequence": 1,
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+                "yardline": "A35",
+                "description": "#7 J.Smith pass incomplete intended for #21 A.Brown",
+                "possessionTeam": {"name": "Alpha"}
+              }],
+              "driveSummaries": [{
+                "driveNumber": 1, "offense": "Alpha",
+                "playCount": 1, "yards": 0, "result": "Punt"
+              }],
+              "teamStats": [{
+                "team": "Alpha", "firstDowns": 4, "totalYards": 12
+              }],
+              "coachInsights": [{
+                "category": "Personnel",
+                "note": "Boundary adjustment",
+                "confidence": 0.82
+              }, {
+                "category": "Coverage",
+                "note": "Late rotation"
+              }],
+              "events": [{
+                "type": "timeout",
+                "quarter": 1,
+                "clock": "08:00",
+                "description": "Timeout Alpha"
+              }]
+            }
+          }
+          </script>
+        </head><body></body></html>
+        """
+        report = parse_website_html_with_report(
+            html, source_url="https://example.edu/game/1"
+        )
+        self.assertEqual(len(report["records"]), 1)
+        event = report["records"][0]
+        self.assertEqual(event["description"], "#7 J.Smith pass incomplete intended for #21 A.Brown")
+        self.assertEqual(event["possession_team_name"], "Alpha")
+        self.assertEqual(event["source_extraction_method"], "embedded_json")
+        self.assertEqual(event["source_provider_family"], "unknown")
+        self.assertEqual(
+            {section["section_type"] for section in event["source_sections"]},
+            {"drive_summary", "team_statistics", "game_events", "unclassified_embedded_data"},
+        )
+        unknown = next(
+            section for section in event["source_sections"]
+            if section["section_type"] == "unclassified_embedded_data"
+        )
+        self.assertEqual(unknown["title"], "coachInsights")
+        self.assertEqual(unknown["row_count"], 2)
+        self.assertEqual(unknown["headers"], ["category", "note", "confidence"])
+        self.assertEqual(unknown["rows"][0]["values"][1], "Boundary adjustment")
+        unknown_inventory = next(
+            item for item in report["embedded_data_inventory"]
+            if item.get("status") == "structured_section_unclassified"
+        )
+        self.assertEqual(unknown_inventory["source_json_path"][-1], "coachInsights")
+        self.assertEqual(unknown_inventory["sample_rows"][0]["values"][1], "Boundary adjustment")
+        self.assertEqual(
+            event["source_embedded_data_inventory"],
+            report["embedded_data_inventory"],
+        )
+        self.assertEqual(report["embedded_json_play_rows_extracted"], 1)
+        self.assertEqual(report["embedded_data_inventory"][0]["status"], "json_parsed")
+
+    def test_generic_events_classifier_handles_scalar_and_mixed_payloads(self):
+        # Some Sidearm pages expose "events" as a numeric count or another
+        # scalar. These are not iterable play rows and must remain game events.
+        for payload in (0, 1, 24, "24", {"count": 24}, None):
+            self.assertEqual(
+                _classify_embedded_json_section("events", payload),
+                "game_events",
+            )
+
+        self.assertEqual(
+            _classify_embedded_json_section("events", [{
+                "description": "Smith rushes for 5 yards",
+                "quarter": 1,
+                "clock": "10:00",
+                "down": 1,
+                "distance": 10,
+            }]),
+            "play_by_play",
+        )
+        self.assertEqual(
+            _classify_embedded_json_section("events", [{
+                "description": "Timeout Team A",
+                "quarter": 1,
+                "clock": "10:00",
+            }]),
+            "game_events",
+        )
 
     def test_clipboard_stats_only_tables_preserve_multiple_sections_and_line_locators(self):
         source = (
@@ -478,6 +650,35 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 self.assertIsNone(result[1])
                 self.assertIsNone(result[2])
 
+    def test_pdf_inventory_retains_unclassified_table_headers_and_samples(self):
+        table = SimpleNamespace(
+            bbox=(10, 100, 500, 220),
+            extract=lambda: [
+                ["Coach Note", "Tracking Code"],
+                ["Boundary adjustment", "A-17"],
+                ["Personnel alert", "B-04"],
+            ],
+        )
+        page = SimpleNamespace(
+            find_tables=lambda: SimpleNamespace(tables=[table]),
+            get_text=lambda mode: [
+                (10, 20, 500, 40, "Sideline Notes"),
+            ] if mode == "blocks" else [],
+        )
+        inventory = _build_pdf_table_inventory(
+            page, "Sideline Notes", 6
+        )
+        self.assertEqual(len(inventory), 1)
+        item = inventory[0]
+        self.assertEqual(item["section_type"], "unknown")
+        self.assertEqual(item["source_page"], 6)
+        self.assertEqual(item["unclassified_headers"], ["Coach Note", "Tracking Code"])
+        self.assertEqual(
+            item["unclassified_sample_rows"],
+            [["Boundary adjustment", "A-17"], ["Personnel alert", "B-04"]],
+        )
+        self.assertEqual(item["source_locator"]["kind"], "pdf_table")
+
     def test_pdf_table_extraction_preserves_typed_player_rows_and_locators(self):
         table = SimpleNamespace(
             bbox=(10, 100, 500, 300),
@@ -650,6 +851,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(
             _classify_pdf_page_section("Participation report\nMiami (FL)"),
             ("participation", None),
+        )
+
+    def test_website_metadata_table_is_classified_from_headers_without_heading(self):
+        self.assertEqual(
+            _classify_website_table_section(
+                ["Date", "Kickoff Time", "Venue", "Attendance", "Weather"]
+            ),
+            "game_metadata",
         )
 
     def test_website_drive_and_participation_tables_use_consistent_section_types(self):
@@ -948,6 +1157,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {
                 "source_sections": [{"page": 1, "section_type": "play_by_play"}],
                 "source_table_inventory": [{"source_table_index": 0, "row_count": 12}],
+                "source_embedded_data_inventory": [{
+                    "script_index": 0,
+                    "status": "structured_section_unclassified",
+                    "source_json_path": ["__NEXT_DATA__", "game", "coachInsights"],
+                }],
                 "source_document_page_count": 1,
             },
         ]
@@ -955,7 +1169,13 @@ class PlayByPlayParsingTests(unittest.TestCase):
         archived = json.loads(content.decode("utf-8"))
         self.assertIn("extracted_sections", archived)
         self.assertIn("table_inventory", archived)
+        self.assertIn("embedded_data_inventory", archived)
         self.assertIn("extracted_sections", metadata.get("representations", []))
+        self.assertIn("embedded_data_inventory", metadata.get("representations", []))
+        self.assertEqual(
+            json.loads(archived["embedded_data_inventory"])[0]["status"],
+            "structured_section_unclassified",
+        )
 
     def test_normalized_event_payload_does_not_embed_raw_source_document(self):
         event = normalize_events([{
@@ -2661,6 +2881,65 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(credits["targets"], 1)
         self.assertEqual(credits["receptions"], 1)
         self.assertEqual(credits["receiving_yards"], 12)
+
+    def test_incomplete_pass_preserves_intended_receiver_as_target(self):
+        actions = _extract_action_sequence(
+            "#7 J.Smith pass incomplete intended for #21 A.Brown"
+        )
+        targets = [
+            item for item in actions
+            if item.get("participant_role") == "target"
+        ]
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0]["source_player_name"], "A.Brown")
+        self.assertEqual(targets[0]["action_type"], "intended_target")
+        self.assertEqual(targets[0]["role_confidence"], "explicit")
+
+    def test_ambiguous_incomplete_pass_targets_remain_ambiguous(self):
+        actions = _extract_action_sequence(
+            "#7 J.Smith pass incomplete intended for "
+            "#21 A.Brown or #11 C.Green"
+        )
+        targets = [
+            item for item in actions
+            if item.get("participant_role") == "target"
+        ]
+        self.assertEqual(
+            {item["source_player_name"] for item in targets},
+            {"A.Brown", "C.Green"},
+        )
+        self.assertTrue(all(item["role_confidence"] == "ambiguous" for item in targets))
+        self.assertEqual(len({item["ambiguity_group_id"] for item in targets}), 1)
+
+    def test_completed_pass_can_represent_receiver_and_post_catch_carrier(self):
+        actions = _extract_action_sequence(
+            "#7 J.Smith pass complete to #21 A.Brown "
+            "and runs after the catch for 8 yards"
+        )
+        brown_actions = [
+            item for item in actions
+            if item.get("source_player_name") == "A.Brown"
+        ]
+        self.assertIn("receiver", {item["participant_role"] for item in brown_actions})
+        carrier = next(
+            item for item in brown_actions
+            if item["action_type"] == "post_catch_advance"
+        )
+        self.assertEqual(carrier["participant_role"], "ball_carrier")
+        self.assertIsNone(carrier["yards"])
+        self.assertEqual(
+            _stat_values_for_participant(
+                {
+                    "event_type": EVENT_SCRIMMAGE,
+                    "description": "#7 J.Smith pass complete to #21 A.Brown and runs after the catch for 8 yards",
+                    "yards_gained": 8,
+                    "participant_action_type": "post_catch_advance",
+                },
+                "ball_carrier",
+            ),
+            {},
+            "Post-catch action must not be credited as a rushing attempt or rushing yards.",
+        )
 
     def test_combined_description_is_flagged_for_human_review(self):
         events = normalize_events([{

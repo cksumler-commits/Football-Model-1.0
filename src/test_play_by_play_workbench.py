@@ -3,6 +3,7 @@ import os
 import time
 import threading
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 import play_by_play_standalone as standalone
 from play_by_play_core import normalize_event
+from play_by_play_import import _build_source_field_evidence
 from play_by_play_standalone import PbpWorkbenchWidget
 from play_by_play_import_dialog import PlayByPlayImportDialog
 
@@ -48,6 +50,376 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIsNotNone(self.widget.layout())
         self.assertFalse(self.widget.import_button.isEnabled())
 
+    def test_host_game_roster_enriches_participant_interpretation(self):
+        self.widget.set_game_context(
+            "Game #12 · Team A vs Team B",
+            participants=[
+                {
+                    "player_id": 101, "full_name": "Deuce Bailey",
+                    "first_name": "Deuce", "last_name": "Bailey",
+                    "team_name": "Team A", "jersey_number_snapshot": "7",
+                },
+                {
+                    "player_id": 102, "full_name": "Clayton Coppock",
+                    "first_name": "Clayton", "last_name": "Coppock",
+                    "team_name": "Team A", "jersey_number_snapshot": "21",
+                },
+            ],
+            teams=[
+                {"id": 1, "name": "Team A", "abbreviation": "TMA", "aliases": ["A"]},
+                {"id": 2, "name": "Team B", "abbreviation": "TMB", "aliases": ["B"]},
+            ],
+        )
+        source_record = {
+            "record_kind": "event",
+            "description": "Deuce Bailey pass complete short right to Clayton Coppock for 12 yards",
+            "quarter": 2,
+            "clock": "08:14",
+            "down": 2,
+            "distance": 7,
+            "yards_gained": 12,
+        }
+        self.widget._load_preview("clipboard", "sample source", [source_record])
+
+        headers = [
+            self.widget.plays_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.plays_table.columnCount())
+        ]
+        row = 0
+        self.assertEqual(
+            self.widget.plays_table.item(row, headers.index("Passer")).text(),
+            "Deuce Bailey",
+        )
+        self.assertEqual(
+            self.widget.plays_table.item(row, headers.index("Receiver")).text(),
+            "Clayton Coppock",
+        )
+        self.assertEqual(self.widget.game_team_labels, ["Team A", "TMA", "A", "Team B", "TMB", "B"])
+
+    def test_host_handoff_stages_only_after_explicit_import_click(self):
+        class FakeCursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, *args):
+                return None
+
+            def fetchone(self):
+                return ("Test Game", "Opponent", 2026, "2026-09-05")
+
+        class FakeConnection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def cursor(self):
+                return FakeCursor()
+
+        with (
+            mock.patch.object(
+                standalone, "_load_game_participants", return_value=[]
+            ),
+            mock.patch.object(
+                standalone, "_load_game_team_context", return_value=[]
+            ),
+            mock.patch.object(
+                standalone, "stage_reviewed_pbp_preview", return_value=123
+            ) as stage_preview,
+        ):
+            dialog = standalone.PbpWorkbenchHostDialog(
+                organization_id=1,
+                game_id=99,
+                connection_factory=FakeConnection,
+                user_id=7,
+            )
+            self.assertFalse(dialog.workbench.import_button.isEnabled())
+            stage_preview.assert_not_called()
+
+            context_record = {
+                "record_kind": "source_page_context",
+                "source_sections": [{"section_type": "game_metadata", "headers": ["Venue"]}],
+                "source_note": "preserve this context",
+            }
+            first_source_record = {
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+                "distance": 10,
+            }
+            second_source_record = {
+                "record_kind": "event",
+                "description": "Jones rushes right for 9 yards",
+                "quarter": 1,
+                "distance": 4,
+                "yards_gained": 9,
+            }
+            dialog.workbench._load_preview(
+                "clipboard",
+                "sample source",
+                [context_record, first_source_record, second_source_record],
+            )
+            self.assertTrue(dialog.workbench.import_button.isEnabled())
+            self.assertEqual(
+                [event["source_order"] for event in dialog.workbench.events],
+                [2, 3],
+            )
+            stage_preview.assert_not_called()
+
+            # Multiple independent corrections to one event and another event
+            # remain preview-only until explicit handoff.
+            first_event, second_event = dialog.workbench.events
+            for event, field, corrected_value in (
+                (first_event, "distance", "7"),
+                (first_event, "down", "2"),
+                (second_event, "yards_gained", "11"),
+            ):
+                dialog.workbench.selected_play = event
+                for review_field, editor in dialog.workbench.review_fields.items():
+                    value = event.get(review_field)
+                    editor.setText("" if value is None else str(value))
+                dialog.workbench.review_event_type.setCurrentText(event["event_type"])
+                dialog.workbench.review_fields[field].setText(corrected_value)
+                dialog.workbench._apply_play_review()
+            self.assertEqual(first_event["distance"], 7)
+            self.assertEqual(first_event["down"], 2)
+            self.assertEqual(second_event["yards_gained"], 11)
+            self.assertEqual(first_source_record["distance"], 10)
+            self.assertNotIn("down", first_source_record)
+            self.assertEqual(second_source_record["yards_gained"], 9)
+            self.assertEqual(len(first_event["review_changes"]), 2)
+            self.assertEqual(first_event["review_changes"][0]["distance"], {
+                "before": 10, "after": 7,
+            })
+            self.assertEqual(first_event["review_changes"][1]["down"], {
+                "before": None, "after": 2,
+            })
+            stage_preview.assert_not_called()
+
+            dialog.workbench._source_document_content = "raw clipboard evidence"
+            dialog.workbench.import_button.click()
+
+            self.assertEqual(dialog.staged_batch_id, 123)
+            stage_preview.assert_called_once()
+            self.assertEqual(stage_preview.call_args.args[1:3], (1, 99))
+            payload = stage_preview.call_args.args[3]
+            self.assertFalse(payload["database_writes"])
+            self.assertEqual(payload["source_document_content"], "raw clipboard evidence")
+            self.assertEqual(payload["source_record_count"], 3)
+            reviewed_records = payload["reviewed_source_records"]
+            self.assertEqual(len(reviewed_records), 3)
+            self.assertEqual(reviewed_records[0]["source_note"], "preserve this context")
+            self.assertNotIn("preview_review_changes", reviewed_records[0])
+            self.assertEqual(reviewed_records[1]["record_kind"], "event")
+            self.assertEqual(reviewed_records[1]["distance"], 7)
+            self.assertEqual(reviewed_records[1]["down"], 2)
+            self.assertEqual(reviewed_records[1]["preview_review_changes"], [
+                {"distance": {"before": 10, "after": 7}},
+                {"down": {"before": None, "after": 2}},
+            ])
+            self.assertEqual(reviewed_records[2]["record_kind"], "event")
+            self.assertEqual(reviewed_records[2]["yards_gained"], 11)
+            self.assertEqual(reviewed_records[2]["preview_review_changes"], [
+                {"yards_gained": {"before": 9, "after": 11}},
+            ])
+            self.assertEqual(payload["source_document_content"], "raw clipboard evidence")
+            self.assertEqual(payload["source_context_records"], [context_record])
+            self.assertEqual(context_record["source_note"], "preserve this context")
+            self.assertEqual(first_source_record["distance"], 10)
+            self.assertEqual(second_source_record["yards_gained"], 9)
+
+    def test_source_field_evidence_counts_all_values_but_bounds_unique_samples(self):
+        rows = [[str(index % 15)] for index in range(20)]
+        evidence = _build_source_field_evidence(["Down"], rows)
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["observed_value_count"], 20)
+        self.assertEqual(evidence[0]["sampled_value_count"], 12)
+        self.assertEqual(evidence[0]["sample_values"], [str(index) for index in range(12)])
+
+    def test_source_field_audit_accounts_for_mapped_unmapped_and_unknown_columns(self):
+        records = [{
+            "record_kind": "event",
+            "source_table_index": 2,
+            "source_field_values": {
+                "Qtr": "1",
+                "Drive Result Detail": "Punt",
+            },
+            "source_field_evidence": [{
+                "source_label": "Qtr",
+                "sample_values": ["1"],
+                "sampled_value_count": 1,
+                "observed_value_count": 3,
+                "source_table_index": 2,
+            }],
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "source_table_index": 4,
+                "headers": ["Player", "Cmp", "Special Source Metric"],
+                "rows": [{
+                    "values": ["Jane Player", "12", "7"],
+                }],
+            }, {
+                "section_type": "game_metadata",
+                "source_table_index": 6,
+                "headers": ["Venue", "Attendance"],
+                "rows": [{
+                    "values": ["Stadium Field", "12,345"],
+                }],
+            }, {
+                "section_type": "game_events",
+                "source_table_index": 7,
+                "headers": ["Down"],
+                "rows": [{
+                    "values": ["3"],
+                }],
+            }],
+            "source_table_inventory": [{
+                "source_table_index": 5,
+                "section_type": "unknown",
+                "unclassified_headers": ["Mystery Field"],
+                "unclassified_sample_rows": [["7"]],
+            }],
+        }, {
+            # Repeated per-event evidence must not add the table-wide count again.
+            "record_kind": "event",
+            "source_table_index": 2,
+            "source_field_values": {"Qtr": "1"},
+            "source_field_evidence": [{
+                "source_label": "Qtr",
+                "sample_values": ["1"],
+                "sampled_value_count": 1,
+                "observed_value_count": 3,
+                "source_table_index": 2,
+            }],
+        }]
+        audit = standalone._build_source_field_audit(records)
+        by_label = {item["source_label"]: item for item in audit["fields"]}
+        self.assertEqual(by_label["Qtr"]["status"], "mapped")
+        self.assertEqual(by_label["Qtr"]["destination"], "quarter")
+        self.assertEqual(by_label["Qtr"]["observed_value_count"], 3)
+        self.assertEqual(by_label["Qtr"]["sampled_value_count"], 1)
+        self.assertEqual(by_label["Cmp"]["status"], "retained_structured")
+        self.assertEqual(
+            by_label["Special Source Metric"]["destination"],
+            "source_sections.player_statistics",
+        )
+        self.assertEqual(
+            by_label["Drive Result Detail"]["status"], "unmapped_play_field"
+        )
+        self.assertEqual(by_label["Mystery Field"]["status"], "unresolved")
+        self.assertEqual(by_label["Mystery Field"]["sample_values"], ["7"])
+        self.assertEqual(by_label["Mystery Field"]["sampled_value_count"], 1)
+        self.assertEqual(by_label["Mystery Field"]["observed_value_count"], 0)
+        self.assertEqual(by_label["Venue"]["status"], "retained_structured")
+        self.assertEqual(by_label["Down"]["status"], "retained_structured")
+        self.assertEqual(by_label["Down"]["destination"], "source_sections.game_events")
+        self.assertEqual(
+            by_label["Venue"]["destination"], "source_sections.game_metadata"
+        )
+        self.assertEqual(audit["field_count"], 9)
+        self.assertEqual(audit["retained_structured_count"], 6)
+        self.assertEqual(audit["unresolved_count"], 1)
+        self.assertEqual(audit["unmapped_play_field_count"], 1)
+
+    def test_unclassified_embedded_json_fields_remain_unresolved(self):
+        audit = standalone._build_source_field_audit([{
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "unclassified_embedded_data",
+                "title": "coachInsights",
+                "headers": ["category", "note", "Down"],
+                "rows": [{
+                    "values": ["Personnel", "Boundary adjustment", "3"],
+                }],
+            }],
+        }])
+        by_label = {item["source_label"]: item for item in audit["fields"]}
+        self.assertEqual(by_label["category"]["status"], "unresolved")
+        self.assertIsNone(by_label["category"]["destination"])
+        self.assertEqual(by_label["note"]["status"], "unresolved")
+        self.assertEqual(by_label["Down"]["status"], "unresolved")
+        self.assertIsNone(by_label["Down"]["destination"])
+        self.assertEqual(audit["unresolved_count"], 3)
+
+    def test_source_field_audit_is_in_system_preview_and_coverage_report(self):
+        self.widget.records = [{
+            "record_kind": "event",
+            "source_field_values": {"Qtr": "1", "Unmapped Note": "Coach note"},
+            "source_table_index": 1,
+        }]
+        payload = self.widget._system_preview_payload()
+        self.assertEqual(payload["source_field_audit"]["mapped_count"], 1)
+        self.assertEqual(payload["source_field_audit"]["unmapped_play_field_count"], 1)
+        report = self.widget._source_coverage_report()
+        self.assertIn("SOURCE FIELD DESTINATIONS", report)
+        self.assertIn("Unmapped Note", report)
+
+    def test_preview_displays_game_metadata_and_unclassified_source_tables(self):
+        self.widget._run_intelligence = lambda: None
+        self.widget._load_preview(
+            "website",
+            "https://example.edu/game",
+            [{
+                "record_kind": "source_page_context",
+                "source_sections": [{
+                    "section_type": "game_metadata",
+                    "source_table_heading": "Game Information",
+                    "headers": ["Venue", "Attendance"],
+                    "rows": [{
+                        "source_row_index": 1,
+                        "values": ["Stadium Field", "12,345"],
+                    }],
+                }, {
+                    "section_type": "unclassified_embedded_data",
+                    "title": "coachInsights",
+                    "source_json_path": ["__NEXT_DATA__", "game", "coachInsights"],
+                    "headers": ["category", "note"],
+                    "rows": [{
+                        "source_row_index": 1,
+                        "values": ["Personnel", "Boundary adjustment"],
+                    }],
+                    "row_count": 1,
+                }],
+                "source_table_inventory": [{
+                    "source_table_index": 8,
+                    "source_table_heading": "Officials",
+                    "section_type": "unknown",
+                    "row_count": 2,
+                    "column_count": 2,
+                    "unclassified_headers": ["Referee", "Umpire"],
+                    "unclassified_sample_rows": [
+                        ["Jane Official", "John Official"],
+                    ],
+                }],
+            }],
+        )
+        tab_names = [
+            self.widget.stats_tabs.tabText(index)
+            for index in range(self.widget.stats_tabs.count())
+        ]
+        self.assertIn("Game / Other", tab_names)
+        self.assertIn("Unclassified Source", tab_names)
+        self.assertIn("Unclassified Embedded Data", tab_names)
+        embedded_index = tab_names.index("Unclassified Embedded Data")
+        embedded_table = self.widget.stats_tabs.widget(embedded_index)
+        self.assertEqual(embedded_table.rowCount(), 1)
+        self.assertIn("coachInsights", embedded_table.item(0, 0).text())
+        self.assertIn("Boundary adjustment", embedded_table.item(0, 4).text())
+        other_index = tab_names.index("Game / Other")
+        other_table = self.widget.stats_tabs.widget(other_index)
+        self.assertEqual(other_table.rowCount(), 2)
+        self.assertEqual(other_table.item(0, 2).text(), "Venue")
+        self.assertEqual(other_table.item(0, 3).text(), "Stadium Field")
+        unknown_index = tab_names.index("Unclassified Source")
+        unknown_table = self.widget.stats_tabs.widget(unknown_index)
+        self.assertEqual(unknown_table.rowCount(), 1)
+        self.assertIn("Referee", unknown_table.item(0, 3).text())
+        self.assertIn("Jane Official", unknown_table.item(0, 4).text())
+
     def test_source_context_records_are_not_normalized_as_unknown_plays(self):
         context = {
             "record_kind": "source_page_context",
@@ -70,6 +442,65 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(len(self.widget.events), 1)
         self.assertEqual(self.widget.events[0]["source_order"], 2)
         self.assertEqual(self.widget.events[0]["event_type"], "scrimmage")
+
+    def test_handoff_maps_later_corrections_after_middle_record_normalization_error(self):
+        source_records = [
+            {
+                "record_kind": "event",
+                "description": "Opening play",
+                "quarter": 1,
+                "distance": 10,
+            },
+            {
+                "record_kind": "event",
+                "description": "Malformed source record",
+                "source_payload": object(),
+            },
+            {
+                "record_kind": "event",
+                "description": "Later play",
+                "quarter": 2,
+                "distance": 8,
+            },
+        ]
+        real_normalize = normalize_event
+
+        def normalize_with_middle_failure(record, source_order=None):
+            if source_order == 2:
+                raise ValueError("intentional normalization regression fixture")
+            return real_normalize(record, source_order=source_order)
+
+        with mock.patch.object(
+            standalone, "normalize_event", side_effect=normalize_with_middle_failure
+        ):
+            self.widget._run_intelligence = lambda: None
+            self.widget._refresh_views = lambda: None
+            self.widget._load_preview("clipboard", "sample source", source_records)
+
+        self.assertEqual(
+            [event["source_order"] for event in self.widget.events], [1, 3]
+        )
+        self.assertEqual(
+            [error["source_order"] for error in self.widget.normalization_errors], [2]
+        )
+        later_event = next(
+            event for event in self.widget.events if event["source_order"] == 3
+        )
+        later_event["distance"] = 5
+        later_event["review_changes"] = [{"distance": {"before": 8, "after": 5}}]
+
+        reviewed = self.widget._reviewed_source_records()
+        self.assertEqual(reviewed[0]["distance"], 10)
+        self.assertEqual(
+            reviewed[1]["description"], "Malformed source record"
+        )
+        self.assertNotIn("preview_review_changes", reviewed[1])
+        self.assertEqual(reviewed[2]["distance"], 5)
+        self.assertEqual(
+            reviewed[2]["preview_review_changes"][-1]["distance"],
+            {"before": 8, "after": 5},
+        )
+        self.assertEqual(source_records[2]["distance"], 8)
 
     def test_drive_page_displays_source_chart_without_claiming_possession(self):
         self.widget.records = [{
@@ -105,6 +536,104 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Team B", summary)
         self.assertIn("does not create drive boundaries", summary)
         self.assertIn("Possible possession changes awaiting sequence/team evidence: 1", summary)
+
+    def test_possession_correction_rebuilds_drive_candidates(self):
+        records = [
+            {
+                "record_kind": "event",
+                "description": "Alpha rush left for 4 yards",
+                "quarter": 1,
+                "possession_team_name": "Team A",
+                "yards_gained": 4,
+            },
+            {
+                "record_kind": "event",
+                "description": "Bravo rush right for 3 yards",
+                "quarter": 1,
+                "possession_team_name": "Team A",
+                "yards_gained": 3,
+            },
+            {
+                "record_kind": "event",
+                "description": "Charlie rush middle for 2 yards",
+                "quarter": 1,
+                "possession_team_name": "Team B",
+                "yards_gained": 2,
+            },
+        ]
+        self.widget._load_preview("clipboard", "sample source", records)
+        self.assertEqual(len(self.widget.reconstructed_drives), 2)
+
+        # The first two plays are already Team A; correcting the final
+        # Team B play should merge the candidates into one reviewed sequence.
+        corrected_event = self.widget.events[2]
+        self.widget.selected_play = corrected_event
+        for field, editor in self.widget.review_fields.items():
+            value = corrected_event.get(field)
+            editor.setText("" if value is None else str(value))
+        self.widget.review_event_type.setCurrentText(corrected_event["event_type"])
+        self.widget.review_fields["possession_team_name"].setText("Team A")
+
+        self.widget._apply_play_review()
+
+        self.assertEqual(corrected_event["possession_team_name"], "Team A")
+        self.assertEqual(len(self.widget.reconstructed_drives), 1)
+        self.assertEqual(self.widget.reconstructed_drives[0]["play_count"], 3)
+        self.assertEqual(
+            self.widget._system_preview_payload()["review_readiness"]["automatic_approval"],
+            False,
+        )
+
+    def test_large_preview_exposes_stage_performance_metrics(self):
+        records = [
+            {
+                "record_kind": "event",
+                "description": f"Player {index} rushes left for 2 yards",
+                "quarter": 1 + ((index // 60) % 4),
+                "distance": 10,
+                "yards_gained": 2,
+            }
+            for index in range(200)
+        ]
+        self.widget._load_preview("clipboard", "synthetic performance fixture", records)
+
+        performance = self.widget._system_preview_payload()["standalone_performance"]
+        self.assertEqual(performance["record_count"], 200)
+        self.assertEqual(performance["normalized_event_count"], 200)
+        for metric in (
+            "normalization_seconds",
+            "intelligence_seconds",
+            "preview_render_seconds",
+            "analysis_total_seconds",
+        ):
+            self.assertIn(metric, performance)
+            self.assertGreaterEqual(performance[metric], 0)
+
+    def test_review_readiness_never_claims_automatic_approval(self):
+        self.widget._load_preview(
+            "clipboard",
+            "sample source",
+            [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+                "yards_gained": 5,
+            }],
+        )
+        readiness = self.widget._review_readiness()
+        self.assertIn(readiness["status"], {"review_required", "coach_review_required"})
+        self.assertFalse(readiness["automatic_approval"])
+        self.assertTrue(readiness["coach_approval_required"])
+        self.assertIsInstance(readiness["warnings"], list)
+        staged_metadata = self.widget._source_intelligence_metadata()
+        self.assertEqual(staged_metadata["workbench_review"], readiness)
+        self.assertEqual(
+            staged_metadata["workbench_performance"]["record_count"], 1
+        )
+        self.assertIn(
+            "analysis_total_seconds",
+            staged_metadata["workbench_performance"],
+        )
 
     def test_preview_correction_preserves_original_source_record(self):
         source_record = {

@@ -12,26 +12,173 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 from copy import deepcopy
 from collections import Counter
 from pathlib import Path
 
 from error_reporting import error_log_path, install_exception_reporting, record_exception, show_exception_dialog
 
-install_exception_reporting("Standalone PBP Workbench")
-
 from PySide6.QtCore import QObject, QThread, Signal, Qt
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QMainWindow, QMessageBox, QPushButton, QFormLayout,
     QStackedWidget, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
     QWidget, QHeaderView,
 )
 
 from play_by_play_core import EVENT_TYPES, normalize_event
-from play_by_play_import import parse_source, _collect_player_mentions, _infer_participant_role
+from play_by_play_import import (
+    parse_source, _event_payload, _extract_action_sequence, _name_matches,
+    _load_game_participants, _load_game_team_context, stage_reviewed_pbp_preview,
+    _HEADER_ALIASES, _header_key,
+)
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
+
+
+def _build_source_field_audit(records):
+    """Account for every discovered source column and where its value remains.
+
+    A source field is never called mapped merely because its raw value survived.
+    Canonical PBP aliases are marked mapped; other known-section columns are
+    identified as structured-but-unmapped; unknown tables/columns stay visible
+    as unresolved evidence for future adapter work.
+    """
+    fields = {}
+
+    def observe(label, section_type, table_index=None, value=None):
+        label = str(label or "").strip()
+        if not label:
+            return
+        key = (table_index, section_type or "unknown", label.casefold())
+        item = fields.setdefault(key, {
+            "source_label": label,
+            "section_type": section_type or "unknown",
+            "source_table_index": table_index,
+            "observed_value_count": 0,
+            "sampled_value_count": 0,
+            "sample_values": [],
+        })
+        if value is not None and str(value).strip():
+            item["observed_value_count"] += 1
+            sample = str(value).strip()[:180]
+            if sample not in item["sample_values"] and len(item["sample_values"]) < 4:
+                item["sample_values"].append(sample)
+            item["sampled_value_count"] = len(item["sample_values"])
+
+    for record in records or []:
+        for evidence in record.get("source_field_evidence") or []:
+            observe(
+                evidence.get("source_label"), "play_by_play",
+                evidence.get("source_table_index", record.get("source_table_index")),
+            )
+            key = (
+                evidence.get("source_table_index", record.get("source_table_index")), "play_by_play",
+                str(evidence.get("source_label") or "").strip().casefold(),
+            )
+            if key in fields:
+                samples = list(evidence.get("sample_values") or [])[:4]
+                fields[key]["sample_values"] = samples
+                fields[key]["sampled_value_count"] = len(samples)
+                evidence_count = evidence.get("observed_value_count")
+                if evidence_count is not None:
+                    fields[key]["source_reported_value_count"] = max(
+                        fields[key].get("source_reported_value_count", 0),
+                        int(evidence_count or 0),
+                    )
+        for label, value in (record.get("source_field_values") or {}).items():
+            observe(label, "play_by_play", record.get("source_table_index"), value)
+        for section in record.get("source_sections") or []:
+            section_type = section.get("section_type") or "unknown"
+            table_index = section.get("source_table_index")
+            headers = section.get("headers") or []
+            rows = section.get("rows") or []
+            for column_index, label in enumerate(headers):
+                if not str(label or "").strip():
+                    continue
+                values = []
+                for row in rows:
+                    row_values = row.get("values") or []
+                    if column_index < len(row_values) and row_values[column_index] not in (None, ""):
+                        values.append(row_values[column_index])
+                observe(label, section_type, table_index)
+                key = (table_index, section_type, str(label).strip().casefold())
+                if key in fields:
+                    fields[key]["observed_value_count"] = len(values)
+                    fields[key]["sample_values"] = list(dict.fromkeys(
+                        str(value).strip()[:180] for value in values if str(value).strip()
+                    ))[:4]
+                    fields[key]["sampled_value_count"] = len(fields[key]["sample_values"])
+        # The full inventory is authoritative. The compact coverage summary
+        # intentionally limits sample tables, so use inventory headers here to
+        # avoid silently omitting unknown columns beyond that display limit.
+        for table in record.get("source_table_inventory") or []:
+            if table.get("section_type") != "unknown":
+                continue
+            headers = table.get("unclassified_headers") or table.get("headers") or []
+            sample_rows = table.get("unclassified_sample_rows") or []
+            for column_index, label in enumerate(headers):
+                observe(label, "unknown", table.get("source_table_index"))
+                key = (
+                    table.get("source_table_index"), "unknown",
+                    str(label or "").strip().casefold(),
+                )
+                if key in fields:
+                    samples = [
+                        str(row[column_index]).strip()[:180]
+                        for row in sample_rows
+                        if column_index < len(row) and str(row[column_index]).strip()
+                    ]
+                    fields[key]["sample_values"] = list(dict.fromkeys(
+                        fields[key]["sample_values"] + samples
+                    ))[:4]
+                    fields[key]["sampled_value_count"] = len(fields[key]["sample_values"])
+        for table in (record.get("source_coverage") or {}).get("unclassified_tables") or []:
+            for label in table.get("headers") or []:
+                observe(label, "unknown", table.get("table_index"))
+
+    results = []
+    for item in fields.values():
+        item["observed_value_count"] = max(
+            item["observed_value_count"],
+            item.pop("source_reported_value_count", 0),
+        )
+        destination = _HEADER_ALIASES.get(_header_key(item["source_label"]))
+        section_type = item["section_type"]
+        if section_type in {"unknown", "unclassified_embedded_data"}:
+            status = "unresolved"
+            target = None
+        elif section_type != "play_by_play":
+            # A familiar label such as "Down" inside a drive, timeline,
+            # metadata, or statistics table is not automatically a PBP field.
+            # Keep non-play sections typed and prevent false canonical mapping.
+            status = "retained_structured"
+            target = f"source_sections.{section_type}"
+        elif destination:
+            status = "mapped"
+            target = destination
+        else:
+            status = "unmapped_play_field"
+            target = "source_field_values"
+        results.append({
+            **item,
+            "status": status,
+            "destination": target,
+        })
+    results.sort(key=lambda item: (
+        item["status"] not in {"unresolved", "unmapped_play_field"},
+        item["section_type"], item["source_label"].casefold(),
+    ))
+    counts = Counter(item["status"] for item in results)
+    return {
+        "field_count": len(results),
+        "mapped_count": counts["mapped"],
+        "retained_structured_count": counts["retained_structured"],
+        "unmapped_play_field_count": counts["unmapped_play_field"],
+        "unresolved_count": counts["unresolved"],
+        "fields": results,
+    }
 
 
 class _LocalOnlyIntelligenceProvider:
@@ -41,6 +188,106 @@ class _LocalOnlyIntelligenceProvider:
 
     def submit_candidate(self, *args, **kwargs):
         return None
+
+
+def _aggregate_football_signals(events) -> Counter:
+    """Count football signal evidence without treating lists as numeric counts."""
+    totals = Counter()
+    for event in events:
+        signals = event.get("football_signals") or {}
+        if not isinstance(signals, dict):
+            continue
+        for category, evidence in signals.items():
+            if isinstance(evidence, (list, tuple, set, frozenset)):
+                totals[category] += len(evidence)
+            elif isinstance(evidence, (int, float)) and not isinstance(evidence, bool):
+                totals[category] += evidence
+            elif evidence is not None:
+                totals[category] += 1
+    return totals
+
+
+def _reconstruct_explicit_possession_drives(events):
+    """Build review-only possession segments from explicit source team labels.
+
+    These are candidates, not official drives. Unknown possession never gets
+    filled from keywords, home/away perspective, or an unverified player role.
+    """
+    ordered = sorted(
+        (event for event in events if event.get("event_type") not in {
+            "admin", "timeout", "replay",
+        }),
+        key=lambda event: (
+            event.get("source_order")
+            if isinstance(event.get("source_order"), int) else 10**9
+        ),
+    )
+    drives = []
+    current = None
+
+    def finish(boundary_evidence):
+        nonlocal current
+        if current is None:
+            return
+        plays = [
+            event for event in current["events"]
+            if event.get("event_type") == "scrimmage"
+        ]
+        current["play_count"] = len(plays)
+        current["yards_gained"] = (
+            sum(event["yards_gained"] for event in plays
+                if isinstance(event.get("yards_gained"), (int, float)))
+            if any(isinstance(event.get("yards_gained"), (int, float)) for event in plays)
+            else None
+        )
+        current["start_yardline"] = (
+            current["events"][0].get("yardline") if current["events"] else None
+        )
+        current["end_yardline"] = (
+            current["events"][-1].get("yardline") if current["events"] else None
+        )
+        current["end_boundary_evidence"] = boundary_evidence
+        current["review_status"] = "candidate_requires_drive_review"
+        current["reconstruction_method"] = "consecutive_explicit_source_possession"
+        drives.append(current)
+        current = None
+
+    for event in ordered:
+        event_type = event.get("event_type")
+        possession = event.get("possession_team_name")
+        if event_type == "scrimmage":
+            if not possession:
+                finish("unlabeled_scrimmage_break")
+                continue
+            if current and current["possession_team_name"] != possession:
+                finish("next_play_source_possession_changed")
+            if current is None:
+                current = {
+                    "drive_number": len(drives) + 1,
+                    "possession_team_name": possession,
+                    "events": [],
+                    "source_order_start": event.get("source_order"),
+                    "source_order_end": event.get("source_order"),
+                    "start_boundary_evidence": "explicit_source_possession_label",
+                }
+            current["events"].append(event)
+            current["source_order_end"] = event.get("source_order")
+        elif event_type in {"punt", "field_goal", "try"} and current:
+            # A separately represented kick attempt can close the current
+            # offense's sequence, but does not independently assign possession.
+            current["events"].append(event)
+            current["source_order_end"] = event.get("source_order")
+            finish("following_special_teams_attempt")
+        elif event_type == "kickoff":
+            finish("kickoff_marker_after_possession_sequence")
+        elif event_type == "quarter_break":
+            finish("period_boundary_partial_sequence")
+    finish("end_of_available_source")
+    for drive in drives:
+        for event in drive["events"]:
+            event["reconstructed_drive_number"] = drive["drive_number"]
+            event["reconstructed_drive_status"] = drive["review_status"]
+    return drives
 
 
 def _football_signals(description: str) -> dict:
@@ -72,11 +319,17 @@ class _PbpPreviewExtractionWorker(QObject):
                 {"url": self.source_value} if self.source_kind == "website"
                 else {"pdf_path": self.source_value}
             )
+            extraction_started = time.perf_counter()
             records = parse_source(
                 self.source_kind,
                 **kwargs,
                 cancel_callback=lambda: QThread.currentThread().isInterruptionRequested(),
             )
+            extraction_seconds = time.perf_counter() - extraction_started
+            if records:
+                records[0].setdefault("standalone_performance", {})[
+                    "source_extraction_seconds"
+                ] = round(extraction_seconds, 3)
             if QThread.currentThread().isInterruptionRequested():
                 self.cancelled.emit()
                 return
@@ -109,7 +362,7 @@ class PbpWorkbenchWidget(QWidget):
         ("Overview", "Extraction summary, classification totals, and data-quality warnings."),
         ("Plays", "Normalized football plays with source sequence and editable preview corrections."),
         ("Game Events", "Non-scrimmage timeline events, administrative records, penalties, and event review."),
-        ("Drives & Possession", "Source-backed drive charts and possession evidence; uncertain transitions remain unresolved."),
+        ("Drives & Possession", "Source-reported drives and evidence-backed reconstructed possession candidates; uncertain transitions remain unresolved."),
         ("Participants", "Player and team references extracted from the source, with identity evidence for later roster matching."),
         ("Statistics", "Source-reported player and team statistics, kept separate from calculated and coach-adjusted values."),
         ("Intelligence", "Observed source labels, field interpretations, statistic mappings, and confidence evidence."),
@@ -131,6 +384,9 @@ class PbpWorkbenchWidget(QWidget):
         self._pending_source = None
         self._source_document_content = None
         self._host_import_enabled = False
+        self.game_participants = []
+        self.game_teams = []
+        self.game_team_labels = []
         self._build_shell()
 
     def _build_shell(self):
@@ -284,6 +540,10 @@ class PbpWorkbenchWidget(QWidget):
         self.stats_detail = self._text(self.page_widgets[5][1], "Source-reported statistics are separate from calculated and coach-adjusted stats.")
         self.intelligence_table = self._table(self.page_widgets[6][1],
             ["Evidence type", "Observed label / term", "Interpretation", "Confidence", "Evidence / Status"])
+        self.source_coverage_text = self._text(
+            self.page_widgets[7][1],
+            "Extraction coverage will appear here after a source is processed.",
+        )
         self.source_table = self._table(self.page_widgets[7][1],
             ["Record", "Kind", "Source", "Sections", "Evidence"])
         self.source_detail = self._text(self.page_widgets[7][1], "Select a source record to inspect its complete retained payload.")
@@ -306,7 +566,7 @@ class PbpWorkbenchWidget(QWidget):
         self.review_fields = {
             "quarter": QLineEdit(), "clock": QLineEdit(), "down": QLineEdit(),
             "distance": QLineEdit(), "yardline": QLineEdit(), "yards_gained": QLineEdit(),
-            "result": QLineEdit(),
+            "result": QLineEdit(), "possession_team_name": QLineEdit(),
         }
         for field, editor in self.review_fields.items():
             editor.setPlaceholderText("Leave blank if unknown")
@@ -322,9 +582,36 @@ class PbpWorkbenchWidget(QWidget):
         self.selected_play = None
         self.selected_event = None
 
-    def set_game_context(self, context):
-        """Display the selected host-game context without coupling the widget to the database."""
+    def set_game_context(self, context, participants=None, teams=None):
+        """Accept read-only game context supplied by the authenticated host."""
         self.game_context_label.setText(str(context or "No game context supplied"))
+        self.game_participants = [dict(item) for item in (participants or [])]
+        self.game_teams = [dict(item) for item in (teams or [])]
+        labels = []
+        for team in self.game_teams:
+            labels.extend([
+                team.get("name"),
+                team.get("abbreviation"),
+                *(team.get("aliases") or []),
+            ])
+        self.game_team_labels = list(dict.fromkeys(
+            str(value).strip() for value in labels if value not in (None, "")
+        ))
+
+    def _analysis_participants(self):
+        """Combine game identities with source-only names without duplicating matches."""
+        participants = list(self.game_participants)
+        for source_candidate in self._source_player_candidates():
+            if any(
+                _name_matches(source_candidate.get("full_name", ""), participant)
+                or _name_matches(
+                    participant.get("full_name", ""), source_candidate
+                )
+                for participant in participants
+            ):
+                continue
+            participants.append(source_candidate)
+        return participants
 
     def _copy_error_log(self):
         path = error_log_path()
@@ -451,13 +738,23 @@ class PbpWorkbenchWidget(QWidget):
         self.apply_review_button.setEnabled(False)
         self.apply_event_review_button.setEnabled(False)
         self.normalization_errors = []
+        analysis_started = time.perf_counter()
+        normalization_started = time.perf_counter()
+        participant_candidates = self._analysis_participants()
         for index, record in enumerate(self.records, start=1):
             # Preserve statistics/drive-chart context for source intelligence,
             # but do not turn a non-play context record into an UNKNOWN play.
             if record.get("record_kind") == "source_page_context":
                 continue
             try:
-                normalized = normalize_event(record, source_order=index).to_dict()
+                normalized_event = normalize_event(record, source_order=index)
+                shared_payload = _event_payload(
+                    normalized_event, team_labels=self.game_team_labels,
+                    participants=participant_candidates,
+                )
+                normalized = normalized_event.to_dict()
+                for field in ("fingerprint", "combined_event_suspected", "action_sequence", "sentence_structure"):
+                    normalized[field] = shared_payload.get(field)
                 normalized["football_language"] = interpret_football_language(normalized.get("description", ""))
                 normalized["football_signals"] = _football_signals(normalized.get("description", ""))
                 normalized["source_record"] = record
@@ -466,8 +763,24 @@ class PbpWorkbenchWidget(QWidget):
                 self.normalization_errors.append({
                     "source_order": index, "error": str(error), "source_record": record,
                 })
+        self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
+        normalization_seconds = time.perf_counter() - normalization_started
+        intelligence_started = time.perf_counter()
         self._run_intelligence()
+        intelligence_seconds = time.perf_counter() - intelligence_started
+        preview_started = time.perf_counter()
         self._refresh_views()
+        preview_seconds = time.perf_counter() - preview_started
+        self.performance_timings = {
+            "normalization_seconds": round(normalization_seconds, 3),
+            "intelligence_seconds": round(intelligence_seconds, 3),
+            "preview_render_seconds": round(preview_seconds, 3),
+            "analysis_total_seconds": round(time.perf_counter() - analysis_started, 3),
+        }
+        # The first render happens before its duration is known. Publish the
+        # completed timing snapshot once the render has finished.
+        self.system_text.setPlainText(self._system_preview_text())
+        self.preview_updated.emit(self._system_preview_payload())
         self.navigation.setCurrentRow(0)
         self.import_button.setEnabled(self._host_import_enabled and bool(self.records))
 
@@ -486,11 +799,15 @@ class PbpWorkbenchWidget(QWidget):
         }
 
     def _refresh_views(self):
+        # Drive candidates depend on coach corrections to explicit possession
+        # labels. Rebuild them on every refresh so the review view never shows
+        # stale boundaries after a correction.
+        self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
         plays = [event for event in self.events if event["event_type"] in {
             "scrimmage", "kickoff", "punt", "field_goal", "try",
         }]
         timeline = [event for event in self.events if event not in plays]
-        participant_candidates = self._source_player_candidates()
+        participant_candidates = self._analysis_participants()
         self.plays_table.setRowCount(0)
         for event in plays:
             roles = self._participant_roles_for_event(event, participant_candidates)
@@ -521,9 +838,7 @@ class PbpWorkbenchWidget(QWidget):
             ], event)
 
         types = Counter(event["event_type"] for event in self.events)
-        signals = Counter()
-        for event in self.events:
-            signals.update(event.get("football_signals") or {})
+        signals = _aggregate_football_signals(self.events)
         self.overview_text.setPlainText(
             "GAME / SOURCE OVERVIEW\n\n"
             f"Source type: {self.source_kind}\n"
@@ -727,11 +1042,13 @@ class PbpWorkbenchWidget(QWidget):
                 ["change_evidence_with_named_actor"],
             )
         ]
+        reconstructed = getattr(self, "reconstructed_drives", [])
         lines = [
             "DRIVE / POSSESSION REVIEW",
             "",
             f"Source drive-chart sections: {len(source_sections)}",
             f"Rows in source drive charts: {len(source_rows)}",
+            f"Reconstructed possession-sequence candidates: {len(reconstructed)}",
             f"Plays with explicit drive context: {len(explicit_contexts)}",
             f"Plays with source possession-team labels: {len(explicit_possessions)}",
             f"Possible possession changes awaiting sequence/team evidence: {len(unresolved)}",
@@ -764,11 +1081,26 @@ class PbpWorkbenchWidget(QWidget):
                 f"{event.get('clock') or '--:--'} · {event.get('event_type')} "
                 f"· review required"
             )
+        lines.extend(["", "RECONSTRUCTED POSSESSION-SEQUENCE CANDIDATES"])
+        for drive in reconstructed:
+            lines.append(
+                f"Candidate drive {drive.get('drive_number')} · "
+                f"{drive.get('possession_team_name')} · "
+                f"{drive.get('play_count')} scrimmage plays · "
+                f"{drive.get('yards_gained') if drive.get('yards_gained') is not None else 'yards unknown'} · "
+                f"{drive.get('start_yardline') or 'start unknown'} to "
+                f"{drive.get('end_yardline') or 'end unknown'} · "
+                f"{drive.get('end_boundary_evidence')}"
+            )
+        if not reconstructed:
+            lines.append("No continuous source-explicit possession sequence was available to reconstruct a candidate drive.")
         lines.extend([
             "",
-            "Source drive charts and possession labels are displayed as reported evidence, not treated as verified team possession or independently verified facts.",
-            "The workbench does not create drive boundaries, identify a recovering team, or switch possession from play keywords.",
-            "Sequence-level reconciliation is required before these facts can become system game state.",
+            "Source drive charts are source-reported evidence. Reconstructed rows are review-only candidates built from consecutive explicit possession labels; they are not official drive boundaries.",
+            "Source drive-chart team labels are not treated as verified team possession without play-level corroboration.",
+            "Explicit drive context alone does not create drive boundaries; the source sequence must support the start and end.",
+            "The workbench does not assign possession from turnover keywords, home/away perspective, or unverified player positions. Uncertain transitions remain unresolved.",
+            "Coach review and game-context reconciliation are required before candidates become system game state.",
         ])
         return "\n".join(lines)
 
@@ -939,8 +1271,8 @@ class PbpWorkbenchWidget(QWidget):
         return candidates
 
     def _participant_roles_for_event(self, event, candidates):
+        """Render participant roles from the shared import action interpretation."""
         source = event.get("source_record") or {}
-        description = event.get("description") or ""
         explicit = {
             "passer": source.get("passer"),
             "ball_carrier": source.get("rusher") or source.get("ball_carrier"),
@@ -952,29 +1284,48 @@ class PbpWorkbenchWidget(QWidget):
             "punter": source.get("punter"),
         }
         roles = {key: [str(value)] if value not in (None, "") else [] for key, value in explicit.items()}
-        for role in ("assisted_tackler", "sack_player", "pass_defender",
-                     "punt_returner", "kick_returner", "returner",
-                     "fumble_recovery", "forced_fumble"):
+        for role in (
+            "target", "target_candidate", "post_catch_carrier",
+            "assisted_tackler", "sack_player", "pass_defender",
+            "punt_returner", "kick_returner", "returner", "fumble_recovery",
+            "forced_fumble", "lateral_passer", "lateral_receiver", "kickoff_kicker",
+            "kick_blocker", "kick_recovery", "holder", "long_snapper", "punter",
+        ):
             roles.setdefault(role, [])
-        for mention in _collect_player_mentions(description, candidates):
-            role, _side = _infer_participant_role(
-                description, mention["start"], mention["end"], participants=candidates
+        actions = event.get("action_sequence") or []
+        if not actions:
+            # Keep the review table useful for records supplied by callers
+            # that have not already passed through the standalone normalizer.
+            description = event.get("description") or source.get("description") or ""
+            actions = _extract_action_sequence(
+                description, team_labels=self.game_team_labels,
+                participants=candidates
             )
-            if not role:
+        for action in actions:
+            role = action.get("participant_role")
+            name = action.get("source_player_name") or action.get("participant_reference")
+            if not role or not name:
                 continue
-            name = mention.get("source_name")
-            if name and name not in roles.setdefault(role, []):
+            name = str(name)
+            if name not in roles.setdefault(role, []):
                 roles[role].append(name)
+            # Incomplete-pass targets belong in the familiar Receiver column,
+            # while retaining their distinct target role in the action payload.
+            if role in {"target", "target_candidate"} and name not in roles.setdefault("receiver", []):
+                roles["receiver"].append(name)
+            if role == "post_catch_carrier" and name not in roles.setdefault("ball_carrier", []):
+                roles["ball_carrier"].append(name)
         return roles
 
     def _populate_structured_tables(self):
         """Render source tables as coach-readable rows, not label/value prose."""
         for table in (self.drives_table, self.participants_table, self.source_table):
             table.setRowCount(0)
+        self.source_coverage_text.setPlainText(self._source_coverage_report())
 
         section_rows = []
         stat_headers = []
-        participant_candidates = self._source_player_candidates()
+        participant_candidates = self._analysis_participants()
         for record_index, record in enumerate(self.records, start=1):
             sections = record.get("source_sections") or []
             for section in sections:
@@ -1054,6 +1405,18 @@ class PbpWorkbenchWidget(QWidget):
                 "Original source evidence retained",
             ], record)
 
+        for drive in getattr(self, "reconstructed_drives", []):
+            self._add_row(self.drives_table, [
+                "Reconstructed candidate",
+                drive.get("drive_number"),
+                drive.get("start_yardline"),
+                drive.get("end_yardline"),
+                drive.get("play_count"),
+                drive.get("yards_gained"),
+                drive.get("end_boundary_evidence"),
+                "Candidate · explicit possession evidence · coach review required",
+            ], drive)
+
         # Separate statistical domains into their own tables. Within each
         # table, preserve the source's row/column structure instead of
         # exploding every metric into a label/value paragraph.
@@ -1112,8 +1475,152 @@ class PbpWorkbenchWidget(QWidget):
             self.stats_tabs.addTab(self.stats_table, "Statistics")
         
 
+        # Keep non-statistical structured sections (game metadata, venue,
+        # weather, officials, provider summaries) visible as coach-readable
+        # rows instead of retaining them only in the source archive.
+        standard_section_kinds = {
+            "team_statistics", "scoring_summary", "player_statistics",
+            "drive_summary", "participation", "roster",
+        }
+        other_sections = [
+            item for item in section_rows
+            if item[4] not in standard_section_kinds
+            and item[4] != "unclassified_embedded_data"
+        ]
+        if other_sections:
+            other_table = QTableWidget(0, 4)
+            other_table.setHorizontalHeaderLabels([
+                "Section", "Source Row", "Field", "Source Value",
+            ])
+            other_table.setAlternatingRowColors(True)
+            other_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            other_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            other_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            other_table.horizontalHeader().setStretchLastSection(True)
+            for record_index, record, section, source_row, kind, mapped in other_sections:
+                heading = (
+                    section.get("source_table_heading")
+                    or section.get("title")
+                    or kind.replace("_", " ").title()
+                )
+                row_index = (
+                    source_row.get("source_row_index")
+                    if isinstance(source_row, dict) else None
+                )
+                for label, value in mapped.items():
+                    self._add_row(other_table, [heading, row_index, label, value], {
+                        "source_record": record, "section": section,
+                        "row": source_row, "field": label, "value": value,
+                    })
+            other_table.itemSelectionChanged.connect(
+                lambda t=other_table: self._show_structured_detail(t, self.stats_detail)
+            )
+            self.stats_tabs.addTab(other_table, "Game / Other")
+
+        # Unknown tables remain inspectable even when their meaning cannot
+        # yet be classified. Display source headers and actual sample rows.
+        unknown_inventory = []
+        seen_unknown = set()
+        for record in self.records:
+            for item in record.get("source_table_inventory") or []:
+                if item.get("section_type") != "unknown":
+                    continue
+                identity = (
+                    item.get("source_table_index"), item.get("source_table_id"),
+                    item.get("source_table_heading"),
+                )
+                if identity in seen_unknown:
+                    continue
+                seen_unknown.add(identity)
+                unknown_inventory.append((record, item))
+        if unknown_inventory:
+            unknown_table = QTableWidget(0, 5)
+            unknown_table.setHorizontalHeaderLabels([
+                "Source Table", "Rows", "Columns", "Headers", "Sample Rows",
+            ])
+            unknown_table.setAlternatingRowColors(True)
+            unknown_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            unknown_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            unknown_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            unknown_table.horizontalHeader().setStretchLastSection(True)
+            for record, item in unknown_inventory:
+                label = (
+                    item.get("source_table_heading")
+                    or item.get("source_table_caption")
+                    or item.get("source_table_id")
+                    or f"Table {item.get('source_table_index')}"
+                )
+                headers = item.get("unclassified_headers") or []
+                samples = item.get("unclassified_sample_rows") or []
+                self._add_row(unknown_table, [
+                    label, item.get("row_count", 0), item.get("column_count", 0),
+                    " | ".join(str(value) for value in headers),
+                    " / ".join(" | ".join(str(value) for value in row) for row in samples),
+                ], {"source_record": record, "source_table": item})
+            unknown_table.itemSelectionChanged.connect(
+                lambda t=unknown_table: self._show_structured_detail(t, self.stats_detail)
+            )
+            self.stats_tabs.addTab(unknown_table, "Unclassified Source")
+
+        # Embedded JSON arrays with unknown semantics are shown separately
+        # from classified statistical sections; their rows remain source evidence,
+        # not approved plays or canonical statistics.
+        unknown_embedded = []
+        seen_embedded = set()
+        for record in self.records:
+            for item in record.get("source_sections") or []:
+                if item.get("section_type") != "unclassified_embedded_data":
+                    continue
+                identity = (
+                    item.get("source_json_script_index"),
+                    tuple(item.get("source_json_path") or ()),
+                )
+                if identity in seen_embedded:
+                    continue
+                seen_embedded.add(identity)
+                unknown_embedded.append((record, item))
+        if unknown_embedded:
+            embedded_table = QTableWidget(0, 5)
+            embedded_table.setHorizontalHeaderLabels([
+                "Embedded Section", "Rows", "Fields", "Field Names", "Sample Rows",
+            ])
+            embedded_table.setAlternatingRowColors(True)
+            embedded_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            embedded_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            embedded_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.ResizeMode.ResizeToContents
+            )
+            embedded_table.horizontalHeader().setStretchLastSection(True)
+            for record, item in unknown_embedded:
+                headers = item.get("headers") or []
+                samples = []
+                for row in (item.get("rows") or [])[:3]:
+                    values = row.get("values") or []
+                    samples.append(" | ".join(
+                        str(value)[:100] for value in values[:10]
+                        if value not in (None, "")
+                    ))
+                self._add_row(embedded_table, [
+                    item.get("title") or ".".join(
+                        str(part) for part in item.get("source_json_path") or []
+                    ),
+                    item.get("row_count", len(item.get("rows") or [])),
+                    len(headers), " | ".join(str(value) for value in headers[:16]),
+                    " / ".join(samples),
+                ], {"source_record": record, "section": item})
+            embedded_table.itemSelectionChanged.connect(
+                lambda t=embedded_table: self._show_structured_detail(t, self.stats_detail)
+            )
+            self.stats_tabs.addTab(embedded_table, "Unclassified Embedded Data")
+
         role_labels = {
             "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
+            "target": "Intended target", "target_candidate": "Possible intended target",
+            "post_catch_carrier": "Post-catch ball carrier",
             "tackler": "Tackler", "assisted_tackler": "Assisted tackler",
             "sack_player": "Sack", "pass_defender": "Pass defender", "interceptor": "Interceptor",
             "defensive_returner": "Defensive returner", "punt_returner": "Punt returner",
@@ -1131,8 +1638,9 @@ class PbpWorkbenchWidget(QWidget):
                         "Source evidence · roster identity review pending",
                     ], {"event": event, "name": name, "role": role_code})
 
+        self.drives_detail.setPlainText(self._drive_summary())
         if not self.drives_table.rowCount():
-            self.drives_detail.setPlainText("No source drive-chart rows were extracted. Drive boundaries remain unresolved; none are invented.")
+            self.drives_detail.setPlainText("No source drive chart or evidence-backed possession sequence was available. Drive boundaries remain unresolved; none are invented.")
         if not self.participants_table.rowCount():
             self.participants_detail.setPlainText("No structured participant identities or player-stat rows were extracted. Names are not guessed from free text.")
         if not self.stats_table.rowCount():
@@ -1225,6 +1733,126 @@ class PbpWorkbenchWidget(QWidget):
                 ], {"event": event, "evidence": evidence, "explanation": explanation})
 
 
+    def _source_coverage_report(self):
+        """Summarize what the source exposed, what was extracted, and what remains unknown."""
+        first = self.records[0] if self.records else {}
+        coverage = first.get("source_coverage") or {}
+        inventory = first.get("source_table_inventory") or []
+        sections_by_type = {}
+        section_row_counts = {}
+        for record in self.records:
+            for section in record.get("source_sections") or []:
+                kind = str(section.get("section_type") or "unknown")
+                sections_by_type[kind] = sections_by_type.get(kind, 0) + 1
+                section_row_counts[kind] = (
+                    section_row_counts.get(kind, 0)
+                    + len(section.get("rows") or [])
+                )
+        provider = (
+            first.get("source_provider_label")
+            or first.get("source_provider_family")
+            or coverage.get("provider_family")
+            or "Not identified"
+        )
+        discovered = coverage.get("tables_discovered", len(inventory))
+        recognized = coverage.get("tables_recognized")
+        unclassified = coverage.get(
+            "unclassified_table_count",
+            sum(1 for item in inventory if item.get("section_type") == "unknown"),
+        )
+        pbp_rows = coverage.get("pbp_rows_extracted", len(self.events))
+        field_audit = _build_source_field_audit(self.records)
+        lines = [
+            "SOURCE EXTRACTION COVERAGE",
+            "",
+            f"Provider: {provider}",
+            f"Extraction method: {coverage.get('extraction_mode') or first.get('source_extraction_mode') or self.source_kind}",
+            f"Source records retained: {len(self.records)}",
+            f"Play/event records normalized: {len(self.events)}",
+            "",
+            "DISCOVERY AND EXTRACTION",
+            f"Tables discovered: {discovered if discovered is not None else 'Not reported'}",
+            f"Tables recognized: {recognized if recognized is not None else 'Not reported'}",
+            f"Unclassified tables: {unclassified if unclassified is not None else 'Not reported'}",
+            f"Embedded structured-data scripts discovered: {coverage.get('embedded_data_discovered', len(first.get('embedded_data_inventory') or []))}",
+            f"Plays extracted from embedded JSON: {coverage.get('embedded_json_play_rows_extracted', 0)}",
+            f"PBP rows extracted: {pbp_rows if pbp_rows is not None else 'Not reported'}",
+            f"Non-play sections extracted: {coverage.get('non_play_sections_extracted', sum(sections_by_type.values()))}",
+            f"Source lines covered: {coverage.get('covered_line_count', 'Not reported')} / {coverage.get('source_line_count', 'Not reported')}",
+            f"Record coverage complete: {coverage.get('record_coverage_complete', coverage.get('coverage_complete', 'Not reported'))}",
+            f"Page/section coverage complete: {coverage.get('page_section_coverage_complete', 'Not reported')}",
+            "",
+            "EXTRACTED SECTION CONTENT",
+        ]
+        if sections_by_type:
+            lines.extend(
+                f"{kind.replace('_', ' ').title()}: {count} section(s), {section_row_counts.get(kind, 0)} row(s)"
+                for kind, count in sorted(sections_by_type.items())
+            )
+        else:
+            lines.append("No structured non-play sections were extracted.")
+        lines.extend([
+            "",
+            "SOURCE FIELD DESTINATIONS",
+            f"Distinct source columns observed: {field_audit['field_count']}",
+            f"Mapped to canonical PBP fields: {field_audit['mapped_count']}",
+            f"Retained in typed non-play sections: {field_audit['retained_structured_count']}",
+            f"Raw PBP fields retained but not mapped: {field_audit['unmapped_play_field_count']}",
+            f"Unresolved fields from unclassified tables: {field_audit['unresolved_count']}",
+        ])
+        unresolved_fields = [
+            item for item in field_audit["fields"]
+            if item["status"] in {"unresolved", "unmapped_play_field"}
+        ]
+        if unresolved_fields:
+            lines.append("Fields requiring mapping/classification review:")
+            for item in unresolved_fields[:30]:
+                samples = " | ".join(item["sample_values"][:2])
+                lines.append(
+                    f"• {item['source_label']} [{item['section_type']}] → "
+                    f"{item['status']}" + (f" — {samples}" if samples else "")
+                )
+        unknown_examples = coverage.get("unclassified_tables") or []
+        if unknown_examples:
+            lines.extend(["", "UNCLASSIFIED TABLES TO REVIEW"])
+            for item in unknown_examples:
+                label = item.get("heading") or item.get("caption") or item.get("table_id") or f"Table {item.get('table_index')}"
+                lines.append(
+                    f"{label}: {item.get('row_count', 0)} rows × {item.get('column_count', 0)} columns"
+                )
+                if item.get("headers"):
+                    lines.append("  Headers: " + " | ".join(map(str, item["headers"][:10])))
+        source_performance = first.get("standalone_performance") or {}
+        stage_timings = getattr(self, "performance_timings", {})
+        lines.extend(["", "PROCESSING TIME"])
+        if source_performance:
+            lines.append(
+                f"Source retrieval/extraction: {source_performance.get('source_extraction_seconds', 'Not measured')} seconds"
+            )
+        for key, label in (
+            ("normalization_seconds", "Normalization and participant/action interpretation"),
+            ("intelligence_seconds", "Source/statistic intelligence"),
+            ("preview_render_seconds", "Preview table and UI population"),
+            ("analysis_total_seconds", "Total standalone analysis"),
+        ):
+            if key in stage_timings:
+                lines.append(f"{label}: {stage_timings[key]} seconds")
+        warnings = coverage.get("extraction_warnings") or []
+        lines.extend(["", "WARNINGS"])
+        lines.extend(f"• {warning}" for warning in warnings)
+        if not warnings:
+            lines.append("No extraction warnings were reported.")
+        if not coverage:
+            lines.extend([
+                "",
+                "This source did not provide structured coverage metadata. Counts above are based only on records retained by the standalone.",
+            ])
+        lines.extend([
+            "",
+            "Interpretation and reconciliation are separate from extraction. A discovered table is not automatically a successfully interpreted statistic or a verified game fact.",
+        ])
+        return "\n".join(lines)
+
     def _source_summary(self):
         details = [
             f"Source mode: {self.source_kind}",
@@ -1236,7 +1864,7 @@ class PbpWorkbenchWidget(QWidget):
         for record in self.records[:1]:
             for key in ("source_url", "source_provider_family", "source_provider_label",
                         "source_extraction_mode", "source_coverage", "source_sections",
-                        "source_table_inventory"):
+                        "source_table_inventory", "embedded_data_inventory"):
                 if record.get(key) is not None:
                     details.append(f"{key}:\n{json.dumps(record[key], indent=2, ensure_ascii=False, default=str)}")
         details += ["", "ORIGINAL SOURCE / FIRST RECORD SAMPLES"]
@@ -1271,6 +1899,11 @@ class PbpWorkbenchWidget(QWidget):
     def _source_intelligence_metadata(self):
         metadata = deepcopy(self.intelligence.get("fields") or {})
         metadata["stat_intelligence"] = deepcopy(self.intelligence.get("stats") or {})
+        # These audit records travel with the staged batch through the
+        # existing JSON source-metadata contract; no schema migration is
+        # required and the intelligence reviewer can safely ignore them.
+        metadata["workbench_review"] = self._review_readiness()
+        metadata["workbench_performance"] = self._performance_summary()
         return metadata
     def _system_preview_payload(self):
         return {
@@ -1288,6 +1921,7 @@ class PbpWorkbenchWidget(QWidget):
             "event_record_count": len(self.events),
             "reviewed_source_records": self._reviewed_source_records(),
             "source_intelligence_metadata": self._source_intelligence_metadata(),
+            "source_field_audit": _build_source_field_audit(self.records),
             "source_context_records": [
                 record for record in self.records
                 if record.get("record_kind") == "source_page_context"
@@ -1295,11 +1929,96 @@ class PbpWorkbenchWidget(QWidget):
             "reviewed_event_count": sum(
                 1 for event in self.events if event.get("review_changes")
             ),
+            "review_readiness": self._review_readiness(),
+            "standalone_performance": self._performance_summary(),
             "normalization_errors": self.normalization_errors,
             "proposed_events": self.events,
             "intelligence": self.intelligence,
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
+        }
+
+    def _performance_summary(self):
+        source_performance = (
+            (self.records[0].get("standalone_performance") or {})
+            if self.records else {}
+        )
+        return {
+            **source_performance,
+            **deepcopy(getattr(self, "performance_timings", {})),
+            "record_count": len(self.records),
+            "normalized_event_count": len(self.events),
+        }
+
+    def _review_readiness(self):
+        """Report extraction/review risks without promoting candidates to facts."""
+        blocking = []
+        warnings = []
+        if not self.records:
+            blocking.append("No source records were extracted.")
+        if self.records and not self.events:
+            blocking.append("No records were normalized into reviewable events.")
+
+        if self.normalization_errors:
+            warnings.append(
+                f"{len(self.normalization_errors)} source record(s) failed normalization "
+                "and remain available only as source evidence."
+            )
+
+        first = self.records[0] if self.records else {}
+        coverage = first.get("source_coverage") or {}
+        if self.source_kind == "website":
+            if not coverage:
+                warnings.append("The website adapter did not provide structured coverage metadata.")
+            elif not coverage.get("page_section_coverage_complete", False):
+                warnings.append(
+                    "The adapter did not verify that the complete chronological PBP page section was bounded."
+                )
+        if coverage and not coverage.get(
+            "record_coverage_complete", coverage.get("coverage_complete", False)
+        ):
+            warnings.append(
+                "Source record coverage is incomplete or unverified; compare the extraction against the original source."
+            )
+
+        field_audit = _build_source_field_audit(self.records)
+        unresolved_fields = (
+            field_audit["unresolved_count"] + field_audit["unmapped_play_field_count"]
+        )
+        if unresolved_fields:
+            warnings.append(
+                f"{unresolved_fields} source field(s) remain unmapped or unclassified."
+            )
+
+        field_report = (self.intelligence.get("fields") or {})
+        stat_report = (self.intelligence.get("stats") or {})
+        unresolved_intelligence = (
+            len(field_report.get("review_labels") or [])
+            + len(stat_report.get("review_labels") or [])
+        )
+        if unresolved_intelligence:
+            warnings.append(
+                f"{unresolved_intelligence} source/statistic intelligence label(s) need review."
+            )
+
+        if not any(
+            section.get("section_type") == "drive_summary"
+            for record in self.records
+            for section in record.get("source_sections") or []
+        ) and not getattr(self, "reconstructed_drives", []):
+            warnings.append(
+                "No source drive chart or explicit-possession candidate was available; drive boundaries remain unresolved."
+            )
+
+        status = "blocked" if blocking else (
+            "review_required" if warnings else "coach_review_required"
+        )
+        return {
+            "status": status,
+            "blocking_issues": blocking,
+            "warnings": warnings,
+            "automatic_approval": False,
+            "coach_approval_required": True,
         }
 
     def _system_preview_text(self):
@@ -1315,8 +2034,16 @@ class PbpWorkbenchWidget(QWidget):
         stats = fields.get("stat_intelligence") or {}
         unresolved_fields = len(fields.get("review_labels") or [])
         unresolved_stats = len(stats.get("review_labels") or [])
+        readiness = payload.get("review_readiness") or {}
+        performance = payload.get("standalone_performance") or {}
         lines = [
             "MODEL PREPARATION SUMMARY",
+            "",
+            f"Review readiness: {readiness.get('status', 'unknown')}",
+            f"Automatic approval: {'No' if not readiness.get('automatic_approval') else 'Yes'}",
+            f"Coach approval required: {'Yes' if readiness.get('coach_approval_required', True) else 'No'}",
+            f"Performance: {performance.get('record_count', 0)} source records / "
+            f"{performance.get('normalized_event_count', 0)} normalized events",
             "",
             f"Source type: {self.source_kind}",
             f"Extracted source records: {len(self.records)}",
@@ -1338,11 +2065,8 @@ class PbpWorkbenchWidget(QWidget):
             "",
             "REVIEW WARNINGS",
         ]
-        warnings = []
-        if self.normalization_errors:
-            warnings.append("Some source records could not be normalized.")
-        if unresolved_fields or unresolved_stats:
-            warnings.append("Some source labels still need intelligence mapping.")
+        warnings = list(readiness.get("blocking_issues") or [])
+        warnings.extend(readiness.get("warnings") or [])
         if not self.participants_table.rowCount():
             warnings.append("No structured participant identities were extracted.")
         if not self.drives_table.rowCount():
@@ -1364,6 +2088,90 @@ class PbpWorkbenchWidget(QWidget):
             ensure_ascii=False,
             default=str,
         )
+
+
+class PbpWorkbenchHostDialog(QDialog):
+    """Connect the database-free workbench to one selected game through an explicit handoff."""
+
+    def __init__(
+        self,
+        organization_id,
+        game_id,
+        connection_factory,
+        user_id=None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.organization_id = organization_id
+        self.game_id = game_id
+        self.connection_factory = connection_factory
+        self.user_id = user_id
+        self.staged_batch_id = None
+
+        with connection_factory() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT name, opponent, season, game_date
+                    FROM games
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, game_id),
+                )
+                game = cursor.fetchone()
+                if game is None:
+                    raise ValueError("The selected game is no longer available.")
+                participants = _load_game_participants(
+                    cursor, organization_id, game_id
+                )
+                teams = _load_game_team_context(
+                    cursor, organization_id, game_id
+                )
+
+        game_name, opponent, season, game_date = game
+        context = (
+            f"Game #{game_id} · {game_name} vs {opponent or 'Opponent not set'}"
+            f" · {season or 'Season n/a'} · {game_date or 'Date n/a'}"
+        )
+        self.setWindowTitle("Football Model — PBP Workbench")
+        self.setMinimumSize(1200, 760)
+        self.resize(1500, 940)
+
+        layout = QVBoxLayout(self)
+        self.workbench = PbpWorkbenchWidget()
+        self.workbench.set_game_context(
+            context, participants=participants, teams=teams
+        )
+        self.workbench.set_import_enabled(
+            True,
+            "Send this reviewed preview to the selected game's normal "
+            "reconciliation workflow. A staged batch is created only after "
+            "you explicitly click this button.",
+        )
+        self.workbench.import_requested.connect(self._stage_reviewed_preview)
+        layout.addWidget(self.workbench)
+
+    def _stage_reviewed_preview(self, payload):
+        try:
+            batch_id = stage_reviewed_pbp_preview(
+                self.connection_factory,
+                self.organization_id,
+                self.game_id,
+                payload,
+                created_by_user_id=self.user_id,
+            )
+        except Exception as error:
+            record_exception("Could not stage reviewed standalone PBP preview", error)
+            QMessageBox.critical(
+                self,
+                "Could Not Stage PBP Preview",
+                "The preview remains unchanged and no successful handoff was "
+                f"reported.\n\n{error}",
+            )
+            return
+
+        self.staged_batch_id = int(batch_id)
+        self.accept()
 
 
 def main():

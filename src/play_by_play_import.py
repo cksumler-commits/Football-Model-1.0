@@ -24,7 +24,11 @@ from game_participation import sync_game_roster_participants
 from player_identity import (
     record_player_alias, resolve_player, detect_team_mentions, resolve_team,
 )
-from football_participant_roles import save_play_participant
+from football_participant_roles import (
+    save_play_participant,
+    normalize_participation_role,
+    role_side_of_ball,
+)
 from statistics_repository import seed_global_stat_catalog
 from football_stat_catalog import STAT_BY_CODE, stat_matches_scope_group
 
@@ -139,17 +143,22 @@ def _build_source_field_evidence(headers: list[str], rows: list[list[str]], *, e
         if not label:
             continue
         samples = []
+        observed_value_count = 0
         for row in rows:
             value = _clean(row[index]) if index < len(row) else ""
-            if value and value not in samples:
-                samples.append(value[:300])
-            if len(samples) >= 12:
-                break
+            if value:
+                observed_value_count += 1
+                if value not in samples and len(samples) < 12:
+                    samples.append(value[:300])
         nearby = [value for offset, value in enumerate(clean_headers)
                   if offset != index and abs(offset - index) <= 2 and value]
         evidence.append({
-            "source_label": label[:150], "sample_values": samples,
-            "nearby_headers": nearby[:8], "element_tag": element_tag,
+            "source_label": label[:150],
+            "sample_values": samples,
+            "sampled_value_count": len(samples),
+            "observed_value_count": observed_value_count,
+            "nearby_headers": nearby[:8],
+            "element_tag": element_tag,
             "element_classes": list(element_classes or [])[:12],
         })
     return evidence
@@ -946,6 +955,8 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "non_play_sections_extracted": int(report.get("non_play_sections_extracted") or len(report.get("source_sections") or [])),
         "unclassified_table_count": int(report.get("unclassified_table_count") or 0),
         "unclassified_table_indices": list(report.get("unclassified_table_indices") or []),
+        "embedded_data_discovered": len(report.get("embedded_data_inventory") or []),
+        "embedded_json_play_rows_extracted": int(report.get("embedded_json_play_rows_extracted") or 0),
         "extraction_warnings": list(report.get("extraction_warnings") or []),
     }
     unclassified_tables = [
@@ -977,6 +988,8 @@ def _attach_source_coverage(records, report, extraction_mode=None):
             records[0]["source_sections"] = report["source_sections"]
         if report.get("table_inventory"):
             records[0]["source_table_inventory"] = report["table_inventory"]
+        if report.get("embedded_data_inventory"):
+            records[0]["embedded_data_inventory"] = report["embedded_data_inventory"]
     return records
 
 
@@ -998,6 +1011,7 @@ _WEBSITE_PROVIDER_FAMILIES = {
         "domains": (
             "sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net",
             "goccusports.com", "uabsports.com", "gohuskies.com",
+            "broncosports.com",
         ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
@@ -1251,7 +1265,10 @@ def _classify_website_table_section(headers, heading="", caption="", table_id=""
         return "team_statistics"
     if has_team and re.search(r"score|points|quarter|period", combined):
         return "scoring_summary"
-    if re.search(r"game information|game notes|venue|attendance|weather", context, re.I):
+    # Metadata is frequently presented in compact tables without a
+    # surrounding heading, so inspect the actual column labels as well as
+    # table-level context (Date / Time / Venue / Attendance / Weather).
+    if re.search(r"game information|game notes|venue|attendance|weather|game date|kickoff time", combined, re.I):
         return "game_metadata"
     if re.search(r"team statistics|first downs|total offense|turnovers", combined):
         return "team_statistics"
@@ -1440,6 +1457,360 @@ def _extract_website_source_sections(soup, cancel_callback=None):
     return sections, inventory
 
 
+def _json_value_name(value):
+    if isinstance(value, Mapping):
+        for key in ("displayName", "fullName", "name", "playerName", "athleteName", "shortName"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return _clean(candidate)
+    if isinstance(value, str):
+        return _clean(value)
+    return ""
+
+
+def _classify_embedded_json_section(key, sample_rows=None):
+    normalized = re.sub(r"[^a-z0-9]+", "", str(key or "").casefold())
+    if normalized == "events":
+        # Generic provider "events" collections often mix timeouts,
+        # reviews, substitutions, and other timeline entries with plays.
+        # Only call this PBP when the row shape carries both a description
+        # and multiple situational fields used by the play extractor.
+        play_context_keys = {
+            "quarter", "period", "clock", "time", "down", "distance",
+            "yardline", "yardline100", "fieldposition", "playnumber",
+            "sequencenumber", "sequence", "playtype",
+        }
+        play_specific_keys = {
+            "down", "distance", "yardline", "yardline100", "fieldposition",
+            "playnumber", "sequencenumber", "sequence", "playtype",
+        }
+        # Some providers expose a generic "events" key as a count,
+        # status object, or scalar rather than a collection of event rows.
+        # Only inspect list-shaped samples; non-row payloads are not PBP.
+        rows = sample_rows if isinstance(sample_rows, (list, tuple)) else []
+        for row in rows[:100]:
+            if not isinstance(row, Mapping):
+                continue
+            keys = {
+                re.sub(r"[^a-z0-9]+", "", str(field).casefold())
+                for field in row
+            }
+            has_description = bool(keys & {
+                "description", "playtext", "playdescription", "shorttext", "text",
+            })
+            if (
+                has_description
+                and len(keys & play_context_keys) >= 2
+                and bool(keys & play_specific_keys)
+            ):
+                return "play_by_play"
+        return "game_events"
+    if normalized in {
+        "plays", "playbyplay", "playbyplays", "playevents",
+        "gameplays", "pbp",
+    }:
+        return "play_by_play"
+    if "drive" in normalized:
+        return "drive_summary"
+    if "scoring" in normalized or "scoreplay" in normalized:
+        return "scoring_summary"
+    if "teamstat" in normalized or normalized in {"teamstatistics", "boxscoreteam"}:
+        return "team_statistics"
+    if "playerstat" in normalized or normalized in {"playerstatistics", "athletestats"}:
+        return "player_statistics"
+    if "participat" in normalized or "lineup" in normalized:
+        return "participation"
+    if "roster" in normalized or normalized in {"players", "athletes"}:
+        return "roster"
+    if "gameinfo" in normalized or "metadata" in normalized:
+        return "game_metadata"
+    return "unknown"
+
+
+def _extract_embedded_website_json(soup, source_url=None, cancel_callback=None):
+    """Discover structured game data embedded in JSON script elements."""
+    play_records = []
+    sections = []
+    inventory = []
+    seen_events = set()
+    seen_sections = set()
+    decoder = json.JSONDecoder()
+    action_pattern = re.compile(
+        r"\b(?:rush|rushed|run|ran|pass|passed|incomplete|complete|"
+        r"intercept|fumble|punt|punted|kickoff|field goal|return|"
+        r"sack|scramble|kneel|spike|touchdown|penalty|no play)\b",
+        re.I,
+    )
+    context_keys = {
+        "quarter", "period", "clock", "time", "down", "distance",
+        "yardline", "yardline100", "fieldposition", "playnumber",
+        "sequencenumber", "sequence", "playtype",
+    }
+
+    for script_index, script in enumerate(soup.find_all("script")):
+        _check_import_cancelled(cancel_callback)
+        raw = script.string or script.get_text() or ""
+        raw = str(raw).strip()
+        if not raw or len(raw) > 8_000_000:
+            continue
+        script_type = _clean(script.get("type")).casefold()
+        script_id = _clean(script.get("id"))
+        is_json_script = (
+            "json" in script_type
+            or script_id in {"__NEXT_DATA__", "__NUXT_DATA__", "__INITIAL_STATE__"}
+            or bool(re.search(
+                r"(?:__INITIAL_STATE__|__NEXT_DATA__|gameData|playByPlay|play_by_play)\s*=",
+                raw[:1200],
+                re.I,
+            ))
+        )
+        if not is_json_script:
+            continue
+        parsed = None
+        parse_offset = None
+        for match in re.finditer(r"[\[{]", raw):
+            try:
+                parsed, _end = decoder.raw_decode(raw[match.start():])
+                parse_offset = match.start()
+                break
+            except (json.JSONDecodeError, TypeError):
+                continue
+        if parsed is None:
+            inventory.append({
+                "script_index": script_index,
+                "script_id": script_id or None,
+                "script_type": script_type or None,
+                "status": "json_parse_failed",
+                "source_url": source_url,
+            })
+            continue
+
+        inventory.append({
+            "script_index": script_index,
+            "script_id": script_id or None,
+            "script_type": script_type or None,
+            "status": "json_parsed",
+            "source_url": source_url,
+            "payload_offset": parse_offset,
+        })
+
+        def walk(node, path=(), depth=0):
+            _check_import_cancelled(cancel_callback)
+            if depth > 14:
+                return
+            if isinstance(node, Mapping):
+                normalized_keys = {
+                    re.sub(r"[^a-z0-9]+", "", str(key).casefold()): key
+                    for key in node
+                }
+                description = ""
+                description_key = None
+                for key in (
+                    "description", "playText", "play_text", "text",
+                    "playDescription", "shortText", "summary",
+                ):
+                    value = node.get(key)
+                    if isinstance(value, str) and value.strip():
+                        description = _clean(value)
+                        description_key = key
+                        break
+                if (
+                    description
+                    and action_pattern.search(description)
+                    and any(key in normalized_keys for key in context_keys)
+                ):
+                    source_sequence = next((
+                        node.get(key) for key in (
+                            "sourceSequence", "sequence", "sequenceNumber",
+                            "playNumber", "playNo", "number",
+                        ) if node.get(key) not in (None, "")
+                    ), None)
+                    quarter = next((
+                        node.get(key) for key in ("quarter", "period", "periodNumber")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    clock = next((
+                        node.get(key) for key in ("clock", "gameClock", "time", "gameTime")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    down = node.get("down")
+                    distance = next((
+                        node.get(key) for key in ("distance", "yardsToGo", "toGo")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    yardline = next((
+                        node.get(key) for key in (
+                            "yardline", "yardLine", "fieldPosition",
+                            "yardLineText", "spot",
+                        ) if node.get(key) not in (None, "")
+                    ), None)
+                    yards = next((
+                        node.get(key) for key in ("yardsGained", "yards_gained", "netYards", "gain")
+                        if node.get(key) not in (None, "")
+                    ), None)
+                    possession = next((
+                        node.get(key) for key in (
+                            "possessionTeam", "possessionTeamName",
+                            "offenseTeam", "offensiveTeam", "offense",
+                        ) if node.get(key) not in (None, "")
+                    ), None)
+                    possession_name = _json_value_name(possession)
+                    record = {
+                        "record_kind": "event",
+                        "description": description,
+                        "source_sequence": str(source_sequence) if source_sequence is not None else None,
+                        "quarter": quarter,
+                        "clock": str(clock) if clock is not None else None,
+                        "down": down,
+                        "distance": distance,
+                        "yardline": _json_value_name(yardline) or (str(yardline) if yardline is not None else None),
+                        "yards_gained": yards,
+                        "result": node.get("result") or node.get("outcome"),
+                        "play_type": node.get("playType") or node.get("play_type"),
+                        "possession_team_name": possession_name or None,
+                        "source_event_id": next((
+                            str(node.get(key)) for key in ("eventId", "playId", "id")
+                            if node.get(key) not in (None, "")
+                        ), None),
+                        "source_url": source_url,
+                        "source_extraction_method": "embedded_json",
+                        "source_json_locator": {
+                            "script_index": script_index,
+                            "script_id": script_id or None,
+                            "json_path": list(path),
+                            "description_key": description_key,
+                        },
+                        "source_json_payload": dict(node),
+                        "source_text": description,
+                        "extraction_status": "extracted",
+                    }
+                    for target, aliases in {
+                        "passer": ("passer", "passerName", "thrower"),
+                        "receiver": ("receiver", "receiverName", "target", "targetName"),
+                        "rusher": ("rusher", "rusherName", "ballCarrier", "runner"),
+                        "kicker": ("kicker", "kickerName"),
+                        "punter": ("punter", "punterName"),
+                        "returner": ("returner", "returnerName"),
+                        "tackler": ("tackler", "tacklerName"),
+                        "interceptor": ("interceptor", "interceptorName"),
+                    }.items():
+                        player = next((
+                            node.get(key) for key in aliases
+                            if node.get(key) not in (None, "")
+                        ), None)
+                        name = _json_value_name(player)
+                        if name:
+                            record[target] = name
+                    identity = (
+                        record.get("source_event_id")
+                        or (record.get("source_sequence"), description.casefold())
+                    )
+                    if identity not in seen_events:
+                        seen_events.add(identity)
+                        record["source_record_index"] = len(play_records) + 1
+                        play_records.append(record)
+
+                for key, value in node.items():
+                    section_type = _classify_embedded_json_section(key, value)
+                    if (
+                        isinstance(value, list)
+                        and value
+                        and any(isinstance(item, Mapping) for item in value[:100])
+                        and all(isinstance(item, Mapping) for item in value[:100])
+                    ):
+                        section_key = (script_index, tuple(path), str(key))
+                        if section_key not in seen_sections:
+                            seen_sections.add(section_key)
+                            headers = list(dict.fromkeys(
+                                str(field)
+                                for item in value[:100]
+                                for field in item.keys()
+                            ))
+                            classified = section_type != "unknown"
+                            preview_rows = [
+                                {
+                                    "source_row_index": row_index,
+                                    "values": [
+                                        _json_value_name(item.get(header))
+                                        or item.get(header)
+                                        for header in headers
+                                    ],
+                                    "source_field_values": dict(item),
+                                }
+                                for row_index, item in enumerate(value, start=1)
+                            ]
+                            section_path = list(path) + [str(key)]
+                            inventory.append({
+                                "script_index": script_index,
+                                "script_id": script_id or None,
+                                "script_type": script_type or None,
+                                "status": (
+                                    "structured_section_classified"
+                                    if classified else "structured_section_unclassified"
+                                ),
+                                "section_type": (
+                                    section_type if classified else "unclassified_embedded_data"
+                                ),
+                                "source_key": str(key),
+                                "source_json_path": section_path,
+                                "row_count": len(value),
+                                "column_count": len(headers),
+                                "headers": headers[:80],
+                                "sample_rows": [
+                                    {
+                                        "source_row_index": row["source_row_index"],
+                                        "values": [
+                                            str(item)[:180] if item is not None else None
+                                            for item in row["values"][:16]
+                                        ],
+                                    }
+                                    for row in preview_rows[:3]
+                                ],
+                                "source_url": source_url,
+                            })
+                            if section_type != "play_by_play":
+                                sections.append({
+                                    "section_type": (
+                                        section_type if classified else "unclassified_embedded_data"
+                                    ),
+                                    "stat_group": (
+                                        _classify_website_stat_group(str(key), "", headers)
+                                        if classified else None
+                                    ),
+                                    "title": str(key),
+                                    "source_json_script_index": script_index,
+                                    "source_json_path": section_path,
+                                    "headers": headers,
+                                    "rows": preview_rows,
+                                    "row_count": len(value),
+                                    "extraction_status": "raw_section_extracted",
+                                    "interpretation_status": (
+                                        "unreconciled" if classified else "unclassified"
+                                    ),
+                                })
+                    if isinstance(value, (Mapping, list)):
+                        walk(value, path + (str(key),), depth + 1)
+            elif isinstance(node, list):
+                for index, item in enumerate(node[:50000]):
+                    if isinstance(item, (Mapping, list)):
+                        walk(item, path + (index,), depth + 1)
+
+        walk(parsed, (script_id or f"script-{script_index}",))
+    for item in inventory:
+        if item.get("status") == "json_parsed":
+            item["structured_sections_discovered"] = sum(
+                1 for section in inventory
+                if section.get("script_index") == item.get("script_index")
+                and section.get("status", "").startswith("structured_section_")
+            )
+            item["unclassified_structured_sections"] = sum(
+                1 for section in inventory
+                if section.get("script_index") == item.get("script_index")
+                and section.get("status") == "structured_section_unclassified"
+            )
+    return play_records, sections, inventory
+
+
 def parse_website_html_with_report(html: str, cancel_callback=None, source_url: str | None = None) -> dict[str, Any]:
     """Extract structured PBP tables and report provider/page coverage honestly."""
     _check_import_cancelled(cancel_callback)
@@ -1450,8 +1821,16 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     source_sections, table_inventory = _extract_website_source_sections(
         soup, cancel_callback=cancel_callback
     )
+    json_records, json_sections, embedded_data_inventory = (
+        _extract_embedded_website_json(
+            soup, source_url=source_url, cancel_callback=cancel_callback
+        )
+    )
+    source_sections.extend(json_sections)
     recognized_tables = [
-        section["source_table_index"] for section in source_sections
+        section["source_table_index"]
+        for section in source_sections
+        if section.get("source_table_index") is not None
     ]
     pbp_table_indices = []
     table_count = len(soup.find_all("table"))
@@ -1528,6 +1907,13 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             recognized_tables.append(table_index)
             pbp_table_indices.append(table_index)
 
+    records.extend(json_records)
+    # Expose document-level non-play sections on the first extracted record
+    # for callers of the report API as well as the list compatibility wrapper.
+    if records and source_sections:
+        records[0]["source_sections"] = source_sections
+    if records and embedded_data_inventory:
+        records[0]["source_embedded_data_inventory"] = embedded_data_inventory
     unclassified_table_indices = [
         item["source_table_index"] for item in table_inventory
         if item.get("section_type") == "unknown"
@@ -1536,6 +1922,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
         for record in records:
             record["source_document_text"] = source_text
             record["source_html"] = html or ""
+            record["source_provider_family"] = provider["provider_family"]
+            record["source_provider_label"] = provider["provider_label"]
+            record["source_provider_kind"] = provider["provider_kind"]
+            record["source_provider_confidence"] = provider["confidence"]
         nonempty_lines = len([line for line in source_text.splitlines() if line.strip()])
         return {
             "records": records,
@@ -1554,6 +1944,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "source_url": source_url,
             "source_sections": source_sections,
             "table_inventory": table_inventory,
+            "embedded_data_inventory": embedded_data_inventory,
+            "embedded_json_play_rows_extracted": len(json_records),
             "recognized_table_indices": recognized_tables,
             "unrecognized_table_count": max(0, table_count - len(recognized_tables)),
             "source_line_count": nonempty_lines,
@@ -1567,8 +1959,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "extraction_mode": f"html_tables_{provider['provider_family']}",
         }
 
-    if not source_text.strip():
-        raise ValueError("The supplied webpage contains no readable text.")
+    if not source_text.strip() and not source_sections:
+        raise ValueError("The supplied webpage contains no readable text or structured game data.")
 
     if source_sections:
         # Many SIDEARM pages publish statistics in semantic HTML tables but
@@ -1697,6 +2089,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     report["extraction_warnings"] = []
     report["source_sections"] = source_sections
     report["table_inventory"] = table_inventory
+    report["embedded_data_inventory"] = embedded_data_inventory
+    if report.get("records") and embedded_data_inventory:
+        report["records"][0]["source_embedded_data_inventory"] = embedded_data_inventory
+    report["embedded_json_play_rows_extracted"] = len(json_records)
     report["recognized_table_indices"] = list(recognized_tables)
     report["unrecognized_table_count"] = max(
         0, table_count - len(recognized_tables)
@@ -1777,6 +2173,77 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
         if re.search(r"\b(?:rush|pass|punt|kickoff|sack|incomplete|touchdown)\b", lower):
             return "play_by_play", None
     return "unknown", None
+
+
+def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=None):
+    """Inventory every discoverable PDF table, including unclassified tables."""
+    inventory = []
+    try:
+        finder = page.find_tables()
+        tables = list(getattr(finder, "tables", []) or [])
+    except Exception:
+        tables = []
+    try:
+        blocks = page.get_text("blocks") or []
+    except Exception:
+        blocks = []
+    for local_index, table in enumerate(tables):
+        _check_import_cancelled(cancel_callback)
+        try:
+            extracted = table.extract() or []
+        except Exception:
+            extracted = []
+        rows = [[_clean(value) for value in (row or [])] for row in extracted]
+        rows = [row for row in rows if row and any(row)]
+        header_index, best_score = None, 0
+        for row_index, candidate in enumerate(rows[:6]):
+            keys = {_header_key(value) for value in candidate}
+            score = len(keys & {
+                "player", "player name", "name", "athlete", "team", "quarter",
+                "time", "score", "att", "yds", "yards", "tackles", "solo",
+                "ast", "gain", "loss", "net", "result", "drive", "plays",
+                "no", "down", "distance", "play", "description", "venue",
+                "date", "attendance", "weather",
+            })
+            if score > best_score and len(candidate) >= 2:
+                best_score, header_index = score, row_index
+        # Unknown tables still need a usable structural preview. If no
+        # football/statistics header vocabulary is detected, preserve the
+        # first row as a provisional header rather than burying it in samples.
+        if header_index is None and rows and len(rows[0]) >= 2:
+            header_index = 0
+        headers = rows[header_index] if header_index is not None else []
+        values_rows = rows[header_index + 1:] if header_index is not None else rows
+        bbox = getattr(table, "bbox", None)
+        heading_parts = []
+        if bbox and len(bbox) >= 2:
+            table_top = float(bbox[1])
+            for block in blocks:
+                if len(block) >= 5 and float(block[3]) <= table_top + 2 and table_top - float(block[3]) <= 90:
+                    value = _clean(block[4])
+                    if value:
+                        heading_parts.append(value)
+        heading = " ".join(heading_parts[-3:])[-500:]
+        section_type = _classify_website_table_section(headers, heading)
+        table_index = page_number * 1000 + local_index
+        inventory.append({
+            "source_table_index": table_index,
+            "source_page": page_number,
+            "source_table_heading": heading or None,
+            "section_type": section_type,
+            "row_count": len(values_rows),
+            "column_count": max((len(row) for row in values_rows), default=len(headers)),
+            "nonempty_cell_count": sum(bool(value) for row in values_rows for value in row),
+            "header_detected": header_index is not None,
+            "unclassified_headers": list(headers[:16]) if section_type == "unknown" else [],
+            "unclassified_sample_rows": (
+                [[str(value)[:120] for value in row[:10]] for row in values_rows[:3]]
+                if section_type == "unknown" else []
+            ),
+            "source_locator": {"kind": "pdf_table", "page": page_number,
+                               "table_index": table_index, "bbox": list(bbox) if bbox else None},
+        })
+    return inventory
 
 
 def _extract_pdf_source_sections(page, page_text, page_number, table_index_start=0, cancel_callback=None):
@@ -2149,6 +2616,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     pdf_source_sections: list[dict[str, Any]] = []
+    pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
@@ -2178,6 +2646,9 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
+            pdf_table_inventory.extend(_build_pdf_table_inventory(
+                page, page_text, page_number, cancel_callback=cancel_callback
+            ))
             layout_sections = _extract_pdf_text_layout_sections(
                 page, page_text, page_number,
                 table_index_start=page_number * 1000,
@@ -2304,9 +2775,15 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "unreadable_pages": unreadable_pages,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+        "tables_discovered": len(pdf_table_inventory),
+        "tables_recognized": sum(1 for item in pdf_table_inventory if item.get("section_type") != "unknown"),
+        "unclassified_table_count": sum(1 for item in pdf_table_inventory if item.get("section_type") == "unknown"),
+        "unclassified_tables": [item for item in pdf_table_inventory if item.get("section_type") == "unknown"],
     }
     if records and pdf_source_sections:
         records[0]["source_sections"] = pdf_source_sections
+    if records and pdf_table_inventory:
+        records[0]["source_table_inventory"] = pdf_table_inventory
     if records and pdf_sections:
         records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
@@ -2343,6 +2820,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
     pdf_source_sections: list[dict[str, Any]] = []
+    pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
@@ -2372,6 +2850,9 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
                 table_index_start=page_number * 1000,
                 cancel_callback=cancel_callback,
             )
+            pdf_table_inventory.extend(_build_pdf_table_inventory(
+                page, page_text, page_number, cancel_callback=cancel_callback
+            ))
             layout_sections = _extract_pdf_text_layout_sections(
                 page, page_text, page_number,
                 table_index_start=page_number * 1000,
@@ -2966,11 +3447,50 @@ def fetch_website_records(
             + detail
         ) from error
 
+    captured_json_documents = []
+    captured_json_bytes = 0
+
+    def capture_json_response(response):
+        nonlocal captured_json_bytes
+        if len(captured_json_documents) >= 40 or captured_json_bytes >= 20_000_000:
+            return
+        try:
+            response_url = _clean(response.url)
+            if not response_url.startswith(("http://", "https://")):
+                return
+            if response.status >= 400:
+                return
+            content_type = _clean(response.headers.get("content-type", "")).casefold()
+            if "json" not in content_type:
+                return
+            if not re.search(
+                r"(?:play|game|stat|score|football|event|live|pbp|drive|box|api)",
+                response_url,
+                re.I,
+            ):
+                return
+            body = response.body()
+            if not body or len(body) > 8_000_000:
+                return
+            captured_json_bytes += len(body)
+            captured_json_documents.append({
+                "url": response_url,
+                "content_type": content_type,
+                "body": bytes(body),
+            })
+        except Exception:
+            # A response may be evicted or cancelled before its body is read.
+            return
+
     try:
         with sync_playwright() as playwright:
             _check_import_cancelled(cancel_callback)
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page()
+            # Test doubles and alternate browser adapters may not expose
+            # Playwright's response event API. DOM extraction must still work.
+            if callable(getattr(page, "on", None)):
+                page.on("response", capture_json_response)
             page.goto(
                 normalized_url,
                 wait_until="domcontentloaded",
@@ -3065,6 +3585,34 @@ def fetch_website_records(
                     parent_page_url=normalized_url,
                 )
                 rendered_records.extend(document_records)
+
+            # Some providers keep the visible page shell empty and load the
+            # actual game feed from a public JSON endpoint. Parse those
+            # responses through the same embedded-data adapter as script JSON.
+            for json_index, json_document in enumerate(captured_json_documents):
+                _check_import_cancelled(cancel_callback)
+                try:
+                    json_payload = json.loads(json_document["body"].decode("utf-8"))
+                    json_html = (
+                        '<html><body><script type="application/json" id="captured-game-data">'
+                        + json.dumps(json_payload, ensure_ascii=False)
+                        + "</script></body></html>"
+                    )
+                    json_records = parse_website_html(
+                        json_html,
+                        cancel_callback=cancel_callback,
+                        source_url=json_document["url"],
+                    )
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    continue
+                for record in json_records:
+                    record["source_extraction_method"] = "network_json_endpoint"
+                    record["source_json_response_url"] = json_document["url"]
+                    record["source_json_response_index"] = json_index
+                    record["source_parent_page_url"] = normalized_url
+                    record["source_json_content_type"] = json_document["content_type"]
+                rendered_records.extend(json_records)
+
             if rendered_records:
                 return _merge_website_record_sets(static_records, rendered_records)
             if static_records and recognizable_static_event:
@@ -3151,6 +3699,7 @@ _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
     "source_sections",
     "source_pdf_page_sections",
     "source_table_inventory",
+    "source_embedded_data_inventory",
     "source_document_page_count",
     "source_pages_with_records",
     "source_pages_without_records",
@@ -3306,6 +3855,15 @@ def _prepare_source_document(
         if table_inventory:
             representations["table_inventory"] = json.dumps(
                 table_inventory, ensure_ascii=False, separators=(",", ":"),
+            )
+        embedded_inventory = next(
+            (record.get("source_embedded_data_inventory") for record in records
+             if record.get("source_embedded_data_inventory")),
+            None,
+        )
+        if embedded_inventory:
+            representations["embedded_data_inventory"] = json.dumps(
+                embedded_inventory, ensure_ascii=False, separators=(",", ":"),
             )
         if not representations:
             return None, None, metadata
@@ -3477,6 +4035,47 @@ def _extract_action_sequence(
         role, side = _infer_participant_role(
             text, start, end, next_start, participants=participants
         )
+        # These are relationships to the preceding action, not the next verb.
+        if re.search(r"\bpass\s+incomplete\s+intended\s+for\s*$", action_prefix, re.I):
+            role, side = "target", "offense"
+        if (
+            role == "interceptor"
+            and re.search(r"\bintercept(?:ed|ion)\s+by\s*$", action_prefix, re.I)
+            and re.search(r"\breturn(?:s|ed)?\b", segment, re.I)
+        ):
+            role, side = "defensive_returner", "defense"
+        intended_target_match = list(re.finditer(
+            r"\bintended for\b",
+            text[max(0, start - 180):start],
+            re.I,
+        ))
+        intended_target_match = intended_target_match[-1] if intended_target_match else None
+        ambiguous_target = False
+        target_group_id = None
+        if intended_target_match and re.search(
+            r"\bincomplete\b",
+            text[max(0, start - 180):max(0, start - 180) + intended_target_match.start()],
+            re.I,
+        ):
+            target_phrase_start = max(0, start - 180) + intended_target_match.end()
+            clause_end_match = re.search(r"[;)]", text[target_phrase_start:])
+            target_clause_end = (
+                target_phrase_start + clause_end_match.start()
+                if clause_end_match else len(text)
+            )
+            target_mentions = [
+                item for item in mentions
+                if target_phrase_start <= item["start"] < target_clause_end
+            ]
+            if mention in target_mentions:
+                role, side = "target", "offense"
+                if len(target_mentions) > 1:
+                    target_span = text[target_mentions[0]["end"]:target_mentions[-1]["start"]]
+                    ambiguous_target = bool(re.search(r"\bor\b", target_span, re.I))
+                    if ambiguous_target:
+                        # Keep the canonical target role; the shared group and
+                        # ambiguous confidence preserve the unresolved choice.
+                        target_group_id = f"intended-target-{target_phrase_start}"
         if role is None:
             continue
         subject_action = _first_pbp_subject_action(segment)
@@ -3491,6 +4090,8 @@ def _extract_action_sequence(
                 "tackle": "tackle",
                 "sack": "sack",
                 "receiver": "reception",
+                "target": "intended_target",
+                "target_candidate": "ambiguous_intended_target",
                 "passer": "pass",
                 "ball_carrier": "rush_or_ball_advance",
                 "returner": "return",
@@ -3498,6 +4099,8 @@ def _extract_action_sequence(
                 "ball_carrier": "rush_or_ball_advance",
                 "passer": "pass",
                 "receiver": "reception",
+                "target": "intended_target",
+                "target_candidate": "ambiguous_intended_target",
                 "fumble_recovery": "fumble_recovery",
                 "forced_fumble": "forced_fumble",
                 "defensive_returner": "fumble_or_interception_return",
@@ -3574,6 +4177,7 @@ def _extract_action_sequence(
                 "participant_reference": reference,
                 "jersey_number": jersey,
                 "source_player_name": source_name,
+                "source_mention_start": start,
                 "participant_role": "interceptor",
                 "side_of_ball": "defense",
                 "yards": None,
@@ -3592,24 +4196,61 @@ def _extract_action_sequence(
             "participant_reference": reference,
             "jersey_number": jersey,
             "source_player_name": source_name,
+            "source_mention_start": start,
             "participant_role": role,
             "side_of_ball": side,
             "role_evidence": (
-                "trailing_parenthetical_defender_group"
+                "source_intended_target_phrase"
+                if role in {"target", "target_candidate"}
+                else "trailing_parenthetical_defender_group"
                 if _is_parenthetical_tackle_inference(text, start, end, role)
                 else "source_action_phrase_or_subject_predicate"
             ),
             "role_confidence": (
-                "inferred"
+                "ambiguous"
+                if ambiguous_target
+                else "explicit"
+                if role == "target"
+                else "inferred"
                 if _is_parenthetical_tackle_inference(text, start, end, role)
                 else "explicit_or_contextual"
             ),
+            "ambiguity_group_id": target_group_id,
             "yards": int(yards) if yards is not None else None,
             "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
             "source_context_before": _clean(prefix),
             "source_context_after": _clean(segment[:240]),
             "_source_offset": start,
         })
+        post_catch_match = (
+            re.search(
+                r"\b(?:after the catch|after reception|and then runs?|and runs?|"
+                r"then runs?|turns? upfield|races? after the catch)\b",
+                segment,
+                re.I,
+            )
+            if role == "receiver" else None
+        )
+        if post_catch_match:
+            actions.append({
+                "action_sequence": len(actions) + 1,
+                "action_type": "post_catch_advance",
+                "participant_reference": reference,
+                "jersey_number": jersey,
+                "source_player_name": source_name,
+                "source_mention_start": start,
+                "participant_role": "ball_carrier",
+                "side_of_ball": "offense",
+                "role_evidence": "receiver_post_catch_action_phrase",
+                "role_confidence": "explicit",
+                # Whole-play passing yards are not yards-after-catch.
+                # Preserve the carrier action without inventing a separate gain.
+                "yards": None,
+                "field_position": re.sub(r"\s+", "", spot_match.group(1).upper()) if spot_match else None,
+                "source_context_before": _clean(prefix),
+                "source_context_after": _clean(segment[post_catch_match.start():post_catch_match.start()+180]),
+                "_source_offset": end + post_catch_match.start(),
+            })
         lateral_match = re.search(r"\blateral\s+to\b", segment, re.I)
         if lateral_match and role in {"defensive_returner", "returner"}:
             actions.append({
@@ -3618,6 +4259,7 @@ def _extract_action_sequence(
                 "participant_reference": reference,
                 "jersey_number": jersey,
                 "source_player_name": source_name,
+                "source_mention_start": start,
                 "participant_role": "lateral_passer",
                 "side_of_ball": side,
                 "yards": None,
@@ -3826,6 +4468,15 @@ def _infer_participant_role(
             else "offense"
         )
         return "lateral_receiver", lateral_side
+
+    # A completed pass explicitly directed to this player establishes the
+    # receiver role even when the same clause also describes a later run.
+    if re.search(
+        r"\b(?:complete(?:d)?\s+to|caught\s+by|reception\s+by)\s*$",
+        prefix,
+        re.I,
+    ):
+        return "receiver", "offense"
 
     # Also read active-voice provider sentences where the player is the
     # grammatical subject and the action follows the name (e.g. "Smith
@@ -4880,6 +5531,14 @@ def _participant_candidates(
     mentions = _collect_player_mentions(
         text, participants, team_labels=team_labels
     )
+    shared_actions = _extract_action_sequence(
+        text, participants=participants, team_labels=team_labels
+    )
+    actions_by_mention_start = {}
+    for action in shared_actions:
+        mention_start = action.get("source_mention_start")
+        if mention_start is not None:
+            actions_by_mention_start.setdefault(mention_start, []).append(action)
 
     for mention_index, mention in enumerate(mentions):
         jersey = mention["jersey"]
@@ -4891,16 +5550,26 @@ def _participant_candidates(
             if mention_index + 1 < len(mentions)
             else len(text)
         )
-        role, side = _infer_participant_role(
-            text, start, end, next_start, participants=participants
-        )
+        mention_actions = actions_by_mention_start.get(start, [])
+        if mention_actions:
+            roles = list(dict.fromkeys(
+                (action.get("participant_role"), action.get("side_of_ball") or "unknown")
+                for action in mention_actions
+                if action.get("participant_role")
+            ))
+            role, side = roles[0] if roles else (None, "unknown")
+        else:
+            role, side = _infer_participant_role(
+                text, start, end, next_start, participants=participants
+            )
+            roles = [(role, side)] if role else []
         # Preserve mentions without a reliable action role as reviewable identity
         # evidence. This does not create an action or statistical credit.
-        unresolved_role = role is None
+        unresolved_role = not roles
         if unresolved_role:
             role, side = "unresolved_reference", "unknown"
+            roles = [(role, side)]
         segment = text[end:next_start]
-        roles = [(role, side)]
         prefix_text = text[max(0, start - 100):start]
         prefix = prefix_text.casefold()
         team_reference = None
@@ -5036,11 +5705,18 @@ def _participant_candidates(
         ]
 
         for candidate_role, candidate_side in roles:
+            role_action = next((
+                action for action in mention_actions
+                if action.get("participant_role") == candidate_role
+            ), {})
             role_inferred_from_parenthetical = _is_parenthetical_tackle_inference(
                 text, start, end, candidate_role
             )
             candidate_notes = notes
-            role_evidence = "source_action_phrase_or_subject_predicate"
+            role_evidence = (
+                role_action.get("role_evidence")
+                or "source_action_phrase_or_subject_predicate"
+            )
             if role_inferred_from_parenthetical:
                 role_evidence = "trailing_parenthetical_defender_group"
                 candidate_notes = (
@@ -5055,10 +5731,17 @@ def _participant_candidates(
             candidates.append({
                 "source_jersey_number": jersey,
                 "source_player_name": source_name,
-                "participant_yards": participant_yards,
+                "participant_yards": (
+                    None if role_action.get("action_type") == "post_catch_advance"
+                    else participant_yards
+                ),
+                "action_type": role_action.get("action_type"),
                 "role_guess": candidate_role,
                 "side_of_ball": candidate_side,
                 "role_evidence": role_evidence,
+                "role_confidence": role_action.get("role_confidence"),
+                "action_type": role_action.get("action_type"),
+                "ambiguity_group_id": role_action.get("ambiguity_group_id"),
                 "match_status": status,
                 "confidence": confidence,
                 "game_player_participation_id": (
@@ -7996,10 +8679,10 @@ def create_import_batch(
                         INSERT INTO play_import_participant_candidates (
                             organization_id, game_id, source_record_id,
                             source_jersey_number, source_player_name, participant_yards,
-                            role_guess, side_of_ball, match_status, confidence,
+                            action_type, role_guess, side_of_ball, match_status, confidence,
                             game_player_participation_id, player_id, team_id, notes
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING id
                         """,
                         (
@@ -8007,6 +8690,7 @@ def create_import_batch(
                             candidate["source_jersey_number"],
                             candidate["source_player_name"],
                             candidate["participant_yards"],
+                            candidate.get("action_type"),
                             candidate["role_guess"], candidate["side_of_ball"],
                             candidate["match_status"], candidate["confidence"],
                             candidate["game_player_participation_id"],
@@ -8023,7 +8707,11 @@ def create_import_batch(
                         and candidate.get("match_status") in {"unmatched", "matched"}
                         and (
                             bool(_stat_values_for_participant(
-                                event_payloads[index], candidate["role_guess"]
+                                {
+                                    **event_payloads[index],
+                                    "participant_action_type": candidate.get("action_type"),
+                                },
+                                candidate["role_guess"],
                             ))
                             or candidate["role_guess"] == "lateral_passer"
                         )
@@ -8754,6 +9442,108 @@ def resolve_existing_player_candidate(
 
 
 
+def correct_participant_candidate_role(
+    connection_factory,
+    organization_id: int,
+    participant_candidate_id: int,
+    new_role: str,
+    reviewer_user_id: int | None = None,
+):
+    """Correct an imported participant's action role before the play is accepted.
+
+    This updates only the import candidate and its linked imported action
+    participant. It never edits coach-owned play_participants or stat credits.
+    """
+    role_code = normalize_participation_role(new_role, allow_custom=False)
+    side = role_side_of_ball(role_code)
+    with connection_factory() as connection:
+        with connection.transaction():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT source_record_id, role_guess, side_of_ball,
+                           match_status, notes
+                    FROM play_import_participant_candidates
+                    WHERE id = %s AND organization_id = %s
+                    FOR UPDATE
+                    """,
+                    (participant_candidate_id, organization_id),
+                )
+                candidate = cur.fetchone()
+                if candidate is None:
+                    raise ValueError("The participant candidate was not found.")
+                source_record_id, previous_role, previous_side, match_status, previous_notes = candidate
+                if match_status == "rejected":
+                    raise ValueError("A rejected participant candidate cannot be corrected.")
+                cur.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM play_import_reconciliations
+                    WHERE organization_id = %s
+                      AND source_record_id = %s
+                      AND decision_status <> 'pending'
+                    """,
+                    (organization_id, source_record_id),
+                )
+                if cur.fetchone()[0]:
+                    raise ValueError(
+                        "Participant roles must be corrected before accepting or rejecting the play."
+                    )
+                if previous_role == role_code and previous_side == side:
+                    return {
+                        "changed": False,
+                        "previous_role": previous_role,
+                        "role": role_code,
+                        "side_of_ball": side,
+                    }
+                note = (
+                    f"Reviewer corrected participant role from "
+                    f"{previous_role or 'unclassified'} to {role_code}."
+                )
+                if previous_notes:
+                    note = f"{previous_notes} {note}"
+                cur.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET role_guess = %s,
+                        side_of_ball = %s,
+                        reviewer_user_id = %s,
+                        reviewed_at = CURRENT_TIMESTAMP,
+                        notes = %s
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (
+                        role_code, side, reviewer_user_id, note,
+                        participant_candidate_id, organization_id,
+                    ),
+                )
+                cur.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET participant_role = %s,
+                        side_of_ball = %s,
+                        notes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE organization_id = %s
+                      AND participant_candidate_id = %s
+                    """,
+                    (
+                        role_code, side, note, organization_id,
+                        participant_candidate_id,
+                    ),
+                )
+                _refresh_action_possession_transitions_for_candidate(
+                    cur, organization_id, participant_candidate_id
+                )
+                return {
+                    "changed": True,
+                    "previous_role": previous_role,
+                    "previous_side_of_ball": previous_side,
+                    "role": role_code,
+                    "side_of_ball": side,
+                }
+
+
 def _event_to_play_values(event: Mapping[str, Any], game_name: str):
     event_type = _clean(event.get("event_type")) or EVENT_UNKNOWN
     description = _clean(event.get("description"))
@@ -8796,6 +9586,13 @@ def _stat_values_for_participant(
     event_type = _clean(event.get("event_type")).casefold()
     play_type = _clean(event.get("play_type")).casefold()
     yards = event.get("yards_gained")
+    # A post-catch advance is a distinct action, not a rushing attempt.
+    # Whole-play passing yards are not YAC and must not become rush yards.
+    if (
+        role == "ball_carrier"
+        and event.get("participant_action_type") == "post_catch_advance"
+    ):
+        return {}
     complete = bool(
         re.search(r"\b(?:complete|completed|caught|reception|touchdown)\b", description)
         or result in {"complete", "completion", "touchdown"}
@@ -8827,6 +9624,9 @@ def _stat_values_for_participant(
                 values["pass_touchdowns"] = 1
         if intercepted:
             values["interceptions_thrown"] = 1
+    elif role == "target":
+        # An incomplete pass still records an intended target, but not a catch.
+        values["targets"] = 1
     elif role == "receiver":
         values["targets"] = 1
         if complete and not intercepted:
@@ -9104,8 +9904,15 @@ def _persist_play_action_sequence(
         possession_after = current_possession
         transition_reason = None
         transition_confidence = None
+        action_supports_transition = (
+            role == "interceptor"
+            and action_type in {"interception", "fumble_or_interception_return"}
+        ) or (
+            role == "fumble_recovery"
+            and action_type in {"fumble_recovery", "fumble_or_interception_return"}
+        )
         if (
-            role in {"fumble_recovery", "interceptor"}
+            action_supports_transition
             and team_id is not None
             and current_possession is not None
             and int(team_id) != int(current_possession)
@@ -9227,6 +10034,7 @@ def _refresh_action_possession_transitions_for_candidate(
             SELECT
                 a.id,
                 a.action_sequence,
+                a.action_type,
                 a.possession_team_before_id,
                 transition.participant_role,
                 transition.team_id,
@@ -9242,7 +10050,20 @@ def _refresh_action_possession_transitions_for_candidate(
                 FROM play_action_participants ap
                 WHERE ap.organization_id = a.organization_id
                   AND ap.action_id = a.id
-                  AND ap.participant_role IN ('fumble_recovery', 'interceptor')
+                  AND (
+                      (
+                          ap.participant_role = 'interceptor'
+                          AND a.action_type IN (
+                              'interception', 'fumble_or_interception_return'
+                          )
+                      )
+                      OR (
+                          ap.participant_role = 'fumble_recovery'
+                          AND a.action_type IN (
+                              'fumble_recovery', 'fumble_or_interception_return'
+                          )
+                      )
+                  )
                 ORDER BY
                     CASE WHEN ap.match_status IN ('matched', 'confirmed')
                          THEN 0 ELSE 1 END,
@@ -9257,14 +10078,24 @@ def _refresh_action_possession_transitions_for_candidate(
         actions = cur.fetchall()
         if not actions:
             continue
-        current_possession = actions[0][2]
-        for action_id, _sequence, _old_before, role, team_id, match_status, confidence in actions:
+        current_possession = actions[0][3]
+        for (
+            action_id, _sequence, action_type, _old_before,
+            role, team_id, match_status, confidence
+        ) in actions:
             possession_before = current_possession
             possession_after = current_possession
             transition_reason = None
             transition_confidence = None
+            action_supports_transition = (
+                role == "interceptor"
+                and action_type in {"interception", "fumble_or_interception_return"}
+            ) or (
+                role == "fumble_recovery"
+                and action_type in {"fumble_recovery", "fumble_or_interception_return"}
+            )
             if (
-                role in {"fumble_recovery", "interceptor"}
+                action_supports_transition
                 and team_id is not None
                 and current_possession is not None
                 and int(team_id) != int(current_possession)
@@ -9775,6 +10606,7 @@ def _apply_split_correction(
                 )
                 seed_global_stat_catalog(connection)
                 participant_event = dict(event)
+                participant_event["participant_action_type"] = candidate.get("action_type")
                 if candidate["participant_yards"] is not None:
                     participant_event["yards_gained"] = candidate["participant_yards"]
                 _persist_participant_stat_credits(
@@ -10303,7 +11135,7 @@ def apply_reconciliation_decision(
                             cur.execute(
                                 """
                                 SELECT game_player_participation_id, role_guess,
-                                       side_of_ball, participant_yards, notes
+                                       side_of_ball, participant_yards, action_type, notes
                                 FROM play_import_participant_candidates
                                 WHERE organization_id = %s
                                   AND source_record_id = %s
@@ -10317,7 +11149,7 @@ def apply_reconciliation_decision(
                             seed_global_stat_catalog(connection)
                             for (
                                 participation_id, role_guess, side,
-                                participant_yards, candidate_notes,
+                                participant_yards, action_type, candidate_notes,
                             ) in cur.fetchall():
                                 save_play_participant(
                                     cur,
@@ -10345,6 +11177,7 @@ def apply_reconciliation_decision(
                                     # until the role is explicitly confirmed.
                                     continue
                                 participant_event = dict(event)
+                                participant_event["participant_action_type"] = action_type
                                 if participant_yards is not None:
                                     participant_event["yards_gained"] = participant_yards
                                 _persist_participant_stat_credits(

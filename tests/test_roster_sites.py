@@ -22,7 +22,7 @@ from src.roster_extractor import (
     RosterEngine, PLAYER_FIELDS, clean_text, TableExtractor,
     split_roster_name_and_number, is_plausible_player_name,
     normalize_class_year, normalize_position, initialize_extracted_player,
-    store_source_field, CardExtractor, source_field_type,
+    store_source_field, CardExtractor, PatternExtractor, source_field_type,
 )
 
 
@@ -63,6 +63,22 @@ def profile_key(player: dict) -> str:
         return ""
     parsed = urlparse(value)
     return (parsed.netloc.casefold() + parsed.path.rstrip("/").casefold()) if parsed.netloc else value.split("#", 1)[0].rstrip("/").casefold()
+
+
+def source_advertised_missing_fields(player: dict) -> set[str]:
+    """Only call a field an extraction miss when its source cell had a value."""
+    headers = player.get("source_headers") or []
+    values = player.get("raw_source_row") or []
+    populated_source_fields = {
+        field
+        for header, value in zip(headers, values)
+        if clean_text(value) and (field := source_field_type(header))
+    }
+    audited_fields = ("jersey_number", "position", "class_year", "height", "weight")
+    return {
+        field for field in audited_fields
+        if field in populated_source_fields and not clean_text(player.get(field))
+    }
 
 
 def duplicate_groups(players: list[dict], key_function):
@@ -117,9 +133,8 @@ def summarize_site(label: str, url: str) -> dict:
         result['source_headers'] = sorted(advertised_fields)
         supported_missing = Counter()
         for player in players:
-            row_fields = {source_field_type(h) for h in (player.get('source_headers') or [])}
-            for field in ('jersey_number', 'position', 'class_year', 'height', 'weight'):
-                if field in advertised_fields and field in row_fields and not clean_text(player.get(field)):
+            for field in source_advertised_missing_fields(player):
+                if field in advertised_fields:
                     supported_missing[field] += 1
         result['source_supported_missing'] = dict(supported_missing)
         result['incomplete_players'] = [
@@ -353,6 +368,47 @@ def run_merge_regression_tests() -> None:
     )
     assert not is_plausible_player_name("Football Roster"), (
         "Generic page heading was accepted as a player name"
+    )
+
+    for navigation_label in ("Bio", "Full Bio", "View Full Bio", "View Profile"):
+        assert not PatternExtractor.is_likely_name(navigation_label), (
+            f"Navigation label was accepted as a player name: {navigation_label}"
+        )
+        assert not is_plausible_player_name(navigation_label), (
+            f"Navigation label passed final player-name validation: {navigation_label}"
+        )
+
+    # A CTA link inside a real athlete card must not become a second athlete.
+    sample_cta_page = BeautifulSoup("""
+        <div class="roster-card">
+          <a href="/sports/football/roster/sample-player">Sample Player</a>
+          <span>QB 6'2\" 210 lbs Junior #12</span>
+          <a href="/sports/football/roster/sample-player">Full Bio</a>
+        </div>
+    """, "html.parser")
+    cta_players = PatternExtractor.extract(sample_cta_page)
+    assert [p["name"] for p in cta_players] == ["Sample Player"], (
+        "Full Bio navigation link was incorrectly extracted as a player"
+    )
+
+    # An advertised column with an empty source cell is not an extraction miss.
+    blank_source_number = {
+        "source_headers": ["Full Name", "#", "Pos."],
+        "raw_source_row": ["Alex Smith", "", "QB"],
+        "jersey_number": "",
+        "position": "QB",
+    }
+    assert source_advertised_missing_fields(blank_source_number) == set(), (
+        "An intentionally blank source cell was misreported as lost extraction"
+    )
+    populated_source_number = {
+        "source_headers": ["Full Name", "#", "Pos."],
+        "raw_source_row": ["Alex Smith", "12", "QB"],
+        "jersey_number": "",
+        "position": "QB",
+    }
+    assert source_advertised_missing_fields(populated_source_number) == {"jersey_number"}, (
+        "A populated source jersey number missing from the canonical field was not detected"
     )
 
     # An ambiguous name-only observation must not be assigned to either

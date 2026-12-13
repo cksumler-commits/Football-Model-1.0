@@ -190,6 +190,20 @@ def normalize_header(value):
         value
     )
 
+# Navigation/action labels are not athlete identities. Roster pages commonly
+# place "Full Bio" links inside every player card, which can otherwise become
+# phantom records and duplicate profile warnings.
+NON_PLAYER_NAME_LABELS = {
+    "bio", "fullbio", "viewbio", "viewfullbio",
+    "profile", "viewprofile", "fullprofile", "viewfullprofile",
+    "readmore", "more", "details", "viewdetails",
+    "roster", "footballroster", "staffdirectory",
+}
+
+
+def is_non_player_name_label(value):
+    return normalize_header(value) in NON_PLAYER_NAME_LABELS
+
 
 def empty_player():
     player = {field: "" for field in PLAYER_FIELDS}
@@ -1174,6 +1188,8 @@ def is_plausible_player_name(value):
     """Reject table headings, navigation labels, and non-name row content."""
     value = clean_text(value)
     if not value or len(value) > 65 or any(char.isdigit() for char in value):
+        return False
+    if is_non_player_name_label(value):
         return False
     if normalize_source_label(value) in {
         "name", "player", "playername", "athlete", "roster",
@@ -2930,6 +2946,9 @@ class PatternExtractor:
         value = clean_text(value)
 
         if not value or len(value) > 65:
+            return False
+
+        if is_non_player_name_label(value):
             return False
 
         if any(char.isdigit() for char in value):

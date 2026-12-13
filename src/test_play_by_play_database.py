@@ -20,6 +20,7 @@ from play_by_play_import import (
     backfill_legacy_source_documents,
     create_import_batch,
     resolve_existing_player_candidate,
+    correct_participant_candidate_role,
     decode_source_document,
     load_source_document,
     map_source_stat_observations,
@@ -3058,7 +3059,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """
                     SELECT c.match_status, c.player_id, c.team_id,
                            c.game_player_participation_id, p.full_name,
-                           p.needs_identity_review, gp.participation_status
+                           p.needs_identity_review, gp.participation_status,
+                           c.action_type
                     FROM play_import_participant_candidates c
                     JOIN players p
                       ON p.id = c.player_id
@@ -3078,6 +3080,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 self.assertEqual(candidate[4], "T.Carter")
                 self.assertTrue(candidate[5])
                 self.assertEqual(candidate[6], "unknown")
+                self.assertEqual(candidate[7], "rush_or_ball_advance")
 
                 cursor.execute(
                     """
@@ -3364,7 +3367,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                         action_sequence, action_type,
                         possession_team_before_id, possession_team_after_id
                     )
-                    VALUES (%s, %s, %s, %s, 1, 'fumble_recovery', %s, %s)
+                    VALUES (%s, %s, %s, %s, 1, 'interception', %s, %s)
                     RETURNING id
                     """,
                     (
@@ -3397,13 +3400,40 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             player_id,
             away_team_id,
         )
+        # A coach-owned manual role must survive a later source-role correction.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                manual_role_id = save_play_participant(
+                    cursor,
+                    organization_id,
+                    game_id,
+                    play_id,
+                    result["participation_id"],
+                    "tackler",
+                    side_of_ball="defense",
+                    data_origin="manual",
+                    notes="Coach-owned role must not be overwritten.",
+                )
+
+        role_result = correct_participant_candidate_role(
+            get_connection,
+            organization_id,
+            candidate_id,
+            "interceptor",
+            reviewer_user_id=None,
+        )
+        self.assertTrue(role_result["changed"])
+        self.assertEqual(role_result["previous_role"], "fumble_recovery")
+        self.assertEqual(role_result["role"], "interceptor")
+        self.assertEqual(role_result["side_of_ball"], "defense")
 
         with get_connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
                     SELECT match_status, player_id, team_id,
-                           game_player_participation_id, confidence
+                           game_player_participation_id, confidence,
+                           role_guess, side_of_ball
                     FROM play_import_participant_candidates
                     WHERE id = %s AND organization_id = %s
                     """,
@@ -3422,7 +3452,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 identity_count = cursor.fetchone()[0]
                 cursor.execute(
                     """
-                    SELECT player_id, team_id, match_status, confidence
+                    SELECT player_id, team_id, match_status, confidence,
+                           participant_role, side_of_ball
                     FROM play_action_participants
                     WHERE organization_id = %s AND participant_candidate_id = %s
                     """,
@@ -3439,20 +3470,139 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, action_id),
                 )
                 possession_transition = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT id, participation_role, data_origin, notes
+                    FROM play_participants
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, manual_role_id),
+                )
+                manual_role = cursor.fetchone()
 
         self.assertEqual(candidate[0], "confirmed")
         self.assertEqual(candidate[1], player_id)
         self.assertEqual(candidate[2], away_team_id)
         self.assertIsNotNone(candidate[3])
         self.assertEqual(float(candidate[4]), 1.0)
+        self.assertEqual(candidate[5], "interceptor")
+        self.assertEqual(candidate[6], "defense")
         self.assertEqual(identity_count, 1)
         self.assertEqual(action_participant[0], player_id)
         self.assertEqual(action_participant[1], away_team_id)
         self.assertEqual(action_participant[2], "confirmed")
         self.assertEqual(float(action_participant[3]), 1.0)
+        self.assertEqual(action_participant[4], "interceptor")
+        self.assertEqual(action_participant[5], "defense")
         self.assertEqual(possession_transition[0], home_team_id)
         self.assertEqual(possession_transition[1], away_team_id)
-        self.assertEqual(possession_transition[2], "fumble_recovery")
+        self.assertEqual(possession_transition[2], "interception")
+
+        # A corrected role alone must not contradict the underlying action.
+        # If the source action says fumble recovery, an interceptor label
+        # cannot manufacture an interception turnover.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_actions
+                    SET action_type = 'fumble_recovery'
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "fumble_recovery"
+        )
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "interceptor"
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason
+                    FROM play_actions
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+                contradictory_transition = cursor.fetchone()
+        self.assertEqual(
+            contradictory_transition,
+            (home_team_id, home_team_id, None),
+        )
+
+        # A role correction cannot manufacture a turnover when the resolved
+        # player's assigned team is the same team that already has possession.
+        # This is the exact side-of-ball/team mismatch risk: the role says
+        # defense, but the identity belongs to the current offense.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_import_participant_candidates
+                    SET team_id = %s
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (home_team_id, organization_id, candidate_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_action_participants
+                    SET team_id = %s
+                    WHERE organization_id = %s AND participant_candidate_id = %s
+                    """,
+                    (home_team_id, organization_id, candidate_id),
+                )
+                cursor.execute(
+                    """
+                    UPDATE play_actions
+                    SET action_type = 'interception'
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+        # Force a real role transition so the production recalculation runs
+        # against the deliberately conflicting team assignment.
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "fumble_recovery"
+        )
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "interceptor"
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason
+                    FROM play_actions
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+                same_team_transition = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT team_id, participant_role, side_of_ball
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND participant_candidate_id = %s
+                    """,
+                    (organization_id, candidate_id),
+                )
+                same_team_participant = cursor.fetchone()
+        self.assertEqual(same_team_participant, (home_team_id, "interceptor", "defense"))
+        self.assertEqual(
+            same_team_transition,
+            (home_team_id, home_team_id, None),
+            "An interceptor assigned to the possessing team must not flip possession.",
+        )
+        self.assertEqual(manual_role[0], manual_role_id)
+        self.assertEqual(manual_role[1], "tackler")
+        self.assertEqual(manual_role[2], "manual")
+        self.assertIn("Coach-owned role", manual_role[3])
         self.assertTrue(result["manually_resolved"])
 
 
