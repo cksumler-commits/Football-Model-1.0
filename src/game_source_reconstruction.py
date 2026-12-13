@@ -360,7 +360,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     player_mentions.append({
                         "name": name, "team_source_value": team_value,
                         "team_matches": team_matches,
-                        "jersey_number": row_map.get(number_label) if number_label else None,
+                        "jersey_number": (
+                            row_map.get(number_label)
+                            if number_label and len(player_labels) == 1 else None
+                        ),
                         "source_role": source_role,
                         "evidence_ref": field_evidence,
                     })
