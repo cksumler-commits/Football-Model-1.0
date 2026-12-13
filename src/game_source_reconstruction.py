@@ -1024,8 +1024,17 @@ def apply_source_intelligence_coverage(document, intelligence):
         stat_review = stat_reviews.get(stat_lookup)
 
         is_stat_section = section_type in {"player_statistics", "team_statistics"}
-        selected_mapping = stat_mapping if is_stat_section else field_mapping
-        selected_review = stat_review if is_stat_section else field_review
+        is_play_field_section = section_type in {"play_by_play", "game_events"}
+        selected_mapping = (
+            stat_mapping if is_stat_section
+            else field_mapping if is_play_field_section
+            else None
+        )
+        selected_review = (
+            stat_review if is_stat_section
+            else field_review if is_play_field_section
+            else None
+        )
         if selected_mapping and is_stat_section:
             fact["interpretation_status"] = "interpreted"
             fact["mapping_status"] = "mapped"
