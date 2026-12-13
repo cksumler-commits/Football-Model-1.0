@@ -1855,7 +1855,10 @@ class PbpWorkbenchWidget(QWidget):
                 values = row.get("values") or []
                 rendered = " | ".join(
                     f"{item.get('source_label')} [column {item.get('source_column_index', '?')}]: "
-                    f"{item.get('source_value')} · {item.get('evidence_ref')}"
+                    f"{item.get('source_value')} · confidence {item.get('confidence', 0):.2f} "
+                    f"({item.get('confidence_basis')}) · extraction {item.get('extraction_status')} · "
+                    f"interpretation {item.get('interpretation_status')} · mapping {item.get('mapping_status')} · "
+                    f"review {item.get('review_status')} · {item.get('evidence_ref')}"
                     for item in values
                 )
                 if rendered:
