@@ -913,11 +913,17 @@ class _SourceArchiveMaintenanceWorker(QObject):
                     "backup could not be created and verified.\n\n"
                     + str(backup_message or "Backup verification failed.")
                 )
-            self._set_phase("Recovery backup verified; preparing selected batches")
-            self._log(f"Selected batch IDs: {', '.join(map(str, self.batch_ids))}")
-            self.progress.emit(
-                "Recovery backup verified. Compacting only the batches you selected..."
-            )
+            self._set_phase("Recovery backup verified; preparing maintenance")
+            if self.batch_ids:
+                self._log(f"Selected batch IDs: {', '.join(map(str, self.batch_ids))}")
+                self.progress.emit(
+                    "Recovery backup verified. Compacting only the batches you selected..."
+                )
+            else:
+                self._log("No eligible batch IDs selected; this is a storage-reclamation-only retry.")
+                self.progress.emit(
+                    "Recovery backup verified. Checking preserved source evidence and reclaiming storage..."
+                )
             if self.batch_ids:
                 result = backfill_legacy_source_documents(
                     self.connection_factory,
