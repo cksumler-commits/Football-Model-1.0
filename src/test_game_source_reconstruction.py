@@ -635,9 +635,9 @@ class GameSourceReconstructionTests(unittest.TestCase):
         document = build_game_source_document(records, [], teams=self.teams, participants=participants)
         identities = {item["source_name"]: item for item in document["player_identities"]}
         self.assertEqual(identities["Michael Smith"]["candidate_player_ids"], [505])
-        self.assertEqual(identities["Michael Smith"]["confidence_basis"], "exact_name_only")
+        self.assertEqual(identities["Michael Smith"]["confidence_basis"], "exact_name_plus_jersey_or_team")
         self.assertEqual(identities["Mike Smith"]["candidate_player_ids"], [505])
-        self.assertEqual(identities["Mike Smith"]["confidence_basis"], "preferred_name_only")
+        self.assertEqual(identities["Mike Smith"]["confidence_basis"], "preferred_name_plus_jersey_or_team")
         self.assertEqual(identities["Mike Smith"]["status"], "matched")
 
     def test_initial_and_surname_abbreviation_matches_canonical_player(self):
