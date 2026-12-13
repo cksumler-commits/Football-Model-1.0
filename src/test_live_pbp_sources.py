@@ -69,6 +69,12 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171"
         )
 
+    def test_florida_am_sidearm_boxscore_hosted_on_famu_site(self):
+        self._check_sidearm(
+            "https://famuathletics.com/sports/football/stats/2026/"
+            "arkansas-pine-bluff/boxscore/5491"
+        )
+
     def test_washington_sidearm_tabbed_boxscore(self):
         self._check_sidearm(
             "https://gohuskies.com/sports/football/stats/2026/utah-state/boxscore/25199"
