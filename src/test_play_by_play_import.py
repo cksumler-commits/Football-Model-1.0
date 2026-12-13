@@ -15,6 +15,7 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    _name_matches,
     _attach_drive_context_to_records,
     normalize_import_event_records,
     stage_reviewed_pbp_preview,
@@ -95,6 +96,31 @@ class _WeakIdentityCursor:
 
 
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_verified_player_aliases_match_across_play_and_stat_context(self):
+        participant = {
+            "player_id": 71,
+            "full_name": "Michael J Smith Jr.",
+            "first_name": "Michael",
+            "middle_name": "J",
+            "last_name": "Smith",
+            "suffix": "Jr.",
+            "preferred_name": "Mike Smith",
+            "aliases": ["M. Smith"],
+            "team_id": 11,
+            "team_name": "UAB",
+            "jersey_number_snapshot": "7",
+        }
+        self.assertTrue(_name_matches("Mike Smith", participant))
+        self.assertTrue(_name_matches("M. Smith", participant))
+        candidates = _participant_candidates(
+            "Mike Smith rushes left for 5 yards",
+            [participant],
+            team_labels=["UAB"],
+        )
+        self.assertTrue(candidates)
+        self.assertEqual(candidates[0]["player_id"], 71)
+        self.assertEqual(candidates[0]["match_status"], "matched")
+
     def test_standalone_drive_candidates_use_only_explicit_possession_labels(self):
         events = [
             {
