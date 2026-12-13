@@ -281,6 +281,24 @@ class GameSourceReconstructionTests(unittest.TestCase):
             [0, 1],
         )
 
+    def test_empty_source_cells_preserve_original_column_positions(self):
+        document = build_game_source_document([{
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "headers": ["Kickoff", "Stadium", "Wind"],
+                "rows": [{"source_row_index": 6, "values": ["6:00 PM", "", "NW 8 mph"]}],
+            }],
+        }], [])
+        row = document["sections"][0]["rows"][0]
+        self.assertEqual(len(row["values"]), 3)
+        self.assertEqual(
+            [cell["source_column_index"] for cell in row["values"]],
+            [0, 1, 2],
+        )
+        self.assertEqual(row["values"][1]["extraction_status"], "empty_source_cell")
+        self.assertIn("/row:6/column:2", row["values"][2]["evidence_ref"])
+        self.assertEqual(len(document["facts"]), 2)
+
     def test_coverage_inventory_preserves_unknown_tables_and_page_warnings(self):
         records = [{
             "source_sections": [{
