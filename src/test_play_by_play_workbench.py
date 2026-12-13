@@ -170,10 +170,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             )
             stage_preview.assert_not_called()
 
-            # Corrections to separate events remain preview-only until handoff.
+            # Multiple independent corrections to one event and another event
+            # remain preview-only until explicit handoff.
             first_event, second_event = dialog.workbench.events
             for event, field, corrected_value in (
                 (first_event, "distance", "7"),
+                (first_event, "down", "2"),
                 (second_event, "yards_gained", "11"),
             ):
                 dialog.workbench.selected_play = event
@@ -184,9 +186,18 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 dialog.workbench.review_fields[field].setText(corrected_value)
                 dialog.workbench._apply_play_review()
             self.assertEqual(first_event["distance"], 7)
+            self.assertEqual(first_event["down"], 2)
             self.assertEqual(second_event["yards_gained"], 11)
             self.assertEqual(first_source_record["distance"], 10)
+            self.assertNotIn("down", first_source_record)
             self.assertEqual(second_source_record["yards_gained"], 9)
+            self.assertEqual(len(first_event["review_changes"]), 2)
+            self.assertEqual(first_event["review_changes"][0]["distance"], {
+                "before": 10, "after": 7,
+            })
+            self.assertEqual(first_event["review_changes"][1]["down"], {
+                "before": None, "after": 2,
+            })
             stage_preview.assert_not_called()
 
             dialog.workbench._source_document_content = "raw clipboard evidence"
@@ -203,14 +214,20 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(reviewed_records), 3)
             self.assertEqual(reviewed_records[0]["source_note"], "preserve this context")
             self.assertNotIn("preview_review_changes", reviewed_records[0])
+            self.assertEqual(reviewed_records[1]["source_order"], 2)
             self.assertEqual(reviewed_records[1]["distance"], 7)
-            self.assertEqual(reviewed_records[1]["preview_review_changes"][-1]["distance"], {
-                "before": 10, "after": 7,
-            })
+            self.assertEqual(reviewed_records[1]["down"], 2)
+            self.assertEqual(reviewed_records[1]["preview_review_changes"], [
+                {"distance": {"before": 10, "after": 7}},
+                {"down": {"before": None, "after": 2}},
+            ])
+            self.assertEqual(reviewed_records[2]["source_order"], 3)
             self.assertEqual(reviewed_records[2]["yards_gained"], 11)
-            self.assertEqual(reviewed_records[2]["preview_review_changes"][-1]["yards_gained"], {
-                "before": 9, "after": 11,
-            })
+            self.assertEqual(reviewed_records[2]["preview_review_changes"], [
+                {"yards_gained": {"before": 9, "after": 11}},
+            ])
+            self.assertEqual(payload["source_document_content"], "raw clipboard evidence")
+            self.assertEqual(payload["source_context_records"], [context_record])
             self.assertEqual(context_record["source_note"], "preserve this context")
             self.assertEqual(first_source_record["distance"], 10)
             self.assertEqual(second_source_record["yards_gained"], 9)
