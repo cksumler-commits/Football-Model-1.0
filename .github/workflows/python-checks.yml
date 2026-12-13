@@ -154,7 +154,10 @@ jobs:
                               REFERENCES organizations(id),
                           full_name TEXT NOT NULL,
                           first_name TEXT,
+                          middle_name TEXT,
                           last_name TEXT,
+                          suffix TEXT,
+                          preferred_name TEXT,
                           archived_at TIMESTAMPTZ
                       )
                   """)
