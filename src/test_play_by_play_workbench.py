@@ -72,6 +72,30 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
                                               for i in range(self.widget.navigation.count())])
 
+    def test_reconstructed_game_section_navigation_bounds_large_documents(self):
+        sections = [{
+            "section_type": "team_statistics",
+            "title": f"Team Statistics Page {index}",
+            "source_page": index,
+            "headers": ["First Downs"],
+            "rows": [{"values": [str(index)]}],
+        } for index in range(1, 61)]
+        self.widget._load_preview(
+            "pdf",
+            "large-gamebook.pdf",
+            [{
+                "record_kind": "source_page_context",
+                "source_sections": sections,
+            }],
+        )
+        self.assertEqual(self.widget.game_document_filter.count(), 61)
+        self.assertIn("first 50 of 60 sections", self.widget.game_document_text.toPlainText())
+        self.widget.game_document_filter.setCurrentIndex(60)
+        self.app.processEvents()
+        rendered = self.widget.game_document_text.toPlainText()
+        self.assertIn("Team Statistics Page 60", rendered)
+        self.assertNotIn("Team Statistics Page 1 ·", rendered)
+
     def test_main_import_dialog_uses_structured_review_tabs(self):
         dialog = PlayByPlayImportDialog(
             organization_id=1,
