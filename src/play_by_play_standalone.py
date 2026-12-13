@@ -2025,8 +2025,16 @@ class PbpWorkbenchWidget(QWidget):
         stats = fields.get("stat_intelligence") or {}
         unresolved_fields = len(fields.get("review_labels") or [])
         unresolved_stats = len(stats.get("review_labels") or [])
+        readiness = payload.get("review_readiness") or {}
+        performance = payload.get("standalone_performance") or {}
         lines = [
             "MODEL PREPARATION SUMMARY",
+            "",
+            f"Review readiness: {readiness.get('status', 'unknown')}",
+            f"Automatic approval: {'No' if not readiness.get('automatic_approval') else 'Yes'}",
+            f"Coach approval required: {'Yes' if readiness.get('coach_approval_required', True) else 'No'}",
+            f"Performance: {performance.get('record_count', 0)} source records / "
+            f"{performance.get('normalized_event_count', 0)} normalized events",
             "",
             f"Source type: {self.source_kind}",
             f"Extracted source records: {len(self.records)}",
@@ -2048,7 +2056,8 @@ class PbpWorkbenchWidget(QWidget):
             "",
             "REVIEW WARNINGS",
         ]
-        warnings = []
+        warnings = list(readiness.get("blocking_issues") or [])
+        warnings.extend(readiness.get("warnings") or [])
         if self.normalization_errors:
             warnings.append("Some source records could not be normalized.")
         if unresolved_fields or unresolved_stats:
