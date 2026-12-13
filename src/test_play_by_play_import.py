@@ -1162,6 +1162,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual([row["description"] for row in records], [
             "Play one", "Play two", "Play three",
         ])
+        archive, _digest, metadata = _prepare_source_document(compacted, "website")
+        archived_representations = json.loads(archive.decode("utf-8"))
+        self.assertEqual(
+            archived_representations["source_document_text"],
+            "complete document text",
+        )
+        self.assertEqual(
+            archived_representations["source_page_text"],
+            ["page one text", "page two text"],
+        )
+        self.assertIn("source_html", archived_representations)
+        self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
 
     def test_source_archive_decompression_verifies_fingerprint(self):
         import hashlib
