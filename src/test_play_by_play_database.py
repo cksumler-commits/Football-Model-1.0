@@ -2707,7 +2707,18 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     "source": "local_rules",
                     "confidence": 0.99,
                 }],
-                "stat_intelligence": {"recognized_mappings": [], "review_labels": []},
+                "stat_intelligence": {
+                    "recognized_mappings": [{
+                        "source_label": "YDS",
+                        "stat_scope": "player",
+                        "stat_group": "passing",
+                        "source_table_index": player_section.get("source_table_index"),
+                        "canonical_stat_code": "pass_yards",
+                        "source": "local_stat_catalog",
+                        "confidence": 0.99,
+                    }],
+                    "review_labels": [],
+                },
             },
         )
 
