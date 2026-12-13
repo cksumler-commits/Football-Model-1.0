@@ -320,34 +320,44 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "values": values,
                 })
 
-                lower = {_norm(k): v for k, v in row_map.items()}
-                player_label = next((k for k in row_map if _norm(k) in _PLAYER_FIELDS), None)
                 # A generic "Name" column is only a player field inside a
                 # player-oriented section; otherwise it may be an official,
-                # coach, venue contact, or unrelated metadata.
+                # coach, venue contact, or unrelated metadata. Preserve every
+                # explicit actor column so one source row can identify several
+                # credited participants with distinct roles.
                 player_section = any(token in section_type for token in (
                     "player", "participation", "roster"
                 )) or any(token in _norm(section.get("title") or "") for token in (
                     "player", "participation", "roster"
                 ))
-                if player_label and (
-                    _norm(player_label) != "name" or player_section
-                ) and row_map.get(player_label) not in (None, ""):
+                player_labels = [
+                    label for label in row_map
+                    if _norm(label) in _PLAYER_FIELDS
+                    and (_norm(label) != "name" or player_section)
+                ]
+                team_label = next((k for k in row_map if _norm(k) in _TEAM_FIELDS), None)
+                number_label = next((k for k in row_map if _norm(k) in _JERSEY_FIELDS), None)
+                team_value = row_map.get(team_label) if team_label else None
+                team_matches = _team_candidates(team_value, teams)
+                for player_label in player_labels:
+                    if row_map.get(player_label) in (None, ""):
+                        continue
                     name = str(row_map[player_label]).strip()
-                    team_label = next((k for k in row_map if _norm(k) in _TEAM_FIELDS), None)
-                    number_label = next((k for k in row_map if _norm(k) in _JERSEY_FIELDS), None)
-                    team_value = row_map.get(team_label) if team_label else None
-                    team_matches = _team_candidates(team_value, teams)
+                    field_evidence = next(
+                        (item.get("evidence_ref") for item in values
+                         if item.get("source_label") == player_label),
+                        f"{section_ref}/row:{source_row_index}",
+                    )
+                    source_role = _ROLE_FIELDS.get(
+                        _norm(player_label),
+                        "player_statistics" if "stat" in section_type else "listed_participant",
+                    )
                     player_mentions.append({
                         "name": name, "team_source_value": team_value,
                         "team_matches": team_matches,
                         "jersey_number": row_map.get(number_label) if number_label else None,
-                        "source_role": "player_statistics" if "stat" in section_type else "listed_participant",
-                        "evidence_ref": (
-                            f"{section_ref}/table:{table_index if table_index is not None else 'na'}"
-                            f"/page:{page_number if page_number is not None else 'na'}"
-                            f"/row:{source_row_index}"
-                        ),
+                        "source_role": source_role,
+                        "evidence_ref": field_evidence,
                     })
             sections.append(section_entry)
 
