@@ -338,6 +338,29 @@ class GameSourceReconstructionTests(unittest.TestCase):
             attributions["defensive_team"]["attribution_type"],
         )
 
+    def test_explicit_player_alias_and_suffix_variants_are_supported(self):
+        participants = [{
+            "player_id": 404,
+            "full_name": "Michael J Smith Jr.",
+            "team_id": 11,
+            "team_name": "UAB",
+            "aliases": ["Mike Smith"],
+        }]
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player", "Team"],
+                "rows": [{"values": ["Mike Smith", "UAB"]}],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["candidate_player_ids"], [404])
+        self.assertEqual(identity["selected_player_id"], 404)
+        self.assertEqual(identity["status"], "matched")
+
     def test_team_attribution_is_extracted_from_source_table_fields(self):
         records = [{
             "source_sections": [{
