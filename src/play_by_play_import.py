@@ -2812,7 +2812,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
         record["source_coverage"] = dict(coverage)
-    return records
+    return _compact_repeated_source_payloads(records)
 
 
 
@@ -3713,6 +3713,27 @@ _SOURCE_DOCUMENT_FIELDS = (
     "document_text",
     "original_clipboard",
 )
+
+def _compact_repeated_source_payloads(records):
+    """Keep each identical document/page blob once across its event records.
+
+    Source locators and per-event values remain on every record. Distinct page
+    and frame payloads are retained once each so archive construction can
+    recover every source representation without multiplying memory use.
+    """
+    seen = set()
+    for record in records or []:
+        for field in _SOURCE_DOCUMENT_FIELDS:
+            value = record.get(field)
+            if value in (None, ""):
+                continue
+            raw = bytes(value) if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-8", errors="replace")
+            identity = (field, hashlib.sha256(raw).hexdigest())
+            if identity in seen:
+                record.pop(field, None)
+            else:
+                seen.add(identity)
+    return records
 
 _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
     *_SOURCE_DOCUMENT_FIELDS,
