@@ -502,6 +502,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         elif player_count > 1 or team_count > 1:
             item["status"] = "ambiguous"
             item["confidence"] = 0.35
+            item["confidence_basis"] = "multiple_roster_or_team_candidates"
+            item["team_assignment_status"] = "ambiguous" if team_count > 1 else "unresolved"
         elif original_matches and context_conflict:
             item["status"] = "identity_context_conflict"
             for player in original_matches:
@@ -512,12 +514,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 if pname not in item["candidate_names"]:
                     item["candidate_names"].append(pname)
             item["confidence"] = 0.20
+            item["confidence_basis"] = "name_match_conflicts_with_source_team_or_jersey"
+            item["team_assignment_status"] = "conflicting"
         elif team_count == 1:
             item["status"] = "team_identified_player_unmatched"
             item["confidence"] = 0.72
+            item["confidence_basis"] = "explicit_source_team_without_roster_identity"
+            item["team_assignment_status"] = "source_team_candidate"
         else:
             item["status"] = "unmatched"
             item["confidence"] = 0.0
+            item["confidence_basis"] = "no_corresponding_roster_identity"
 
     # A drive is context only. It can support a team hypothesis, never prove a player identity.
     for identity in identities.values():
