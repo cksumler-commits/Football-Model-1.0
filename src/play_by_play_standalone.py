@@ -412,8 +412,12 @@ class PbpWorkbenchWidget(QWidget):
         self.source_type.currentIndexChanged.connect(self._source_changed)
         source_bar.addWidget(self.source_type)
         self.source_input = QLineEdit()
-        self.source_input.setPlaceholderText("Paste a public play-by-play URL or clipboard text")
+        self.source_input.setPlaceholderText("Paste a public play-by-play URL")
         source_bar.addWidget(self.source_input, 1)
+        self.clipboard_input = QTextEdit()
+        self.clipboard_input.setPlaceholderText("Paste the complete copied play-by-play, including all rows and line breaks")
+        self.clipboard_input.setFixedHeight(76)
+        source_bar.addWidget(self.clipboard_input, 1)
         self.choose_pdf = QPushButton("Choose PDF")
         self.choose_pdf.clicked.connect(self._choose_pdf)
         source_bar.addWidget(self.choose_pdf)
@@ -639,11 +643,8 @@ class PbpWorkbenchWidget(QWidget):
     def _source_changed(self, *_):
         kind = self.source_type.currentData()
         self.choose_pdf.setVisible(kind == "pdf")
-        self.source_input.setVisible(kind != "pdf")
-        self.source_input.setPlaceholderText(
-            "Paste a public play-by-play URL" if kind == "website"
-            else "Paste copied play-by-play text"
-        )
+        self.source_input.setVisible(kind == "website")
+        self.clipboard_input.setVisible(kind == "clipboard")
 
     def _choose_pdf(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose play-by-play PDF", "", "PDF files (*.pdf)")
@@ -655,20 +656,29 @@ class PbpWorkbenchWidget(QWidget):
         if self._extract_thread is not None and self._extract_thread.isRunning():
             return
         kind = self.source_type.currentData()
-        value = self.source_input.text().strip()
-        if kind == "pdf":
+        if kind == "website":
+            value = self.source_input.text().strip()
+            if not value:
+                QMessageBox.warning(self, "Source required", "Enter a public play-by-play URL.")
+                return
+        elif kind == "clipboard":
+            # Keep the complete multiline clipboard payload unchanged for parsing
+            # and source-document provenance; only use strip() for emptiness.
+            value = self.clipboard_input.toPlainText()
+            if not value.strip():
+                QMessageBox.warning(self, "Source required", "Paste the complete play-by-play text.")
+                return
+        else:
             value = self.source_path
             if not value:
                 QMessageBox.warning(self, "PDF required", "Choose a PDF before extracting.")
                 return
-        elif not value:
-            QMessageBox.warning(self, "Source required", "Enter a URL or paste play-by-play text.")
-            return
         self._pending_source = (kind, value)
         self.extract_button.setEnabled(False)
         self.import_button.setEnabled(False)
         self.source_type.setEnabled(False)
         self.source_input.setEnabled(False)
+        self.clipboard_input.setEnabled(False)
         self.choose_pdf.setEnabled(False)
         self.cancel_extract_button.setEnabled(True)
         self.status.setText("Extracting source in the background…")
@@ -725,6 +735,7 @@ class PbpWorkbenchWidget(QWidget):
         self.extract_button.setEnabled(True)
         self.source_type.setEnabled(True)
         self.source_input.setEnabled(True)
+        self.clipboard_input.setEnabled(True)
         self.choose_pdf.setEnabled(True)
         self.cancel_extract_button.setEnabled(False)
         self._source_changed()
