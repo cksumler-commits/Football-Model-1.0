@@ -1,0 +1,112 @@
+import unittest
+
+from game_source_reconstruction import build_game_source_document
+
+
+class GameSourceReconstructionTests(unittest.TestCase):
+    def setUp(self):
+        self.teams = [
+            {"id": 11, "name": "UAB", "abbreviation": "UAB", "aliases": ["Blazers"]},
+            {"id": 22, "name": "Florida A&M", "abbreviation": "FAMU", "aliases": ["Rattlers"]},
+        ]
+        self.participants = [
+            {
+                "player_id": 101, "full_name": "Deuce Bailey",
+                "team_id": 11, "team_name": "UAB",
+                "jersey_number_snapshot": "7",
+            },
+            {
+                "player_id": 202, "full_name": "Clayton Coppock",
+                "team_id": 22, "team_name": "Florida A&M",
+                "jersey_number_snapshot": "21",
+            },
+        ]
+
+    def test_reconstructs_game_context_and_retains_original_source_values(self):
+        records = [{
+            "record_kind": "source_page_context",
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "title": "Game Information",
+                "headers": ["Kickoff", "Stadium", "Temperature", "Wind", "Referee"],
+                "rows": [{
+                    "source_row_index": 4,
+                    "values": ["6:00 PM", "Protective Stadium", "82 F", "NW 8 mph", "John Smith"],
+                }],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+            source_kind="website",
+        )
+        self.assertEqual(document["coverage"]["source_fact_count"], 5)
+        self.assertEqual(document["sections"][0]["title"], "Game Information")
+        facts = {item["source_label"]: item["source_value"] for item in document["facts"]}
+        self.assertEqual(facts["Kickoff"], "6:00 PM")
+        self.assertEqual(facts["Wind"], "NW 8 mph")
+        self.assertEqual(facts["Referee"], "John Smith")
+        self.assertEqual(document["teams"][0]["name"], "UAB")
+
+    def test_player_identity_uses_roster_and_explicit_team_context(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Player", "Team", "No.", "YDS"],
+                "rows": [
+                    {"values": ["Deuce Bailey", "UAB", "7", "120"]},
+                    {"values": ["Clayton Coppock", "FAMU", "21", "88"]},
+                ],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        identities = {item["source_name"]: item for item in document["player_identities"]}
+        self.assertEqual(identities["Deuce Bailey"]["candidate_player_ids"], [101])
+        self.assertEqual(identities["Deuce Bailey"]["candidate_team_ids"], [11])
+        self.assertEqual(identities["Deuce Bailey"]["status"], "matched")
+        self.assertEqual(identities["Clayton Coppock"]["candidate_player_ids"], [202])
+        self.assertEqual(identities["Clayton Coppock"]["candidate_team_ids"], [22])
+
+    def test_ambiguous_player_match_is_not_silently_resolved(self):
+        participants = self.participants + [{
+            "player_id": 303, "full_name": "Deuce Bailey",
+            "team_id": 22, "team_name": "Florida A&M",
+        }]
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player", "Team"],
+                "rows": [{"values": ["Deuce Bailey", "UAB"]}],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["status"], "ambiguous")
+        self.assertEqual(set(identity["candidate_player_ids"]), {101, 303})
+        self.assertLess(identity["confidence"], 0.5)
+
+    def test_drive_context_is_not_used_as_identity_proof(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Player"],
+                "rows": [{"values": ["Unlisted Athlete"]}],
+            }],
+        }]
+        drives = [{
+            "drive_number": 1, "possession_team_name": "UAB",
+            "review_status": "candidate_requires_drive_review",
+            "events": [{"description": "Unlisted Athlete rushes for five yards"}],
+        }]
+        document = build_game_source_document(records, [], drives=drives)
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["status"], "unmatched")
+        self.assertEqual(identity["confidence"], 0.0)
+        self.assertEqual(identity["drive_context"][0]["possession_team_name"], "UAB")
+
+
+if __name__ == "__main__":
+    unittest.main()
