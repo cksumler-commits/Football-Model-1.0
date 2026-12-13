@@ -747,6 +747,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             record["source_line_start"] = nonempty[row_index][0]
             record["source_line_end"] = nonempty[row_index][0]
             record["record_kind"] = "event"
+            record["source_extraction_method"] = "html_table"
             record["extraction_status"] = "extracted"
             record["source_document_text"] = source
             if not records:
@@ -1170,6 +1171,14 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
     }
 
 
+def _website_table_rows(table):
+    """Return rows owned by this table, excluding nested-table descendants."""
+    return [
+        row for row in table.find_all("tr")
+        if row.find_parent("table") is table
+    ]
+
+
 def _table_header_score(row) -> tuple[int, list[str]]:
     cells = row.find_all(["th", "td"], recursive=False)
     headers = [_clean(cell.get_text(" ", strip=True)) for cell in cells]
@@ -1375,7 +1384,7 @@ def _extract_website_source_sections(soup, cancel_callback=None):
     inventory = []
     for table_index, table in enumerate(soup.find_all("table")):
         _check_import_cancelled(cancel_callback)
-        rows = table.find_all("tr")
+        rows = _website_table_rows(table)
         caption_node = table.find("caption")
         heading_node = table.find_previous(["h1", "h2", "h3", "h4", "h5", "h6"])
         caption = _clean(caption_node.get_text(" ", strip=True)) if caption_node else ""
@@ -1485,6 +1494,103 @@ def _extract_website_source_sections(soup, cancel_callback=None):
             "interpretation_status": "unreconciled",
         })
     return sections, inventory
+
+
+def _finalize_website_table_inventory(table_inventory, records, source_sections):
+    """Attach independent discovery, recognition, extraction, and interpretation states."""
+    sections_by_table = {}
+    for section in source_sections or []:
+        table_index = section.get("source_table_index")
+        if table_index is not None:
+            sections_by_table.setdefault(table_index, []).append(section)
+
+    records_by_table = {}
+    for record in records or []:
+        table_index = record.get("source_table_index")
+        if table_index is not None and record.get("record_kind") != "source_page_context":
+            records_by_table[table_index] = records_by_table.get(table_index, 0) + 1
+
+    status_counts = {}
+    for table in table_inventory or []:
+        table_index = table.get("source_table_index")
+        section_type = table.get("section_type") or "unknown"
+        structurally_recognized = bool(table.get("header_detected"))
+        classified = section_type != "unknown"
+        extracted_record_count = records_by_table.get(table_index, 0)
+        extracted_section_count = len(sections_by_table.get(table_index, []))
+
+        if not classified:
+            extraction_status = "not_structured_extracted"
+        elif section_type == "play_by_play":
+            extraction_status = (
+                "play_rows_extracted" if extracted_record_count
+                else "recognized_no_play_rows_extracted"
+            )
+        elif extracted_section_count:
+            extraction_status = "structured_section_extracted"
+        else:
+            extraction_status = "recognized_no_section_rows_extracted"
+
+        table["structural_status"] = (
+            "header_detected" if structurally_recognized
+            else "header_not_detected"
+        )
+        table["classification_status"] = (
+            "classified" if classified else "unclassified"
+        )
+        table["extraction_status"] = extraction_status
+        table["extracted_record_count"] = extracted_record_count
+        table["extracted_section_count"] = extracted_section_count
+        # Table rows are captured as source evidence here; canonical event and
+        # field interpretation is a later stage and must not be implied.
+        table["interpretation_status"] = "not_evaluated"
+        table["recognized"] = classified
+        status_counts[extraction_status] = status_counts.get(extraction_status, 0) + 1
+
+    inventory = list(table_inventory or [])
+    return {
+        "tables_discovered": len(inventory),
+        "tables_structurally_recognized": sum(
+            1 for item in inventory if item.get("structural_status") == "header_detected"
+        ),
+        "tables_classified": sum(
+            1 for item in inventory if item.get("classification_status") == "classified"
+        ),
+        "pbp_tables_identified": sum(
+            1 for item in inventory if item.get("section_type") == "play_by_play"
+        ),
+        "tables_with_extracted_rows": sum(
+            1 for item in inventory
+            if item.get("extracted_record_count", 0) or item.get("extracted_section_count", 0)
+        ),
+        "tables_unclassified": sum(
+            1 for item in inventory if item.get("classification_status") == "unclassified"
+        ),
+        "by_extraction_status": status_counts,
+    }
+
+
+def _website_pbp_extraction_source_counts(records):
+    """Count play rows by their actual extraction path, not by provider guess."""
+    counts = {
+        "html_table": 0,
+        "embedded_json": 0,
+        "visible_text": 0,
+        "other": 0,
+    }
+    for record in records or []:
+        if record.get("record_kind") == "source_page_context":
+            continue
+        method = _clean(record.get("source_extraction_method")).casefold()
+        if not method and record.get("source_json_locator"):
+            method = "embedded_json"
+        if not method and record.get("source_table_index") is not None:
+            method = "html_table"
+        if method in {"html_table", "embedded_json", "visible_text"}:
+            counts[method] += 1
+        else:
+            counts["other"] += 1
+    return counts
 
 
 def _json_value_name(value):
@@ -1951,6 +2057,17 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             pbp_table_indices.append(table_index)
 
     records.extend(json_records)
+    table_coverage = _finalize_website_table_inventory(
+        table_inventory, records, source_sections
+    )
+    recognized_tables = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("classification_status") == "classified"
+    })
+    pbp_table_indices = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("section_type") == "play_by_play"
+    })
     # Expose document-level non-play sections on the first extracted record
     # for callers of the report API as well as the list compatibility wrapper.
     if records and source_sections:
@@ -1979,7 +2096,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "tables_recognized": len(set(recognized_tables)),
             "pbp_table_indices": pbp_table_indices,
             "pbp_tables_recognized": len(pbp_table_indices),
-            "pbp_rows_extracted": len(records),
+            "pbp_rows_extracted": sum(1 for record in records if record.get("record_kind") != "source_page_context"),
             "non_play_sections_extracted": len(source_sections),
             "unclassified_table_indices": unclassified_table_indices,
             "unclassified_table_count": len(unclassified_table_indices),
@@ -1989,6 +2106,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "table_inventory": table_inventory,
             "embedded_data_inventory": embedded_data_inventory,
             "embedded_json_play_rows_extracted": len(json_records),
+            "pbp_extraction_sources": _website_pbp_extraction_source_counts(records),
+            "table_coverage": table_coverage,
+            "tables_structurally_recognized": table_coverage["tables_structurally_recognized"],
+            "tables_classified": table_coverage["tables_classified"],
             "recognized_table_indices": recognized_tables,
             "unrecognized_table_count": max(0, table_count - len(recognized_tables)),
             "source_line_count": nonempty_lines,
@@ -2073,6 +2194,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                     or timeline_type
                     or (has_action and has_time and not scoring_summary_row)
                 ):
+                    record["source_extraction_method"] = "visible_text"
                     candidates.append(record)
             if candidates:
                 pbp_report = dict(candidate_report)
@@ -2114,6 +2236,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             }
     else:
         report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
+        for record in report.get("records") or []:
+            if record.get("record_kind") != "source_page_context":
+                record["source_extraction_method"] = "visible_text"
     report["source_text"] = source_text
     report["provider"] = provider
     report["source_url"] = source_url
@@ -2136,6 +2261,23 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     if report.get("records") and embedded_data_inventory:
         report["records"][0]["source_embedded_data_inventory"] = embedded_data_inventory
     report["embedded_json_play_rows_extracted"] = len(json_records)
+    table_coverage = _finalize_website_table_inventory(
+        table_inventory, report.get("records") or [], source_sections
+    )
+    recognized_tables = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("classification_status") == "classified"
+    })
+    pbp_table_indices = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("section_type") == "play_by_play"
+    })
+    report["pbp_extraction_sources"] = _website_pbp_extraction_source_counts(
+        report.get("records") or []
+    )
+    report["table_coverage"] = table_coverage
+    report["tables_structurally_recognized"] = table_coverage["tables_structurally_recognized"]
+    report["tables_classified"] = table_coverage["tables_classified"]
     report["recognized_table_indices"] = list(recognized_tables)
     report["unrecognized_table_count"] = max(
         0, table_count - len(recognized_tables)
