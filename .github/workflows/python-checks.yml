@@ -816,6 +816,7 @@ jobs:
           python -m unittest test_play_by_play_import
           python -m unittest test_football_play_language
           python -m unittest test_play_by_play_workbench
+          python -m unittest test_game_source_reconstruction
 
       - name: Test live NCAA play-by-play website and PDF matrix
         env:
