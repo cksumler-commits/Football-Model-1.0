@@ -713,7 +713,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         ]
         if not matching_sections:
             table["coverage_status"] = "discovered_not_extracted"
-        elif not table["recognized"]:
+        elif not table["recognized"] or not any(
+            section.get("section_type") != "unknown"
+            for section in matching_sections
+        ):
             table["coverage_status"] = "unsupported"
         else:
             table["coverage_status"] = "extracted_not_interpreted"
