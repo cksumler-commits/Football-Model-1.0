@@ -954,7 +954,11 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "provider_kind": (report.get("provider") or {}).get("provider_kind"),
         "tables_discovered": int(report.get("tables_discovered") or report.get("table_count") or 0),
         "tables_recognized": int(report.get("tables_recognized") or 0),
+        "tables_structurally_recognized": int(report.get("tables_structurally_recognized") or 0),
+        "tables_classified": int(report.get("tables_classified") or 0),
         "pbp_tables_recognized": int(report.get("pbp_tables_recognized") or 0),
+        "table_coverage": dict(report.get("table_coverage") or {}),
+        "pbp_extraction_sources": dict(report.get("pbp_extraction_sources") or {}),
         "pbp_rows_extracted": int(
             report["pbp_rows_extracted"]
             if report.get("pbp_rows_extracted") is not None
