@@ -35,6 +35,7 @@ from play_by_play_import import (
 )
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
+from game_source_reconstruction import build_game_source_document
 
 
 def _build_source_field_audit(records):
@@ -368,6 +369,7 @@ class PbpWorkbenchWidget(QWidget):
         ("Intelligence", "Observed source labels, field interpretations, statistic mappings, and confidence evidence."),
         ("Source Evidence", "Original extracted records and retained source payloads for traceability."),
         ("System Preview", "A read-only preview of the structured handoff; nothing is committed to Football Model here."),
+        ("Reconstructed Game", "A source-faithful reconstruction of game context, source facts, team identities, and player identity evidence."),
     ]
 
     def __init__(self):
@@ -387,6 +389,7 @@ class PbpWorkbenchWidget(QWidget):
         self.game_participants = []
         self.game_teams = []
         self.game_team_labels = []
+        self.game_source_document = {}
         self._build_shell()
 
     def _build_shell(self):
@@ -553,6 +556,10 @@ class PbpWorkbenchWidget(QWidget):
         self.source_detail = self._text(self.page_widgets[7][1], "Select a source record to inspect its complete retained payload.")
         self.system_text = self._text(self.page_widgets[8][1],
             "The reviewed records that would be handed to the Football Model importer.")
+        self.game_document_text = self._text(
+            self.page_widgets[9][1],
+            "Extract a website or PDF to inspect the reconstructed game document and player/team identity evidence."
+        )
         for table in (self.plays_table, self.events_table, self.intelligence_table):
             table.itemSelectionChanged.connect(lambda t=table: self._show_row_detail(t))
         for table, view in ((self.drives_table, self.drives_detail),
@@ -794,6 +801,11 @@ class PbpWorkbenchWidget(QWidget):
                     "source_order": index, "error": str(error), "source_record": record,
                 })
         self.reconstructed_drives = _reconstruct_explicit_possession_drives(self.events)
+        self.game_source_document = build_game_source_document(
+            self.records, self.events, teams=self.game_teams,
+            participants=self._analysis_participants(), drives=self.reconstructed_drives,
+            source_kind=self.source_kind,
+        )
         normalization_seconds = time.perf_counter() - normalization_started
         intelligence_started = time.perf_counter()
         self._run_intelligence()
@@ -884,6 +896,7 @@ class PbpWorkbenchWidget(QWidget):
         )
         self._populate_structured_tables()
         self._populate_intelligence()
+        self._populate_game_document()
         self.system_text.setPlainText(self._system_preview_text())
         self.preview_updated.emit(self._system_preview_payload())
 
@@ -1727,6 +1740,71 @@ class PbpWorkbenchWidget(QWidget):
             display_payload, indent=2, ensure_ascii=False, default=str
         ))
 
+    def _populate_game_document(self):
+        document = self.game_source_document or {}
+        coverage = document.get("coverage") or {}
+        lines = [
+            "RECONSTRUCTED GAME DOCUMENT",
+            "",
+            f"Source: {document.get('source_kind', self.source_kind)}",
+            f"Source records: {coverage.get('source_record_count', 0)}",
+            f"Reconstructed sections: {coverage.get('reconstructed_section_count', 0)}",
+            f"Source facts retained: {coverage.get('source_fact_count', 0)}",
+            "",
+            "GAME TEAMS",
+        ]
+        for team in document.get("teams") or []:
+            lines.append(
+                f"{team.get('name') or 'Unknown team'}"
+                + (f" ({team.get('abbreviation')})" if team.get("abbreviation") else "")
+                + (f" · aliases: {', '.join(team.get('aliases') or [])}" if team.get("aliases") else "")
+            )
+        if not document.get("teams"):
+            lines.append("No host game teams supplied; source team labels remain evidence until resolved.")
+        lines.extend(["", "PLAYER IDENTITY RESOLUTION",
+                      f"Matched: {coverage.get('matched_player_count', 0)} · "
+                      f"Ambiguous: {coverage.get('ambiguous_player_count', 0)} · "
+                      f"Unmatched / team-only: {coverage.get('unmatched_player_count', 0)}", ""])
+        for player in document.get("player_identities") or []:
+            teams = ", ".join(player.get("candidate_teams") or []) or "team unresolved"
+            candidates = ", ".join(player.get("candidate_names") or []) or "no roster match"
+            lines.append(
+                f"{player.get('source_name')} · {player.get('status')} · "
+                f"confidence {player.get('confidence', 0):.2f} · "
+                f"candidate: {candidates} · team: {teams} · "
+                f"roles: {', '.join(player.get('roles') or []) or 'not specified'}"
+            )
+            if player.get("drive_context"):
+                for drive in player["drive_context"]:
+                    lines.append(
+                        f"  Drive context only: #{drive.get('drive_number')} · "
+                        f"{drive.get('possession_team_name') or 'possession unknown'} · "
+                        f"{drive.get('status')}"
+                    )
+        lines.extend(["", "RECONSTRUCTED SOURCE SECTIONS"])
+        for section in document.get("sections") or []:
+            lines.extend([
+                f"{section.get('title')} · {section.get('section_type')} · "
+                f"{section.get('row_count')} source rows · {section.get('evidence_ref')}",
+                "  Columns: " + " | ".join(str(value) for value in section.get("headers") or []),
+            ])
+            for row in section.get("rows") or []:
+                values = row.get("values") or []
+                rendered = " | ".join(
+                    f"{item.get('source_label')}: {item.get('source_value')}"
+                    for item in values
+                )
+                if rendered:
+                    lines.append("  " + rendered[:1200])
+        lines.extend(["", "IMPORTANT INTERPRETATION RULES"])
+        lines.extend("• " + item for item in document.get("limitations") or [])
+        lines.extend([
+            "",
+            "Source facts remain source-reported. Player identity confidence does not equal approval.",
+            "The full raw source remains available under Source Evidence; this page is the structured, readable reconstruction.",
+        ])
+        self.game_document_text.setPlainText("\n".join(lines))
+
     def _populate_intelligence(self):
         self.intelligence_table.setRowCount(0)
         report = self.intelligence or {}
@@ -1979,6 +2057,7 @@ class PbpWorkbenchWidget(QWidget):
             "normalization_errors": self.normalization_errors,
             "proposed_events": self.events,
             "intelligence": self.intelligence,
+            "game_source_document": deepcopy(self.game_source_document),
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
         }
