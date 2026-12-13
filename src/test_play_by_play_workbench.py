@@ -74,6 +74,47 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
                                               for i in range(self.widget.navigation.count())])
 
+    def test_reconstructed_game_displays_source_relative_coverage_states(self):
+        self.widget._run_intelligence = lambda: None
+        self.widget._load_preview(
+            "pdf",
+            "coverage-review.pdf",
+            [{
+                "record_kind": "source_page_context",
+                "source_table_inventory": [
+                    {"source_table_index": 1, "source_page": 1,
+                     "section_type": "unknown", "headers": ["Mystery"]},
+                    {"source_table_index": 2, "source_page": 1,
+                     "section_type": "team_statistics", "headers": ["First Downs"]},
+                    {"source_table_index": 3, "source_page": 2,
+                     "section_type": "player_statistics", "headers": ["Player", "YDS"]},
+                ],
+                "source_sections": [{
+                    "section_type": "unknown", "source_table_index": 1,
+                    "source_page": 1, "headers": ["Mystery"],
+                    "rows": [{"values": ["unclassified"]}],
+                }, {
+                    "section_type": "player_statistics", "source_table_index": 3,
+                    "source_page": 2, "headers": ["Player", "YDS"],
+                    "rows": [{"values": ["Jane Player", "42"]}],
+                }],
+                "source_coverage": {
+                    "page_count": 2,
+                    "unreadable_pages": [2],
+                    "extraction_warnings": ["Page 2 text layer unavailable."],
+                },
+            }],
+        )
+        rendered = self.widget.game_document_text.toPlainText()
+        self.assertIn("SOURCE COVERAGE STATES", rendered)
+        self.assertIn("Discovered Not Extracted: 1", rendered)
+        self.assertIn("Unsupported: 1", rendered)
+        self.assertIn("Extracted Not Interpreted: 1", rendered)
+        self.assertIn("Unavailable: 1", rendered)
+        self.assertIn("Unavailable pages: 2", rendered)
+        self.assertIn("Table 1", rendered)
+        self.assertIn("discovered_not_extracted", rendered)
+
     def test_preview_corrections_survive_reextracting_the_same_source(self):
         source_record = {
             "record_kind": "event",
