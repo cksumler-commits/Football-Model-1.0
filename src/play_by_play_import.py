@@ -5044,8 +5044,29 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
             "team_name": None,
             "identity_only": True,
         })
+    # Only organization-wide verified aliases are safe to use without a
+    # provider/data-source selector. Pending and provider-scoped aliases must
+    # never silently become global identity matches.
+    cur.execute(
+        """
+        SELECT player_id, alias_value
+        FROM player_identity_aliases
+        WHERE organization_id = %s
+          AND alias_type = 'name'
+          AND verification_status = 'verified'
+          AND data_source_id IS NULL
+        ORDER BY player_id, alias_value
+        """,
+        (organization_id,),
+    )
+    aliases_by_player = {}
+    for player_id, alias_value in cur.fetchall():
+        aliases_by_player.setdefault(player_id, []).append(alias_value)
+    for participant in participants:
+        participant["aliases"] = aliases_by_player.get(
+            participant.get("player_id"), []
+        )
     return participants
-
 
 
 def _load_game_team_context(cur, organization_id: int, game_id: int):
