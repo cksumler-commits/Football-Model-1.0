@@ -557,6 +557,12 @@ class PbpWorkbenchWidget(QWidget):
         self.source_detail = self._text(self.page_widgets[7][1], "Select a source record to inspect its complete retained payload.")
         self.system_text = self._text(self.page_widgets[8][1],
             "The reviewed records that would be handed to the Football Model importer.")
+        self.game_document_filter = QComboBox()
+        self.game_document_filter.addItem("All sections (first 50)", -1)
+        self.game_document_filter.currentIndexChanged.connect(
+            self._populate_game_document
+        )
+        self.page_widgets[9][1].addWidget(self.game_document_filter)
         self.game_document_text = self._text(
             self.page_widgets[9][1],
             "Extract a website or PDF to inspect the reconstructed game document and player/team identity evidence."
@@ -1845,8 +1851,36 @@ class PbpWorkbenchWidget(QWidget):
                         f"{drive.get('possession_team_name') or 'possession unknown'} · "
                         f"{drive.get('status')}"
                     )
+        all_sections = document.get("sections") or []
+        selected_section_index = self.game_document_filter.currentData()
+        self.game_document_filter.blockSignals(True)
+        self.game_document_filter.clear()
+        self.game_document_filter.addItem("All sections (first 50)", -1)
+        for section_index, section in enumerate(all_sections):
+            self.game_document_filter.addItem(
+                f"{section_index + 1}: {section.get('title')} · "
+                f"{section.get('section_type')} · {section.get('row_count')} rows",
+                section_index,
+            )
+        selected_combo_index = self.game_document_filter.findData(selected_section_index)
+        self.game_document_filter.setCurrentIndex(
+            selected_combo_index if selected_combo_index >= 0 else 0
+        )
+        self.game_document_filter.blockSignals(False)
+        selected_section_index = self.game_document_filter.currentData()
+        if selected_section_index == -1:
+            visible_sections = all_sections[:50]
+            if len(all_sections) > len(visible_sections):
+                lines.append(
+                    f"Showing first {len(visible_sections)} of {len(all_sections)} sections. "
+                    "Choose a section above to inspect it individually."
+                )
+        elif isinstance(selected_section_index, int) and 0 <= selected_section_index < len(all_sections):
+            visible_sections = [all_sections[selected_section_index]]
+        else:
+            visible_sections = []
         lines.extend(["", "RECONSTRUCTED SOURCE SECTIONS"])
-        for section in document.get("sections") or []:
+        for section in visible_sections:
             lines.extend([
                 f"{section.get('title')} · {section.get('section_type')} · "
                 f"{section.get('row_count')} source rows · {section.get('evidence_ref')}",
@@ -1855,7 +1889,13 @@ class PbpWorkbenchWidget(QWidget):
                 f"Caption: {section.get('source_table_caption') or 'not supplied'}",
                 "  Columns: " + " | ".join(str(value) for value in section.get("headers") or []),
             ])
-            for row in section.get("rows") or []:
+            section_rows = section.get("rows") or []
+            visible_rows = section_rows[:200]
+            if len(section_rows) > len(visible_rows):
+                lines.append(
+                    f"  Showing first {len(visible_rows)} of {len(section_rows)} rows in this view."
+                )
+            for row in visible_rows:
                 values = row.get("values") or []
                 rendered = " | ".join(
                     f"{item.get('source_label')} [column {item.get('source_column_index', '?')}]: "
