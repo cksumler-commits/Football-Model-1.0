@@ -44,18 +44,40 @@ _TEAM_ATTRIBUTION_FIELDS = {
     "credited_team": "credited_team",
     "credited_team_name": "credited_team",
     "stat_team": "credited_team",
-    "score_team": "credited_team",
+    "stat_credit_team": "credited_team",
+    "stat_credit_team_name": "credited_team",
+    "score_team": "scoring_team",
+    "scoring_team": "scoring_team",
+    "scoring_team_name": "scoring_team",
+    "touchdown_team": "scoring_team",
+    "touchdown_team_name": "scoring_team",
+    "turnover_team": "turnover_team",
+    "turnover_team_name": "turnover_team",
+    "intercepting_team": "turnover_team",
+    "interception_team": "turnover_team",
+    "fumble_recovery_team": "turnover_team",
+    "defensive_score_team": "defensive_scoring_team",
+    "defensive_touchdown_team": "defensive_scoring_team",
     "penalty_team": "penalty_responsible_team",
     "penalty_team_name": "penalty_responsible_team",
     "penalty_responsible_team": "penalty_responsible_team",
     "kicking_team": "kicking_team",
     "kicking_team_name": "kicking_team",
+    "kickoff_team": "kicking_team",
+    "kickoff_team_name": "kicking_team",
+    "punting_team": "punting_team",
+    "punt_team": "punting_team",
+    "punt_team_name": "punting_team",
     "receiving_team": "receiving_team",
     "receiving_team_name": "receiving_team",
     "return_team": "return_team",
     "return_team_name": "return_team",
     "punt_return_team": "punt_return_team",
+    "punt_return_team_name": "punt_return_team",
     "kick_return_team": "kick_return_team",
+    "kick_return_team_name": "kick_return_team",
+    "blocking_team": "special_teams_blocking_team",
+    "special_teams_blocking_team": "special_teams_blocking_team",
 }
 _JERSEY_FIELDS = {"no", "number", "jersey", "jersey number", "#"}
 _ROLE_FIELDS = {
@@ -661,6 +683,33 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "headers": list(section.get("headers") or []),
             "recognized": (section.get("section_type") or "unknown") != "unknown",
         })
+    # Give every discovered table an explicit source-relative extraction
+    # state. Unknown classification is not the same as a failed extraction.
+    for table in table_inventory:
+        matching_sections = [
+            section for section in sections
+            if section.get("record_index") == table.get("record_index")
+            and (
+                table.get("source_table_index") is None
+                or section.get("source_table_index") == table.get("source_table_index")
+            )
+            and (
+                table.get("source_page") is None
+                or str(section.get("source_page")) == str(table.get("source_page"))
+            )
+            and (
+                table.get("source_table_id") is None
+                or section.get("source_table_id") == table.get("source_table_id")
+            )
+        ]
+        if not matching_sections:
+            table["coverage_status"] = "discovered_not_extracted"
+        elif not table["recognized"]:
+            table["coverage_status"] = "unsupported"
+        else:
+            table["coverage_status"] = "extracted_not_interpreted"
+        table["matched_section_count"] = len(matching_sections)
+
     recognized_tables = sum(1 for table in table_inventory if table["recognized"])
     # Preserve explicit team attribution dimensions independently. Do not
     # derive offense/defense/return/credited teams from possession or play type.
@@ -744,6 +793,47 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "review_status": "not_reviewed",
                 })
 
+    fact_statuses = {
+        "source_reported": sum(1 for fact in facts if fact.get("status") == "source_reported"),
+        "extracted": sum(1 for fact in facts if fact.get("extraction_status") == "extracted"),
+        "extracted_not_interpreted": sum(
+            1 for fact in facts
+            if fact.get("extraction_status") == "extracted"
+            and fact.get("interpretation_status") in {"not_interpreted", "not_evaluated", None}
+        ),
+        "interpreted_unmapped": sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") in {"interpreted", "resolved"}
+            and fact.get("mapping_status") not in {"mapped", "accepted"}
+        ),
+        "mapped": sum(1 for fact in facts if fact.get("mapping_status") in {"mapped", "accepted"}),
+        "unresolved": sum(
+            1 for identity in identities.values()
+            if identity.get("status") in {
+                "unmatched", "ambiguous", "identity_context_conflict",
+                "team_identified_player_unmatched",
+            }
+        ) + sum(
+            1 for attribution in team_attributions
+            if attribution.get("status") == "source_reported"
+        ),
+        "discovered_not_extracted": sum(
+            1 for table in table_inventory
+            if table.get("coverage_status") == "discovered_not_extracted"
+        ),
+        "unsupported": sum(
+            1 for table in table_inventory
+            if table.get("coverage_status") == "unsupported"
+        ),
+        "excluded": sum(
+            1 for fact in facts
+            if fact.get("extraction_status") == "excluded"
+            or fact.get("mapping_status") == "excluded"
+        ),
+        "unavailable": len(list(dict.fromkeys(
+            str(warning) for warning in extraction_warnings if warning
+        ))),
+    }
     coverage = {
         "source_record_count": len(records),
         "reconstructed_section_count": len(sections),
@@ -761,14 +851,14 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "matched_player_count": sum(1 for p in identities.values() if p["status"].startswith("matched")),
         "ambiguous_player_count": sum(1 for p in identities.values() if p["status"] == "ambiguous"),
         "unmatched_player_count": sum(1 for p in identities.values() if p["status"] in {"unmatched", "team_identified_player_unmatched"}),
-        "coverage_statuses": {
-            "source_reported": len(facts),
-            "extracted": len(facts),
-            "interpreted": 0,
-            "mapped": 0,
-            "unresolved": sum(1 for section in sections if section["section_type"] == "unknown"),
-            "unavailable": 0,
-        },
+        "coverage_statuses": fact_statuses,
+        "coverage_statuses_not_assessable": [
+            "not_present", "not_discovered",
+        ],
+        "coverage_status_limitations": (
+            "Absence cannot be asserted without a source-specific expected-field or expected-section manifest. "
+            "Not-present and not-discovered are therefore not counted as zero."
+        ),
     }
     return {
         "schema_version": 1,
