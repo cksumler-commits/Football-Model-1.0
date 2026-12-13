@@ -3533,6 +3533,58 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             contradictory_transition,
             (home_team_id, home_team_id, None),
         )
+
+        # A role correction cannot manufacture a turnover when the resolved
+        # player's assigned team is the same team that already has possession.
+        # This is the exact side-of-ball/team mismatch risk: the role says
+        # defense, but the identity belongs to the current offense.
+        resolve_existing_player_candidate(
+            get_connection,
+            organization_id,
+            candidate_id,
+            player_id,
+            home_team_id,
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_actions
+                    SET action_type = 'interception'
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "interceptor"
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason
+                    FROM play_actions
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+                same_team_transition = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT team_id, participant_role, side_of_ball
+                    FROM play_action_participants
+                    WHERE organization_id = %s AND participant_candidate_id = %s
+                    """,
+                    (organization_id, candidate_id),
+                )
+                same_team_participant = cursor.fetchone()
+        self.assertEqual(same_team_participant, (home_team_id, "interceptor", "defense"))
+        self.assertEqual(
+            same_team_transition,
+            (home_team_id, home_team_id, None),
+            "An interceptor assigned to the possessing team must not flip possession.",
+        )
         self.assertEqual(manual_role[0], manual_role_id)
         self.assertEqual(manual_role[1], "tackler")
         self.assertEqual(manual_role[2], "manual")
