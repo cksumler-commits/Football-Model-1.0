@@ -778,6 +778,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             for field in row.get("values") or []:
                 normalized_label = _key(field.get("source_label"))
                 attribution_type = _TEAM_ATTRIBUTION_FIELDS.get(normalized_label)
+                section_type = section.get("section_type")
+                # Generic Team columns are meaningful only in their source
+                # section context. Keep these contextual attributions distinct
+                # rather than globally treating every "Team" label as possession.
+                if attribution_type is None and normalized_label in {"team", "school", "squad"}:
+                    if section_type == "scoring_summary":
+                        attribution_type = "scoring_team"
+                    elif section_type == "team_statistics":
+                        attribution_type = "credited_team"
+                    elif section_type == "player_statistics":
+                        attribution_type = "player_stat_team"
                 value = field.get("source_value")
                 if not attribution_type or value in (None, ""):
                     continue
@@ -896,6 +907,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "limitations": [
             "Drive context is supporting evidence, not proof of player identity.",
             "Team possession, offense, defense, return team, credited team, and penalty responsibility remain separate concepts.",
+            "Provider-specific external player IDs are not used unless the import has an explicit matching data-source identity; pending or provider-scoped aliases are never promoted to global matches.",
             "Name-only player matches are narrowed by jersey/team evidence only when corroborating participant data exists; unresolved conflicts remain visible.",
             "Free-text role extraction is conservative and does not assign an actor's team from possession context.",
             "Source-reported facts are not automatically approved database values.",
