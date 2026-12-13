@@ -918,7 +918,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         )
         if matching_extracted_rows:
             table["extraction_status"] = (
-                "play_rows_extracted" if table.get("section_type") == "play_by_play"
+                "unclassified_rows_extracted" if not table["recognized"]
+                else "play_rows_extracted" if table.get("section_type") == "play_by_play"
                 else "structured_section_extracted"
             )
 
