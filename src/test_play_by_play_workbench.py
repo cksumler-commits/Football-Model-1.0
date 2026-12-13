@@ -72,6 +72,38 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
                                               for i in range(self.widget.navigation.count())])
 
+    def test_preview_corrections_survive_reextracting_the_same_source(self):
+        source_record = {
+            "record_kind": "event",
+            "source_sequence": "7",
+            "description": "Deuce Bailey rush for 5 yards",
+            "quarter": 1,
+            "clock": "10:00",
+            "yards_gained": 5,
+        }
+        self.widget._load_preview(
+            "clipboard", "same original source", [source_record]
+        )
+        event = self.widget.events[0]
+        event["review_changes"] = [{
+            "yards_gained": {"before": 5, "after": 9},
+        }]
+        event["yards_gained"] = 9
+        event["review_status"] = "corrected_in_preview"
+
+        self.widget._load_preview(
+            "clipboard", "same original source", [source_record]
+        )
+        refreshed = self.widget.events[0]
+        self.assertEqual(refreshed["yards_gained"], 9)
+        self.assertEqual(refreshed["review_status"], "corrected_in_preview")
+        self.assertEqual(
+            refreshed["review_changes"][0]["yards_gained"]["after"], 9
+        )
+        self.assertEqual(
+            refreshed["source_record"]["yards_gained"], 5
+        )
+
     def test_reconstructed_game_section_navigation_bounds_large_documents(self):
         sections = [{
             "section_type": "team_statistics",
