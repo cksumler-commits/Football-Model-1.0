@@ -15,6 +15,7 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    _attach_drive_context_to_records,
     normalize_import_event_records,
     stage_reviewed_pbp_preview,
     _stat_values_for_participant,
@@ -435,6 +436,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(section["section_type"], "team_statistics")
         self.assertEqual(section["headers"][1], "Statistic")
         self.assertEqual(section["rows"][1]["values"][1], "PENALTIES: NUMBER-YARDS")
+
+    def test_quarter_headings_propagate_to_records_with_source_line_locations(self):
+        records = [
+            {"source_line_start": 2, "description": "First-quarter rush"},
+            {"source_line_start": 4, "description": "Second-quarter pass"},
+            {"source_line_start": 6, "description": "Preserve explicit quarter", "quarter": 4},
+        ]
+        raw_lines = [
+            "Start of 1st quarter",
+            "1st and 10 at A25 | Team A rush for 4 yards",
+            "Start of Quarter #2",
+            "1st and 10 at A30 | Team A pass complete to Smith for 8 yards",
+            "Start of Quarter #3",
+            "1st and 10 at A38 | Team A rush for 3 yards",
+        ]
+        _attach_drive_context_to_records(records, raw_lines)
+        self.assertEqual(records[0]["quarter"], "1")
+        self.assertEqual(records[1]["quarter"], "2")
+        self.assertEqual(records[2]["quarter"], 4)
 
     def test_clipboard_drive_chart_merges_multilevel_headers(self):
         source = (
