@@ -3416,6 +3416,7 @@ def fetch_website_records(
         for record in static_records:
             _check_import_cancelled(cancel_callback)
             record["source_static_html"] = html
+        _compact_repeated_source_payloads(static_records)
         _update_website_record_diagnostics(
             static_records,
             source_url=normalized_url,
@@ -3634,9 +3635,9 @@ def fetch_website_records(
                 rendered_records.extend(json_records)
 
             if rendered_records:
-                return _merge_website_record_sets(static_records, rendered_records)
+                return _compact_repeated_source_payloads(_merge_website_record_sets(static_records, rendered_records))
             if static_records and recognizable_static_event:
-                return static_records
+                return _compact_repeated_source_payloads(static_records)
             raise ValueError(
                 "The rendered page did not contain recognizable play-by-play rows."
             )
