@@ -1763,6 +1763,12 @@ class PbpWorkbenchWidget(QWidget):
             f"Source records: {coverage.get('source_record_count', 0)}",
             f"Reconstructed sections: {coverage.get('reconstructed_section_count', 0)}",
             f"Source facts retained: {coverage.get('source_fact_count', 0)}",
+            f"Tables discovered / recognized / unclassified: "
+            f"{coverage.get('discovered_table_count', 0)} / "
+            f"{coverage.get('recognized_table_count', 0)} / "
+            f"{coverage.get('unclassified_table_count', 0)}",
+            f"Pages discovered: {', '.join(coverage.get('discovered_pages') or []) or 'Not reported'}",
+            f"Extraction warnings: {coverage.get('extraction_warning_count', 0)}",
             "",
             "GAME TEAMS",
         ]
@@ -1774,6 +1780,20 @@ class PbpWorkbenchWidget(QWidget):
             )
         if not document.get("teams"):
             lines.append("No host game teams supplied; source team labels remain evidence until resolved.")
+        lines.extend(["", "EXPLICIT TEAM ATTRIBUTION EVIDENCE"])
+        for attribution in document.get("team_attributions") or []:
+            candidates = ", ".join(attribution.get("candidate_teams") or []) or "not resolved to a host team"
+            lines.append(
+                f"{attribution.get('attribution_type')} · "
+                f"{attribution.get('source_label')}: {attribution.get('source_value')} · "
+                f"{attribution.get('status')} · candidates: {candidates} · "
+                f"{attribution.get('evidence_ref')}"
+            )
+        if not document.get("team_attributions"):
+            lines.append("No explicit team-attribution fields were exposed by the source adapters.")
+        if coverage.get("extraction_warnings"):
+            lines.extend(["", "SOURCE EXTRACTION WARNINGS"])
+            lines.extend("• " + str(item) for item in coverage.get("extraction_warnings") or [])
         lines.extend(["", "PLAYER IDENTITY RESOLUTION",
                       f"Matched: {coverage.get('matched_player_count', 0)} · "
                       f"Ambiguous: {coverage.get('ambiguous_player_count', 0)} · "
@@ -1799,12 +1819,16 @@ class PbpWorkbenchWidget(QWidget):
             lines.extend([
                 f"{section.get('title')} · {section.get('section_type')} · "
                 f"{section.get('row_count')} source rows · {section.get('evidence_ref')}",
+                f"  Table: {section.get('source_table_index')} · Page: {section.get('source_page')} · "
+                f"Table ID: {section.get('source_table_id') or 'not supplied'} · "
+                f"Caption: {section.get('source_table_caption') or 'not supplied'}",
                 "  Columns: " + " | ".join(str(value) for value in section.get("headers") or []),
             ])
             for row in section.get("rows") or []:
                 values = row.get("values") or []
                 rendered = " | ".join(
-                    f"{item.get('source_label')}: {item.get('source_value')}"
+                    f"{item.get('source_label')} [column {item.get('source_column_index', '?')}]: "
+                    f"{item.get('source_value')} · {item.get('evidence_ref')}"
                     for item in values
                 )
                 if rendered:
