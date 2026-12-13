@@ -20,6 +20,135 @@ from play_by_play_core import normalize_event
 class LiveNcaPbpSourceTests(unittest.TestCase):
     USER_AGENT = "FootballModel/1.0 live-source-regression"
 
+    def _assert_meaningful_pbp(self, records, url):
+        """Require meaningful, traceable event rows rather than extraction volume."""
+        event_records = [
+            record for record in records
+            if record.get("record_kind") != "source_page_context"
+        ]
+        descriptions = [
+            str(record.get("description") or "").strip()
+            for record in event_records
+            if str(record.get("description") or "").strip()
+        ]
+        self.assertGreaterEqual(
+            len(set(descriptions)), 8,
+            f"Expected at least eight distinct play descriptions from {url}",
+        )
+
+        normalized = [
+            normalize_event(record, source_order=index)
+            for index, record in enumerate(event_records, start=1)
+        ]
+        recognized_events = [
+            event for event in normalized if event.event_type != "unknown"
+        ]
+        self.assertGreaterEqual(
+            len(recognized_events), 5,
+            f"Too few rows normalized into recognizable football events from {url}",
+        )
+
+        methods = {
+            str(record.get("source_extraction_method") or "").strip()
+            for record in event_records
+        }
+        self.assertNotIn(
+            "", methods,
+            f"One or more PBP records have no extraction-method provenance: {url}",
+        )
+        coverage = records[0].get("source_coverage") or {}
+        method_counts = coverage.get("pbp_extraction_sources") or {}
+        self.assertEqual(
+            sum(int(value or 0) for value in method_counts.values()),
+            len(event_records),
+            f"Extraction-method counts do not reconcile to event rows for {url}",
+        )
+        self.assertEqual(
+            int(method_counts.get("other") or 0), 0,
+            f"Some event rows have an unclassified extraction method for {url}",
+        )
+
+        located_records = [
+            record for record in event_records
+            if (
+                record.get("source_table_index") is not None
+                or record.get("source_json_locator")
+                or record.get("source_line_start") is not None
+                or record.get("source_page") is not None
+            )
+        ]
+        minimum_located = max(5, int(len(event_records) * 0.8))
+        self.assertGreaterEqual(
+            len(located_records), minimum_located,
+            f"Too many PBP rows lack an original source locator for {url}",
+        )
+
+        table_coverage = coverage.get("table_coverage") or {}
+        self.assertEqual(
+            int(table_coverage.get("tables_discovered") or 0),
+            int(coverage.get("tables_discovered") or 0),
+            f"Table coverage inventory does not reconcile for {url}",
+        )
+        self.assertLessEqual(
+            int(coverage.get("tables_recognized") or 0),
+            int(coverage.get("tables_discovered") or 0),
+            f"Recognized-table count exceeds discovered tables for {url}",
+        )
+        self.assertLessEqual(
+            int(coverage.get("pbp_tables_recognized") or 0),
+            int(coverage.get("tables_discovered") or 0),
+            f"PBP-table count exceeds discovered tables for {url}",
+        )
+
+        sections = records[0].get("source_sections") or []
+        meaningful_sections = [
+            section for section in sections
+            if section.get("section_type") not in {
+                "unknown", "unclassified_embedded_data",
+            }
+            and (section.get("headers") or section.get("rows"))
+        ]
+        self.assertTrue(
+            meaningful_sections,
+            f"No classified non-play source section was retained for {url}",
+        )
+
+    def _assert_meaningful_pdf_pbp(self, records, url):
+        """Require actual, page-located football events from a gamebook PDF."""
+        event_records = [
+            record for record in records
+            if record.get("record_kind") != "source_page_context"
+        ]
+        descriptions = [
+            str(record.get("description") or record.get("source_text") or "").strip()
+            for record in event_records
+        ]
+        descriptions = [value for value in descriptions if value]
+        self.assertGreaterEqual(
+            len(set(descriptions)), 8,
+            f"Expected at least eight distinct PDF play descriptions from {url}",
+        )
+        normalized = [
+            normalize_event(record, source_order=index)
+            for index, record in enumerate(event_records, start=1)
+        ]
+        self.assertGreaterEqual(
+            sum(event.event_type != "unknown" for event in normalized), 5,
+            f"Too few PDF rows normalized into recognizable football events from {url}",
+        )
+        self.assertTrue(
+            all(record.get("source_page") is not None for record in event_records),
+            f"PDF play rows are missing page-level provenance for {url}",
+        )
+        coverage = records[0].get("source_coverage") or {}
+        self.assertGreaterEqual(
+            int(coverage.get("page_count") or 0),
+            int(coverage.get("readable_page_count") or 0),
+            f"PDF page coverage counts are inconsistent for {url}",
+        )
+        self.assertIn("ocr_pages", coverage)
+        self.assertIn("unreadable_pages", coverage)
+
     def _check_provider(self, url, expected_provider):
         try:
             response = requests.get(
@@ -54,6 +183,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             records[0].get("source_sections"),
             f"Expected the non-play statistical tables to be retained: {url}",
         )
+        self._assert_meaningful_pbp(records, url)
         return records
 
     def _check_sidearm(self, url):
@@ -289,6 +419,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
         records = parse_pdf_bytes(response.content)
         self.assertGreaterEqual(len(records), 20)
+        self._assert_meaningful_pdf_pbp(records, url)
         sections = records[0].get("source_sections") or []
         section_types = {item.get("section_type") for item in sections}
         self.assertIn("player_statistics", section_types)
@@ -449,6 +580,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
         records = parse_pdf_bytes(response.content)
         self.assertGreaterEqual(len(records), 20)
+        self._assert_meaningful_pdf_pbp(records, url)
         self.assertTrue(
             any(record.get("record_kind") != "source_page_context" for record in records),
             "Expected extracted play-by-play records from the official Texas A&M PDF",
@@ -527,6 +659,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
         records = parse_pdf_bytes(response.content)
         self.assertGreaterEqual(len(records), 20)
+        self._assert_meaningful_pdf_pbp(records, url)
         descriptions = " ".join(
             str(record.get("description") or record.get("source_text") or "")
             for record in records
@@ -549,6 +682,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
         records = parse_pdf_bytes(response.content)
         self.assertGreaterEqual(len(records), 20)
+        self._assert_meaningful_pdf_pbp(records, url)
         descriptions = " ".join(
             str(record.get("description") or record.get("source_text") or "")
             for record in records
@@ -614,6 +748,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
                 coverage.get("page_section_coverage_complete"),
                 f"The PBP section was not recognized as bounded: {url}; coverage={coverage}",
             )
+        self._assert_meaningful_pbp(records, url)
         return records
 
     # Additional official 2026 game pages from programs not yet represented
