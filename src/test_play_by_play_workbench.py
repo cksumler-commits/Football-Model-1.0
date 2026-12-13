@@ -111,7 +111,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         rendered = self.widget.game_document_text.toPlainText()
         self.assertIn("SOURCE COVERAGE STATES", rendered)
         self.assertIn("Discovered Not Extracted: 1", rendered)
-        self.assertIn("Unsupported: 1", rendered)
+        self.assertIn("Extracted Unclassified: 1", rendered)
         self.assertIn("Extracted Not Interpreted: 1", rendered)
         self.assertIn("Unavailable: 1", rendered)
         self.assertIn("Unavailable pages: 2", rendered)
