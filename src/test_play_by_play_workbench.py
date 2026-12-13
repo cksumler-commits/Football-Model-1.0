@@ -24,6 +24,54 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
     def setUp(self):
         self.widget = PbpWorkbenchWidget()
 
+    def test_standalone_reconstructs_game_document_and_compacts_event_evidence(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{
+                "player_id": 71, "full_name": "Deuce Bailey",
+                "team_id": 11, "team_name": "UAB",
+                "jersey_number_snapshot": "7",
+            }],
+            teams=[
+                {"id": 11, "name": "UAB", "abbreviation": "UAB", "aliases": []},
+                {"id": 22, "name": "Florida A&M", "abbreviation": "FAMU", "aliases": []},
+            ],
+        )
+        context = {
+            "record_kind": "source_page_context",
+            "source_rendered_html": "<html>" + ("x" * 50000) + "</html>",
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "title": "Game Information",
+                "headers": ["Kickoff", "Stadium", "Wind"],
+                "rows": [{"values": ["6:00 PM", "Protective Stadium", "NW 8 mph"]}],
+            }],
+        }
+        event_record = {
+            "record_kind": "event",
+            "description": "Deuce Bailey rushes left for 5 yards",
+            "quarter": 1,
+            "yards_gained": 5,
+            "possession_team_name": "UAB",
+            "source_rendered_html": "<html>" + ("y" * 50000) + "</html>",
+        }
+        self.widget._load_preview("website", "https://example.test/game", [context, event_record])
+        event = self.widget.events[0]
+        self.assertNotIn("source_rendered_html", event["source_record"])
+        self.assertNotIn("raw_payload", event)
+        self.assertIn("source_rendered_html", self.widget.records[1])
+        document = self.widget.game_source_document
+        self.assertEqual(document["coverage"]["source_fact_count"], 3)
+        self.assertEqual(document["teams"][0]["name"], "UAB")
+        self.assertEqual(document["player_identities"][0]["candidate_player_ids"], [71])
+        payload = self.widget._system_preview_payload()
+        self.assertIn("game_source_document", payload)
+        metadata = self.widget._source_intelligence_metadata()["game_source_document"]
+        self.assertEqual(metadata["fact_count"], 3)
+        self.assertNotIn("facts", metadata)
+        self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
+                                              for i in range(self.widget.navigation.count())])
+
     def test_main_import_dialog_uses_structured_review_tabs(self):
         dialog = PlayByPlayImportDialog(
             organization_id=1,
