@@ -400,5 +400,26 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
 
 
+    def test_jacksonville_state_sidearm_overtime_boxscore(self):
+        self._check_sidearm(
+            "https://jaxstatesports.com/sports/football/stats/2026/ohio/boxscore/8710"
+        )
+
+    def test_oregon_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://d3164imkzcru7c.cloudfront.net/sports/football/stats/2026/texas-tech/boxscore/22710"
+        )
+
+    def test_ball_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://ballstatesports.com/sports/football/stats/2026/ohio-state/boxscore/14486"
+        )
+
+    def test_grambling_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://gsutigers.com/sports/football/stats/2026/texas-christian-university/boxscore/7145"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
