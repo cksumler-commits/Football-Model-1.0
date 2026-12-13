@@ -359,6 +359,30 @@ class GameSourceReconstructionTests(unittest.TestCase):
             attributions["defensive_team"]["attribution_type"],
         )
 
+    def test_multiple_player_role_columns_preserve_each_actor_and_role(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Passer", "Receiver", "Tackler", "Team"],
+                "rows": [{
+                    "values": [
+                        "Deuce Bailey", "Clayton Coppock",
+                        "Deuce Bailey", "UAB",
+                    ],
+                }],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        identities = {
+            item["source_name"]: set(item["roles"])
+            for item in document["player_identities"]
+        }
+        self.assertIn("passer", identities["Deuce Bailey"])
+        self.assertIn("tackler", identities["Deuce Bailey"])
+        self.assertIn("receiver", identities["Clayton Coppock"])
+
     def test_explicit_player_alias_and_suffix_variants_are_supported(self):
         participants = [{
             "player_id": 404,
