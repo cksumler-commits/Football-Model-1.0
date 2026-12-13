@@ -106,7 +106,10 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             for index, record in enumerate(records, start=1)
             if record.get("record_kind") != "source_page_context"
         }
-        self.assertTrue({1, 2, 3, 4}.issubset(quarters))
+        self.assertTrue(
+            {1, 2, 3, 4}.issubset(quarters),
+            f"Normalized quarter values extracted from FAMU PBP: {sorted(quarters, key=str)}",
+        )
         drive_rows = sum(
             len(section.get("rows") or [])
             for section in sections
