@@ -414,6 +414,23 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(attributions["kick_return_team"]["candidate_team_ids"], [22])
         self.assertEqual(attributions["credited_team"]["candidate_team_ids"], [22])
 
+    def test_unavailable_pages_are_not_inferred_from_generic_warnings(self):
+        records = [{
+            "source_coverage": {
+                "page_count": 3,
+                "unreadable_pages": [2],
+                "extraction_warnings": [
+                    "Page 2 could not be read.",
+                    "Some page elements were not classified.",
+                ],
+            },
+        }]
+        coverage = build_game_source_document(records, [], source_kind="pdf")["coverage"]
+        self.assertEqual(coverage["unavailable_pages"], ["2"])
+        self.assertEqual(coverage["coverage_statuses"]["unavailable"], 1)
+        self.assertEqual(coverage["discovered_page_count"], 3)
+        self.assertEqual(coverage["extraction_warning_count"], 2)
+
     def test_explicit_team_attribution_dimensions_remain_separate(self):
         records = [{
             "record_kind": "event",
