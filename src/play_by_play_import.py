@@ -2195,6 +2195,21 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     return "unknown", None
 
 
+def _drop_empty_pdf_table_columns(rows):
+    """Remove grid-artifact columns that contain no source text in any row."""
+    column_count = max((len(row) for row in rows), default=0)
+    retained_columns = [
+        index for index in range(column_count)
+        if any(index < len(row) and row[index] for row in rows)
+    ]
+    if len(retained_columns) == column_count:
+        return rows
+    return [
+        [row[index] if index < len(row) else "" for index in retained_columns]
+        for row in rows
+    ]
+
+
 def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=None):
     """Inventory every discoverable PDF table, including unclassified tables."""
     inventory = []
@@ -2215,6 +2230,7 @@ def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=Non
             extracted = []
         rows = [[_clean(value) for value in (row or [])] for row in extracted]
         rows = [row for row in rows if row and any(row)]
+        rows = _drop_empty_pdf_table_columns(rows)
         header_index, best_score = None, 0
         for row_index, candidate in enumerate(rows[:6]):
             keys = {_header_key(value) for value in candidate}
@@ -2296,6 +2312,7 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
             for row in extracted
         ]
         normalized = [row for row in normalized if row and any(value for value in row)]
+        normalized = _drop_empty_pdf_table_columns(normalized)
         if len(normalized) < 2:
             continue
 
