@@ -2424,6 +2424,56 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(any(p["proposed_action"] == "insert" for p in plan["proposals"]))
         self.assertFalse(plan["missing_existing"])
 
+    def test_integrated_reconciliation_keeps_missing_extra_reordered_duplicate_and_combined_rows(self):
+        events = normalize_events([
+            {
+                "source_sequence": "1", "quarter": 1, "clock": "12:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 12:00 QB rush for 4 yards",
+            },
+            {
+                "source_sequence": "3", "quarter": 1, "clock": "11:30",
+                "down": 2, "distance": 6,
+                "description": (
+                    "2nd and 6 Q1 11:30 QB pass complete for 8 yards; "
+                    "3rd and 10 Q1 10:50 RB rush for 2 yards"
+                ),
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "down": 3, "distance": 2,
+                "description": "3rd and 2 Q1 11:00 RB rush for 3 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "down": 3, "distance": 2,
+                "description": "3rd and 2 Q1 11:00 RB rush for 3 yards",
+            },
+            {
+                "source_sequence": "4", "quarter": 1, "clock": "10:30",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 10:30 QB pass incomplete",
+            },
+        ])
+        existing = [{
+            "id": 900, "quarter": 4, "game_time": "00:10",
+            "down": 4, "distance": 1, "rpn": "R",
+            "yards_gained": 0, "result_reason": "Existing play absent from source",
+        }]
+        plan = build_reconciliation_plan(events, existing)
+        anomaly_types = {item["anomaly_type"] for item in plan["sequence_anomalies"]}
+        proposal_types = {item["proposed_action"] for item in plan["proposals"]}
+        conflict_types = {item["conflict_type"] for item in plan["proposals"]}
+        self.assertEqual(len(plan["missing_existing"]), 1)
+        self.assertIn("insert", proposal_types)
+        self.assertIn("split", proposal_types)
+        self.assertIn("extra_source_play", conflict_types)
+        self.assertIn("combined_play_suspected", conflict_types)
+        self.assertIn("source_sequence_out_of_order", anomaly_types)
+        self.assertIn("duplicate_source_sequence", anomaly_types)
+        self.assertIn("duplicate_source_play_suspected", anomaly_types)
+        self.assertEqual(len(plan["proposals"]), len(events))
+
     def test_reconciliation_reports_duplicate_and_out_of_order_source_sequences(self):
         events = normalize_events([
             {
