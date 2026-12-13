@@ -319,6 +319,27 @@ class GameSourceReconstructionTests(unittest.TestCase):
             attributions["defensive_team"]["attribution_type"],
         )
 
+    def test_additional_special_teams_and_turnover_roles_are_retained(self):
+        events = [
+            {"source_order": 1, "description": "Fumble forced by Clayton Coppock."},
+            {"source_order": 2, "description": "Fumble recovered by Deuce Bailey."},
+            {"source_order": 3, "description": "Punt blocked by Clayton Coppock."},
+            {"source_order": 4, "description": "Kickoff held by Deuce Bailey."},
+            {"source_order": 5, "description": "Long snap by Clayton Coppock."},
+        ]
+        document = build_game_source_document(
+            [], events, teams=self.teams, participants=self.participants,
+        )
+        roles = {
+            item["source_name"]: set(item["roles"])
+            for item in document["player_identities"]
+        }
+        self.assertIn("forced_fumble_player", roles["Clayton Coppock"])
+        self.assertIn("blocker", roles["Clayton Coppock"])
+        self.assertIn("long_snapper", roles["Clayton Coppock"])
+        self.assertIn("fumble_recovery_player", roles["Deuce Bailey"])
+        self.assertIn("holder", roles["Deuce Bailey"])
+
     def test_optional_source_categories_are_not_required_for_valid_reconstruction(self):
         document = build_game_source_document([{
             "source_sections": [{
