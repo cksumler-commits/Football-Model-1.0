@@ -999,7 +999,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         },
         "team_attribution_coverage_statuses": {
             "source_reported": len(team_attributions),
-            "unresolved": sum(1 for item in team_attributions if item.get("status") == "source_reported"),
+            "resolved": sum(1 for item in team_attributions if item.get("candidate_team_ids")),
+            "unresolved": sum(1 for item in team_attributions if not item.get("candidate_team_ids")),
         },
         "coverage_statuses_not_assessable": [
             "not_present", "not_discovered",
