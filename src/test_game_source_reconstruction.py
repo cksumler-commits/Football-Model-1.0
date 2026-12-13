@@ -338,6 +338,29 @@ class GameSourceReconstructionTests(unittest.TestCase):
             attributions["defensive_team"]["attribution_type"],
         )
 
+    def test_team_attribution_is_extracted_from_source_table_fields(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "source_table_index": 4,
+                "headers": ["Home Team", "Away Team", "Offense", "Defense"],
+                "rows": [{
+                    "source_row_index": 2,
+                    "values": ["UAB", "Florida A&M", "UAB", "Florida A&M"],
+                }],
+            }],
+        }]
+        document = build_game_source_document(records, [], teams=self.teams)
+        attributions = {
+            item["attribution_type"]: item
+            for item in document["team_attributions"]
+        }
+        self.assertEqual(attributions["home_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["away_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["offensive_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["defensive_team"]["candidate_team_ids"], [22])
+        self.assertIn("/row:2/column:0", attributions["home_team"]["evidence_ref"])
+
     def test_additional_special_teams_and_turnover_roles_are_retained(self):
         events = [
             {"source_order": 1, "description": "Fumble forced by Clayton Coppock."},
