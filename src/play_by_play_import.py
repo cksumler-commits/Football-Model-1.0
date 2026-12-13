@@ -8820,6 +8820,24 @@ def create_import_batch(
                     event_payloads[proposal["source_index"]]
                 )
 
+            # Existing batch JSON metadata is the durable audit location for
+            # source-order anomalies; no schema migration is required.
+            cur.execute(
+                """
+                UPDATE play_import_batches
+                SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                    || %s::jsonb
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    json.dumps({
+                        "sequence_anomalies": plan.get("sequence_anomalies") or [],
+                        "sequence_anomaly_count": len(plan.get("sequence_anomalies") or []),
+                    }, ensure_ascii=False),
+                    batch_id, organization_id,
+                ),
+            )
+
             source_ids: dict[int, int] = {}
             auto_player_cache = {}
             for index, (record, event) in enumerate(zip(records, events)):
