@@ -227,6 +227,28 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     teams = list(teams or [])
     participants = list(participants or [])
     drives = list(drives or [])
+    normalized_events = []
+    for event in events or []:
+        if isinstance(event, Mapping):
+            normalized_events.append(dict(event))
+        elif hasattr(event, "to_dict"):
+            item = event.to_dict()
+            item["source_record"] = item.get("raw_payload") or {}
+            normalized_events.append(item)
+        else:
+            normalized_events.append({
+                "source_order": getattr(event, "source_order", None),
+                "description": getattr(event, "description", ""),
+                "event_type": getattr(event, "event_type", None),
+                "quarter": getattr(event, "quarter", None),
+                "clock": getattr(event, "clock", None),
+                "down": getattr(event, "down", None),
+                "distance": getattr(event, "distance", None),
+                "yardline": getattr(event, "yardline", None),
+                "yards_gained": getattr(event, "yards_gained", None),
+                "source_record": getattr(event, "raw_payload", None) or {},
+            })
+    events = normalized_events
 
     sections = []
     facts = []
