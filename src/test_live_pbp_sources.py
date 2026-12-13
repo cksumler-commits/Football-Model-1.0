@@ -70,10 +70,29 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
     def test_florida_am_sidearm_boxscore_hosted_on_famu_site(self):
-        records = self._check_sidearm(
+        # This is a required acceptance source, not an optional sample. Do not
+        # silently skip it when the official site is unreachable from CI.
+        url = (
             "https://famuathletics.com/sports/football/stats/2026/"
             "arkansas-pine-bluff/boxscore/5491"
         )
+        response = requests.get(
+            url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+        )
+        response.raise_for_status()
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 120)
+        extraction_mode = (
+            coverage.get("source_extraction_mode")
+            or coverage.get("extraction_mode")
+            or ""
+        )
+        if extraction_mode == "html_visible_pbp_with_structured_sections":
+            self.assertTrue(coverage.get("page_section_coverage_complete"))
+        self.assertTrue(records[0].get("source_sections"))
         sections = records[0].get("source_sections") or []
         section_types = {section.get("section_type") for section in sections}
         self.assertIn("drive_summary", section_types)
