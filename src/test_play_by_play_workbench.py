@@ -214,14 +214,14 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             self.assertEqual(len(reviewed_records), 3)
             self.assertEqual(reviewed_records[0]["source_note"], "preserve this context")
             self.assertNotIn("preview_review_changes", reviewed_records[0])
-            self.assertEqual(reviewed_records[1]["source_order"], 2)
+            self.assertEqual(reviewed_records[1]["record_kind"], "event")
             self.assertEqual(reviewed_records[1]["distance"], 7)
             self.assertEqual(reviewed_records[1]["down"], 2)
             self.assertEqual(reviewed_records[1]["preview_review_changes"], [
                 {"distance": {"before": 10, "after": 7}},
                 {"down": {"before": None, "after": 2}},
             ])
-            self.assertEqual(reviewed_records[2]["source_order"], 3)
+            self.assertEqual(reviewed_records[2]["record_kind"], "event")
             self.assertEqual(reviewed_records[2]["yards_gained"], 11)
             self.assertEqual(reviewed_records[2]["preview_review_changes"], [
                 {"yards_gained": {"before": 9, "after": 11}},
