@@ -2640,7 +2640,11 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
-            page_text = page.get_text("text") or ""
+            try:
+                page_text = page.get_text("text") or ""
+            except Exception:
+                unreadable_pages.append(page_number)
+                continue
             page_extraction_mode = "pdf_text"
             if not _clean(page_text):
                 try:
@@ -2854,7 +2858,11 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
-            page_text = page.get_text("text") or ""
+            try:
+                page_text = page.get_text("text") or ""
+            except Exception:
+                unreadable_pages.append(page_number)
+                continue
             page_extraction_mode = "pdf_text"
             if not _clean(page_text):
                 try:
