@@ -169,6 +169,33 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertIn("receiver", identity["roles"])
         self.assertEqual(identity["status"], "matched_team_unresolved")
 
+    def test_known_player_mentioned_as_rusher_in_event_is_retained(self):
+        events = [{
+            "source_order": 4,
+            "description": "Deuce Bailey rushes left for 5 yards",
+            "possession_team_name": "UAB",
+        }]
+        document = build_game_source_document(
+            [], events, teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["source_name"], "Deuce Bailey")
+        self.assertEqual(identity["candidate_player_ids"], [101])
+        self.assertIn("ball_carrier", identity["roles"])
+        self.assertEqual(identity["status"], "matched_team_unresolved")
+
+    def test_multiword_role_extraction_handles_real_whitespace(self):
+        events = [{
+            "source_order": 5,
+            "description": "Pass complete to Deuce Bailey for 12 yards.",
+        }]
+        document = build_game_source_document(
+            [], events, teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["source_name"], "Deuce Bailey")
+        self.assertIn("receiver", identity["roles"])
+
     def test_drive_context_is_not_used_as_identity_proof(self):
         records = [{
             "source_sections": [{
