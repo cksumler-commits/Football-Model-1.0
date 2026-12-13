@@ -3564,6 +3564,11 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """,
                     (organization_id, action_id),
                 )
+        # Force a real role transition so the production recalculation runs
+        # against the deliberately conflicting team assignment.
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "fumble_recovery"
+        )
         correct_participant_candidate_role(
             get_connection, organization_id, candidate_id, "interceptor"
         )
