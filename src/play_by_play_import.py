@@ -5968,21 +5968,26 @@ def build_reconciliation_plan(
     seen_sequences = {}
     previous_numeric_sequence = None
     previous_sequence_index = None
+    previous_sequence_quarter = None
     seen_content = {}
     for source_index, event in candidates:
         raw_sequence = _clean(event.source_sequence)
         numeric_sequence = int(raw_sequence) if raw_sequence.isdigit() else None
         if numeric_sequence is not None:
-            if numeric_sequence in seen_sequences:
+            sequence_scope = (event.quarter, numeric_sequence)
+            if sequence_scope in seen_sequences:
                 sequence_anomalies.append({
                     "anomaly_type": "duplicate_source_sequence",
                     "source_index": source_index,
-                    "related_source_index": seen_sequences[numeric_sequence],
+                    "related_source_index": seen_sequences[sequence_scope],
                     "source_sequence": raw_sequence,
                     "status": "review_required",
                 })
             else:
-                seen_sequences[numeric_sequence] = source_index
+                seen_sequences[sequence_scope] = source_index
+            if event.quarter != previous_sequence_quarter:
+                previous_numeric_sequence = None
+                previous_sequence_index = None
             if (
                 previous_numeric_sequence is not None
                 and numeric_sequence < previous_numeric_sequence
@@ -5997,17 +6002,16 @@ def build_reconciliation_plan(
                 })
             previous_numeric_sequence = numeric_sequence
             previous_sequence_index = source_index
+            previous_sequence_quarter = event.quarter
 
+        normalized_description = re.sub(
+            r"[^a-z0-9]+", " ", _clean(event.description).casefold()
+        ).strip()
         content_key = (
-            event.event_type,
-            event.quarter,
-            _clean(event.clock),
-            event.down,
-            event.distance,
-            _clean(event.yardline).casefold(),
-            re.sub(r"[^a-z0-9]+", " ", _clean(event.description).casefold()).strip(),
+            event.event_type, event.quarter, _clean(event.clock), event.down,
+            event.distance, _clean(event.yardline).casefold(), normalized_description,
         )
-        if content_key in seen_content:
+        if normalized_description and content_key in seen_content:
             sequence_anomalies.append({
                 "anomaly_type": "duplicate_source_play_suspected",
                 "source_index": source_index,
@@ -6015,7 +6019,7 @@ def build_reconciliation_plan(
                 "source_sequence": raw_sequence or None,
                 "status": "review_required",
             })
-        else:
+        elif normalized_description:
             seen_content[content_key] = source_index
 
     # Non-play timeline records remain preserved but never become play-log rows.
