@@ -564,6 +564,20 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["selected_player_id"], 505)
         self.assertEqual(identity["status"], "matched")
 
+    def test_initial_and_surname_abbreviation_matches_canonical_player(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player"],
+                "rows": [{"values": ["D. Bailey"]}],
+            }],
+        }]
+        document = build_game_source_document(records, [], teams=self.teams, participants=self.participants)
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["candidate_player_ids"], [101])
+        self.assertEqual(identity["selected_player_id"], 101)
+        self.assertEqual(identity["status"], "matched")
+
     def test_near_spelling_is_not_fuzzy_auto_matched(self):
         records = [{
             "source_sections": [{
