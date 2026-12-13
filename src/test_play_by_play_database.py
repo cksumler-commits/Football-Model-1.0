@@ -3367,7 +3367,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                         action_sequence, action_type,
                         possession_team_before_id, possession_team_after_id
                     )
-                    VALUES (%s, %s, %s, %s, 1, 'fumble_recovery', %s, %s)
+                    VALUES (%s, %s, %s, %s, 1, 'interception', %s, %s)
                     RETURNING id
                     """,
                     (
@@ -3497,6 +3497,42 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(possession_transition[0], home_team_id)
         self.assertEqual(possession_transition[1], away_team_id)
         self.assertEqual(possession_transition[2], "interception")
+
+        # A corrected role alone must not contradict the underlying action.
+        # If the source action says fumble recovery, an interceptor label
+        # cannot manufacture an interception turnover.
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE play_actions
+                    SET action_type = 'fumble_recovery'
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "fumble_recovery"
+        )
+        correct_participant_candidate_role(
+            get_connection, organization_id, candidate_id, "interceptor"
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT possession_team_before_id, possession_team_after_id,
+                           possession_transition_reason
+                    FROM play_actions
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, action_id),
+                )
+                contradictory_transition = cursor.fetchone()
+        self.assertEqual(
+            contradictory_transition,
+            (home_team_id, home_team_id, None),
+        )
         self.assertEqual(manual_role[0], manual_role_id)
         self.assertEqual(manual_role[1], "tackler")
         self.assertEqual(manual_role[2], "manual")
