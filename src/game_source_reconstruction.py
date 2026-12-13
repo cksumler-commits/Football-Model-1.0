@@ -306,9 +306,16 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         ("tackler", r"\btackled[ ]+by[ ]+" + name_capture),
         ("interceptor", r"\bintercepted[ ]+by[ ]+" + name_capture),
         ("sack_player", r"\bsacked[ ]+by[ ]+" + name_capture),
+        ("forced_fumble_player", r"\b(?:forced|caused)[ ]+(?:a[ ]+)?fumble[ ]+by[ ]+" + name_capture),
+        ("fumble_recovery_player", r"\b(?:fumble[ ]+)?recovered[ ]+by[ ]+" + name_capture),
         ("returner", r"\breturned[ ]+by[ ]+" + name_capture),
         ("kicker", r"\b(?:kickoff|field goal|extra point)[ ]+(?:by|from)[ ]+" + name_capture),
         ("punter", r"\bpunt(?:ed)?[ ]+by[ ]+" + name_capture),
+        ("holder", r"\b(?:held|hold)[ ]+by[ ]+" + name_capture),
+        ("long_snapper", r"\b(?:long[ -]?snap|snapped)[ ]+by[ ]+" + name_capture),
+        ("blocker", r"\bblocked[ ]+by[ ]+" + name_capture),
+        ("gunner", r"\b(?:downed|covered)[ ]+by[ ]+" + name_capture),
+        ("ball_carrier", r"\b(?:rush(?:es|ed)?|runs?|ran|carries|carried)[ ]+by[ ]+" + name_capture),
     )
     for event in events or []:
         source = event.get("source_record") or {}
