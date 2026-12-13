@@ -5961,6 +5961,63 @@ def build_reconciliation_plan(
 
     aligned.reverse()
 
+    # Sequence labels and exact-content repeats are audit signals, not grounds
+    # for dropping rows. Keep every source event in the alignment and expose
+    # possible duplicates/reordering for explicit human review.
+    sequence_anomalies = []
+    seen_sequences = {}
+    previous_numeric_sequence = None
+    previous_sequence_index = None
+    seen_content = {}
+    for source_index, event in candidates:
+        raw_sequence = _clean(event.source_sequence)
+        numeric_sequence = int(raw_sequence) if raw_sequence.isdigit() else None
+        if numeric_sequence is not None:
+            if numeric_sequence in seen_sequences:
+                sequence_anomalies.append({
+                    "anomaly_type": "duplicate_source_sequence",
+                    "source_index": source_index,
+                    "related_source_index": seen_sequences[numeric_sequence],
+                    "source_sequence": raw_sequence,
+                    "status": "review_required",
+                })
+            else:
+                seen_sequences[numeric_sequence] = source_index
+            if (
+                previous_numeric_sequence is not None
+                and numeric_sequence < previous_numeric_sequence
+            ):
+                sequence_anomalies.append({
+                    "anomaly_type": "source_sequence_out_of_order",
+                    "source_index": source_index,
+                    "related_source_index": previous_sequence_index,
+                    "source_sequence": raw_sequence,
+                    "previous_source_sequence": str(previous_numeric_sequence),
+                    "status": "review_required",
+                })
+            previous_numeric_sequence = numeric_sequence
+            previous_sequence_index = source_index
+
+        content_key = (
+            event.event_type,
+            event.quarter,
+            _clean(event.clock),
+            event.down,
+            event.distance,
+            _clean(event.yardline).casefold(),
+            re.sub(r"[^a-z0-9]+", " ", _clean(event.description).casefold()).strip(),
+        )
+        if content_key in seen_content:
+            sequence_anomalies.append({
+                "anomaly_type": "duplicate_source_play_suspected",
+                "source_index": source_index,
+                "related_source_index": seen_content[content_key],
+                "source_sequence": raw_sequence or None,
+                "status": "review_required",
+            })
+        else:
+            seen_content[content_key] = source_index
+
     # Non-play timeline records remain preserved but never become play-log rows.
     timeline = []
     for index, event in enumerate(events):
@@ -5993,6 +6050,7 @@ def build_reconciliation_plan(
     return {
         "proposals": sorted(aligned + timeline, key=lambda item: item["source_index"]),
         "missing_existing": missing_existing,
+        "sequence_anomalies": sequence_anomalies,
     }
 
 
