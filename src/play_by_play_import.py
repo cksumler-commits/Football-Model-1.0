@@ -1521,7 +1521,14 @@ def _finalize_website_table_inventory(table_inventory, records, source_sections)
         structurally_recognized = bool(table.get("header_detected"))
         classified = section_type != "unknown"
         extracted_record_count = records_by_table.get(table_index, 0)
-        extracted_section_count = len(sections_by_table.get(table_index, []))
+        matching_sections = sections_by_table.get(table_index, [])
+        extracted_section_count = len(matching_sections)
+        extracted_section_row_count = sum(
+            len(section.get("rows") or []) for section in matching_sections
+        )
+        extracted_row_count = max(
+            extracted_record_count, extracted_section_row_count
+        )
 
         if not classified:
             extraction_status = "not_structured_extracted"
@@ -1545,6 +1552,7 @@ def _finalize_website_table_inventory(table_inventory, records, source_sections)
         table["extraction_status"] = extraction_status
         table["extracted_record_count"] = extracted_record_count
         table["extracted_section_count"] = extracted_section_count
+        table["extracted_row_count"] = extracted_row_count
         # Table rows are captured as source evidence here; canonical event and
         # field interpretation is a later stage and must not be implied.
         table["interpretation_status"] = "not_evaluated"
@@ -1565,7 +1573,7 @@ def _finalize_website_table_inventory(table_inventory, records, source_sections)
         ),
         "tables_with_extracted_rows": sum(
             1 for item in inventory
-            if item.get("extracted_record_count", 0) or item.get("extracted_section_count", 0)
+            if item.get("extracted_row_count", 0)
         ),
         "tables_unclassified": sum(
             1 for item in inventory if item.get("classification_status") == "unclassified"
@@ -3488,8 +3496,7 @@ def _aggregate_website_source_coverage(
                 for method in ("html_table", "embedded_json", "visible_text", "other")
             },
             "table_coverage": next(
-                (dict(item.get("table_coverage") or {}) for item in captures
-                 if item.get("table_coverage")),
+                dict(best.get("table_coverage") or {}),
                 {},
             ),
             "non_play_sections_extracted": max(
