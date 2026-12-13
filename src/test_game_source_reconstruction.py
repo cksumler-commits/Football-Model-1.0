@@ -363,11 +363,10 @@ class GameSourceReconstructionTests(unittest.TestCase):
         records = [{
             "source_sections": [{
                 "section_type": "player_statistics",
-                "headers": ["Passer", "Receiver", "Tackler", "Team"],
+                "headers": ["Passer", "Receiver", "Tackler"],
                 "rows": [{
                     "values": [
-                        "Deuce Bailey", "Clayton Coppock",
-                        "Deuce Bailey", "UAB",
+                        "Deuce Bailey", "Clayton Coppock", "Deuce Bailey",
                     ],
                 }],
             }],
