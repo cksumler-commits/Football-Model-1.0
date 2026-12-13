@@ -15,6 +15,7 @@ on:
       - feature/source-archive-retention
       - feature/multi-provider-website-pbp
       - feature/pbp-workbench-ui
+      - feature/pbp-source-reconstruction-intelligence
       - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
