@@ -2744,16 +2744,24 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     finally:
         document.close()
 
+    if not records:
+        if unreadable_pages:
+            pages = ", ".join(str(page) for page in unreadable_pages)
+            raise ValueError(
+                "The PDF did not contain any readable pages. Pages without "
+                f"extractable text: {pages}. Install Tesseract OCR and "
+                "pytesseract/Pillow, or provide a text-based PDF."
+            )
+        raise ValueError("The PDF did not contain any readable pages.")
+    partial_extraction = bool(unreadable_pages)
+    extraction_warnings = []
     if unreadable_pages:
         pages = ", ".join(str(page) for page in unreadable_pages)
-        raise ValueError(
-            "The PDF contains pages with no extractable text (pages "
-            f"{pages}). These pages appear scanned or image-only. Install "
-            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
-            "the importer stopped rather than silently skipping source pages."
+        extraction_warnings.append(
+            "Some PDF pages could not be extracted and remain explicitly unresolved: "
+            f"{pages}. Install Tesseract OCR and pytesseract/Pillow or provide a "
+            "text-based PDF to attempt recovery."
         )
-    if not records:
-        raise ValueError("The PDF did not contain any readable pages.")
 
     full_document_text = "\n\n".join(
         f"--- Page {page_number} ---\n{page_text}"
@@ -2793,6 +2801,8 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "pages_without_play_rows": pages_without_records,
         "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
+        "partial_extraction": partial_extraction,
+        "extraction_warnings": extraction_warnings,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
         "tables_discovered": len(pdf_table_inventory),
@@ -2945,16 +2955,24 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     finally:
         document.close()
 
+    if not records:
+        if unreadable_pages:
+            pages = ", ".join(str(page) for page in unreadable_pages)
+            raise ValueError(
+                "The PDF did not contain any readable pages. Pages without "
+                f"extractable text: {pages}. Install Tesseract OCR and "
+                "pytesseract/Pillow, or provide a text-based PDF."
+            )
+        raise ValueError("The PDF did not contain any readable pages.")
+    partial_extraction = bool(unreadable_pages)
+    extraction_warnings = []
     if unreadable_pages:
         pages = ", ".join(str(page) for page in unreadable_pages)
-        raise ValueError(
-            "The PDF contains pages with no extractable text (pages "
-            f"{pages}). These pages appear scanned or image-only. Install "
-            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
-            "the importer stopped rather than silently skipping source pages."
+        extraction_warnings.append(
+            "Some PDF pages could not be extracted and remain explicitly unresolved: "
+            f"{pages}. Install Tesseract OCR and pytesseract/Pillow or provide a "
+            "text-based PDF to attempt recovery."
         )
-    if not records:
-        raise ValueError("The PDF did not contain any readable pages.")
 
     full_document_text = "\n\n".join(
         f"--- Page {page_number} ---\n{page_text}"
@@ -2994,6 +3012,8 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         "pages_without_play_rows": pages_without_records,
         "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
+        "partial_extraction": partial_extraction,
+        "extraction_warnings": extraction_warnings,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
     }
