@@ -8278,6 +8278,7 @@ def map_source_stat_observations(
                     """,
                     tuple(update_params),
                 )
+                mapped_count = cur.rowcount
                 _append_batch_review_event(
                     cur, organization_id, batch_id,
                     "source_stat_mapping", observations[0][0], "mapping_applied",
@@ -8295,11 +8296,11 @@ def map_source_stat_observations(
                         "stat_code": stat.code,
                         "stat_definition_id": definition_id,
                         "mapped_observation_ids": [row[0] for row in observations],
-                        "mapped_count": cur.rowcount,
+                        "mapped_count": mapped_count,
                     },
                 )
                 return {
-                    "mapped_count": cur.rowcount,
+                    "mapped_count": mapped_count,
                     "stat_code": stat.code,
                     "stat_label": stat.label,
                     "observation_ids": [row[0] for row in observations],
