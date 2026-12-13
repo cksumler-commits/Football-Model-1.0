@@ -81,7 +81,7 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
     """Return name candidates, narrowed only by corroborating jersey/team evidence."""
     key = _norm(name)
     if not key:
-        return [], []
+        return [], [], False
     matches = []
     for participant in participants:
         full = _norm(participant.get("full_name") or " ".join(filter(None, (
@@ -263,6 +263,37 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "team_matches": [], "jersey_number": None,
                     "source_role": role,
                     "evidence_ref": f"event:{event.get('source_order')}/text:{match.start()}-{match.end()}",
+                })
+
+    # When the source description names a known game participant, retain that
+    # evidence even if the provider does not expose structured actor columns.
+    # This is a name mention, not a team attribution: possession is deliberately
+    # not copied onto the player identity.
+    for event in events or []:
+        source = event.get("source_record") or {}
+        description = str(event.get("description") or source.get("description") or "")
+        for participant in participants:
+            participant_name = participant.get("full_name") or " ".join(filter(None, (
+                participant.get("first_name"), participant.get("last_name")
+            )))
+            if not participant_name:
+                continue
+            pattern = r"(?<![A-Za-z])" + re.escape(str(participant_name)) + r"(?![A-Za-z])"
+            for match in re.finditer(pattern, description, re.I):
+                nearby = description[match.end():match.end() + 55].casefold()
+                before = description[max(0, match.start() - 35):match.start()].casefold()
+                role = "mentioned_actor"
+                if re.match(r"\\s*(?:rush(?:es|ed)?|run(?:s|ning)?|carr(?:y|ies|ied))\\b", nearby):
+                    role = "ball_carrier"
+                elif re.search(r"\\b(?:pass(?:es|ed)?|throws?)\\s*$", before):
+                    role = "passer"
+                elif re.search(r"\\b(?:tackled|stopped|brought down)\\s+by\\s*$", before):
+                    role = "tackler"
+                player_mentions.append({
+                    "name": str(participant_name), "team_source_value": None,
+                    "team_matches": [], "jersey_number": None,
+                    "source_role": role,
+                    "evidence_ref": f"event:{event.get('source_order')}/known-player:{match.start()}-{match.end()}",
                 })
 
     # Explicit player fields on events are stronger than names inferred from prose.
