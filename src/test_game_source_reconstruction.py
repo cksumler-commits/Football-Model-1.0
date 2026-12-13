@@ -633,10 +633,12 @@ class GameSourceReconstructionTests(unittest.TestCase):
             }],
         }]
         document = build_game_source_document(records, [], teams=self.teams, participants=participants)
-        identity = document["player_identities"][0]
-        self.assertEqual(identity["candidate_player_ids"], [505])
-        self.assertEqual(identity["selected_player_id"], 505)
-        self.assertEqual(identity["status"], "matched")
+        identities = {item["source_name"]: item for item in document["player_identities"]}
+        self.assertEqual(identities["Michael Smith"]["candidate_player_ids"], [505])
+        self.assertEqual(identities["Michael Smith"]["confidence_basis"], "exact_name_only")
+        self.assertEqual(identities["Mike Smith"]["candidate_player_ids"], [505])
+        self.assertEqual(identities["Mike Smith"]["confidence_basis"], "preferred_name_only")
+        self.assertEqual(identities["Mike Smith"]["status"], "matched")
 
     def test_initial_and_surname_abbreviation_matches_canonical_player(self):
         records = [{
@@ -651,6 +653,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["candidate_player_ids"], [101])
         self.assertEqual(identity["selected_player_id"], 101)
         self.assertEqual(identity["status"], "matched")
+        self.assertEqual(identity["confidence_basis"], "initial_abbreviation_only")
+        self.assertLess(identity["confidence"], 0.88)
 
     def test_near_spelling_is_not_fuzzy_auto_matched(self):
         records = [{
