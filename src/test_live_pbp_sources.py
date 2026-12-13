@@ -109,6 +109,67 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394"
         )
 
+    def test_boise_state_group_of_six_sidearm_pbp_and_return_touchdown(self):
+        url = (
+            "https://broncosports.com/sports/football/stats/2026/"
+            "memphis/boxscore/21270"
+        )
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("punt return", descriptions)
+        self.assertTrue(records[0].get("source_sections"))
+
+    def test_montana_state_fcs_sidearm_pbp_and_drive_chart(self):
+        self._check_sidearm(
+            "https://msubobcats.com/sports/football/stats/2026/"
+            "montana/boxscore/6242"
+        )
+
+    def test_unc_pembroke_division_two_drive_chart_and_special_teams(self):
+        url = (
+            "https://uncpbraves.com/sports/football/stats/2026/"
+            "-1-ferris-state/boxscore/16113"
+        )
+        try:
+            response = requests.get(
+                url, timeout=25, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live source unavailable from this runner: {error}")
+
+        records = parse_website_html(response.text, source_url=url)
+        self.assertTrue(records, f"No records extracted from {url}")
+        coverage = records[0].get("source_coverage") or {}
+        self.assertGreaterEqual(coverage.get("pbp_rows_extracted", 0), 10)
+        section_types = {
+            section.get("section_type")
+            for section in records[0].get("source_sections") or []
+        }
+        self.assertIn("drive_summary", section_types)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        self.assertIn("punt", descriptions)
+        self.assertIn("kickoff", descriptions)
+        self.assertIn("turnover on downs", descriptions)
+
     def test_clemson_wmt_gamebook_pdf(self):
         url = "https://data.clemsontigers.com/pdf/football/2026-27/BoxScores/CU261003.pdf"
         try:
