@@ -223,6 +223,19 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["drive_context"][0]["possession_team_name"], "UAB")
 
 
+    def test_adapter_metadata_is_not_misclassified_as_game_facts(self):
+        document = build_game_source_document([{
+            "source_page": 3,
+            "source_sequence": "17",
+            "source_extraction_mode": "pdf_text",
+            "source_provider_family": "example_provider",
+            "source_document_page_count": 8,
+            "source_coverage": {"page_count": 8},
+            "opponent": "UAB",
+        }], [])
+        labels = {fact["source_label"] for fact in document["facts"]}
+        self.assertEqual(labels, {"opponent"})
+
     def test_source_field_confidence_extraction_mapping_and_review_are_separate(self):
         document = build_game_source_document([{
             "source_sections": [{
