@@ -232,6 +232,12 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         "source_label": label, "source_value": value,
                         "source_column_index": column_index,
                         "evidence_ref": field_ref,
+                        "confidence": 1.0,
+                        "confidence_basis": "verbatim_source_value",
+                        "extraction_status": "extracted",
+                        "interpretation_status": "not_interpreted",
+                        "mapping_status": "not_evaluated",
+                        "review_status": "not_reviewed",
                     })
                     facts.append({
                         "evidence_ref": field_ref,
