@@ -8011,6 +8011,55 @@ def _persist_source_stat_observations(
 
 
 
+def _append_batch_review_event(
+    cur,
+    organization_id: int,
+    batch_id: int,
+    item_type: str,
+    item_id: int,
+    action: str,
+    reviewer_user_id: int | None,
+    before_payload: Mapping[str, Any] | None = None,
+    after_payload: Mapping[str, Any] | None = None,
+):
+    """Append a review event to the existing import-batch metadata archive."""
+    cur.execute(
+        """
+        UPDATE play_import_batches
+        SET source_metadata = jsonb_set(
+            COALESCE(source_metadata, '{}'::jsonb),
+            '{review_history}',
+            (
+                CASE
+                    WHEN jsonb_typeof(COALESCE(source_metadata->'review_history', '[]'::jsonb)) = 'array'
+                    THEN COALESCE(source_metadata->'review_history', '[]'::jsonb)
+                    ELSE '[]'::jsonb
+                END
+                || jsonb_build_array(jsonb_build_object(
+                    'item_type', %s,
+                    'item_id', %s,
+                    'action', %s,
+                    'reviewer_user_id', %s,
+                    'reviewed_at', CURRENT_TIMESTAMP,
+                    'before_payload', %s::jsonb,
+                    'after_payload', %s::jsonb
+                ))
+            ),
+            TRUE
+        )
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            item_type, item_id, action, reviewer_user_id,
+            json.dumps(before_payload or {}, default=str),
+            json.dumps(after_payload or {}, default=str),
+            batch_id, organization_id,
+        ),
+    )
+    if cur.rowcount != 1:
+        raise ValueError("The import batch could not retain review history.")
+
+
 def map_source_stat_observations(
     connection_factory, organization_id, batch_id, source_stat_label,
     stat_scope, stat_group, stat_code, header_signature,
@@ -8199,61 +8248,32 @@ def map_source_stat_observations(
                     """,
                     tuple(update_params),
                 )
+                _append_batch_review_event(
+                    cur, organization_id, batch_id,
+                    "source_stat_mapping", observations[0][0], "mapping_applied",
+                    reviewer_user_id,
+                    {
+                        "source_stat_label": label,
+                        "stat_scope": scope,
+                        "stat_group": group,
+                        "header_signature": header_signature,
+                        "source_table_index": source_table_index,
+                        "previous_mapping_statuses": [row[4] for row in observations],
+                        "previous_stat_codes": [row[2] for row in observations],
+                    },
+                    {
+                        "stat_code": stat.code,
+                        "stat_definition_id": definition_id,
+                        "mapped_observation_ids": [row[0] for row in observations],
+                        "mapped_count": cur.rowcount,
+                    },
+                )
                 return {
                     "mapped_count": cur.rowcount,
                     "stat_code": stat.code,
                     "stat_label": stat.label,
                     "observation_ids": [row[0] for row in observations],
                 }
-
-
-def _append_batch_review_event(
-    cur,
-    organization_id: int,
-    batch_id: int,
-    item_type: str,
-    item_id: int,
-    action: str,
-    reviewer_user_id: int | None,
-    before_payload: Mapping[str, Any] | None = None,
-    after_payload: Mapping[str, Any] | None = None,
-):
-    """Append a review event to the existing import-batch metadata archive."""
-    cur.execute(
-        """
-        UPDATE play_import_batches
-        SET source_metadata = jsonb_set(
-            COALESCE(source_metadata, '{}'::jsonb),
-            '{review_history}',
-            (
-                CASE
-                    WHEN jsonb_typeof(COALESCE(source_metadata->'review_history', '[]'::jsonb)) = 'array'
-                    THEN COALESCE(source_metadata->'review_history', '[]'::jsonb)
-                    ELSE '[]'::jsonb
-                END
-                || jsonb_build_array(jsonb_build_object(
-                    'item_type', %s,
-                    'item_id', %s,
-                    'action', %s,
-                    'reviewer_user_id', %s,
-                    'reviewed_at', CURRENT_TIMESTAMP,
-                    'before_payload', %s::jsonb,
-                    'after_payload', %s::jsonb
-                ))
-            ),
-            TRUE
-        )
-        WHERE id = %s AND organization_id = %s
-        """,
-        (
-            item_type, item_id, action, reviewer_user_id,
-            json.dumps(before_payload or {}, default=str),
-            json.dumps(after_payload or {}, default=str),
-            batch_id, organization_id,
-        ),
-    )
-    if cur.rowcount != 1:
-        raise ValueError("The import batch could not retain review history.")
 
 
 def apply_source_stat_observation_decision(
