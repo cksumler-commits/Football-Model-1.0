@@ -281,6 +281,28 @@ class GameSourceReconstructionTests(unittest.TestCase):
             [0, 1],
         )
 
+    def test_identical_sections_on_distinct_pages_are_not_deduplicated(self):
+        records = [{
+            "source_sections": [
+                {
+                    "section_type": "team_statistics",
+                    "source_page": 2,
+                    "headers": ["First Downs"],
+                    "rows": [{"values": ["10"]}],
+                },
+                {
+                    "section_type": "team_statistics",
+                    "source_page": 3,
+                    "headers": ["First Downs"],
+                    "rows": [{"values": ["12"]}],
+                },
+            ],
+        }]
+        document = build_game_source_document(records, [])
+        self.assertEqual(len(document["sections"]), 2)
+        self.assertEqual([item["source_page"] for item in document["sections"]], [2, 3])
+        self.assertEqual([item["source_value"] for item in document["facts"]], ["10", "12"])
+
     def test_empty_source_cells_preserve_original_column_positions(self):
         document = build_game_source_document([{
             "source_sections": [{
