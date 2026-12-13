@@ -2381,6 +2381,9 @@ class PlayByPlayImportDialog(QDialog):
                         "source_html", "source_static_html", "source_rendered_html",
                     }
                 },
+                "reconstructed_game_intelligence": (
+                    batch_source_metadata.get("game_source_document") or {}
+                ),
                 "reconciliation_review_history": [
                     item for item in batch_source_metadata.get("reconciliation_review_history", [])
                     if item.get("reconciliation_id") == selected[0]
