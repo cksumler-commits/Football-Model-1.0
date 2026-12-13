@@ -196,6 +196,20 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     })
             sections.append(section_entry)
 
+    # Shared football-language actions provide source-linked actor mentions.
+    # They are identity candidates, not automatic proof of team or role.
+    for event in events or []:
+        for action in event.get("action_sequence") or []:
+            name = action.get("source_player_name") or action.get("participant_reference")
+            if name:
+                player_mentions.append({
+                    "name": str(name), "team_source_value": event.get("possession_team_name"),
+                    "team_matches": _team_candidates(event.get("possession_team_name"), teams),
+                    "jersey_number": None,
+                    "source_role": action.get("participant_role") or "action_actor",
+                    "evidence_ref": f"event:{event.get('source_order')}/action",
+                })
+
     # Explicit player fields on events are stronger than names inferred from prose.
     for event in events or []:
         source = event.get("source_record") or {}
