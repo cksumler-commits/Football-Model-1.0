@@ -8434,20 +8434,18 @@ def resolve_source_stat_observation_identity(
 
 
 def normalize_import_event_records(records: list[Mapping[str, Any]]) -> list[NormalizedPbpEvent]:
-    """Normalize play/timeline records while retaining source-only context separately.
+    """Normalize every source record while preserving one-to-one source indexes.
 
-    Source-page context (box-score tables, drive charts, etc.) remains in the
-    original records for provenance and stat review, but must not become an
-    UNKNOWN play in the reconciliation plan. Source order keeps its original
-    position so gaps caused by context records remain traceable.
+    Source-page/statistics context receives an UNKNOWN envelope so source
+    records, normalized events, participant candidates, and reconciliation
+    indexes remain aligned. Callers must pass the original non-play record
+    indexes to build_reconciliation_plan; those records are never proposed as
+    canonical play-log rows.
     """
-    events = []
-    for source_order, record in enumerate(records, start=1):
-        record_kind = str(record.get("record_kind") or "").strip().casefold()
-        if record_kind == "source_page_context":
-            continue
-        events.append(normalize_event(record, source_order=source_order))
-    return events
+    return [
+        normalize_event(record, source_order=source_order)
+        for source_order, record in enumerate(records, start=1)
+    ]
 
 def create_import_batch(
     connection_factory,
