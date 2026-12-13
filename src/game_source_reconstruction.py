@@ -145,11 +145,16 @@ def _team_candidates(value, teams):
 
 def _player_name_keys(participant):
     """Return explicit roster-name variants without fuzzy-merging identities."""
+    first = participant.get("first_name")
+    middle = participant.get("middle_name")
+    last = participant.get("last_name")
+    suffix = participant.get("suffix")
     names = [
         participant.get("full_name"),
-        " ".join(filter(None, (
-            participant.get("first_name"), participant.get("last_name")
-        ))),
+        " ".join(filter(None, (first, last))),
+        " ".join(filter(None, (first, middle, last))),
+        " ".join(filter(None, (first, last, suffix))),
+        " ".join(filter(None, (first, middle, last, suffix))),
         participant.get("preferred_name"),
         participant.get("display_name"),
     ]
