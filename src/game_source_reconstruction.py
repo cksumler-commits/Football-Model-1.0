@@ -96,6 +96,7 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
             matches.append(participant)
 
     original = list(matches)
+    context_conflict = False
     jersey = str(jersey_number).strip().lstrip("#") if jersey_number not in (None, "") else ""
     if jersey:
         by_number = [
@@ -104,13 +105,17 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
         ]
         if by_number:
             matches = by_number
+        elif matches:
+            context_conflict = True
 
     source_team_ids = {team.get("id") for team in (team_matches or []) if team.get("id") is not None}
     if source_team_ids:
         by_team = [player for player in matches if player.get("team_id") in source_team_ids]
         if by_team:
             matches = by_team
-    return matches, original
+        elif matches:
+            context_conflict = True
+    return ([] if context_conflict else matches), original, context_conflict
 
 
 def build_game_source_document(records, events, *, teams=None, participants=None, drives=None,
@@ -288,7 +293,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
             "status": "unmatched",
         })
-        matched, original_matches = _match_player(
+        matched, original_matches, context_conflict = _match_player(
             name, participants, mention.get("team_matches"),
             mention.get("jersey_number"),
         )
@@ -328,13 +333,15 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         elif player_count > 1 or team_count > 1:
             item["status"] = "ambiguous"
             item["confidence"] = 0.35
-        elif original_matches and not matched:
+        elif original_matches and context_conflict:
             item["status"] = "identity_context_conflict"
-            item["candidate_player_ids"] = [
-                player.get("player_id", player.get("id"))
-                for player in original_matches
-                if player.get("player_id", player.get("id")) is not None
-            ]
+            for player in original_matches:
+                pid = player.get("player_id", player.get("id"))
+                if pid is not None and pid not in item["candidate_player_ids"]:
+                    item["candidate_player_ids"].append(pid)
+                pname = player.get("full_name") or name
+                if pname not in item["candidate_names"]:
+                    item["candidate_names"].append(pname)
             item["confidence"] = 0.20
         elif team_count == 1:
             item["status"] = "team_identified_player_unmatched"
