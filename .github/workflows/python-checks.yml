@@ -819,11 +819,6 @@ jobs:
           python -m unittest test_play_by_play_workbench
           python -m unittest test_game_source_reconstruction
 
-      - name: Test live NCAA play-by-play website and PDF matrix
-        env:
-          PYTHONPATH: src
-          FOOTBALL_MODEL_LIVE_PBP_TESTS: "1"
-        run: python -m unittest test_live_pbp_sources
 
       - name: Test Play Log automatic calculations
         env:
@@ -924,3 +919,29 @@ jobs:
 
           print("Intelligence schema, PBP vocabulary, and migration history passed")
           PY
+
+  # Run internet-dependent PBP acceptance checks independently of the full
+  # desktop/unit-test job. This prevents an unrelated regression from skipping
+  # the live source suite during a manual acceptance run.
+  live-pbp-source-checks:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install PBP source parser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests beautifulsoup4 PyMuPDF
+
+      - name: Test live NCAA play-by-play website and PDF matrix
+        env:
+          PYTHONPATH: src
+          FOOTBALL_MODEL_LIVE_PBP_TESTS: "1"
+        run: python -m unittest -v test_live_pbp_sources
