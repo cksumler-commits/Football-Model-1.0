@@ -26,8 +26,11 @@ _TEAM_ATTRIBUTION_FIELDS = {
     "away_team": "away_team",
     "possession_team": "possession_team",
     "possession_team_name": "possession_team",
+    "possession": "possession_team",
+    "offense": "offensive_team",
     "offense_team": "offensive_team",
     "offensive_team": "offensive_team",
+    "defense": "defensive_team",
     "defense_team": "defensive_team",
     "defensive_team": "defensive_team",
     "credited_team": "credited_team",
@@ -591,6 +594,40 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     ),
                     "confidence": 1.0,
                     "confidence_basis": "explicit_source_field",
+                    "extraction_status": "extracted",
+                    "interpretation_status": "not_interpreted",
+                    "mapping_status": "not_evaluated",
+                    "review_status": "not_reviewed",
+                })
+
+    # Team labels found in source tables are equally explicit evidence; keep
+    # their table/row/field locators rather than collapsing them into prose.
+    for section in sections:
+        for row in section.get("rows") or []:
+            for field in row.get("values") or []:
+                normalized_label = _key(field.get("source_label"))
+                attribution_type = _TEAM_ATTRIBUTION_FIELDS.get(normalized_label)
+                value = field.get("source_value")
+                if not attribution_type or value in (None, ""):
+                    continue
+                evidence_ref = field.get("evidence_ref")
+                dedupe_key = ("section", evidence_ref, attribution_type, str(value))
+                if dedupe_key in seen_attributions:
+                    continue
+                seen_attributions.add(dedupe_key)
+                candidates = _team_candidates(value, teams)
+                team_attributions.append({
+                    "attribution_type": attribution_type,
+                    "source_label": field.get("source_label"),
+                    "source_value": value,
+                    "candidate_team_ids": [
+                        team.get("id") for team in candidates if team.get("id") is not None
+                    ],
+                    "candidate_teams": [team.get("name") for team in candidates if team.get("name")],
+                    "status": "source_reported" if not candidates else "source_reported_team_candidate",
+                    "evidence_ref": evidence_ref,
+                    "confidence": 1.0,
+                    "confidence_basis": "explicit_source_table_field",
                     "extraction_status": "extracted",
                     "interpretation_status": "not_interpreted",
                     "mapping_status": "not_evaluated",
