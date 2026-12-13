@@ -111,9 +111,11 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "source_sections", "source_table_inventory", "source_coverage",
             "source_rendered_html", "source_document_text", "document_text",
             "source_text", "raw_html", "html", "url", "source_url",
-            "source_record", "proposed_events", "description", "text",
+            "source_record", "proposed_events", "description", "text", "record_kind",
         }
         for label, value in record.items():
+            if record.get("record_kind") == "event":
+                break
             if label in excluded_root_fields or value in (None, ""):
                 continue
             if isinstance(value, (dict, list, tuple, bytes)):
