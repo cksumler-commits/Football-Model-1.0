@@ -439,6 +439,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
     def test_quarter_headings_propagate_to_records_with_source_line_locations(self):
         records = [
+            {"description": "Unlocated page context"},
             {"source_line_start": 2, "description": "First-quarter rush"},
             {"source_line_start": 4, "description": "Second-quarter pass"},
             {"source_line_start": 6, "description": "Preserve explicit quarter", "quarter": 4},
@@ -452,9 +453,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "1st and 10 at A38 | Team A rush for 3 yards",
         ]
         _attach_drive_context_to_records(records, raw_lines)
-        self.assertEqual(records[0]["quarter"], "1")
-        self.assertEqual(records[1]["quarter"], "2")
-        self.assertEqual(records[2]["quarter"], 4)
+        self.assertNotIn("quarter", records[0])
+        self.assertEqual(records[1]["quarter"], "1")
+        self.assertEqual(records[2]["quarter"], "2")
+        self.assertEqual(records[3]["quarter"], 4)
 
     def test_clipboard_drive_chart_merges_multilevel_headers(self):
         source = (
