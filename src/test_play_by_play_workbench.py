@@ -78,6 +78,16 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "down": 2,
             "distance": 7,
             "yards_gained": 12,
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "stat_group": "rushing",
+                "headers": ["Player", "ATT", "YDS"],
+                "rows": [
+                    {"source_row_index": 1, "values": ["Bailey, Deuce", "5", "22"]},
+                    {"source_row_index": 2, "values": ["Coppock, Clayton", "2", "8"]},
+                    {"source_row_index": 3, "values": ["Unknown Player", "1", "3"]},
+                ],
+            }],
         }
         self.widget._load_preview("clipboard", "sample source", [source_record])
 
@@ -95,6 +105,21 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "Clayton Coppock",
         )
         self.assertEqual(self.widget.game_team_labels, ["Team A", "TMA", "A", "Team B", "TMB", "B"])
+        identity_headers = [
+            self.widget.participants_table.horizontalHeaderItem(index).text()
+            for index in range(self.widget.participants_table.columnCount())
+        ]
+        status_column = identity_headers.index("Identity status")
+        self.assertIn("Matched · Deuce Bailey · #7", self.widget.participants_table.item(0, status_column).text())
+        self.assertIn("Matched · Clayton Coppock · #21", self.widget.participants_table.item(1, status_column).text())
+        self.assertEqual(
+            self.widget.participants_table.item(2, status_column).text(),
+            "Unmatched · roster review required",
+        )
+        self.assertEqual(
+            self.widget.participants_table.item(0, 0).data(256)["matched_game_player_id"],
+            101,
+        )
 
     def test_host_handoff_stages_only_after_explicit_import_click(self):
         class FakeCursor:
