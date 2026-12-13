@@ -731,8 +731,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         try:
             self.widget.source_type.setCurrentIndex(1)
             self.widget.clipboard_input.setPlainText(original_text)
-            self.assertTrue(self.widget.clipboard_input.isVisible())
-            self.assertFalse(self.widget.source_input.isVisible())
+            self.assertFalse(self.widget.clipboard_input.isHidden())
+            self.assertTrue(self.widget.source_input.isHidden())
             self.widget._extract()
             deadline = time.monotonic() + 5
             while self.widget._extract_thread is not None and time.monotonic() < deadline:
