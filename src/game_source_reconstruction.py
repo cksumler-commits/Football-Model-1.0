@@ -459,7 +459,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     # Retain cells from PDF columns that had no detected
                     # header. They are excluded from canonical column mapping,
                     # but remain visible as unresolved source evidence.
-                    "unmapped_cells": list(row.get("source_unmapped_cells") or []),
+                    "unmapped_cells": list(raw_row.get("source_unmapped_cells") or []) if isinstance(raw_row, dict) else [],
                 })
 
                 # A generic "Name" column is only a player field inside a
