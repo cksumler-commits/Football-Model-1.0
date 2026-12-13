@@ -306,7 +306,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         ("tackler", r"\btackled[ ]+by[ ]+" + name_capture),
         ("interceptor", r"\bintercepted[ ]+by[ ]+" + name_capture),
         ("sack_player", r"\bsacked[ ]+by[ ]+" + name_capture),
-        ("forced_fumble_player", r"\b(?:forced|caused)[ ]+(?:a[ ]+)?fumble[ ]+by[ ]+" + name_capture),
+        ("forced_fumble_player", r"\b(?:(?:forced|caused)[ ]+(?:a[ ]+)?fumble|fumble[ ]+forced)[ ]+by[ ]+" + name_capture),
         ("fumble_recovery_player", r"\b(?:fumble[ ]+)?recovered[ ]+by[ ]+" + name_capture),
         ("returner", r"\breturned[ ]+by[ ]+" + name_capture),
         ("kicker", r"\b(?:kickoff|field goal|extra point)[ ]+(?:by|from)[ ]+" + name_capture),
