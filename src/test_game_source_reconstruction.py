@@ -443,10 +443,10 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(statuses[9], "unsupported")
         self.assertEqual(statuses[10], "discovered_not_extracted")
         self.assertEqual(statuses[11], "extracted_not_interpreted")
-        counts = document["coverage"]["coverage_statuses"]
+        counts = document["coverage"]["table_coverage_statuses"]
         self.assertEqual(counts["unsupported"], 1)
         self.assertEqual(counts["discovered_not_extracted"], 1)
-        self.assertGreaterEqual(counts["extracted_not_interpreted"], 1)
+        self.assertEqual(counts["extracted_not_interpreted"], 1)
         self.assertIn("not_present", document["coverage"]["coverage_statuses_not_assessable"])
         self.assertIn("not_discovered", document["coverage"]["coverage_statuses_not_assessable"])
 
@@ -501,7 +501,7 @@ class GameSourceReconstructionTests(unittest.TestCase):
         }]
         coverage = build_game_source_document(records, [], source_kind="pdf")["coverage"]
         self.assertEqual(coverage["unavailable_pages"], ["2"])
-        self.assertEqual(coverage["coverage_statuses"]["unavailable"], 1)
+        self.assertEqual(coverage["page_coverage_statuses"]["unavailable"], 1)
         self.assertEqual(coverage["discovered_page_count"], 3)
         self.assertEqual(coverage["extraction_warning_count"], 2)
 
