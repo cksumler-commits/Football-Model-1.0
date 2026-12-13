@@ -112,6 +112,11 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
                     "line": record.get("source_line_start"),
                     "quarter": record.get("quarter"),
                     "description": str(record.get("description") or "")[:120],
+                    "table_index": record.get("source_table_index"),
+                    "table_heading": record.get("source_table_heading"),
+                    "table_caption": record.get("source_table_caption"),
+                    "table_id": record.get("source_table_id"),
+                    "table_classes": record.get("source_table_classes"),
                 }
                 for record in records[:12]
             ]
