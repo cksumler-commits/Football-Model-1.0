@@ -497,5 +497,47 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(document["coverage"]["unclassified_table_count"], 0)
 
 
+    def test_conflicting_player_mention_cannot_be_overridden_by_later_clean_mention(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Player", "Team", "No."],
+                "rows": [
+                    {"values": ["Deuce Bailey", "Florida A&M", "99"]},
+                    {"values": ["Deuce Bailey", "UAB", "7"]},
+                ],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["status"], "identity_context_conflict")
+        self.assertIsNone(identity["selected_player_id"])
+        self.assertEqual(identity["candidate_player_ids"], [101])
+        self.assertEqual(identity["name_match_candidate_player_ids"], [101])
+        self.assertEqual(len(identity["context_conflict_evidence_refs"]), 1)
+
+    def test_clean_player_mention_cannot_hide_conflicting_later_mention(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Player", "Team", "No."],
+                "rows": [
+                    {"values": ["Deuce Bailey", "UAB", "7"]},
+                    {"values": ["Deuce Bailey", "Florida A&M", "99"]},
+                ],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["status"], "identity_context_conflict")
+        self.assertIsNone(identity["selected_player_id"])
+        self.assertEqual(identity["candidate_player_ids"], [101])
+        self.assertEqual(len(identity["context_conflict_evidence_refs"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
