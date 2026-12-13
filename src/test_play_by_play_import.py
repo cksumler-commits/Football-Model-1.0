@@ -961,16 +961,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
 
     def test_source_page_context_is_not_proposed_as_a_play(self):
-        events = normalize_events([
+        records = [
             {
+                "record_kind": "source_page_context",
                 "description": "Statistical sections were extracted from this page.",
-                "event_type": "unknown",
             },
             {
+                "record_kind": "event",
                 "description": "Quarterback rush for 5 yards",
                 "event_type": "scrimmage",
             },
-        ])
+        ]
+        events = normalize_import_event_records(records)
         plan = build_reconciliation_plan(
             events, [], non_play_source_indices=[0]
         )
