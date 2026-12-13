@@ -18,7 +18,9 @@ _METADATA_TERMS = {
 _PLAYER_FIELDS = {
     "player", "player name", "name", "athlete", "participant", "player_name",
     "rusher", "passer", "receiver", "target", "tackler", "returner", "kicker",
-    "punter", "holder", "long snapper", "snapper", "gunner",
+    "punter", "holder", "long snapper", "snapper", "gunner", "blocker",
+    "assist tackler", "sack player", "forced fumble", "fumble recovery",
+    "coverage player", "kick returner", "punt returner",
 }
 _TEAM_FIELDS = {"team", "team name", "school", "squad", "possession", "offense", "defense"}
 _TEAM_ATTRIBUTION_FIELDS = {
@@ -59,7 +61,10 @@ _JERSEY_FIELDS = {"no", "number", "jersey", "jersey number", "#"}
 _ROLE_FIELDS = {
     "passer": "passer", "qb": "passer", "rusher": "ball_carrier", "ball_carrier": "ball_carrier",
     "ball carrier": "ball_carrier", "receiver": "receiver", "target": "target",
-    "tackler": "tackler", "sack": "sack_player", "interceptor": "interceptor",
+    "tackler": "tackler", "assist tackler": "assist_tackler",
+    "sack": "sack_player", "sack player": "sack_player",
+    "interceptor": "interceptor", "forced fumble": "forced_fumble_player",
+    "fumble recovery": "fumble_recovery_player",
     "returner": "returner", "kick returner": "kick_returner",
     "punt returner": "punt_returner", "kicker": "kicker", "punter": "punter",
     "holder": "holder", "long snapper": "long_snapper", "snapper": "long_snapper",
