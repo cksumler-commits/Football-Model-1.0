@@ -62,13 +62,18 @@ _ROLE_FIELDS = {
     "passer": "passer", "qb": "passer", "rusher": "ball_carrier", "ball_carrier": "ball_carrier",
     "ball carrier": "ball_carrier", "receiver": "receiver", "target": "target",
     "tackler": "tackler", "assist tackler": "assist_tackler", "assist_tackler": "assist_tackler",
-    "sack": "sack_player", "sack player": "sack_player",
+    "sack": "sack_player", "sack player": "sack_player", "sack_player": "sack_player",
     "interceptor": "interceptor", "forced fumble": "forced_fumble_player",
+    "forced_fumble": "forced_fumble_player", "forced_fumble_player": "forced_fumble_player",
     "fumble recovery": "fumble_recovery_player",
-    "returner": "returner", "kick returner": "kick_returner",
-    "punt returner": "punt_returner", "kicker": "kicker", "punter": "punter",
+    "fumble_recovery": "fumble_recovery_player",
+    "fumble_recovery_player": "fumble_recovery_player",
+    "returner": "returner", "kick returner": "kick_returner", "kick_returner": "kick_returner",
+    "punt returner": "punt_returner", "punt_returner": "punt_returner",
+    "kicker": "kicker", "punter": "punter",
     "holder": "holder", "long snapper": "long_snapper", "long_snapper": "long_snapper", "snapper": "long_snapper",
     "gunner": "gunner", "blocker": "blocker", "coverage player": "coverage_player",
+    "coverage_player": "coverage_player",
 }
 
 
