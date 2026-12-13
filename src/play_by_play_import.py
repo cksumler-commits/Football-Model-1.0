@@ -4866,6 +4866,21 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
     if source and source == full:
         return True
 
+    # Preferred names and globally verified aliases are explicit identity
+    # evidence. Provider-scoped or pending aliases are not loaded into this
+    # participant context by _load_game_participants.
+    alias_values = [
+        participant.get("preferred_name"),
+        participant.get("display_name"),
+        *(participant.get("aliases") or []),
+    ]
+    for alias in alias_values:
+        if isinstance(alias, Mapping):
+            alias = alias.get("name") or alias.get("alias") or alias.get("value")
+        alias_key = re.sub(r"[^a-z]", "", _clean(alias).casefold())
+        if source and alias_key and source == alias_key:
+            return True
+
     # Support provider notation "Last,First" and shortened first-name
     # fragments only when the surname matches and the fragment is distinctive.
     if "," in _clean(source_name):
@@ -5552,6 +5567,15 @@ def _collect_player_mentions(
                 last = last or parts[-1]
         if full_name:
             variants.add(full_name)
+        for alias in (
+            participant.get("preferred_name"),
+            participant.get("display_name"),
+            *(participant.get("aliases") or []),
+        ):
+            if isinstance(alias, Mapping):
+                alias = alias.get("name") or alias.get("alias") or alias.get("value")
+            if _clean(alias):
+                variants.add(_clean(alias))
         if first and last:
             variants.add(f"{first} {last}")
             variants.add(f"{first[0]}. {last}")
