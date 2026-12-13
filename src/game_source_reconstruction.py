@@ -71,7 +71,7 @@ def _team_candidates(value, teams):
             # Full team names may appear inside a longer source label. Short
             # abbreviations must match the complete normalized value.
             if normalized == text or (len(normalized) >= 5 and
-                                      re.search(rf"\\b{re.escape(normalized)}\\b", text)):
+                                      re.search(rf"\b{re.escape(normalized)}\b", text)):
                 matches.append(team)
                 break
     return matches
@@ -240,13 +240,13 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # phrases from descriptions; the possession team is not assigned to
     # defenders, returners, or other actors without explicit evidence.
     role_patterns = (
-        ("receiver", r"\\bpass(?:ed)?\\s+to\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("tackler", r"\\btackled\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("interceptor", r"\\bintercepted\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("sack_player", r"\\bsacked\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("returner", r"\\breturned\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("kicker", r"\\b(?:kickoff|field goal|extra point)\\s+(?:by|from)\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
-        ("punter", r"\\bpunt(?:ed)?\\s+by\\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("receiver", r"\bpass(?:ed)?\s+to\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("tackler", r"\btackled\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("interceptor", r"\bintercepted\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("sack_player", r"\bsacked\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("returner", r"\breturned\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("kicker", r"\b(?:kickoff|field goal|extra point)\s+(?:by|from)\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
+        ("punter", r"\bpunt(?:ed)?\s+by\s+([A-Z][A-Za-z.'-]+(?:\\s+[A-Z][A-Za-z.'-]+){1,3})"),
     )
     for event in events or []:
         source = event.get("source_record") or {}
@@ -322,8 +322,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         if player_count == 1 and team_count <= 1:
             item["selected_player_id"] = item["candidate_player_ids"][0]
             item["status"] = "matched" if team_count else "matched_team_unresolved"
-            item["confidence"] = 0.98 if jersey and mention.get("team_matches") else (
-                0.94 if jersey or mention.get("team_matches") else 0.88
+            item["confidence"] = 0.98 if mention.get("jersey_number") not in (None, "") and mention.get("team_matches") else (
+                0.94 if mention.get("jersey_number") not in (None, "") or mention.get("team_matches") else 0.88
             )
         elif player_count > 1 or team_count > 1:
             item["status"] = "ambiguous"
