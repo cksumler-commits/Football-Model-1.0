@@ -21,6 +21,26 @@ _PLAYER_FIELDS = {
     "punter", "holder", "long snapper", "snapper", "gunner",
 }
 _TEAM_FIELDS = {"team", "team name", "school", "squad", "possession", "offense", "defense"}
+_TEAM_ATTRIBUTION_FIELDS = {
+    "home_team": "home_team",
+    "away_team": "away_team",
+    "possession_team": "possession_team",
+    "possession_team_name": "possession_team",
+    "offense_team": "offensive_team",
+    "offensive_team": "offensive_team",
+    "defense_team": "defensive_team",
+    "defensive_team": "defensive_team",
+    "credited_team": "credited_team",
+    "stat_team": "credited_team",
+    "score_team": "credited_team",
+    "penalty_team": "penalty_responsible_team",
+    "penalty_responsible_team": "penalty_responsible_team",
+    "kicking_team": "kicking_team",
+    "receiving_team": "receiving_team",
+    "return_team": "return_team",
+    "punt_return_team": "punt_return_team",
+    "kick_return_team": "kick_return_team",
+}
 _JERSEY_FIELDS = {"no", "number", "jersey", "jersey number", "#"}
 _ROLE_FIELDS = {
     "passer": "passer", "qb": "passer", "rusher": "ball_carrier", "ball_carrier": "ball_carrier",
@@ -464,6 +484,51 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             if page_value is not None:
                 discovered_pages.add(str(page_value))
     recognized_tables = sum(1 for table in table_inventory if table["recognized"])
+    # Preserve explicit team attribution dimensions independently. Do not
+    # derive offense/defense/return/credited teams from possession or play type.
+    team_attributions = []
+    seen_attributions = set()
+    for record_index, record in enumerate(records, start=1):
+        sources = [("record", record)]
+        if record.get("record_kind") == "event":
+            sources.append(("event", record))
+    for event_index, event in enumerate(events or [], start=1):
+        sources.append(("event", event.get("source_record") or event))
+    for source_kind_name, source in sources:
+        if not isinstance(source, dict):
+            continue
+        source_order = source.get("source_order", source.get("source_sequence"))
+        for raw_label, raw_value in source.items():
+            normalized_label = _key(raw_label)
+            attribution_type = _TEAM_ATTRIBUTION_FIELDS.get(normalized_label)
+            if not attribution_type or raw_value in (None, ""):
+                continue
+            values = raw_value if isinstance(raw_value, (list, tuple)) else [raw_value]
+            for value_index, value in enumerate(values):
+                if value in (None, ""):
+                    continue
+                dedupe_key = (source_kind_name, source_order, attribution_type, str(value))
+                if dedupe_key in seen_attributions:
+                    continue
+                seen_attributions.add(dedupe_key)
+                candidates = _team_candidates(value, teams)
+                team_attributions.append({
+                    "attribution_type": attribution_type,
+                    "source_label": str(raw_label),
+                    "source_value": value,
+                    "candidate_team_ids": [
+                        team.get("id") for team in candidates if team.get("id") is not None
+                    ],
+                    "candidate_teams": [team.get("name") for team in candidates if team.get("name")],
+                    "status": "source_reported" if not candidates else "source_reported_team_candidate",
+                    "evidence_ref": (
+                        f"{source_kind_name}:{source_order if source_order is not None else 'na'}"
+                        f"/field:{normalized_label}/value:{value_index}"
+                    ),
+                    "confidence": 1.0,
+                    "confidence_basis": "explicit_source_field",
+                })
+
     coverage = {
         "source_record_count": len(records),
         "reconstructed_section_count": len(sections),
@@ -501,6 +566,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "sections": sections,
         "facts": facts,
         "table_inventory": table_inventory,
+        "team_attributions": team_attributions,
         "player_identities": list(identities.values()),
         "drive_context": [{
             "drive_number": drive.get("drive_number"),
