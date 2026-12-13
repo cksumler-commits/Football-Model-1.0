@@ -363,6 +363,57 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(document["table_inventory"][0]["section_type"], "unknown")
         self.assertEqual(coverage["source_fact_count"], 1)
 
+    def test_coverage_states_distinguish_unsupported_and_not_extracted_tables(self):
+        records = [{
+            "source_table_inventory": [
+                {"source_table_index": 9, "source_page": 4, "section_type": "unknown",
+                 "headers": ["Unmapped metric"]},
+                {"source_table_index": 10, "source_page": 5, "section_type": "team_statistics",
+                 "headers": ["First Downs"]},
+                {"source_table_index": 11, "source_page": 5, "section_type": "player_statistics",
+                 "headers": ["Player", "YDS"]},
+            ],
+            "source_sections": [
+                {"section_type": "unknown", "source_table_index": 9, "source_page": 4,
+                 "headers": ["Unmapped metric"], "rows": [{"values": ["42"]}]},
+                {"section_type": "player_statistics", "source_table_index": 11, "source_page": 5,
+                 "headers": ["Player", "YDS"], "rows": [{"values": ["Deuce Bailey", "120"]}]},
+            ],
+        }]
+        document = build_game_source_document(records, [], teams=self.teams, participants=self.participants)
+        statuses = {item["source_table_index"]: item["coverage_status"] for item in document["table_inventory"]}
+        self.assertEqual(statuses[9], "unsupported")
+        self.assertEqual(statuses[10], "discovered_not_extracted")
+        self.assertEqual(statuses[11], "extracted_not_interpreted")
+        counts = document["coverage"]["coverage_statuses"]
+        self.assertEqual(counts["unsupported"], 1)
+        self.assertEqual(counts["discovered_not_extracted"], 1)
+        self.assertGreaterEqual(counts["extracted_not_interpreted"], 1)
+        self.assertIn("not_present", document["coverage"]["coverage_statuses_not_assessable"])
+        self.assertIn("not_discovered", document["coverage"]["coverage_statuses_not_assessable"])
+
+    def test_scoring_turnover_special_teams_and_stat_credit_team_dimensions(self):
+        records = [{
+            "record_kind": "event",
+            "source_order": 12,
+            "scoring_team": "UAB",
+            "turnover_team": "Florida A&M",
+            "defensive_touchdown_team": "Florida A&M",
+            "kickoff_team": "UAB",
+            "punt_team": "UAB",
+            "kick_return_team": "Florida A&M",
+            "stat_credit_team": "Florida A&M",
+        }]
+        document = build_game_source_document(records, [], teams=self.teams)
+        attributions = {item["attribution_type"]: item for item in document["team_attributions"]}
+        self.assertEqual(attributions["scoring_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["turnover_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["defensive_scoring_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["kicking_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["punting_team"]["candidate_team_ids"], [11])
+        self.assertEqual(attributions["kick_return_team"]["candidate_team_ids"], [22])
+        self.assertEqual(attributions["credited_team"]["candidate_team_ids"], [22])
+
     def test_explicit_team_attribution_dimensions_remain_separate(self):
         records = [{
             "record_kind": "event",
