@@ -2471,7 +2471,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         proposal_types = {item["proposed_action"] for item in plan["proposals"]}
         conflict_types = {item["conflict_type"] for item in plan["proposals"]}
         self.assertEqual(len(plan["missing_existing"]), 1)
-        self.assertEqual(plan["missing_existing"][0]["id"], 900)
+        self.assertEqual(plan["missing_existing"][0]["existing_play_id"], 900)
         self.assertIn("insert", proposal_types)
         self.assertIn("split", proposal_types)
         self.assertIn("extra_source_play", conflict_types)
