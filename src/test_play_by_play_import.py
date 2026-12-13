@@ -866,6 +866,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             rushing["extraction_status"],
             {"pdf_table_extracted", "pdf_text_layout_extracted"},
         )
+        self.assertIn("source_table_inventory", records[0])
+        self.assertEqual(
+            records[0]["source_coverage"]["tables_discovered"],
+            len(records[0]["source_table_inventory"]),
+        )
 
     def test_pdf_drive_chart_and_participation_reports_are_not_play_streams(self):
         self.assertEqual(
