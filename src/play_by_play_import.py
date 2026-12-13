@@ -2643,8 +2643,8 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
             try:
                 page_text = page.get_text("text") or ""
             except Exception:
-                unreadable_pages.append(page_number)
-                continue
+                # A failed text layer can still have a renderable page for OCR.
+                page_text = ""
             page_extraction_mode = "pdf_text"
             if not _clean(page_text):
                 try:
@@ -2861,8 +2861,8 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
             try:
                 page_text = page.get_text("text") or ""
             except Exception:
-                unreadable_pages.append(page_number)
-                continue
+                # A failed text layer can still have a renderable page for OCR.
+                page_text = ""
             page_extraction_mode = "pdf_text"
             if not _clean(page_text):
                 try:
