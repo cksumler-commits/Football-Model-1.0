@@ -927,7 +927,7 @@ jobs:
   # desktop/unit-test job. This prevents an unrelated regression from skipping
   # the live source suite during a manual acceptance run.
   live-pbp-source-checks:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
