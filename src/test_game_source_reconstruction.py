@@ -294,7 +294,7 @@ class GameSourceReconstructionTests(unittest.TestCase):
             ],
             "source_coverage": {
                 "pages": [{"page_number": 4}, {"page_number": 5}],
-                "warnings": ["Page 6 could not be read."],
+                "extraction_warnings": ["Page 6 could not be read."],
             },
         }]
         document = build_game_source_document(records, [], source_kind="pdf")
