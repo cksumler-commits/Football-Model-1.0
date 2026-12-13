@@ -4474,6 +4474,8 @@ class PbpStorageMaintenanceTests(unittest.TestCase):
         cursor.fetchone.side_effect = [
             (0,),  # No eligible batches remain.
             (1, 0),  # One source row is not tied to an explicit no-snapshot skip.
+            (0, 0),  # No unpreserved reconciliation payloads.
+            (0, 0),  # No unpreserved play-action payloads.
         ]
         connection = MagicMock()
         connection.__enter__.return_value = connection
