@@ -70,10 +70,22 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
     def test_florida_am_sidearm_boxscore_hosted_on_famu_site(self):
-        self._check_sidearm(
+        records = self._check_sidearm(
             "https://famuathletics.com/sports/football/stats/2026/"
             "arkansas-pine-bluff/boxscore/5491"
         )
+        sections = records[0].get("source_sections") or []
+        section_types = {section.get("section_type") for section in sections}
+        self.assertIn("drive_summary", section_types)
+        self.assertIn("scoring_summary", section_types)
+        self.assertIn("team_statistics", section_types)
+        self.assertIn("player_statistics", section_types)
+        descriptions = " ".join(
+            str(record.get("description") or record.get("source_text") or "")
+            for record in records
+        ).casefold()
+        for evidence in ("punt", "kickoff", "touchdown", "penalty", "field goal"):
+            self.assertIn(evidence, descriptions)
 
     def test_washington_sidearm_tabbed_boxscore(self):
         self._check_sidearm(
