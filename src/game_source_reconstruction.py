@@ -166,26 +166,54 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             if identity in seen_sections:
                 continue
             seen_sections.add(identity)
+            table_index = section.get("source_table_index")
+            page_number = section.get("source_page", section.get("page_number"))
             section_ref = f"record:{record_index}/section:{section_index}"
+            source_metadata = {
+                "source_table_index": table_index,
+                "source_page": page_number,
+                "source_table_id": section.get("source_table_id"),
+                "source_table_heading": section.get("source_table_heading"),
+                "source_table_caption": section.get("source_table_caption"),
+                "source_table_classes": list(section.get("source_table_classes") or []),
+                "source_section_index": section.get("source_section_index", section_index),
+            }
             section_entry = {
                 "evidence_ref": section_ref,
                 "record_index": record_index,
                 "section_type": section_type,
                 "title": section.get("title") or section.get("source_table_heading") or section_type.replace("_", " ").title(),
                 "headers": headers,
+                **source_metadata,
                 "row_count": len(section.get("rows") or []),
                 "rows": [],
             }
             for raw_row, pairs, row_index in _rows(section):
                 values = []
                 row_map = {}
-                for label, value in pairs:
+                source_row_index = (
+                    raw_row.get("source_row_index", row_index)
+                    if isinstance(raw_row, dict) else row_index
+                )
+                for column_index, (label, value) in enumerate(pairs):
                     if value in (None, ""):
                         continue
                     row_map[label] = value
-                    values.append({"source_label": label, "source_value": value})
+                    field_ref = (
+                        f"{section_ref}/table:{table_index if table_index is not None else 'na'}"
+                        f"/page:{page_number if page_number is not None else 'na'}"
+                        f"/row:{source_row_index}/column:{column_index}"
+                    )
+                    values.append({
+                        "source_label": label, "source_value": value,
+                        "source_column_index": column_index,
+                        "evidence_ref": field_ref,
+                    })
                     facts.append({
-                        "evidence_ref": f"{section_ref}/row:{row_index}",
+                        "evidence_ref": field_ref,
+                        "source_row_index": source_row_index,
+                        "source_column_index": column_index,
+                        **source_metadata,
                         "section_type": section_type,
                         "source_label": label,
                         "source_value": value,
@@ -208,8 +236,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         "status": "source_reported",
                     })
                 section_entry["rows"].append({
-                    "source_row_index": raw_row.get("source_row_index", row_index)
-                    if isinstance(raw_row, dict) else row_index,
+                    "source_row_index": source_row_index,
+                    "source_table_index": table_index,
+                    "source_page": page_number,
                     "values": values,
                 })
 
@@ -236,7 +265,11 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         "team_matches": team_matches,
                         "jersey_number": row_map.get(number_label) if number_label else None,
                         "source_role": "player_statistics" if "stat" in section_type else "listed_participant",
-                        "evidence_ref": f"{section_ref}/row:{row_index}",
+                        "evidence_ref": (
+                            f"{section_ref}/table:{table_index if table_index is not None else 'na'}"
+                            f"/page:{page_number if page_number is not None else 'na'}"
+                            f"/row:{source_row_index}"
+                        ),
                     })
             sections.append(section_entry)
 
@@ -401,14 +434,61 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "status": drive.get("review_status"),
                 })
 
+    # Coverage is source-relative: optional categories absent from a document
+    # are not extraction failures. Inventory data is retained independently
+    # from the subset of tables that the adapters classified into sections.
+    table_inventory = []
+    discovered_pages = set()
+    extraction_warnings = []
+    for record_index, record in enumerate(records, start=1):
+        for page in record.get("source_pages") or record.get("pages") or []:
+            page_value = page.get("page_number", page.get("page")) if isinstance(page, dict) else page
+            if page_value is not None:
+                discovered_pages.add(str(page_value))
+        for table in record.get("source_table_inventory") or []:
+            table_inventory.append({
+                "record_index": record_index,
+                "source_table_index": table.get("source_table_index", table.get("table_index")),
+                "source_page": table.get("source_page", table.get("page_number", table.get("page"))),
+                "source_table_id": table.get("source_table_id", table.get("table_id")),
+                "title": table.get("title") or table.get("heading") or table.get("caption"),
+                "section_type": table.get("section_type") or "unknown",
+                "headers": list(table.get("headers") or []),
+                "recognized": (table.get("section_type") or "unknown") != "unknown",
+            })
+        extraction_warnings.extend(record.get("extraction_warnings") or [])
+        coverage_data = record.get("source_coverage") or {}
+        extraction_warnings.extend(coverage_data.get("warnings") or [])
+        for page in coverage_data.get("pages") or []:
+            page_value = page.get("page_number", page.get("page")) if isinstance(page, dict) else page
+            if page_value is not None:
+                discovered_pages.add(str(page_value))
+    recognized_tables = sum(1 for table in table_inventory if table["recognized"])
     coverage = {
         "source_record_count": len(records),
         "reconstructed_section_count": len(sections),
         "source_fact_count": len(facts),
+        "discovered_table_count": len(table_inventory),
+        "recognized_table_count": recognized_tables,
+        "unclassified_table_count": len(table_inventory) - recognized_tables,
+        "discovered_page_count": len(discovered_pages),
+        "discovered_pages": sorted(discovered_pages),
+        "extraction_warning_count": len(extraction_warnings),
+        "extraction_warnings": list(dict.fromkeys(str(warning) for warning in extraction_warnings if warning)),
+        "source_sections_discovered": sum(len(record.get("source_sections") or []) for record in records),
+        "source_sections_reconstructed": len(sections),
         "player_identity_count": len(identities),
         "matched_player_count": sum(1 for p in identities.values() if p["status"].startswith("matched")),
         "ambiguous_player_count": sum(1 for p in identities.values() if p["status"] == "ambiguous"),
         "unmatched_player_count": sum(1 for p in identities.values() if p["status"] in {"unmatched", "team_identified_player_unmatched"}),
+        "coverage_statuses": {
+            "source_reported": len(facts),
+            "extracted": len(facts),
+            "interpreted": 0,
+            "mapped": 0,
+            "unresolved": sum(1 for section in sections if section["section_type"] == "unknown"),
+            "unavailable": 0,
+        },
     }
     return {
         "schema_version": 1,
@@ -420,6 +500,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         } for team in teams],
         "sections": sections,
         "facts": facts,
+        "table_inventory": table_inventory,
         "player_identities": list(identities.values()),
         "drive_context": [{
             "drive_number": drive.get("drive_number"),
