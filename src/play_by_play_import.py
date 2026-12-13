@@ -1024,6 +1024,24 @@ _WEBSITE_PROVIDER_FAMILIES = {
             # stats, but the game/boxscore pages themselves are Sidearm.
             "bceagles.com", "georgiadogs.com", "gophersports.com",
             "msubobcats.com", "ohiostatebuckeyes.com", "utmsports.com",
+            # Additional official SIDEARM game-page hosts confirmed by live
+            # extraction. Embedded StatBroadcast widgets do not change the
+            # platform hosting the official game page.
+            "ballstatesports.com", "cubuffs.com", "goduke.com",
+            "seminoles.com", "fightingillini.com", "jaxstatesports.com",
+            "kuathletics.com", "latechsports.com", "umterps.com",
+            "meangreensports.com", "soonersports.com", "olemisssports.com",
+            "goducks.com", "scarletknights.com", "smumustangs.com",
+            "utsports.com", "umassathletics.com", "unipanthers.com",
+            "utahutes.com", "godeacs.com", "wvusports.com",
+            # SIDEARM pages can be served from dedicated CloudFront
+            # distributions rather than the school's public hostname.
+            "d11rxijfksshz7.cloudfront.net",
+            "d195hqvwre713v.cloudfront.net",
+            "d1tacpi2k4cwvj.cloudfront.net",
+            "d36uvayrreleya.cloudfront.net",
+            "d3jycsk0m72ya7.cloudfront.net",
+            "d3164imkzcru7c.cloudfront.net",
         ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
@@ -2153,7 +2171,7 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     # identified by their position at the start of a line.
     text = str(page_text or "").replace("\r\n", "\n").replace("\r", "\n")
     lower = text.casefold()
-    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play|game play by play)\s*$", lower):
+    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play(?:\\s+report)?|game play by play)\s*$", lower):
         return "play_by_play", None
     if re.search(r"(?m)^\s*(?:scoring summary|scoring plays|score by quarter)\s*$", lower):
         return "scoring_summary", "scoring"
