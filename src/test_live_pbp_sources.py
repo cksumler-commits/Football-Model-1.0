@@ -300,5 +300,54 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         ))
 
 
+    # Additional official Division I game sources discovered during the
+    # independent coverage review. These intentionally exercise distinct
+    # school sites and game pages, not just repeated fixtures from one host.
+    def test_ut_martin_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://utmsports.com/sports/football/stats/2026/west-virginia/boxscore/13541"
+        )
+
+    def test_hawaii_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://hawaiiathletics.com/sports/football/stats/2026/new-mexico-state/boxscore/31550"
+        )
+
+    def test_montana_state_sidearm_second_game(self):
+        self._check_sidearm(
+            "https://msubobcats.com/sports/football/stats/2026/mercer/boxscore/8112"
+        )
+
+    def test_boston_college_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://bceagles.com/sports/football/stats/2026/rutgers/boxscore/26779"
+        )
+
+    def test_alabama_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://rolltide.com/sports/football/stats/2026/kentucky/boxscore/21639"
+        )
+
+    def test_michigan_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://mgoblue.com/sports/football/stats/2026/oklahoma/boxscore/30375"
+        )
+
+    def test_georgia_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://georgiadogs.com/sports/football/stats/2026/western-ky-/boxscore/26388"
+        )
+
+    def test_minnesota_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://gophersports.com/sports/football/stats/2026/mississippi-state/boxscore/18633"
+        )
+
+    def test_ohio_state_sidearm_boxscore(self):
+        self._check_sidearm(
+            "https://ohiostatebuckeyes.com/sports/football/stats/2026/texas/boxscore/22215"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
