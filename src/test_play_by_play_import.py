@@ -37,6 +37,7 @@ from play_by_play_import import (
     _event_payload,
     _event_to_play_values,
     _prepare_source_document,
+    _compact_repeated_source_payloads,
     _strip_source_document_fields,
     _verify_source_document_archive,
     _source_stat_header_code,
@@ -1125,6 +1126,42 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertNotIn("source_document_text", compact)
         self.assertEqual(compact["source_text"], "QB rush for 4 yards")
         self.assertEqual(compact["source_line_start"], 4)
+
+    def test_repeated_source_document_payloads_are_compacted_without_losing_pages(self):
+        records = [
+            {
+                "description": "Play one",
+                "source_document_text": "complete document text",
+                "source_page_text": "page one text",
+                "source_html": "<html>same source</html>",
+            },
+            {
+                "description": "Play two",
+                "source_document_text": "complete document text",
+                "source_page_text": "page one text",
+                "source_html": "<html>same source</html>",
+            },
+            {
+                "description": "Play three",
+                "source_document_text": "complete document text",
+                "source_page_text": "page two text",
+                "source_html": "<html>same source</html>",
+            },
+        ]
+        compacted = _compact_repeated_source_payloads(records)
+        self.assertIs(compacted, records)
+        self.assertEqual(records[0]["source_document_text"], "complete document text")
+        self.assertNotIn("source_document_text", records[1])
+        self.assertNotIn("source_document_text", records[2])
+        self.assertEqual(records[0]["source_page_text"], "page one text")
+        self.assertNotIn("source_page_text", records[1])
+        self.assertEqual(records[2]["source_page_text"], "page two text")
+        self.assertEqual(records[0]["source_html"], "<html>same source</html>")
+        self.assertNotIn("source_html", records[1])
+        self.assertNotIn("source_html", records[2])
+        self.assertEqual([row["description"] for row in records], [
+            "Play one", "Play two", "Play three",
+        ])
 
     def test_source_archive_decompression_verifies_fingerprint(self):
         import hashlib
