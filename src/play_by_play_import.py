@@ -8728,6 +8728,40 @@ def create_import_batch(
                 )
                 if _clean(label)
             ]
+            # Build the same evidence-linked reconstruction used by the
+            # standalone workbench inside the actual staged import path.
+            from game_source_reconstruction import (
+                apply_source_intelligence_coverage,
+                build_game_source_document,
+            )
+            game_source_document = build_game_source_document(
+                records, events, teams=game_teams,
+                participants=participants, source_kind=source_type,
+            )
+            intelligence_metadata = dict(source_intelligence_metadata or {})
+            apply_source_intelligence_coverage(
+                game_source_document,
+                {
+                    "fields": intelligence_metadata.get("fields") or intelligence_metadata,
+                    "stats": (
+                        intelligence_metadata.get("stats")
+                        or intelligence_metadata.get("stat_intelligence")
+                        or {}
+                    ),
+                },
+            )
+            compact_game_source_document = {
+                "schema_version": game_source_document.get("schema_version"),
+                "source_kind": game_source_document.get("source_kind"),
+                "teams": game_source_document.get("teams") or [],
+                "team_attributions": game_source_document.get("team_attributions") or [],
+                "player_identities": game_source_document.get("player_identities") or [],
+                "drive_context": game_source_document.get("drive_context") or [],
+                "coverage": game_source_document.get("coverage") or {},
+                "fact_count": len(game_source_document.get("facts") or []),
+                "section_count": len(game_source_document.get("sections") or []),
+                "table_inventory_count": len(game_source_document.get("table_inventory") or []),
+            }
             source_documents = []
             for record in records:
                 for field in (
@@ -8769,6 +8803,7 @@ def create_import_batch(
                         "source_document_sha256": archive_hash,
                         "source_document_retention_days": 365 if source_document_id else None,
                         "source_intelligence": dict(source_intelligence_metadata or {}),
+                        "game_source_document": compact_game_source_document,
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
