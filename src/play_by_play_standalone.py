@@ -192,6 +192,21 @@ class _LocalOnlyIntelligenceProvider:
         return None
 
 
+def _preview_event_identity(event):
+    """Stable identity from immutable source fields, not editable preview values."""
+    source = event.get("source_record") or {}
+    return (
+        source.get("source_event_id") or event.get("source_event_id"),
+        source.get("source_sequence") or source.get("sequence")
+        or event.get("source_sequence"),
+        source.get("source_order") or event.get("source_order"),
+        source.get("quarter", event.get("quarter")),
+        source.get("clock") or source.get("game_time") or event.get("clock"),
+        source.get("description") or source.get("play_description")
+        or event.get("description"),
+    )
+
+
 def _aggregate_football_signals(events) -> Counter:
     """Count football signal evidence without treating lists as numeric counts."""
     totals = Counter()
@@ -800,6 +815,13 @@ class PbpWorkbenchWidget(QWidget):
         event.accept()
 
     def _load_preview(self, kind, value, extracted):
+        source_identity = (kind, str(value))
+        preserved_corrections = {}
+        if getattr(self, "_last_loaded_source_identity", None) == source_identity:
+            for previous_event in self.events:
+                changes = previous_event.get("review_changes") or []
+                if changes:
+                    preserved_corrections[_preview_event_identity(previous_event)] = deepcopy(changes)
         self.source_kind = kind
         self.raw_source = value if kind == "clipboard" else ""
         self.records = [dict(item) for item in extracted]
@@ -840,6 +862,16 @@ class PbpWorkbenchWidget(QWidget):
                         "source_text", "raw_html", "html", "proposed_events",
                     }
                 }
+                prior_changes = preserved_corrections.get(
+                    _preview_event_identity(normalized), []
+                )
+                for change_set in prior_changes:
+                    for field, change in change_set.items():
+                        if isinstance(change, dict) and "after" in change:
+                            normalized[field] = change["after"]
+                    normalized.setdefault("review_changes", []).append(deepcopy(change_set))
+                if prior_changes:
+                    normalized["review_status"] = "corrected_in_preview"
                 self.events.append(normalized)
             except Exception as error:
                 self.normalization_errors.append({
@@ -860,6 +892,7 @@ class PbpWorkbenchWidget(QWidget):
         preview_started = time.perf_counter()
         self._refresh_views()
         preview_seconds = time.perf_counter() - preview_started
+        self._last_loaded_source_identity = source_identity
         self.performance_timings = {
             "normalization_seconds": round(normalization_seconds, 3),
             "intelligence_seconds": round(intelligence_seconds, 3),
