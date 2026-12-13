@@ -4476,6 +4476,7 @@ class PbpStorageMaintenanceTests(unittest.TestCase):
             (1, 0),  # One source row is not tied to an explicit no-snapshot skip.
         ]
         connection = MagicMock()
+        connection.__enter__.return_value = connection
         connection.cursor.return_value.__enter__.return_value = cursor
         connection_factory = MagicMock(return_value=connection)
 
