@@ -564,7 +564,10 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._load_preview("clipboard", "sample source", records)
         self.assertEqual(len(self.widget.reconstructed_drives), 2)
 
-        corrected_event = self.widget.events[1]
+        # Correct the final play so the complete sequence has one explicit
+        # possession label; changing only the middle play would still leave a
+        # valid second drive for the final Team B play.
+        corrected_event = self.widget.events[2]
         self.widget.selected_play = corrected_event
         for field, editor in self.widget.review_fields.items():
             value = corrected_event.get(field)
