@@ -65,6 +65,9 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identities["Deuce Bailey"]["candidate_player_ids"], [101])
         self.assertEqual(identities["Deuce Bailey"]["candidate_team_ids"], [11])
         self.assertEqual(identities["Deuce Bailey"]["status"], "matched")
+        self.assertEqual(identities["Deuce Bailey"]["confidence_basis"], "exact_name_plus_jersey_and_team")
+        self.assertEqual(identities["Deuce Bailey"]["team_assignment_status"], "source_team_candidate")
+        self.assertEqual(identities["Deuce Bailey"]["identity_review_status"], "not_reviewed")
         self.assertEqual(identities["Clayton Coppock"]["candidate_player_ids"], [202])
         self.assertEqual(identities["Clayton Coppock"]["candidate_team_ids"], [22])
 
