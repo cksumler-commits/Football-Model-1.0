@@ -84,9 +84,90 @@ class GameSourceReconstructionTests(unittest.TestCase):
             records, [], teams=self.teams, participants=participants,
         )
         identity = document["player_identities"][0]
+        # The explicit UAB team context safely narrows duplicate names to
+        # the UAB participant instead of treating a resolvable duplicate as ambiguous.
+        self.assertEqual(identity["status"], "matched")
+        self.assertEqual(identity["candidate_player_ids"], [101])
+        self.assertEqual(identity["selected_player_id"], 101)
+
+
+    def test_duplicate_name_without_team_or_jersey_stays_ambiguous(self):
+        participants = self.participants + [{
+            "player_id": 303, "full_name": "Deuce Bailey",
+            "team_id": 22, "team_name": "Florida A&M",
+        }]
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player"],
+                "rows": [{"values": ["Deuce Bailey"]}],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=participants,
+        )
+        identity = document["player_identities"][0]
         self.assertEqual(identity["status"], "ambiguous")
         self.assertEqual(set(identity["candidate_player_ids"]), {101, 303})
-        self.assertLess(identity["confidence"], 0.5)
+        self.assertIsNone(identity["selected_player_id"])
+
+    def test_jersey_number_and_team_narrow_player_identity(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Player", "Team", "No.", "YDS"],
+                "rows": [{"values": ["Deuce Bailey", "UAB", "7", "120"]}],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["selected_player_id"], 101)
+        self.assertEqual(identity["jersey_numbers"], ["7"])
+        self.assertEqual(identity["status"], "matched")
+
+    def test_conflicting_jersey_and_team_context_is_not_silently_matched(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "player_statistics",
+                "headers": ["Player", "Team", "No."],
+                "rows": [{"values": ["Deuce Bailey", "Florida A&M", "99"]}],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["status"], "identity_context_conflict")
+        self.assertIsNone(identity["selected_player_id"])
+        self.assertEqual(identity["candidate_player_ids"], [101])
+
+    def test_generic_name_column_in_officials_is_not_a_player_identity(self):
+        records = [{
+            "source_sections": [{
+                "section_type": "officials",
+                "title": "Officials",
+                "headers": ["Name", "Role"],
+                "rows": [{"values": ["John Smith", "Referee"]}],
+            }],
+        }]
+        document = build_game_source_document(records, [], participants=self.participants)
+        self.assertEqual(document["player_identities"], [])
+
+    def test_description_role_mention_is_retained_without_assuming_team(self):
+        events = [{
+            "source_order": 3,
+            "description": "Pass complete to Deuce Bailey for 12 yards.",
+            "possession_team_name": "UAB",
+        }]
+        document = build_game_source_document(
+            [], events, teams=self.teams, participants=self.participants,
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["source_name"], "Deuce Bailey")
+        self.assertIn("receiver", identity["roles"])
+        self.assertEqual(identity["status"], "matched_team_unresolved")
 
     def test_drive_context_is_not_used_as_identity_proof(self):
         records = [{
