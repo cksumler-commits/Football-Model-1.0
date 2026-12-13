@@ -2058,6 +2058,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             record.setdefault("source_event_id", f"html-table-{table_index}-row-{row_index}")
             record["source_record_index"] = len(records) + 1
             record["record_kind"] = "event"
+            record["source_extraction_method"] = "html_table"
             record["extraction_status"] = "extracted"
             record["source_provider_family"] = provider["provider_family"]
             record["source_provider_label"] = provider["provider_label"]
