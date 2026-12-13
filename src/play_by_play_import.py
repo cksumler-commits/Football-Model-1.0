@@ -1536,7 +1536,11 @@ def _finalize_website_table_inventory(table_inventory, records, source_sections)
         )
 
         if not classified:
-            extraction_status = "not_structured_extracted"
+            extraction_status = (
+                "unclassified_rows_extracted"
+                if extracted_record_count or extracted_section_count
+                else "not_structured_extracted"
+            )
         elif section_type == "play_by_play":
             extraction_status = (
                 "play_rows_extracted" if extracted_record_count
