@@ -263,25 +263,26 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     if isinstance(raw_row, dict) else row_index
                 )
                 for column_index, (label, value) in enumerate(pairs):
-                    if value in (None, ""):
-                        continue
-                    row_map[label] = value
                     field_ref = (
                         f"{section_ref}/table:{table_index if table_index is not None else 'na'}"
                         f"/page:{page_number if page_number is not None else 'na'}"
                         f"/row:{source_row_index}/column:{column_index}"
                     )
+                    is_empty = value in (None, "")
                     values.append({
                         "source_label": label, "source_value": value,
                         "source_column_index": column_index,
                         "evidence_ref": field_ref,
-                        "confidence": 1.0,
-                        "confidence_basis": "verbatim_source_value",
-                        "extraction_status": "extracted",
+                        "confidence": 0.0 if is_empty else 1.0,
+                        "confidence_basis": "empty_source_cell" if is_empty else "verbatim_source_value",
+                        "extraction_status": "empty_source_cell" if is_empty else "extracted",
                         "interpretation_status": "not_interpreted",
                         "mapping_status": "not_evaluated",
                         "review_status": "not_reviewed",
                     })
+                    if is_empty:
+                        continue
+                    row_map[label] = value
                     facts.append({
                         "evidence_ref": field_ref,
                         "source_row_index": source_row_index,
