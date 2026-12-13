@@ -492,11 +492,25 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "status": "unmatched",
             "identity_review_status": "not_reviewed",
             "team_assignment_status": "unresolved",
+            "context_conflict": False,
+            "context_conflict_evidence_refs": [],
+            "name_match_candidate_player_ids": [],
         })
         matched, original_matches, context_conflict = _match_player(
             name, participants, mention.get("team_matches"),
             mention.get("jersey_number"),
         )
+        # Preserve every exact-name candidate independently of whether the
+        # supplied jersey/team context corroborates it. A conflict is evidence,
+        # not a reason to erase the candidate or allow another mention to
+        # silently turn the identity into a confident match.
+        for player in original_matches:
+            pid = player.get("player_id", player.get("id"))
+            if pid is not None and pid not in item["name_match_candidate_player_ids"]:
+                item["name_match_candidate_player_ids"].append(pid)
+            pname = player.get("full_name") or name
+            if pname not in item["candidate_names"]:
+                item["candidate_names"].append(pname)
         for player in matched:
             pid = player.get("player_id", player.get("id"))
             if pid is not None and pid not in item["candidate_player_ids"]:
@@ -513,8 +527,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 item["roster_teams"].append(team_name)
             if team_id is not None and team_id not in item["roster_team_ids"]:
                 item["roster_team_ids"].append(team_id)
-        for team in mention["team_matches"]:
-            if team.get("name") not in item["candidate_teams"]:
+        for team in mention.get("team_matches") or []:
+            if team.get("name") and team.get("name") not in item["candidate_teams"]:
                 item["candidate_teams"].append(team.get("name"))
             if team.get("id") is not None and team["id"] not in item["candidate_team_ids"]:
                 item["candidate_team_ids"].append(team["id"])
@@ -523,43 +537,47 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         jersey = mention.get("jersey_number")
         if jersey not in (None, "") and str(jersey) not in item["jersey_numbers"]:
             item["jersey_numbers"].append(str(jersey))
-        if mention["evidence_ref"] not in item["evidence_refs"]:
-            item["evidence_refs"].append(mention["evidence_ref"])
+        evidence_ref = mention.get("evidence_ref")
+        if evidence_ref and evidence_ref not in item["evidence_refs"]:
+            item["evidence_refs"].append(evidence_ref)
+        if context_conflict:
+            item["context_conflict"] = True
+            if evidence_ref and evidence_ref not in item["context_conflict_evidence_refs"]:
+                item["context_conflict_evidence_refs"].append(evidence_ref)
+            item["team_assignment_status"] = "conflicting"
+
+    # Resolve only after every mention has contributed evidence. This prevents
+    # iteration order from allowing a later clean mention to hide a conflicting
+    # jersey/team observation for the same source identity.
+    for item in identities.values():
         player_count = len(item["candidate_player_ids"])
         team_count = len(item["candidate_team_ids"])
-        if player_count == 1 and team_count <= 1:
-            item["selected_player_id"] = item["candidate_player_ids"][0]
-            item["status"] = "matched" if team_count else "matched_team_unresolved"
-            item["confidence"] = 0.98 if mention.get("jersey_number") not in (None, "") and mention.get("team_matches") else (
-                0.94 if mention.get("jersey_number") not in (None, "") or mention.get("team_matches") else 0.88
-            )
-            item["confidence_basis"] = (
-                "exact_name_plus_jersey_and_team"
-                if mention.get("jersey_number") not in (None, "") and mention.get("team_matches")
-                else "exact_name_plus_jersey_or_team"
-                if mention.get("jersey_number") not in (None, "") or mention.get("team_matches")
-                else "exact_name_only"
-            )
-            item["team_assignment_status"] = (
-                "source_team_candidate" if team_count else "unresolved"
-            )
+        if item["context_conflict"]:
+            item["selected_player_id"] = None
+            item["status"] = "identity_context_conflict"
+            item["confidence"] = 0.20
+            item["confidence_basis"] = "name_match_conflicts_with_source_team_or_jersey"
+            item["team_assignment_status"] = "conflicting"
         elif player_count > 1 or team_count > 1:
+            item["selected_player_id"] = None
             item["status"] = "ambiguous"
             item["confidence"] = 0.35
             item["confidence_basis"] = "multiple_roster_or_team_candidates"
             item["team_assignment_status"] = "ambiguous" if team_count > 1 else "unresolved"
-        elif original_matches and context_conflict:
-            item["status"] = "identity_context_conflict"
-            for player in original_matches:
-                pid = player.get("player_id", player.get("id"))
-                if pid is not None and pid not in item["candidate_player_ids"]:
-                    item["candidate_player_ids"].append(pid)
-                pname = player.get("full_name") or name
-                if pname not in item["candidate_names"]:
-                    item["candidate_names"].append(pname)
-            item["confidence"] = 0.20
-            item["confidence_basis"] = "name_match_conflicts_with_source_team_or_jersey"
-            item["team_assignment_status"] = "conflicting"
+        elif player_count == 1 and team_count <= 1:
+            item["selected_player_id"] = item["candidate_player_ids"][0]
+            item["status"] = "matched" if team_count else "matched_team_unresolved"
+            has_jersey = bool(item["jersey_numbers"])
+            has_team = bool(item["candidate_team_ids"])
+            item["confidence"] = 0.98 if has_jersey and has_team else (
+                0.94 if has_jersey or has_team else 0.88
+            )
+            item["confidence_basis"] = (
+                "exact_name_plus_jersey_and_team" if has_jersey and has_team
+                else "exact_name_plus_jersey_or_team" if has_jersey or has_team
+                else "exact_name_only"
+            )
+            item["team_assignment_status"] = "source_team_candidate" if team_count else "unresolved"
         elif team_count == 1:
             item["status"] = "team_identified_player_unmatched"
             item["confidence"] = 0.72
@@ -569,6 +587,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             item["status"] = "unmatched"
             item["confidence"] = 0.0
             item["confidence_basis"] = "no_corresponding_roster_identity"
+        item.pop("context_conflict", None)
 
     # A drive is context only. It can support a team hypothesis, never prove a player identity.
     for identity in identities.values():
