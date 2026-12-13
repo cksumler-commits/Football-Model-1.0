@@ -2822,7 +2822,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
-        record["source_document_page_count"] = len(page_texts)
+        record["source_document_page_count"] = document_page_count
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
         record["source_coverage"] = dict(coverage)
@@ -3024,14 +3024,29 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         "extraction_warnings": extraction_warnings,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+        "tables_discovered": len(pdf_table_inventory),
+        "tables_recognized": sum(
+            1 for item in pdf_table_inventory
+            if item.get("section_type") != "unknown"
+        ),
+        "unclassified_table_count": sum(
+            1 for item in pdf_table_inventory
+            if item.get("section_type") == "unknown"
+        ),
+        "unclassified_tables": [
+            item for item in pdf_table_inventory
+            if item.get("section_type") == "unknown"
+        ],
     }
     if records and pdf_source_sections:
         records[0]["source_sections"] = pdf_source_sections
+    if records and pdf_table_inventory:
+        records[0]["source_table_inventory"] = pdf_table_inventory
     if records and pdf_sections:
         records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
-        record["source_document_page_count"] = len(page_texts)
+        record["source_document_page_count"] = document_page_count
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
         record["source_coverage"] = dict(coverage)
