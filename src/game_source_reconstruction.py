@@ -283,7 +283,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 nearby = description[match.end():match.end() + 55].casefold()
                 before = description[max(0, match.start() - 35):match.start()].casefold()
                 role = "mentioned_actor"
-                if re.match(r"(?:rush(?:es|ed)?|runs?|ran|carries|carried)\\b", nearby.lstrip()):
+                if re.match(r"(?:rush(?:es|ed)?|runs?|ran|carries|carried)\b", nearby.lstrip()):
                     role = "ball_carrier"
                 elif before.rstrip().endswith(("pass", "passes", "passed", "throw", "throws", "threw")):
                     role = "passer"
@@ -319,7 +319,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             continue
         item = identities.setdefault(key, {
             "source_name": name, "candidate_player_ids": [], "candidate_names": [],
-            "candidate_team_ids": [], "candidate_teams": [],\n            "roster_team_ids": [], "roster_teams": [], "roles": [],
+            "candidate_team_ids": [], "candidate_teams": [],
+            "roster_team_ids": [], "roster_teams": [], "roles": [],
             "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
             "status": "unmatched",
