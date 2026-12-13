@@ -981,22 +981,25 @@ def apply_source_intelligence_coverage(document, intelligence):
         field_review = field_reviews.get(key)
         stat_review = stat_reviews.get(stat_lookup)
 
-        if field_mapping:
+        is_stat_section = section_type in {"player_statistics", "team_statistics"}
+        selected_mapping = stat_mapping if is_stat_section else field_mapping
+        selected_review = stat_review if is_stat_section else field_review
+        if selected_mapping and is_stat_section:
             fact["interpretation_status"] = "interpreted"
             fact["mapping_status"] = "mapped"
-            fact["canonical_field"] = field_mapping.get("canonical_field")
-            fact["interpretation_source"] = field_mapping.get("source")
-            fact["interpretation_confidence"] = field_mapping.get("confidence")
-            fact["interpretation_explanation"] = field_mapping.get("explanation")
-        elif stat_mapping:
+            fact["canonical_stat_code"] = selected_mapping.get("canonical_stat_code")
+            fact["interpretation_source"] = selected_mapping.get("source")
+            fact["interpretation_confidence"] = selected_mapping.get("confidence")
+            fact["interpretation_explanation"] = selected_mapping.get("explanation")
+        elif selected_mapping:
             fact["interpretation_status"] = "interpreted"
             fact["mapping_status"] = "mapped"
-            fact["canonical_stat_code"] = stat_mapping.get("canonical_stat_code")
-            fact["interpretation_source"] = stat_mapping.get("source")
-            fact["interpretation_confidence"] = stat_mapping.get("confidence")
-            fact["interpretation_explanation"] = stat_mapping.get("explanation")
-        elif field_review or stat_review:
-            review = field_review or stat_review
+            fact["canonical_field"] = selected_mapping.get("canonical_field")
+            fact["interpretation_source"] = selected_mapping.get("source")
+            fact["interpretation_confidence"] = selected_mapping.get("confidence")
+            fact["interpretation_explanation"] = selected_mapping.get("explanation")
+        elif selected_review:
+            review = selected_review
             review_status = str(review.get("status") or "unrecognized")
             fact["interpretation_review_status"] = review_status
             fact["interpretation_explanation"] = review.get("explanation")
