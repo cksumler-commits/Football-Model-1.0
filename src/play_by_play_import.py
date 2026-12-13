@@ -9966,7 +9966,20 @@ def _refresh_action_possession_transitions_for_candidate(
                 FROM play_action_participants ap
                 WHERE ap.organization_id = a.organization_id
                   AND ap.action_id = a.id
-                  AND ap.participant_role IN ('fumble_recovery', 'interceptor')
+                  AND (
+                      (
+                          ap.participant_role = 'interceptor'
+                          AND a.action_type IN (
+                              'interception', 'fumble_or_interception_return'
+                          )
+                      )
+                      OR (
+                          ap.participant_role = 'fumble_recovery'
+                          AND a.action_type IN (
+                              'fumble_recovery', 'fumble_or_interception_return'
+                          )
+                      )
+                  )
                 ORDER BY
                     CASE WHEN ap.match_status IN ('matched', 'confirmed')
                          THEN 0 ELSE 1 END,
@@ -9981,8 +9994,11 @@ def _refresh_action_possession_transitions_for_candidate(
         actions = cur.fetchall()
         if not actions:
             continue
-        current_possession = actions[0][2]
-        for action_id, _sequence, action_type, _old_before, role, team_id, match_status, confidence in actions:
+        current_possession = actions[0][3]
+        for (
+            action_id, _sequence, action_type, _old_before,
+            role, team_id, match_status, confidence
+        ) in actions:
             possession_before = current_possession
             possession_after = current_possession
             transition_reason = None
