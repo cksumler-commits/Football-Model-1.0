@@ -36,7 +36,10 @@ from play_by_play_import import (
 )
 from play_by_play_intelligence import (interpret_pbp_source_fields, interpret_pbp_source_stats)
 from football_play_language import interpret_football_language
-from game_source_reconstruction import build_game_source_document
+from game_source_reconstruction import (
+    apply_source_intelligence_coverage,
+    build_game_source_document,
+)
 
 
 def _build_source_field_audit(records):
@@ -919,6 +922,9 @@ class PbpWorkbenchWidget(QWidget):
                 source_url=source_url, provider=provider,
             ),
         }
+        self.game_source_document = apply_source_intelligence_coverage(
+            self.game_source_document, self.intelligence
+        )
 
     def _refresh_views(self):
         # Drive candidates depend on coach corrections to explicit possession
