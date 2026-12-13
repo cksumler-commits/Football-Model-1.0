@@ -765,6 +765,33 @@ class PbpWorkbenchWidget(QWidget):
         self.choose_pdf.setEnabled(True)
         self.cancel_extract_button.setEnabled(False)
         self._source_changed()
+    def closeEvent(self, event):
+        """Do not destroy a live QThread when the user closes the workbench."""
+        thread = self._extract_thread
+        if thread is not None and thread.isRunning():
+            self.cancel_extract_button.setEnabled(False)
+            self.status.setText(
+                "Closing requested; waiting for background extraction to stop…"
+            )
+            thread.requestInterruption()
+            if not thread.wait(5000):
+                self.status.setText(
+                    "Extraction is still shutting down. Wait for cancellation before closing."
+                )
+                QMessageBox.warning(
+                    self,
+                    "Extraction Still Running",
+                    "The background extraction has not stopped yet. The workbench "
+                    "will remain open so its QThread is not destroyed while running. "
+                    "Wait for cancellation to finish, then close again.",
+                )
+                event.ignore()
+                return
+            self._extract_thread = None
+            self._extract_worker = None
+            self._pending_source = None
+        event.accept()
+
     def _load_preview(self, kind, value, extracted):
         self.source_kind = kind
         self.raw_source = value if kind == "clipboard" else ""
