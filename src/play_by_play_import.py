@@ -1207,8 +1207,11 @@ def _find_website_table_header(rows, table=None):
     candidate_rows = []
     if table is not None:
         thead = table.find("thead")
-        if thead:
-            candidate_rows.extend(thead.find_all("tr"))
+        if thead and thead.find_parent("table") is table:
+            candidate_rows.extend(
+                row for row in thead.find_all("tr")
+                if row.find_parent("table") is table
+            )
     for row in rows[:15]:
         if row not in candidate_rows:
             candidate_rows.append(row)
@@ -1985,7 +1988,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
 
     for table_index, table in enumerate(soup.find_all("table")):
         _check_import_cancelled(cancel_callback)
-        rows = table.find_all("tr")
+        rows = _website_table_rows(table)
         if len(rows) < 2:
             continue
         table_context = _table_context(table, table_index)
@@ -3495,10 +3498,7 @@ def _aggregate_website_source_coverage(
                 )
                 for method in ("html_table", "embedded_json", "visible_text", "other")
             },
-            "table_coverage": next(
-                dict(best.get("table_coverage") or {}),
-                {},
-            ),
+            "table_coverage": dict(best.get("table_coverage") or {}),
             "non_play_sections_extracted": max(
                 count(item, "non_play_sections_extracted") for item in captures
             ),
