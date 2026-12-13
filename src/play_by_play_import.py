@@ -686,7 +686,12 @@ def _attach_drive_context_to_records(records, raw_lines):
         while record_index < len(ordered):
             record = ordered[record_index]
             record_line = int(record.get("source_line_start") or 0)
-            if not record_line or record_line > line_number:
+            if not record_line:
+                # Context-only records without a line locator cannot inherit
+                # line-specific context, but must not block later located rows.
+                record_index += 1
+                continue
+            if record_line > line_number:
                 break
             if current_quarter and record.get("quarter") in (None, ""):
                 record["quarter"] = current_quarter
