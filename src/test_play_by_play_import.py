@@ -3183,7 +3183,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ],
         )
 
-    def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
+    def test_pdf_parser_preserves_readable_pages_and_reports_unreadable_pages(self):
         try:
             import fitz
         except ImportError:
@@ -3192,16 +3192,27 @@ class PlayByPlayParsingTests(unittest.TestCase):
         from pathlib import Path
 
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "scanned-pbp.pdf"
+            path = Path(directory) / "partially-scanned-pbp.pdf"
             document = fitz.open()
             document.new_page()
             page = document.new_page()
             page.insert_text((72, 72), "1st and 10 Q1 12:00 QB rush for 4 yards")
             document.save(path)
+            pdf_bytes = path.read_bytes()
             document.close()
 
-            with self.assertRaisesRegex(ValueError, "pages 1"):
-                parse_pdf_file(path)
+            file_records = parse_pdf_file(path)
+            byte_records = parse_pdf_bytes(pdf_bytes)
+
+        for records in (file_records, byte_records):
+            self.assertTrue(records)
+            coverage = records[0]["source_coverage"]
+            self.assertEqual(coverage["unreadable_pages"], [1])
+            self.assertTrue(coverage["partial_extraction"])
+            self.assertFalse(coverage["coverage_complete"])
+            self.assertTrue(coverage["extraction_warnings"])
+            self.assertTrue(any(record.get("source_page") == 2 for record in records))
+            self.assertIn("QB rush", records[0]["source_document_text"])
 
 
 
