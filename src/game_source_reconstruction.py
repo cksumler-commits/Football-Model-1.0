@@ -150,6 +150,13 @@ def _player_name_keys(participant):
     middle = participant.get("middle_name")
     last = participant.get("last_name")
     suffix = participant.get("suffix")
+    # Imported/game participants may provide only a canonical full_name.
+    # Derive conservative first/last tokens so initial-plus-surname forms
+    # remain matchable without enabling fuzzy spelling matches.
+    full_tokens = _norm(participant.get("full_name")).split()
+    if len(full_tokens) >= 2:
+        first = first or full_tokens[0]
+        last = last or full_tokens[-1]
     names = [
         participant.get("full_name"),
         " ".join(filter(None, (first, last))),
@@ -190,6 +197,10 @@ def _player_name_match_method(name, participant):
     middle = participant.get("middle_name")
     last = participant.get("last_name")
     suffix = participant.get("suffix")
+    full_tokens = _norm(participant.get("full_name")).split()
+    if len(full_tokens) >= 2:
+        first = first or full_tokens[0]
+        last = last or full_tokens[-1]
     exact_names = [
         participant.get("full_name"),
         " ".join(filter(None, (first, last))),
@@ -521,7 +532,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         for role, pattern in role_patterns:
             for match in re.finditer(pattern, description, re.IGNORECASE):
                 player_mentions.append({
-                    "name": match.group(1).strip(), "team_source_value": None,
+                    "name": match.group(1).strip().rstrip(".,!?;:"), "team_source_value": None,
                     "team_matches": [], "jersey_number": None,
                     "source_role": role,
                     "evidence_ref": f"event:{event.get('source_order')}/text:{match.start()}-{match.end()}",
@@ -603,9 +614,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         # not a reason to erase the candidate or allow another mention to
         # silently turn the identity into a confident match.
         for player in original_matches:
+            match_method = _player_name_match_method(name, player)
+            if match_method not in item["name_match_methods"]:
+                item["name_match_methods"].append(match_method)
             pid = player.get("player_id", player.get("id"))
             if pid is not None and pid not in item["name_match_candidate_player_ids"]:
                 item["name_match_candidate_player_ids"].append(pid)
+            # A conflicting source jersey/team does not erase a legitimate
+            # name candidate. Keep the candidate visible while the conflict
+            # prevents selecting it as the resolved player.
+            if context_conflict and pid is not None and pid not in item["candidate_player_ids"]:
+                item["candidate_player_ids"].append(pid)
             pname = player.get("full_name") or name
             if pname not in item["candidate_names"]:
                 item["candidate_names"].append(pname)
