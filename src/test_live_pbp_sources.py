@@ -803,5 +803,174 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
 
+    # Expanded 2026 live matrix: additional official programs and matchups.
+    # These use provider-agnostic semantic assertions so the test verifies
+    # extraction behavior rather than assuming a particular vendor from URL.
+    def test_michigan_state_eastern_michigan_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://msuspartans.com/sports/football/stats/2026/eastern-michigan/boxscore/20503"
+        )
+
+    def test_pitt_ucf_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://pittsburghpanthers.com/sports/football/stats/2026/ucf/boxscore/15188"
+        )
+
+    def test_syracuse_california_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://d3d4f9a2nwdz4m.cloudfront.net/sports/football/stats/2026/cal/boxscore/18832"
+        )
+
+    def test_nc_state_virginia_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/virginia/boxscore/24537"
+        )
+
+    def test_nc_state_richmond_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/richmond/boxscore/24538"
+        )
+
+    def test_nc_state_vanderbilt_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/vanderbilt/boxscore/24539"
+        )
+
+    def test_nc_state_app_state_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/app-state/boxscore/24540"
+        )
+
+    def test_nc_state_louisville_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/louisville/boxscore/24541"
+        )
+
+    def test_nc_state_wake_forest_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/wake-forest/boxscore/24542"
+        )
+
+    def test_nc_state_stanford_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/stanford/boxscore/24543"
+        )
+
+    def test_nc_state_california_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/california/boxscore/24544"
+        )
+
+    def test_nc_state_duke_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/duke/boxscore/24545"
+        )
+
+    def test_nc_state_florida_state_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://seminoles.com/sports/football/stats/2026/nc-state/boxscore/16683"
+        )
+
+    def test_nc_state_north_carolina_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/north-carolina/boxscore/24548"
+        )
+
+    def test_nc_state_syracuse_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gopack.com/sports/football/stats/2026/syracuse/boxscore/24546"
+        )
+
+    def test_uab_ulm_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://uabsports.com/sports/football/stats/2026/ulm/boxscore/22394"
+        )
+
+    def test_ulm_uab_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://ulmwarhawks.com/sports/football/stats/2026/uab/boxscore/16556"
+        )
+
+    def test_navy_army_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://navysports.com/sports/football/stats/2026/army/boxscore/27704?path=me"
+        )
+
+    def test_army_navy_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://d14ordba5neen9.cloudfront.net/sports/football/stats/2026/navy/boxscore/20144"
+        )
+
+    def test_army_rice_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://d14ordba5neen9.cloudfront.net/sports/football/stats/2026/rice/boxscore/20777"
+        )
+
+    def test_usf_army_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gousfbulls.com/sports/football/stats/2026/army/boxscore/14389"
+        )
+
+    def test_fresno_state_sacramento_state_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gobulldogs.com/sports/football/stats/2026/sacramento-state/boxscore/19126"
+        )
+
+    def test_coastal_carolina_fordham_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://goccusports.com/sports/football/stats/2026/fordham/boxscore/23612"
+        )
+
+    def test_wyoming_northern_colorado_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gowyo.com/sports/football/stats/2026/northern-colo-/boxscore/6922"
+        )
+
+    def test_northern_colorado_wyoming_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://uncbears.com/sports/football/stats/2026/wyoming/boxscore/14674"
+        )
+
+    def test_colorado_state_southern_utah_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://d1fmzvntz7ls3z.cloudfront.net/sports/football/stats/2026/southern-utah/boxscore/21955"
+        )
+
+    def test_wyoming_uconn_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://d26erm6jy2o8yz.cloudfront.net/sports/football/stats/2026/wyoming/boxscore/25438"
+        )
+
+    def test_uconn_wyoming_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gowyo.com/sports/football/stats/2026/uconn/boxscore/6932"
+        )
+
+    def test_wyoming_colorado_state_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://gowyo.com/sports/football/stats/2026/colorado-state/boxscore/6921"
+        )
+
+    def test_rice_notre_dame_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://riceowls.com/sports/football/stats/2026/notre-dame/boxscore/28805"
+        )
+
+    def test_unlv_new_mexico_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://unlvrebels.com/sports/football/stats/2026/new-mexico/boxscore/17834"
+        )
+
+    def test_texas_utsa_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://texaslonghorns.com/sports/football/stats/2026/utsa/boxscore/22496"
+        )
+
+    def test_north_texas_utsa_game_page(self):
+        self._check_game_page_provider_agnostic(
+            "https://meangreensports.com/sports/football/stats/2026/utsa/boxscore/7552"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
