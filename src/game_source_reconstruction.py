@@ -155,6 +155,8 @@ def _player_name_keys(participant):
         " ".join(filter(None, (first, middle, last))),
         " ".join(filter(None, (first, last, suffix))),
         " ".join(filter(None, (first, middle, last, suffix))),
+        f"{str(first).strip()[:1]}. {last}" if first and last else None,
+        f"{str(first).strip()[:1]} {last}" if first and last else None,
         participant.get("preferred_name"),
         participant.get("display_name"),
     ]
