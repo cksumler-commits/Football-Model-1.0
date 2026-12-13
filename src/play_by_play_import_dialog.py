@@ -1143,60 +1143,78 @@ class PlayByPlayImportDialog(QDialog):
                 f"No data was changed. The eligible import list could not be read.\n\n{error}",
             )
             return
-        if not candidates:
-            QMessageBox.information(
-                self, "Nothing to Compact",
-                "No eligible legacy imports were found for this organization.",
+        reclaim_only = not candidates
+        if reclaim_only:
+            selected_ids = []
+            confirmation_title = "Retry Physical Storage Reclamation"
+            confirmation_message = (
+                "No eligible legacy import batches remain to compact. This will "
+                "create and verify a fresh recovery backup, then recheck whether "
+                "all remaining source-document fields are either absent or belong "
+                "only to batches explicitly skipped because no recoverable source "
+                "snapshot exists. Those skipped rows will remain untouched and "
+                "will be retained by PostgreSQL. If the safety checks pass, the "
+                "application will run VACUUM FULL on the affected tables. That "
+                "step locks each entire table (including other organizations' "
+                "rows), needs temporary free disk space, and may take several "
+                "minutes. Do not run another app instance or database work during "
+                "the rewrite. Continue?"
             )
-            return
+        else:
+            preview_dialog = _LegacyCompactionPreviewDialog(candidates, self)
+            preview_dialog.exec()
+            selected_text, accepted = QInputDialog.getText(
+                self, "Select Import Batches",
+                "Batch IDs to compact (comma or space separated):",
+            )
+            if not accepted:
+                return
+            try:
+                selected_ids = sorted({
+                    int(value) for value in selected_text.replace(",", " ").split()
+                })
+            except ValueError:
+                QMessageBox.warning(
+                    self, "Invalid Batch IDs",
+                    "Enter positive numeric batch IDs separated by commas or spaces.",
+                )
+                return
+            eligible_ids = {int(item["batch_id"]) for item in candidates}
+            if not selected_ids or any(
+                value <= 0 or value not in eligible_ids for value in selected_ids
+            ):
+                QMessageBox.warning(
+                    self, "Invalid Batch Selection",
+                    "Choose one or more IDs from the eligible-batch preview. No data was changed.",
+                )
+                return
+            if len(selected_ids) > 25:
+                QMessageBox.warning(
+                    self, "Too Many Batches",
+                    "Select no more than 25 batches at a time.",
+                )
+                return
 
-        preview_dialog = _LegacyCompactionPreviewDialog(candidates, self)
-        preview_dialog.exec()
-        selected_text, accepted = QInputDialog.getText(
-            self, "Select Import Batches",
-            "Batch IDs to compact (comma or space separated):",
-        )
-        if not accepted:
-            return
-        try:
-            selected_ids = sorted({
-                int(value) for value in selected_text.replace(",", " ").split()
-            })
-        except ValueError:
-            QMessageBox.warning(
-                self, "Invalid Batch IDs",
-                "Enter positive numeric batch IDs separated by commas or spaces.",
+            confirmation_title = "Confirm Source Compaction"
+            confirmation_message = (
+                "This operation first creates a fresh database backup and verifies "
+                "that the backup can be read. Existing backups are never deleted.\n\n"
+                "Only these selected batches will be compacted: "
+                + ", ".join(str(value) for value in selected_ids)
+                + ". Original source documents are archived and verified before "
+                "duplicate event-level copies are removed. If this completes all "
+                "eligible legacy batches, PostgreSQL will then run VACUUM FULL on "
+                "the affected tables to reclaim disk space. That final step locks "
+                "each entire table (including other organizations' rows), needs "
+                "temporary free disk space, and may take several minutes. Do not "
+                "run another app instance or database work during that step. "
+                "Cancellation is checked between table rewrites. Continue?"
             )
-            return
-        eligible_ids = {int(item["batch_id"]) for item in candidates}
-        if not selected_ids or any(value <= 0 or value not in eligible_ids for value in selected_ids):
-            QMessageBox.warning(
-                self, "Invalid Batch Selection",
-                "Choose one or more IDs from the eligible-batch preview. No data was changed.",
-            )
-            return
-        if len(selected_ids) > 25:
-            QMessageBox.warning(
-                self, "Too Many Batches",
-                "Select no more than 25 batches at a time.",
-            )
-            return
 
         answer = QMessageBox.question(
             self,
-            "Confirm Source Compaction",
-            "This operation first creates a fresh database backup and verifies "
-            "that the backup can be read. Existing backups are never deleted.\n\n"
-            "Only these selected batches will be compacted: "
-            + ", ".join(str(value) for value in selected_ids)
-            + ". Original source documents are archived and verified before "
-            "duplicate event-level copies are removed. If this completes all "
-            "eligible legacy batches, PostgreSQL will then run VACUUM FULL on "
-            "the affected tables to reclaim disk space. That final step locks "
-            "each entire table (including other organizations' rows), needs "
-            "temporary free disk space, and may take several minutes. Do not "
-            "run another app instance or database work during that step. "
-            "Cancellation is checked between table rewrites. Continue?",
+            confirmation_title,
+            confirmation_message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1207,7 +1225,11 @@ class PlayByPlayImportDialog(QDialog):
         self.parse_button.setEnabled(False)
         self.archive_diagnostics.clear()
         self._append_archive_diagnostic(
-            "Maintenance requested for batches: " + ", ".join(map(str, selected_ids))
+            (
+                "Physical storage reclamation retry requested (no batches to compact)."
+                if reclaim_only else
+                "Maintenance requested for batches: " + ", ".join(map(str, selected_ids))
+            )
         )
         self.archive_status_label.setText(
             "Starting safe source compaction in the background..."
