@@ -257,7 +257,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         source = event.get("source_record") or {}
         description = str(event.get("description") or source.get("description") or "")
         for role, pattern in role_patterns:
-            for match in re.finditer(pattern, description):
+            for match in re.finditer(pattern, description, re.IGNORECASE):
                 player_mentions.append({
                     "name": match.group(1).strip(), "team_source_value": None,
                     "team_matches": [], "jersey_number": None,
@@ -283,7 +283,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 nearby = description[match.end():match.end() + 55].casefold()
                 before = description[max(0, match.start() - 35):match.start()].casefold()
                 role = "mentioned_actor"
-                if nearby.lstrip().startswith(("rush", "rushed", "run", "ran", "carries", "carried")):
+                if re.match(r"(?:rush(?:es|ed)?|runs?|ran|carries|carried)\\b", nearby.lstrip()):
                     role = "ball_carrier"
                 elif before.rstrip().endswith(("pass", "passes", "passed", "throw", "throws", "threw")):
                     role = "passer"
@@ -319,7 +319,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             continue
         item = identities.setdefault(key, {
             "source_name": name, "candidate_player_ids": [], "candidate_names": [],
-            "candidate_team_ids": [], "candidate_teams": [], "roles": [],
+            "candidate_team_ids": [], "candidate_teams": [],\n            "roster_team_ids": [], "roster_teams": [], "roles": [],
             "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
             "status": "unmatched",
@@ -335,12 +335,15 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             pname = player.get("full_name") or name
             if pname not in item["candidate_names"]:
                 item["candidate_names"].append(pname)
+            # Roster membership is useful identity context, but it is not
+            # source evidence that this player represented that team in this
+            # particular game/event. Keep it separate from event-team candidates.
             team_name = player.get("team_name")
             team_id = player.get("team_id")
-            if team_name and team_name not in item["candidate_teams"]:
-                item["candidate_teams"].append(team_name)
-            if team_id is not None and team_id not in item["candidate_team_ids"]:
-                item["candidate_team_ids"].append(team_id)
+            if team_name and team_name not in item["roster_teams"]:
+                item["roster_teams"].append(team_name)
+            if team_id is not None and team_id not in item["roster_team_ids"]:
+                item["roster_team_ids"].append(team_id)
         for team in mention["team_matches"]:
             if team.get("name") not in item["candidate_teams"]:
                 item["candidate_teams"].append(team.get("name"))
