@@ -2264,7 +2264,31 @@ class PbpWorkbenchWidget(QWidget):
             "normalization_errors": self.normalization_errors,
             "proposed_events": self.events,
             "intelligence": self.intelligence,
-            "game_source_document": deepcopy(self.game_source_document),
+            # The original source archive and reviewed source records retain
+            # the complete evidence. Avoid duplicating every reconstructed
+            # row/cell a second time in the serialized system-preview payload.
+            "game_source_document": {
+                "schema_version": self.game_source_document.get("schema_version"),
+                "source_kind": self.game_source_document.get("source_kind"),
+                "teams": deepcopy(self.game_source_document.get("teams") or []),
+                "team_attributions": deepcopy(
+                    self.game_source_document.get("team_attributions") or []
+                ),
+                "player_identities": deepcopy(
+                    self.game_source_document.get("player_identities") or []
+                ),
+                "drive_context": deepcopy(
+                    self.game_source_document.get("drive_context") or []
+                ),
+                "coverage": deepcopy(
+                    self.game_source_document.get("coverage") or {}
+                ),
+                "fact_count": len(self.game_source_document.get("facts") or []),
+                "section_count": len(self.game_source_document.get("sections") or []),
+                "table_inventory_count": len(
+                    self.game_source_document.get("table_inventory") or []
+                ),
+            },
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
         }
