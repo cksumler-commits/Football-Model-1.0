@@ -794,7 +794,18 @@ class PbpWorkbenchWidget(QWidget):
                     normalized[field] = shared_payload.get(field)
                 normalized["football_language"] = interpret_football_language(normalized.get("description", ""))
                 normalized["football_signals"] = _football_signals(normalized.get("description", ""))
-                normalized["source_record"] = record
+                # The complete record remains once in self.records. Event views
+                # retain only fields used for role/drive interpretation, avoiding
+                # per-event copies of page HTML, tables, and archive payloads.
+                normalized.pop("raw_payload", None)
+                normalized["source_record"] = {
+                    key: value for key, value in record.items()
+                    if key not in {
+                        "source_sections", "source_table_inventory", "source_coverage",
+                        "source_rendered_html", "source_document_text", "document_text",
+                        "source_text", "raw_html", "html", "proposed_events",
+                    }
+                }
                 self.events.append(normalized)
             except Exception as error:
                 self.normalization_errors.append({
@@ -2027,7 +2038,20 @@ class PbpWorkbenchWidget(QWidget):
         # required and the intelligence reviewer can safely ignore them.
         metadata["workbench_review"] = self._review_readiness()
         metadata["workbench_performance"] = self._performance_summary()
-        metadata["game_source_document"] = deepcopy(self.game_source_document)
+        # Persist a compact index; the original source archive already retains
+        # full evidence, so duplicating every reconstructed row in batch JSONB
+        # would inflate storage and repeat the previous memory-pressure issue.
+        document = self.game_source_document or {}
+        metadata["game_source_document"] = {
+            "schema_version": document.get("schema_version"),
+            "source_kind": document.get("source_kind"),
+            "teams": deepcopy(document.get("teams") or []),
+            "player_identities": deepcopy(document.get("player_identities") or []),
+            "drive_context": deepcopy(document.get("drive_context") or []),
+            "coverage": deepcopy(document.get("coverage") or {}),
+            "fact_count": len(document.get("facts") or []),
+            "section_count": len(document.get("sections") or []),
+        }
         return metadata
     def _system_preview_payload(self):
         return {
