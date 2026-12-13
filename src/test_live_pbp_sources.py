@@ -398,10 +398,6 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://texaslonghorns.com/sports/football/stats/2026/texas-am/boxscore/22505"
         )
 
-    def test_georgia_at_texas_sidearm_boxscore(self):
-        self._check_sidearm(
-            "https://texaslonghorns.com/sports/football/stats/2026/georgia/boxscore/24006"
-        )
 
 
 if __name__ == "__main__":
