@@ -2082,7 +2082,8 @@ class PlayByPlayImportDialog(QDialog):
                             o.stat_code, o.raw_value, o.numeric_value,
                             o.identity_status, o.mapping_status, o.review_status,
                             o.source_row_payload, o.source_locator, o.notes,
-                            s.title, s.headers, s.rows
+                            s.title, s.headers, s.rows,
+                            o.import_batch_id
                         FROM play_import_stat_observations o
                         LEFT JOIN play_import_source_sections s
                           ON s.id = o.source_section_id
@@ -2095,6 +2096,25 @@ class PlayByPlayImportDialog(QDialog):
             if row is None:
                 self.stat_detail_preview.clear()
                 return
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_metadata
+                        FROM play_import_batches
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (row[20], self.organization_id),
+                    )
+                    batch_row = cursor.fetchone()
+            batch_metadata = batch_row[0] if batch_row else {}
+            if isinstance(batch_metadata, str):
+                try:
+                    batch_metadata = json.loads(batch_metadata)
+                except (TypeError, ValueError):
+                    batch_metadata = {}
+            if not isinstance(batch_metadata, dict):
+                batch_metadata = {}
             detail = {
                 "section_type": row[0], "stat_group": row[1],
                 "scope": row[2], "source_team": row[3], "team_id": row[4],
@@ -2106,6 +2126,10 @@ class PlayByPlayImportDialog(QDialog):
                 "source_locator": row[15], "notes": row[16],
                 "section_title": row[17], "section_headers": row[18],
                 "section_rows": row[19],
+                "review_history": [
+                    item for item in batch_metadata.get("review_history", [])
+                    if item.get("item_id") == observation_ids[0]
+                ] if isinstance(batch_metadata.get("review_history", []), list) else [],
             }
             self.stat_detail_preview.setPlainText(
                 json.dumps(detail, indent=2, ensure_ascii=False, default=str)
