@@ -139,7 +139,8 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             str(record.get("description") or record.get("source_text") or "")
             for record in records
         ).casefold()
-        self.assertIn("punt return", descriptions)
+        self.assertIn("tuck,harrison punt 43 yards", descriptions)
+        self.assertIn("bates,cam return 72 yards", descriptions)
         self.assertTrue(records[0].get("source_sections"))
 
     def test_montana_state_fcs_statbroadcast_pbp_and_drive_chart(self):
