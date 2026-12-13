@@ -283,11 +283,11 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 nearby = description[match.end():match.end() + 55].casefold()
                 before = description[max(0, match.start() - 35):match.start()].casefold()
                 role = "mentioned_actor"
-                if re.match(r"\\s*(?:rush(?:es|ed)?|run(?:s|ning)?|carr(?:y|ies|ied))\\b", nearby):
+                if nearby.lstrip().startswith(("rush", "rushed", "run", "ran", "carries", "carried")):
                     role = "ball_carrier"
-                elif re.search(r"\\b(?:pass(?:es|ed)?|throws?)\\s*$", before):
+                elif before.rstrip().endswith(("pass", "passes", "passed", "throw", "throws", "threw")):
                     role = "passer"
-                elif re.search(r"\\b(?:tackled|stopped|brought down)\\s+by\\s*$", before):
+                elif before.rstrip().endswith(("tackled by", "stopped by", "brought down by")):
                     role = "tackler"
                 player_mentions.append({
                     "name": str(participant_name), "team_source_value": None,
