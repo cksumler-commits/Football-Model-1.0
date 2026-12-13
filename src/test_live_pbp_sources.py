@@ -64,6 +64,12 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             "https://uapblionsroar.com/sports/football/stats/2026/florida-am/boxscore/7145"
         )
 
+    def test_florida_am_sidearm_official_boxscore(self):
+        self._check_sidearm(
+            "https://famuathletics.com/sports/football/stats/2026/"
+            "miami-fla-/boxscore/5485"
+        )
+
     def test_coastal_carolina_sidearm_tabbed_pbp(self):
         self._check_sidearm(
             "https://goccusports.com/sports/football/stats/2026/louisiana/boxscore/24171"
