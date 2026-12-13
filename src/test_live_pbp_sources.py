@@ -20,7 +20,7 @@ from play_by_play_core import normalize_event
 class LiveNcaPbpSourceTests(unittest.TestCase):
     USER_AGENT = "FootballModel/1.0 live-source-regression"
 
-    def _check_sidearm(self, url):
+    def _check_provider(self, url, expected_provider):
         try:
             response = requests.get(
                 url, timeout=25, headers={"User-Agent": self.USER_AGENT}
@@ -32,7 +32,10 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         records = parse_website_html(response.text, source_url=url)
         self.assertTrue(records, f"No records extracted from {url}")
         coverage = records[0].get("source_coverage") or {}
-        self.assertEqual(coverage.get("provider_family"), "sidearm")
+        self.assertEqual(
+            coverage.get("provider_family"), expected_provider,
+            f"Provider classification mismatch for {url}; coverage={coverage}",
+        )
         self.assertGreaterEqual(
             coverage.get("pbp_rows_extracted", 0), 10,
             f"Expected chronological PBP rows from {url}; coverage={coverage}",
@@ -52,6 +55,9 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
             f"Expected the non-play statistical tables to be retained: {url}",
         )
         return records
+
+    def _check_sidearm(self, url):
+        return self._check_provider(url, "sidearm")
 
     def test_uapb_sidearm_boxscore(self):
         self._check_sidearm(
@@ -136,10 +142,11 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         self.assertIn("punt return", descriptions)
         self.assertTrue(records[0].get("source_sections"))
 
-    def test_montana_state_fcs_sidearm_pbp_and_drive_chart(self):
-        records = self._check_sidearm(
+    def test_montana_state_fcs_statbroadcast_pbp_and_drive_chart(self):
+        records = self._check_provider(
             "https://msubobcats.com/sports/football/stats/2026/"
-            "montana/boxscore/6242"
+            "montana/boxscore/6242",
+            "statbroadcast",
         )
         section_types = {
             section.get("section_type")
