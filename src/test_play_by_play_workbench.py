@@ -734,6 +734,35 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("stat_intelligence", payload["source_intelligence_metadata"])
 
 
+    def test_standalone_participant_review_requires_unique_game_roster_match(self):
+        self.widget.game_participants = [{
+            "player_id": 101,
+            "full_name": "Deuce Bailey",
+            "first_name": "Deuce",
+            "last_name": "Bailey",
+            "jersey_number_snapshot": "7",
+        }]
+        participant, status = self.widget._match_game_roster_participant("Deuce Bailey")
+        self.assertEqual(participant["player_id"], 101)
+        self.assertIn("Matched", status)
+        self.assertIn("#7", status)
+
+        self.widget.game_participants.append({
+            "player_id": 102,
+            "full_name": "Deuce Bailey",
+            "first_name": "Deuce",
+            "last_name": "Bailey",
+            "jersey_number_snapshot": "17",
+        })
+        participant, status = self.widget._match_game_roster_participant("Deuce Bailey")
+        self.assertIsNone(participant)
+        self.assertIn("Ambiguous", status)
+
+        self.widget.game_participants = []
+        participant, status = self.widget._match_game_roster_participant("Unknown Player")
+        self.assertIsNone(participant)
+        self.assertIn("Unmatched", status)
+
     def test_multiline_clipboard_input_reaches_parser_and_preserves_original_text(self):
         original_text = (
             "Qtr | Time | Down | Distance | Play Description\n"
