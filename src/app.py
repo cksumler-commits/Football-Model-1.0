@@ -77,6 +77,7 @@ from play_log_calculations import (
 )
 from organization_membership_dialog import OrganizationMembershipDialog
 from stat_catalog_management import StatCatalogManagementDialog
+from custom_fields_management import CustomFieldsManagementDialog
 from statistics_repository import seed_global_stat_catalog
 from player_identity import normalize_team_name, resolve_team, save_team_alias
 
@@ -3940,6 +3941,24 @@ class FootballApp(QMainWindow):
         layout.addWidget(statistics_description)
         layout.addWidget(manage_statistics_button)
 
+        custom_fields_title = QLabel("Custom Fields")
+        custom_fields_title.setStyleSheet(
+            "font-size: 19px; font-weight: bold; margin-top: 15px;"
+        )
+        custom_fields_description = QLabel(
+            "Create organization-specific information fields for players, "
+            "seasonal rosters, staff, teams, games, and plays. Custom fields "
+            "are separate from measurable football statistics."
+        )
+        custom_fields_description.setWordWrap(True)
+        manage_custom_fields_button = QPushButton("Manage Custom Fields")
+        manage_custom_fields_button.clicked.connect(
+            self.open_custom_fields_management
+        )
+        layout.addWidget(custom_fields_title)
+        layout.addWidget(custom_fields_description)
+        layout.addWidget(manage_custom_fields_button)
+
     # Team Management
         team_management_title = QLabel("Team Management")
         team_management_title.setStyleSheet(
@@ -4030,6 +4049,14 @@ class FootballApp(QMainWindow):
 
     def open_stat_catalog_management(self):
         dialog = StatCatalogManagementDialog(
+            self.organization_id,
+            get_connection,
+            self,
+        )
+        dialog.exec()
+
+    def open_custom_fields_management(self):
+        dialog = CustomFieldsManagementDialog(
             self.organization_id,
             get_connection,
             self,
