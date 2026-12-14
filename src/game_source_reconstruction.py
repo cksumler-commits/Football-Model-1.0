@@ -827,6 +827,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "title": table.get("title") or table.get("heading") or table.get("caption"),
                 "section_type": table.get("section_type") or "unknown",
                 "headers": list(table.get("headers") or []),
+                "row_count": int(table.get("row_count") or table.get("extracted_row_count") or 0),
                 "structural_status": table.get("structural_status") or (
                     "header_detected" if table.get("header_detected") else "header_not_detected"
                 ),
@@ -891,6 +892,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "title": section.get("source_table_heading") or section.get("source_table_caption") or section.get("title"),
             "section_type": section.get("section_type") or "unknown",
             "headers": list(section.get("headers") or []),
+            "row_count": len(section.get("rows") or []),
             "structural_status": "header_detected" if section.get("headers") else "header_not_detected",
             "classification_status": (
                 "classified" if (section.get("section_type") or "unknown") != "unknown"
