@@ -375,6 +375,13 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
 
     def test_reconstructed_game_displays_source_relative_coverage_states(self):
         self.widget._run_intelligence = lambda: None
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            teams=[
+                {"id": 11, "name": "UAB", "game_role": "home"},
+                {"id": 22, "name": "Florida A&M", "game_role": "away"},
+            ],
+        )
         self.widget._load_preview(
             "pdf",
             "coverage-review.pdf",
@@ -422,6 +429,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Rows Discovered: 3", rendered)
         self.assertIn("PDF PAGE EXTRACTION DIAGNOSTICS", rendered)
         self.assertIn("OCR status succeeded", rendered)
+        self.assertIn("SOURCE GAME IDENTITY VALIDATION", rendered)
+        self.assertIn("Overall: not_provided", rendered)
 
     def test_preview_corrections_survive_reextracting_the_same_source(self):
         source_record = {
