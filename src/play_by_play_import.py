@@ -3611,6 +3611,8 @@ def _aggregate_website_source_coverage(
                 candidate["source_origin"] = origin
                 candidate["source_url"] = item.get("source_url")
                 candidate["frame_url"] = item.get("frame_url")
+                candidate["interaction_kind"] = item.get("interaction_kind")
+                candidate["interaction_label"] = item.get("interaction_label")
                 identity = (
                     origin,
                     item.get("interaction_kind"),
