@@ -1134,7 +1134,7 @@ class PbpWorkbenchWidget(QWidget):
         }]
         timeline = [event for event in self.events if event not in plays]
         participant_candidates = self._analysis_participants()
-        self.plays_table.setRowCount(0)
+        self._clear_table(self.plays_table)
         for event in plays:
             roles = self._participant_roles_for_event(event, participant_candidates)
             tacklers = roles.get("tackler", []) + roles.get("assisted_tackler", []) + roles.get("sack_player", [])
@@ -1154,7 +1154,7 @@ class PbpWorkbenchWidget(QWidget):
                 event.get("yards_gained"), event.get("result"),
                 event.get("review_status") or "Needs review",
             ], event)
-        self.events_table.setRowCount(0)
+        self._clear_table(self.events_table)
         for event in timeline:
             self._add_row(self.events_table, [
                 event.get("source_order"), event.get("event_type"), event.get("quarter"),
@@ -1651,7 +1651,7 @@ class PbpWorkbenchWidget(QWidget):
     def _populate_structured_tables(self):
         """Render source tables as coach-readable rows, not label/value prose."""
         for table in (self.drives_table, self.participants_table, self.source_table):
-            table.setRowCount(0)
+            self._clear_table(table)
         self.source_coverage_text.setPlainText(self._source_coverage_report())
 
         section_rows = []
@@ -2292,8 +2292,8 @@ class PbpWorkbenchWidget(QWidget):
 
     def _populate_identity_team_review(self):
         document = self.game_source_document or {}
-        self.identity_review_table.setRowCount(0)
-        self.team_review_table.setRowCount(0)
+        self._clear_table(self.identity_review_table)
+        self._clear_table(self.team_review_table)
         participants = {
             str(person.get("player_id", person.get("id"))): person
             for person in self.game_participants
@@ -2731,7 +2731,7 @@ class PbpWorkbenchWidget(QWidget):
         self.game_document_text.setPlainText("\n".join(lines))
 
     def _populate_intelligence(self):
-        self.intelligence_table.setRowCount(0)
+        self._clear_table(self.intelligence_table)
         report = self.intelligence or {}
         field_report = report.get("fields") or {}
         stat_report = report.get("stats") or {}
