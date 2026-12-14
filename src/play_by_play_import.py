@@ -3883,6 +3883,30 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
         '[role="button"][aria-expanded="false"][aria-controls]',
         "main_document_collapsible", 24, "Collapsible section",
     )
+    try:
+        load_controls = locator_factory("button")
+        load_count = min(int(load_controls.count()), 40)
+    except Exception:
+        load_count = 0
+        load_controls = None
+    if load_controls is not None:
+        for index in range(load_count):
+            _check_import_cancelled(cancel_callback)
+            try:
+                control = load_controls.nth(index)
+                label = _clean(control.inner_text(timeout=500))
+                if not re.search(
+                    r"\\b(?:load|show)\\s+more\\b|\\bview\\s+all\\b|"
+                    r"\\bmore\\s+(?:plays|stats|events)\\b|\\bshow\\s+all\\b",
+                    label, re.I,
+                ):
+                    continue
+                control.click(timeout=1200)
+                if callable(wait):
+                    wait(200)
+                capture("main_document_load_more", label)
+            except Exception:
+                continue
     # A second bounded scroll after activating controls can trigger content
     # that is loaded only when a tab or disclosure becomes visible.
     if callable(evaluate):
