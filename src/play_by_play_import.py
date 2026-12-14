@@ -3135,7 +3135,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     ocr_pages = sorted({
         record.get("source_page")
         for record in records
-        if record.get("source_extraction_mode") == "pdf_ocr"
+        if record.get("source_extraction_mode") in {"pdf_ocr", "pdf_text_ocr_supplement"}
     })
     coverage = {
         "page_count": document_page_count,
@@ -3338,7 +3338,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     ocr_pages = sorted({
         record.get("source_page")
         for record in records
-        if record.get("source_extraction_mode") == "pdf_ocr"
+        if record.get("source_extraction_mode") in {"pdf_ocr", "pdf_text_ocr_supplement"}
     })
     coverage = {
         "page_count": document_page_count,
