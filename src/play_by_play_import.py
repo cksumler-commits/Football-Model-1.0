@@ -3206,6 +3206,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
+    page_extraction_diagnostics: list[dict[str, Any]] = []
     pdf_source_sections: list[dict[str, Any]] = []
     pdf_table_inventory: list[dict[str, Any]] = []
     try:
