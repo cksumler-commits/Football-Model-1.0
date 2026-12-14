@@ -2392,7 +2392,8 @@ class PbpWorkbenchWidget(QWidget):
                     team_label += f" · {team['game_role']}"
                 self.team_choice.addItem(team_label, team.get("id"))
         self.team_choice.blockSignals(False)
-        for attribution in document.get("team_attributions") or []:
+        all_attributions = document.get("team_attributions") or []
+        for attribution in all_attributions[:200]:
             key = self._source_review_key("team_attribution", attribution)
             self._add_row(self.team_review_table, [
                 attribution.get("attribution_type"),
@@ -2626,7 +2627,12 @@ class PbpWorkbenchWidget(QWidget):
             f"Human team-attribution decisions recorded: "
             f"{sum(1 for item in document.get('team_attributions') or [] if item.get('review_status') not in (None, 'not_reviewed'))}"
         )
-        if not document.get("team_attributions"):
+        if len(all_attributions) > 200:
+            lines.append(
+                f"Showing first 200 of {len(all_attributions)} team attributions; "
+                "use the paginated Source Review table for individual decisions."
+            )
+        if not all_attributions:
             lines.append("No explicit team-attribution fields were exposed by the source adapters.")
         if coverage.get("extraction_warnings"):
             lines.extend(["", "SOURCE EXTRACTION WARNINGS"])
@@ -2634,7 +2640,7 @@ class PbpWorkbenchWidget(QWidget):
         page_diagnostics = coverage.get("page_extraction_diagnostics") or []
         if page_diagnostics:
             lines.extend(["", "PDF PAGE EXTRACTION DIAGNOSTICS"])
-            for item in page_diagnostics:
+            for item in page_diagnostics[:200]:
                 lines.append(
                     f"Page {item.get('page_number')} · selectable text "
                     f"{item.get('selectable_text_status')} "
@@ -2648,11 +2654,12 @@ class PbpWorkbenchWidget(QWidget):
                       f"Matched: {coverage.get('matched_player_count', 0)} · "
                       f"Ambiguous: {coverage.get('ambiguous_player_count', 0)} · "
                       f"Unmatched / team-only: {coverage.get('unmatched_player_count', 0)}", ""])
+        all_identities = document.get("player_identities") or []
         lines.append(
             f"Human identity decisions recorded: "
             f"{sum(1 for item in document.get('player_identities') or [] if item.get('identity_review_status') not in (None, 'not_reviewed'))}"
         )
-        for player in document.get("player_identities") or []:
+        for player in all_identities[:200]:
             teams = ", ".join(player.get("candidate_teams") or []) or "team unresolved"
             candidates = ", ".join(player.get("candidate_names") or []) or "no roster match"
             identity_confidence = player.get("confidence")
@@ -2677,6 +2684,11 @@ class PbpWorkbenchWidget(QWidget):
                         f"{drive.get('possession_team_name') or 'possession unknown'} · "
                         f"{drive.get('status')}"
                     )
+        if len(all_identities) > 200:
+            lines.append(
+                f"Showing first 200 of {len(all_identities)} player identities; "
+                "use the paginated Source Review table for individual decisions."
+            )
         all_sections = document.get("sections") or []
         selected_section_index = self.game_document_filter.currentData()
         self.game_document_filter.blockSignals(True)
