@@ -4370,13 +4370,13 @@ def _quarter_order_value(value):
     text = _clean(value).upper().replace("QUARTER", "").replace("Q", "").strip()
     if not text:
         return None
-    if text == "OT":
+    if text == "OT" or text.startswith("OVERTIME"):
         return 5
     match = re.match(r"^(\d+)", text)
     if not match:
         return None
     number = int(match.group(1))
-    return 4 + number if "OT" in text else number
+    return 4 + number if "OT" in text or "OVERTIME" in text else number
 
 
 def _clock_seconds_remaining(value):
@@ -4407,7 +4407,10 @@ def _tokens(value: Any) -> set[str]:
 def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> float:
     score = 0.0
     if event.quarter is not None and existing.get("quarter") is not None:
-        score += 2.0 if int(event.quarter) == int(existing["quarter"]) else -2.0
+        event_quarter = _quarter_order_value(event.quarter)
+        existing_quarter = _quarter_order_value(existing["quarter"])
+        if event_quarter is not None and existing_quarter is not None:
+            score += 2.0 if event_quarter == existing_quarter else -2.0
     if event.clock and existing.get("game_time"):
         score += 3.0 if event.clock == _clean(existing["game_time"]) else -1.0
     if event.down is not None and existing.get("down") is not None:
