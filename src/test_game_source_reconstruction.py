@@ -877,9 +877,10 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(stages["rows_with_mapped_fields"], 1)
         self.assertEqual(stages["rows_with_unresolved_fields"], 1)
         self.assertEqual(stages["rows_with_excluded_fields"], 0)
-        self.assertIn("rows may appear in multiple state counts", stages["row_metric_semantics"])
+        self.assertIn("Distinct source rows", stages["row_metric_semantics"])
         self.assertEqual(stages["field_processing_stages"]["mapped"], 1)
         self.assertEqual(stages["field_processing_stages"]["unresolved"], 1)
 
 
 if __name__ == "__main__":
+    unittest.main()
