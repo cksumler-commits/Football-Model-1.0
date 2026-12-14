@@ -1044,7 +1044,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
     def test_new_source_east_texas_am(self):
         self._check_game_page_provider_agnostic(
-            "https://lionathletics.com/sports/football/stats/2026/sfa/boxscore/10737"
+            "https://lionathletics.com/sports/football/stats/2026/mcneese/boxscore/10739"
         )
 
     def test_new_source_mcneese(self):
@@ -1074,7 +1074,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
     def test_new_source_houston_christian(self):
         self._check_game_page_provider_agnostic(
-            "https://hcuhuskies.com/sports/football/stats/2026/arkansas-baptist/boxscore/6601"
+            "https://hcuhuskies.com/sports/football/stats/2026/uiw/boxscore/6602"
         )
 
     def test_new_source_mercer(self):
