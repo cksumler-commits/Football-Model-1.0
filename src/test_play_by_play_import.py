@@ -39,6 +39,7 @@ from play_by_play_import import (
     _source_names_compatible,
     _aggregate_website_source_coverage,
     _merge_website_record_sets,
+    _prepare_source_document,
     _website_record_origin,
     _extract_action_sequence,
     _persist_play_action_sequence,
@@ -3467,6 +3468,73 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "source_occurrences": occurrences,
         })
         self.assertEqual(locator["source_occurrences"], occurrences)
+
+    def test_source_archive_retains_distinct_interactive_sections_and_representations(self):
+        base_section = {
+            "section_type": "team_statistics",
+            "source_table_index": 1,
+            "title": "Team Statistics",
+            "headers": ["Statistic", "UAB"],
+            "rows": [{"values": ["First Downs", "12"]}],
+        }
+        tab_section = {
+            "section_type": "scoring_summary",
+            "source_table_index": 2,
+            "title": "Scoring Summary",
+            "headers": ["Quarter", "Team", "Score"],
+            "rows": [{"values": ["1", "UAB", "7"]}],
+        }
+        base_table = {
+            "source_table_index": 1,
+            "source_table_heading": "Team Statistics",
+            "section_type": "team_statistics",
+            "row_count": 1,
+        }
+        tab_table = {
+            "source_table_index": 2,
+            "source_table_heading": "Scoring Summary",
+            "section_type": "scoring_summary",
+            "row_count": 1,
+        }
+        records = [
+            {
+                "source_rendered_html": "<html>base DOM</html>",
+                "source_static_html": "<html>static DOM</html>",
+                "source_sections": [base_section],
+                "source_table_inventory": [base_table],
+                "source_coverage": {"interaction_kind": "main_document"},
+            },
+            {
+                "source_rendered_html": "<html>scoring tab</html>",
+                "source_sections": [tab_section],
+                "source_table_inventory": [tab_table],
+                "source_coverage": {
+                    "interaction_kind": "main_document_tab",
+                    "interaction_label": "Scoring Summary",
+                },
+            },
+        ]
+        raw, digest, metadata = _prepare_source_document(records, "website")
+        self.assertTrue(raw)
+        self.assertTrue(digest)
+        representations = json.loads(raw)
+        self.assertEqual(
+            set(representations["source_rendered_html"]),
+            {"<html>base DOM</html>", "<html>scoring tab</html>"},
+        )
+        self.assertEqual(
+            representations["source_static_html"],
+            "<html>static DOM</html>",
+        )
+        archived_sections = json.loads(representations["extracted_sections"])
+        archived_tables = json.loads(representations["table_inventory"])
+        self.assertEqual(len(archived_sections), 2)
+        self.assertEqual(len(archived_tables), 2)
+        self.assertEqual(
+            {item["source_interaction_kind"] for item in archived_sections},
+            {"main_document", "main_document_tab"},
+        )
+        self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
 
     def test_interactive_table_coverage_deduplicates_shared_inventory_across_tabs(self):
         page_url = "https://school.example/game"
