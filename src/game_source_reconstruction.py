@@ -1074,7 +1074,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         f"{source_kind_name}:{source_order if source_order is not None else 'na'}"
                         f"/field:{normalized_label}/value:{value_index}"
                     ),
-                    "confidence": 1.0,
+                    "confidence": None,
+                    "confidence_status": "not_calibrated",
                     "confidence_basis": "explicit_source_field_team_match_is_candidate_only",
                     "extraction_status": "extracted",
                     "interpretation_status": "not_interpreted",
@@ -1113,21 +1114,15 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "attribution_type": attribution_type,
                     "source_label": field.get("source_label"),
                     "source_value": value,
-                    "candidate_team_ids": [
-                        team.get("id") for team in candidates if team.get("id") is not None
-                    ],
-                    "candidate_teams": [team.get("name") for team in candidates if team.get("name")],
                     "status": "source_reported" if not candidates else "source_reported_team_candidate",
                     "team_assignment_status": "candidate" if candidates else "unresolved",
-                    "candidate_team_ids": [
-                        team.get("id") for team in candidates if team.get("id") is not None
-                    ],
                     "candidate_teams": [
                         team.get("name") for team in candidates if team.get("name")
                     ],
                     "selected_team_id": None,
                     "evidence_ref": evidence_ref,
-                    "confidence": 1.0,
+                    "confidence": None,
+                    "confidence_status": "not_calibrated",
                     "confidence_basis": "explicit_source_table_field_team_match_is_candidate_only",
                     "extraction_status": "extracted",
                     "interpretation_status": "not_interpreted",
