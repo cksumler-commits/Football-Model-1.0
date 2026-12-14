@@ -2352,6 +2352,23 @@ class PlayByPlayImportDialog(QDialog):
                     for item in current_candidates
                 ],
             }
+            raw_reconciliation_history = batch_source_metadata.get(
+                "reconciliation_review_history"
+            )
+            reconciliation_history = [
+                item for item in raw_reconciliation_history
+                if isinstance(item, dict)
+                and item.get("reconciliation_id") == selected[0]
+            ] if isinstance(raw_reconciliation_history, list) else []
+            raw_batch_history = batch_source_metadata.get("review_history")
+            batch_review_history = [
+                item for item in raw_batch_history if isinstance(item, dict)
+            ] if isinstance(raw_batch_history, list) else []
+            reconstructed_intelligence = batch_source_metadata.get(
+                "game_source_document"
+            )
+            if not isinstance(reconstructed_intelligence, dict):
+                reconstructed_intelligence = {}
             evidence_detail = {
                 "source_type": source_type,
                 "source_reference": source_reference,
@@ -2381,23 +2398,10 @@ class PlayByPlayImportDialog(QDialog):
                         "source_html", "source_static_html", "source_rendered_html",
                     }
                 },
-                "reconstructed_game_intelligence": (
-                    batch_source_metadata.get("game_source_document") or {}
-                ),
-                "reconciliation_review_history": [
-                    item for item in batch_source_metadata.get("reconciliation_review_history", [])
-                    if item.get("reconciliation_id") == selected[0]
-                ],
-                "other_batch_review_history": (
-                    batch_source_metadata.get("review_history", [])[-100:]
-                    if isinstance(batch_source_metadata.get("review_history", []), list)
-                    else []
-                ),
-                "batch_review_history_total": len(
-                    batch_source_metadata.get("review_history", [])
-                    if isinstance(batch_source_metadata.get("review_history", []), list)
-                    else []
-                ),
+                "reconstructed_game_intelligence": reconstructed_intelligence,
+                "reconciliation_review_history": reconciliation_history,
+                "other_batch_review_history": batch_review_history[-100:],
+                "batch_review_history_total": len(batch_review_history),
             }
             self.detail_preview.setPlainText(
                 json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)
