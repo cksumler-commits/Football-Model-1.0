@@ -1342,6 +1342,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "id": team.get("id"), "name": team.get("name"),
             "abbreviation": team.get("abbreviation"),
             "aliases": list(team.get("aliases") or []),
+            "game_role": team.get("game_role"),
         } for team in teams],
         "sections": sections,
         "facts": facts,
