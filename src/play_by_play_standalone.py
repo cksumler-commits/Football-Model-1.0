@@ -2121,7 +2121,6 @@ class PbpWorkbenchWidget(QWidget):
                     "selected_team_name": team.get("name"),
                     "team_assignment_status": "resolved",
                     "review_status": action,
-                    "status": "reviewer_confirmed_team_assignment",
                 }
             else:
                 after = {
@@ -2129,7 +2128,6 @@ class PbpWorkbenchWidget(QWidget):
                     "selected_team_name": None,
                     "team_assignment_status": action,
                     "review_status": action,
-                    "status": "reviewer_" + action + "_team_attribution",
                 }
         item.update(deepcopy(after))
         entry = {
