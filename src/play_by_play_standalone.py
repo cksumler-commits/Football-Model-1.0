@@ -2324,17 +2324,26 @@ class PbpWorkbenchWidget(QWidget):
         lines.extend(["", "EXPLICIT TEAM ATTRIBUTION EVIDENCE"])
         for attribution in document.get("team_attributions") or []:
             candidates = ", ".join(attribution.get("candidate_teams") or []) or "not resolved to a host team"
+            confidence = attribution.get("confidence")
+            confidence_label = (
+                f"{confidence:.2f}" if isinstance(confidence, (int, float))
+                else "not calibrated"
+            )
             lines.append(
                 f"{attribution.get('attribution_type')} · "
                 f"{attribution.get('source_label')}: {attribution.get('source_value')} · "
                 f"{attribution.get('status')} · assignment "
                 f"{attribution.get('team_assignment_status', 'unresolved')} · confidence "
-                f"{attribution.get('confidence', 0):.2f} "
-                f"({attribution.get('confidence_basis')}) · candidates: {candidates} · "
-                f"selected team {attribution.get('selected_team_id') or 'none'} · "
+                f"{confidence_label} ({attribution.get('confidence_basis')}) · "
+                f"candidates: {candidates} · "
+                f"selected team {attribution.get('selected_team_name') or attribution.get('selected_team_id') or 'none'} · "
                 f"review {attribution.get('review_status', 'not_reviewed')} · "
                 f"{attribution.get('evidence_ref')}"
             )
+        lines.append(
+            f"Human team-attribution decisions recorded: "
+            f"{sum(1 for item in document.get('team_attributions') or [] if item.get('review_status') not in (None, 'not_reviewed'))}"
+        )
         if not document.get("team_attributions"):
             lines.append("No explicit team-attribution fields were exposed by the source adapters.")
         if coverage.get("extraction_warnings"):
@@ -2357,6 +2366,10 @@ class PbpWorkbenchWidget(QWidget):
                       f"Matched: {coverage.get('matched_player_count', 0)} · "
                       f"Ambiguous: {coverage.get('ambiguous_player_count', 0)} · "
                       f"Unmatched / team-only: {coverage.get('unmatched_player_count', 0)}", ""])
+        lines.append(
+            f"Human identity decisions recorded: "
+            f"{sum(1 for item in document.get('player_identities') or [] if item.get('identity_review_status') not in (None, 'not_reviewed'))}"
+        )
         for player in document.get("player_identities") or []:
             teams = ", ".join(player.get("candidate_teams") or []) or "team unresolved"
             candidates = ", ".join(player.get("candidate_names") or []) or "no roster match"
@@ -2371,7 +2384,9 @@ class PbpWorkbenchWidget(QWidget):
                 f"confidence {confidence_label} "
                 f"({player.get('confidence_basis')}) · "
                 f"candidate: {candidates} · team: {teams} · "
-                f"roles: {', '.join(player.get('roles') or []) or 'not specified'}"
+                f"roles: {', '.join(player.get('roles') or []) or 'not specified'} · "
+                f"decision: {player.get('identity_review_status', 'not_reviewed')} · "
+                f"selected: {player.get('resolved_player_name') or player.get('selected_player_id') or 'none'}"
             )
             if player.get("drive_context"):
                 for drive in player["drive_context"]:
@@ -2708,6 +2723,7 @@ class PbpWorkbenchWidget(QWidget):
             "teams": deepcopy(document.get("teams") or []),
             "team_attributions": deepcopy(document.get("team_attributions") or []),
             "player_identities": deepcopy(document.get("player_identities") or []),
+            "review_history": deepcopy(document.get("review_history") or []),
             "drive_context": deepcopy(document.get("drive_context") or []),
             "coverage": deepcopy(document.get("coverage") or {}),
             "fact_count": len(document.get("facts") or []),
@@ -2756,6 +2772,9 @@ class PbpWorkbenchWidget(QWidget):
                 ),
                 "player_identities": deepcopy(
                     self.game_source_document.get("player_identities") or []
+                ),
+                "review_history": deepcopy(
+                    self.game_source_document.get("review_history") or []
                 ),
                 "drive_context": deepcopy(
                     self.game_source_document.get("drive_context") or []
@@ -2823,6 +2842,26 @@ class PbpWorkbenchWidget(QWidget):
         if unresolved_fields:
             warnings.append(
                 f"{unresolved_fields} source field(s) remain unmapped or unclassified."
+            )
+
+        document = self.game_source_document or {}
+        pending_identities = sum(
+            1 for item in document.get("player_identities") or []
+            if item.get("identity_review_status", "not_reviewed") == "not_reviewed"
+            and item.get("status") not in {"unmatched"}
+        )
+        pending_team_attributions = sum(
+            1 for item in document.get("team_attributions") or []
+            if item.get("review_status", "not_reviewed") == "not_reviewed"
+            and item.get("team_assignment_status") == "candidate"
+        )
+        if pending_identities:
+            warnings.append(
+                f"{pending_identities} player identity candidate(s) have not received a human decision."
+            )
+        if pending_team_attributions:
+            warnings.append(
+                f"{pending_team_attributions} team attribution candidate(s) have not received a human decision."
             )
 
         field_report = (self.intelligence.get("fields") or {})
