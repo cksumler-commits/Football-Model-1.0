@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+from copy import deepcopy
 import json
 import re
 import shutil
