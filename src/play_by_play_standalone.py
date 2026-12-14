@@ -950,7 +950,13 @@ class PbpWorkbenchWidget(QWidget):
                 "Standalone PBP preview analysis failed", error, traceback.format_exc()
             )
             self.status.setText("Preview analysis failed · traceback saved")
-            show_exception_dialog(self, "PBP analysis failed", str(error), report)
+            app = QApplication.instance()
+            # A modal dialog cannot be dismissed in headless CI/offscreen runs.
+            # Keep the traceback in the persistent log and stderr instead.
+            if app is not None and app.platformName() == "offscreen":
+                print(report, file=sys.stderr)
+            else:
+                show_exception_dialog(self, "PBP analysis failed", str(error), report)
 
     def _on_extraction_failed(self, message, report):
         self.status.setText("Extraction failed · traceback saved")
@@ -2615,7 +2621,8 @@ class PbpWorkbenchWidget(QWidget):
         if not document.get("teams"):
             lines.append("No host game teams supplied; source team labels remain evidence until resolved.")
         lines.extend(["", "EXPLICIT TEAM ATTRIBUTION EVIDENCE"])
-        for attribution in document.get("team_attributions") or []:
+        all_attributions = document.get("team_attributions") or []
+        for attribution in all_attributions[:200]:
             candidates = ", ".join(attribution.get("candidate_teams") or []) or "not resolved to a host team"
             confidence = attribution.get("confidence")
             confidence_label = (
