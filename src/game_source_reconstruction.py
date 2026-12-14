@@ -5,6 +5,7 @@ and team attribution separate from canonical play records and database persisten
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Mapping
@@ -722,6 +723,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "roster_team_ids": [], "roster_teams": [], "roles": [],
             "name_match_methods": [],
             "source_evidence": [],
+            "source_evidence_fingerprint": "",
+            "source_evidence_omitted_count": 0,
             "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": None, "confidence_status": "not_calibrated",
             "confidence_basis": "no_corresponding_roster_identity",
@@ -751,12 +754,28 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 if team.get("name")
             ],
         }
-        if not any(
+        evidence_already_seen = any(
             existing.get("evidence_ref") == source_evidence.get("evidence_ref")
             and existing.get("source_role") == source_evidence.get("source_role")
             for existing in item["source_evidence"]
-        ):
-            item["source_evidence"].append(source_evidence)
+        )
+        if not evidence_already_seen:
+            evidence_digest = hashlib.sha256(
+                "|".join(str(source_evidence.get(key) or "") for key in (
+                    "evidence_ref", "source_excerpt", "source_role",
+                    "team_source_value", "jersey_number",
+                )).encode("utf-8", errors="replace")
+            ).hexdigest()
+            item["source_evidence_fingerprint"] = hashlib.sha256(
+                (
+                    str(item.get("source_evidence_fingerprint") or "")
+                    + evidence_digest
+                ).encode("ascii")
+            ).hexdigest()
+            if len(item["source_evidence"]) < 20:
+                item["source_evidence"].append(source_evidence)
+            else:
+                item["source_evidence_omitted_count"] += 1
         # Preserve every exact-name candidate independently of whether the
         # supplied jersey/team context corroborates it. A conflict is evidence,
         # not a reason to erase the candidate or allow another mention to
