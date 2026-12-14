@@ -3812,7 +3812,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
     """
     snapshots = []
     seen_html = set()
-    remaining_interactions = 12
+    remaining_interactions = 20
 
     def capture(kind, label):
         _check_import_cancelled(cancel_callback)
@@ -3877,16 +3877,16 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
 
     activate(
         '[role="tab"], [data-bs-toggle="tab"], [data-toggle="tab"]',
-        "main_document_tab", 24, "Tab",
+        "main_document_tab", 8, "Tab",
     )
     activate(
         'details:not([open]) > summary',
-        "main_document_disclosure", 24, "Disclosure",
+        "main_document_disclosure", 4, "Disclosure",
     )
     activate(
         'button[aria-expanded="false"][aria-controls], '
         '[role="button"][aria-expanded="false"][aria-controls]',
-        "main_document_collapsible", 24, "Collapsible section",
+        "main_document_collapsible", 4, "Collapsible section",
     )
     try:
         load_controls = locator_factory("button")
