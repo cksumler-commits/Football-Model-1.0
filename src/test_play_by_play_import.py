@@ -2778,7 +2778,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             },
         ]
 
-        applied = _apply_source_document_review_history(rebuilt, supplied)
+        applied = _apply_source_document_review_history(
+            rebuilt, supplied,
+            participants=[{"player_id": 71}],
+            teams=[{"id": 11}],
+        )
         self.assertEqual(applied, 2)
         self.assertEqual(rebuilt["player_identities"][0]["selected_player_id"], 71)
         self.assertEqual(rebuilt["team_attributions"][0]["selected_team_id"], 11)
@@ -2792,7 +2796,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
         changed["player_identities"][0]["source_evidence_fingerprint"] = "new-source-content"
         changed["player_identities"][0]["selected_player_id"] = None
         changed["player_identities"][0]["identity_review_status"] = "not_reviewed"
-        applied = _apply_source_document_review_history(changed, supplied)
+        applied = _apply_source_document_review_history(
+            changed, supplied,
+            participants=[{"player_id": 71}],
+            teams=[{"id": 11}],
+        )
         self.assertEqual(applied, 1)
         self.assertIsNone(changed["player_identities"][0]["selected_player_id"])
         self.assertEqual(changed["team_attributions"][0]["selected_team_id"], 11)
