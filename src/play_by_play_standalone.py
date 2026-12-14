@@ -2256,6 +2256,10 @@ class PbpWorkbenchWidget(QWidget):
                 ))
                 if not label and candidate_index < len(candidate_names):
                     label = candidate_names[candidate_index]
+                if person.get("team_name"):
+                    label = f"{label} · {person['team_name']}" if label else person["team_name"]
+                if person.get("jersey_number_snapshot") not in (None, ""):
+                    label = f"{label} · #{person['jersey_number_snapshot']}"
                 candidate_labels.append(label or str(player_id))
             roles = ", ".join(identity.get("roles") or []) or "not specified"
             decision = identity.get("identity_review_status") or "not_reviewed"
@@ -2278,9 +2282,12 @@ class PbpWorkbenchWidget(QWidget):
         self.team_choice.addItem("Select a game team", None)
         for team in self.game_teams:
             if team.get("id") is not None:
-                self.team_choice.addItem(
-                    team.get("name") or f"Team {team.get('id')}", team.get("id")
-                )
+                team_label = team.get("name") or f"Team {team.get('id')}"
+                if team.get("abbreviation"):
+                    team_label += f" ({team['abbreviation']})"
+                if team.get("game_role"):
+                    team_label += f" · {team['game_role']}"
+                self.team_choice.addItem(team_label, team.get("id"))
         self.team_choice.blockSignals(False)
         for attribution in document.get("team_attributions") or []:
             key = self._source_review_key("team_attribution", attribution)
