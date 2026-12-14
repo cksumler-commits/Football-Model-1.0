@@ -4531,7 +4531,7 @@ def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
         "source_url", "source_frame_url", "source_frame_kind",
         "source_parent_page_url", "source_provider_family",
         "source_provider_label", "source_provider_kind",
-        "source_extraction_mode",
+        "source_extraction_mode", "source_occurrences",
     )
     return {key: record[key] for key in keys if record.get(key) is not None}
 
