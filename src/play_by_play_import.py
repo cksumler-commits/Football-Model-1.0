@@ -3607,7 +3607,11 @@ def _aggregate_website_source_coverage(
                     "kind": frame_kind or None,
                     "parent_page_url": item.get("parent_page_url"),
                 }
-                if frame not in source_frames:
+                if not any(
+                    existing.get("url") == frame["url"]
+                    and existing.get("parent_page_url") == frame["parent_page_url"]
+                    for existing in source_frames
+                ):
                     source_frames.append(frame)
             for table in item.get("unclassified_tables") or []:
                 candidate = dict(table)
