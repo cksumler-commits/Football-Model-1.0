@@ -3553,9 +3553,9 @@ def _aggregate_website_source_coverage(
                     )
                 )
                 existing = table_map.get(identity)
-                if existing is None or (
-                    count_value := int(table.get("row_count") or 0)
-                ) > int(existing.get("row_count") or 0):
+                if existing is None or int(table.get("row_count") or 0) > int(
+                    existing.get("row_count") or 0
+                ):
                     table_map[identity] = {
                         **dict(table),
                         "_capture_source_url": record.get("source_url"),
