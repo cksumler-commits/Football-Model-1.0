@@ -73,3 +73,133 @@ CREATE INDEX IF NOT EXISTS idx_organization_custom_fields_scope_active
     ON organization_roster_custom_fields (
         organization_id, applies_to, is_active, display_order, display_name
     );
+
+
+-- Staff identity is organization-owned. It was previously created lazily by
+-- the roster window; create it here so custom fields can reference it safely.
+CREATE TABLE IF NOT EXISTS staff (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    full_name VARCHAR NOT NULL,
+    first_name VARCHAR,
+    last_name VARCHAR,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    archived_at TIMESTAMPTZ
+);
+
+-- Composite unique indexes let custom-value rows enforce tenant consistency
+-- in both their entity reference and their field-definition reference.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_custom_fields_org_id
+    ON organization_roster_custom_fields (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_players_org_id
+    ON players (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_org_id
+    ON staff (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_teams_org_id
+    ON teams (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_games_org_id
+    ON games (organization_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_plays_org_id
+    ON plays (organization_id, id);
+
+CREATE TABLE IF NOT EXISTS organization_player_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    player_id INTEGER NOT NULL,
+    field_id BIGINT NOT NULL,
+    field_value TEXT,
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    source_reference TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, player_id, field_id),
+    FOREIGN KEY (organization_id, player_id)
+        REFERENCES players (organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, field_id)
+        REFERENCES organization_roster_custom_fields (organization_id, id)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS organization_staff_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    staff_id BIGINT NOT NULL,
+    field_id BIGINT NOT NULL,
+    field_value TEXT,
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    source_reference TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, staff_id, field_id),
+    FOREIGN KEY (organization_id, staff_id)
+        REFERENCES staff (organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, field_id)
+        REFERENCES organization_roster_custom_fields (organization_id, id)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS organization_team_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    team_id INTEGER NOT NULL,
+    field_id BIGINT NOT NULL,
+    field_value TEXT,
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    source_reference TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, team_id, field_id),
+    FOREIGN KEY (organization_id, team_id)
+        REFERENCES teams (organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, field_id)
+        REFERENCES organization_roster_custom_fields (organization_id, id)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS organization_game_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    game_id INTEGER NOT NULL,
+    field_id BIGINT NOT NULL,
+    field_value TEXT,
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    source_reference TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, game_id, field_id),
+    FOREIGN KEY (organization_id, game_id)
+        REFERENCES games (organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, field_id)
+        REFERENCES organization_roster_custom_fields (organization_id, id)
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS organization_play_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    play_id INTEGER NOT NULL,
+    field_id BIGINT NOT NULL,
+    field_value TEXT,
+    source_type TEXT NOT NULL DEFAULT 'manual',
+    source_reference TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (organization_id, play_id, field_id),
+    FOREIGN KEY (organization_id, play_id)
+        REFERENCES plays (organization_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (organization_id, field_id)
+        REFERENCES organization_roster_custom_fields (organization_id, id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_custom_field_values_field
+    ON organization_player_custom_field_values (organization_id, field_id, player_id);
+CREATE INDEX IF NOT EXISTS idx_staff_custom_field_values_field
+    ON organization_staff_custom_field_values (organization_id, field_id, staff_id);
+CREATE INDEX IF NOT EXISTS idx_team_custom_field_values_field
+    ON organization_team_custom_field_values (organization_id, field_id, team_id);
+CREATE INDEX IF NOT EXISTS idx_game_custom_field_values_field
+    ON organization_game_custom_field_values (organization_id, field_id, game_id);
+CREATE INDEX IF NOT EXISTS idx_play_custom_field_values_field
+    ON organization_play_custom_field_values (organization_id, field_id, play_id);
