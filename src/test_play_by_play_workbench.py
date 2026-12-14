@@ -235,6 +235,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
         self.widget._record_source_review_decision("team_attribution", team_key, "accepted", 11)
 
+        self.widget._load_preview("clipboard", "different source payload", [dict(source)])
+        self.assertEqual(self.widget.game_source_document["review_history"], [])
         self.widget._load_preview("clipboard", "same source payload", [dict(source)])
         identity_after = self.widget.game_source_document["player_identities"][0]
         attribution_after = self.widget.game_source_document["team_attributions"][0]
