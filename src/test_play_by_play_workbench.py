@@ -190,6 +190,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "roles": ["ball_carrier"],
             "jersey_numbers": ["7"],
             "evidence_refs": ["event:1/text:0-12"],
+            "source_evidence": [{
+                "evidence_ref": "event:1/text:0-12",
+                "source_excerpt": "Deuce Bailey rushes for 5 yards",
+                "source_role": "ball_carrier",
+            }],
             "identity_review_status": "not_reviewed",
             "status": "matched",
         }
@@ -204,7 +209,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._record_source_review_decision("player_identity", key, "accepted", 71)
 
         changed_identity = dict(identity)
-        changed_identity["roles"] = ["tackler"]
+        changed_identity["source_evidence"] = [{
+            "evidence_ref": "event:1/text:0-12",
+            "source_excerpt": "Different source wording at the same locator",
+            "source_role": "ball_carrier",
+        }]
         changed_identity["selected_player_id"] = None
         changed_identity["identity_review_status"] = "not_reviewed"
         self.widget.game_source_document = {
