@@ -233,7 +233,6 @@ class GameSourceReconstructionTests(unittest.TestCase):
             "source_sequence": "17",
             "source_extraction_mode": "pdf_text",
             "source_provider_family": "example_provider",
-            "source_document_page_count": 8,
             "source_frame_url": "https://example.test/frame",
             "source_frame_kind": "main_document_tab",
             "source_parent_page_url": "https://example.test/game",
