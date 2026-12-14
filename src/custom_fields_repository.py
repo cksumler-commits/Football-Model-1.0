@@ -406,6 +406,7 @@ def ensure_import_custom_field_definition(
     display_name,
     data_type="text",
     applies_to="both",
+    record_scope=None,
 ):
     """Create an imported field once; never let a later import redefine it."""
     name = str(display_name or "").strip()
@@ -441,7 +442,13 @@ def ensure_import_custom_field_definition(
         field_id, existing_name, existing_scope = existing
         if str(existing_name).casefold() != name.casefold():
             raise ValueError("Could not create a unique key for this custom field.")
-        if existing_scope not in {applies_to, "both"}:
+        expected_scope = str(record_scope or applies_to).strip().casefold()
+        compatible = (
+            existing_scope in {expected_scope, "both"}
+            if expected_scope in {"player", "staff"}
+            else existing_scope in {applies_to, "both"}
+        )
+        if not compatible:
             raise ValueError(
                 f"Custom field {name!r} already exists for a different record type."
             )
@@ -475,7 +482,13 @@ def ensure_import_custom_field_definition(
     existing = cursor.fetchone()
     if not existing or str(existing[1]).casefold() != name.casefold():
         raise ValueError("The imported custom field conflicts with an existing field.")
-    if existing[2] not in {applies_to, "both"}:
+    expected_scope = str(record_scope or applies_to).strip().casefold()
+    compatible = (
+        existing[2] in {expected_scope, "both"}
+        if expected_scope in {"player", "staff"}
+        else existing[2] in {applies_to, "both"}
+    )
+    if not compatible:
         raise ValueError("The imported custom field belongs to a different record type.")
     return existing[0]
 
