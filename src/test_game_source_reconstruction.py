@@ -917,6 +917,28 @@ class GameSourceReconstructionTests(unittest.TestCase):
             "not_provided",
         )
 
+    def test_source_game_identity_does_not_hide_ambiguous_team_aliases(self):
+        teams = [
+            {"id": 11, "name": "UAB", "abbreviation": "UAB", "game_role": "home"},
+            {
+                "id": 22, "name": "Florida A&M", "abbreviation": "FAMU",
+                "aliases": ["UAB"], "game_role": "away",
+            },
+        ]
+        document = build_game_source_document(
+            [{
+                "record_kind": "game_metadata",
+                "source_order": 1,
+                "home_team": "UAB",
+            }],
+            [],
+            teams=teams,
+        )
+        validation = document["coverage"]["game_identity_validation"]
+        self.assertEqual(validation["status"], "ambiguous")
+        self.assertEqual(validation["home_team"]["status"], "ambiguous_candidate")
+        self.assertEqual(validation["home_team"]["candidate_team_ids"], ["11", "22"])
+
     def test_team_attribution_is_extracted_from_source_table_fields(self):
         records = [{
             "source_sections": [{
