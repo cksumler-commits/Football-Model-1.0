@@ -1224,9 +1224,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         if not isinstance(event, dict):
             continue
         source = event.get("source_record") or event
-        key = source_event_key(event) or source_event_key(source)
-        if key is not None:
-            normalized_event_keys.add(key)
+        for payload in (event, source):
+            key = source_event_key(payload)
+            if key is not None:
+                normalized_event_keys.add(key)
 
     sources = []
     for record in records:
