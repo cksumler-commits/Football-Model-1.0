@@ -408,6 +408,7 @@ class PbpWorkbenchWidget(QWidget):
         self._host_import_enabled = False
         self.game_participants = []
         self.game_teams = []
+        self.reviewer_user_id = None
         self.game_team_labels = []
         self.game_source_document = {}
         self.source_review_history = []
@@ -690,11 +691,14 @@ class PbpWorkbenchWidget(QWidget):
         self.selected_play = None
         self.selected_event = None
 
-    def set_game_context(self, context, participants=None, teams=None):
+    def set_game_context(
+        self, context, participants=None, teams=None, reviewer_user_id=None
+    ):
         """Accept read-only game context supplied by the authenticated host."""
         self.game_context_label.setText(str(context or "No game context supplied"))
         self.game_participants = [dict(item) for item in (participants or [])]
         self.game_teams = [dict(item) for item in (teams or [])]
+        self.reviewer_user_id = reviewer_user_id
         labels = []
         for team in self.game_teams:
             labels.extend([
@@ -2135,7 +2139,7 @@ class PbpWorkbenchWidget(QWidget):
             "item_key": item_key,
             "action": action,
             "reviewed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "reviewer_user_id": None,
+            "reviewer_user_id": self.reviewer_user_id,
             "source_snapshot": source_snapshot,
             "before_payload": before,
             "after_payload": deepcopy(after),
@@ -3080,7 +3084,8 @@ class PbpWorkbenchHostDialog(QDialog):
         layout = QVBoxLayout(self)
         self.workbench = PbpWorkbenchWidget()
         self.workbench.set_game_context(
-            context, participants=participants, teams=teams
+            context, participants=participants, teams=teams,
+            reviewer_user_id=user_id,
         )
         self.workbench.set_import_enabled(
             True,
