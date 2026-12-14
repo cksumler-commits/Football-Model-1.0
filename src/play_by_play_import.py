@@ -3976,9 +3976,10 @@ def _merge_website_record_sets(
         coverage = coverage if isinstance(coverage, Mapping) else {}
         kind = _clean(coverage.get("interaction_kind"))
         label = _clean(coverage.get("interaction_label"))
+        origin = _website_record_origin(record)
         if kind in {"", "main_document", "main_document_lazy_load"}:
-            return ("base_dom", "")
-        return (kind, label)
+            return (origin, "base_dom", "")
+        return (origin, kind, label)
 
     def merge_document_metadata(target, source):
         # A deduplicated play can be present in both static and rendered
@@ -4037,10 +4038,14 @@ def _merge_website_record_sets(
                     return repr(item)
                 state_kind = _clean(item.get("source_interaction_kind"))
                 state_label = _clean(item.get("source_interaction_label"))
+                state_origin = _clean(
+                    item.get("source_interaction_origin")
+                    or _website_record_origin(source)
+                )
                 if state_kind in {"", "main_document", "main_document_lazy_load"}:
-                    state = ("base_dom", "")
+                    state = (state_origin, "base_dom", "")
                 else:
-                    state = (state_kind, state_label)
+                    state = (state_origin, state_kind, state_label)
                 if not state_kind:
                     state = interaction_state(source)
                 if field == "source_sections":
@@ -4667,6 +4672,10 @@ def fetch_website_records(
                         for source_item in record.get(field) or []:
                             if isinstance(source_item, dict):
                                 source_item.setdefault(
+                                    "source_interaction_origin",
+                                    _website_record_origin(record),
+                                )
+                                source_item.setdefault(
                                     "source_interaction_kind", document["kind"]
                                 )
                                 source_item.setdefault(
@@ -4956,10 +4965,14 @@ def _prepare_source_document(
                     item.get("source_interaction_label")
                     or coverage.get("interaction_label")
                 )
+                state_origin = _clean(
+                    item.get("source_interaction_origin")
+                    or _website_record_origin(record)
+                )
                 state = (
-                    ("base_dom", "")
+                    (state_origin, "base_dom", "")
                     if state_kind in {"", "main_document", "main_document_lazy_load"}
-                    else (state_kind, state_label)
+                    else (state_origin, state_kind, state_label)
                 )
                 if field == "source_sections":
                     key = (
@@ -4996,6 +5009,8 @@ def _prepare_source_document(
                     candidate.setdefault("source_interaction_kind", state_kind)
                 if state_label:
                     candidate.setdefault("source_interaction_label", state_label)
+                if state_origin:
+                    candidate.setdefault("source_interaction_origin", state_origin)
                 previous = collected.get(key)
                 if previous is None or completeness > previous[0]:
                     collected[key] = (completeness, candidate)
