@@ -3613,6 +3613,67 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_page"], 1)
         self.assertIn("T.Carter", records[0]["source_document_text"])
 
+    def test_pdf_parser_ocr_supplements_sparse_selectable_text(self):
+        class FakePixmap:
+            def tobytes(self, _format):
+                return b"fake-png"
+
+        class FakePage:
+            def get_text(self, _kind):
+                return "Game Book Header"
+
+            def get_images(self, full=True):
+                return [(1,)]
+
+            def get_pixmap(self, **_kwargs):
+                return FakePixmap()
+
+        class FakeDocument:
+            def __iter__(self):
+                return iter([FakePage()])
+
+            def close(self):
+                return None
+
+        fitz_module = ModuleType("fitz")
+        fitz_module.open = lambda _path: FakeDocument()
+        fitz_module.Matrix = lambda *_args: object()
+
+        pytesseract_module = ModuleType("pytesseract")
+        pytesseract_module.image_to_string = lambda _image: (
+            "Game Book Header\\n"
+            "1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards"
+        )
+
+        pil_module = ModuleType("PIL")
+        pil_module.__path__ = []
+        image_module = ModuleType("PIL.Image")
+        image_module.open = lambda _stream: object()
+        pil_module.Image = image_module
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf_file:
+            with patch.dict(
+                "sys.modules",
+                {
+                    "fitz": fitz_module,
+                    "pytesseract": pytesseract_module,
+                    "PIL": pil_module,
+                    "PIL.Image": image_module,
+                },
+            ):
+                records = parse_pdf_file(pdf_file.name)
+
+        self.assertTrue(records)
+        self.assertEqual(records[0]["source_extraction_mode"], "pdf_text_ocr_supplement")
+        self.assertIn("Game Book Header", records[0]["source_document_text"])
+        self.assertIn("T.Carter", records[0]["source_document_text"])
+        diagnostic = records[0]["source_coverage"]["page_extraction_diagnostics"][0]
+        self.assertTrue(diagnostic["ocr_attempted"])
+        self.assertEqual(diagnostic["ocr_status"], "succeeded")
+        self.assertGreater(diagnostic["ocr_added_line_count"], 0)
+        self.assertEqual(diagnostic["selectable_text_status"], "present")
+
+
     def test_website_fetcher_returns_complete_static_play_table(self):
         html = """
         <table>
