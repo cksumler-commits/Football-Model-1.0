@@ -4372,7 +4372,7 @@ def _quarter_order_value(value):
         return None
     if text == "OT":
         return 5
-    match = re.match(r"^(\\d+)", text)
+    match = re.match(r"^(\d+)", text)
     if not match:
         return None
     number = int(match.group(1))
@@ -4380,7 +4380,7 @@ def _quarter_order_value(value):
 
 
 def _clock_seconds_remaining(value):
-    match = re.match(r"^\\s*(\\d{1,2}):(\\d{2})(?:\\.\\d+)?", _clean(value))
+    match = re.match(r"^\s*(\d{1,2}):(\d{2})(?:\.\d+)?", _clean(value))
     if not match:
         return None
     minutes, seconds = int(match.group(1)), int(match.group(2))
