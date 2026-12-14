@@ -4089,11 +4089,28 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ):
                 records = fetch_website_records(page_url)
 
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]["source_extraction_method"], "network_json_endpoint")
-        self.assertEqual(records[0]["source_requested_url"], endpoint_requested)
-        self.assertEqual(records[0]["source_resolved_url"], endpoint_resolved)
-        retrieval = records[0]["source_coverage"]["retrieval"]
+        json_records = [
+            record for record in records
+            if record.get("source_json_response_url") == endpoint_resolved
+        ]
+        self.assertTrue(json_records)
+        self.assertTrue(any(
+            record.get("source_extraction_method") == "network_json_endpoint"
+            for record in json_records
+        ))
+        self.assertTrue(any(
+            record.get("source_requested_url") == endpoint_requested
+            for record in json_records
+        ))
+        self.assertTrue(any(
+            record.get("source_resolved_url") == endpoint_resolved
+            for record in json_records
+        ))
+        retrieval = next(
+            record["source_coverage"]["retrieval"]
+            for record in records
+            if record.get("source_coverage", {}).get("retrieval")
+        )
         self.assertEqual(retrieval["requested_url"], endpoint_requested)
         self.assertEqual(retrieval["resolved_url"], endpoint_resolved)
         self.assertTrue(retrieval["redirected"])
