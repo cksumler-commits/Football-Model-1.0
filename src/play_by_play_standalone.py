@@ -1857,6 +1857,20 @@ class PbpWorkbenchWidget(QWidget):
         lines.extend(["", "TABLE COVERAGE STATES"])
         for status, count in sorted((coverage.get("table_coverage_statuses") or {}).items()):
             lines.append(f"{status.replace('_', ' ').title()}: {count}")
+        row_stages = coverage.get("table_processing_stages") or {}
+        lines.extend(["", "ROW AND FIELD PROCESSING COVERAGE"])
+        for key in (
+            "rows_discovered", "rows_extracted", "rows_with_extracted_fields",
+            "rows_with_interpreted_fields", "rows_with_mapped_fields",
+            "rows_with_unresolved_fields", "rows_with_excluded_fields",
+        ):
+            if key in row_stages:
+                lines.append(f"{key.replace('_', ' ').title()}: {row_stages[key]}")
+        field_stages = row_stages.get("field_processing_stages") or {}
+        for key, count in sorted(field_stages.items()):
+            lines.append(f"Fields {key.replace('_', ' ')}: {count}")
+        if row_stages.get("row_metric_semantics"):
+            lines.append(str(row_stages["row_metric_semantics"]))
         lines.extend(["", "PAGE COVERAGE STATES"])
         for status, count in sorted((coverage.get("page_coverage_statuses") or {}).items()):
             lines.append(f"{status.replace('_', ' ').title()}: {count}")
@@ -1905,6 +1919,19 @@ class PbpWorkbenchWidget(QWidget):
         if coverage.get("extraction_warnings"):
             lines.extend(["", "SOURCE EXTRACTION WARNINGS"])
             lines.extend("• " + str(item) for item in coverage.get("extraction_warnings") or [])
+        page_diagnostics = coverage.get("page_extraction_diagnostics") or []
+        if page_diagnostics:
+            lines.extend(["", "PDF PAGE EXTRACTION DIAGNOSTICS"])
+            for item in page_diagnostics:
+                lines.append(
+                    f"Page {item.get('page_number')} · selectable text "
+                    f"{item.get('selectable_text_status')} "
+                    f"({item.get('selectable_word_count', 0)} words) · "
+                    f"OCR attempted {item.get('ocr_attempted')} · "
+                    f"OCR status {item.get('ocr_status')} · "
+                    f"OCR-added lines {item.get('ocr_added_line_count', 0)}"
+                    + (f" · {item.get('error')}" if item.get("error") else "")
+                )
         lines.extend(["", "PLAYER IDENTITY RESOLUTION",
                       f"Matched: {coverage.get('matched_player_count', 0)} · "
                       f"Ambiguous: {coverage.get('ambiguous_player_count', 0)} · "
