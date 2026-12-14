@@ -3815,7 +3815,10 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
 
     def capture(kind, label):
         _check_import_cancelled(cancel_callback)
-        html = page.content()
+        try:
+            html = page.content()
+        except Exception:
+            return
         if not html or html in seen_html:
             return
         seen_html.add(html)
@@ -3880,11 +3883,6 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
         '[role="button"][aria-expanded="false"][aria-controls]',
         "main_document_collapsible", 24, "Collapsible section",
     )
-    activate(
-        'button',
-        "main_document_load_more", 12, "Button",
-    ) if False else None
-
     # A second bounded scroll after activating controls can trigger content
     # that is loaded only when a tab or disclosure becomes visible.
     if callable(evaluate):
