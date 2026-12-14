@@ -1075,6 +1075,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         team.get("name") for team in candidates if team.get("name")
                     ],
                     "selected_team_id": None,
+                    "selected_team_name": None,
                     "evidence_ref": (
                         f"{source_kind_name}:{source_order if source_order is not None else 'na'}"
                         f"/field:{normalized_label}/value:{value_index}"
