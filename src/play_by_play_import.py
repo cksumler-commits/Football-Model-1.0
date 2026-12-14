@@ -3802,6 +3802,102 @@ def _website_response_metadata(response, requested_url):
     }
 
 
+def _capture_interactive_page_documents(page, cancel_callback=None):
+    """Capture bounded lazy-load, tab, and disclosure states from a rendered page.
+
+    Only semantic tab controls, explicit collapsed controls, and native details
+    summaries are activated. Navigation links and arbitrary page buttons are
+    never clicked. Every snapshot retains the same page URL and an interaction
+    label so duplicate reconciliation can preserve source provenance.
+    """
+    snapshots = []
+    seen_html = set()
+
+    def capture(kind, label):
+        _check_import_cancelled(cancel_callback)
+        html = page.content()
+        if not html or html in seen_html:
+            return
+        seen_html.add(html)
+        snapshots.append({
+            "url": _clean(getattr(page, "url", "")),
+            "html": html,
+            "kind": kind,
+            "interaction_label": label,
+        })
+
+    wait = getattr(page, "wait_for_timeout", None)
+    evaluate = getattr(page, "evaluate", None)
+    if callable(evaluate):
+        for _ in range(3):
+            _check_import_cancelled(cancel_callback)
+            try:
+                evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            except Exception:
+                break
+            if callable(wait):
+                wait(250)
+        capture("main_document_lazy_load", "bounded page-bottom scrolling")
+
+    locator_factory = getattr(page, "locator", None)
+    if not callable(locator_factory):
+        return snapshots
+
+    def activate(selector, kind, limit, label_prefix):
+        try:
+            controls = locator_factory(selector)
+            count = min(int(controls.count()), limit)
+        except Exception:
+            return
+        for index in range(count):
+            _check_import_cancelled(cancel_callback)
+            try:
+                control = controls.nth(index)
+                label = (
+                    _clean(control.get_attribute("aria-label") or "")
+                    or _clean(control.inner_text(timeout=750))
+                    or f"{label_prefix} {index + 1}"
+                )
+                control.click(timeout=1200)
+                if callable(wait):
+                    wait(180)
+                capture(kind, label)
+            except Exception:
+                # One inaccessible or detached control must not discard other
+                # page states or the original rendered document.
+                continue
+
+    activate(
+        '[role="tab"], [data-bs-toggle="tab"], [data-toggle="tab"]',
+        "main_document_tab", 24, "Tab",
+    )
+    activate(
+        'details:not([open]) > summary',
+        "main_document_disclosure", 24, "Disclosure",
+    )
+    activate(
+        'button[aria-expanded="false"][aria-controls], '
+        '[role="button"][aria-expanded="false"][aria-controls]',
+        "main_document_collapsible", 24, "Collapsible section",
+    )
+    activate(
+        'button',
+        "main_document_load_more", 12, "Button",
+    ) if False else None
+
+    # A second bounded scroll after activating controls can trigger content
+    # that is loaded only when a tab or disclosure becomes visible.
+    if callable(evaluate):
+        try:
+            evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            if callable(wait):
+                wait(250)
+            capture("main_document_lazy_load", "post-interaction page-bottom scroll")
+        except Exception:
+            pass
+    return snapshots
+
+
 def fetch_website_records(
     url: str, timeout: int = 30, cancel_callback=None
 ) -> list[dict[str, Any]]:
@@ -3996,9 +4092,8 @@ def fetch_website_records(
                 _check_import_cancelled(cancel_callback)
                 page.wait_for_timeout(100)
             # Embedded live-stat providers (notably Presto/StatView) often
-            # render the actual tables in a child frame. page.content() only
-            # returns the parent document, so inspect each accessible frame as
-            # an independent source while retaining its URL and raw HTML.
+            # render the actual tables in a child frame. Also inspect bounded
+            # lazy-load, tab, and disclosure states before reading the DOM.
             main_document_url = _clean(
                 getattr(page, "url", normalized_url)
             ) or normalized_url
@@ -4006,7 +4101,15 @@ def fetch_website_records(
                 "url": main_document_url,
                 "html": page.content(),
                 "kind": "main_document",
+                "interaction_label": "initial rendered document",
             }]
+            for interaction_document in _capture_interactive_page_documents(
+                page, cancel_callback=cancel_callback
+            ):
+                interaction_document["url"] = (
+                    interaction_document.get("url") or main_document_url
+                )
+                rendered_documents.append(interaction_document)
             # Include both the requested URL and any redirect destination so
             # Playwright's main frame is not parsed a second time as an iframe.
             seen_frame_urls = {
@@ -4056,12 +4159,14 @@ def fetch_website_records(
                     record["source_rendered_html"] = document_html
                     record["source_frame_url"] = document_url
                     record["source_frame_kind"] = document["kind"]
+                    record["source_interaction_label"] = document.get("interaction_label")
+                    record["source_interaction_kind"] = document["kind"]
                     record["source_parent_page_url"] = normalized_url
                     if html is not None:
                         record["source_static_html"] = html
                 document_response_metadata = (
                     _website_response_metadata(navigation_response, normalized_url)
-                    if document["kind"] == "main_document"
+                    if document["kind"].startswith("main_document")
                     else {
                         "requested_url": normalized_url,
                         "resolved_url": document_url,
