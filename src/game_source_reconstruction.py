@@ -563,7 +563,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     })
                 source_row_excerpt = " | ".join(
                     f"{label}: {value}" for label, value in row_map.items()
-                )[:1200]
+                )[:800]
                 for source_field in values:
                     if source_field.get("source_value") not in (None, ""):
                         source_field["source_row_excerpt"] = source_row_excerpt
@@ -656,7 +656,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "name": match.group(1).strip().rstrip(".,!?;:"), "team_source_value": None,
                     "team_matches": [], "jersey_number": None,
                     "source_role": role,
-                    "source_excerpt": description[:1200],
+                    "source_excerpt": description[:800],
                     "evidence_ref": f"event:{event.get('source_order')}/text:{match.start()}-{match.end()}",
                 })
 
@@ -707,7 +707,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "source_excerpt": str(
                         event.get("description") or source.get("description")
                         or f"{field}: {name}"
-                    )[:1200],
+                    )[:800],
                     "evidence_ref": f"event:{event.get('source_order')}",
                 })
 
@@ -772,7 +772,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     + evidence_digest
                 ).encode("ascii")
             ).hexdigest()
-            if len(item["source_evidence"]) < 20:
+            if len(item["source_evidence"]) < 12:
                 item["source_evidence"].append(source_evidence)
             else:
                 item["source_evidence_omitted_count"] += 1
@@ -1137,7 +1137,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "source_excerpt": str(
                         source.get("description") or source.get("source_text")
                         or source.get("source_page_text") or ""
-                    )[:1200],
+                    )[:800],
                     "confidence": None,
                     "confidence_status": "not_calibrated",
                     "confidence_basis": "explicit_source_field_team_match_is_candidate_only",
