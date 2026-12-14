@@ -2747,6 +2747,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "review_status": "accepted",
         }
         identity.update(identity_after)
+        identity_after_payload = {
+            **identity_after,
+            "source_name": "Tampered Player",
+            "evidence_refs": [],
+        }
         team = supplied["team_attributions"][0]
         team_after = {
             "selected_team_id": 11,
@@ -2764,7 +2769,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "source_snapshot": _source_document_review_item_snapshot(
                     "player_identity", identity
                 ),
-                "after_payload": identity_after,
+                "after_payload": identity_after_payload,
             },
             {
                 "item_type": "team_attribution",
@@ -2774,7 +2779,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "source_snapshot": _source_document_review_item_snapshot(
                     "team_attribution", team
                 ),
-                "after_payload": team_after,
+                "after_payload": team_after_payload,
             },
         ]
 
@@ -2785,7 +2790,17 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(applied, 2)
         self.assertEqual(rebuilt["player_identities"][0]["selected_player_id"], 71)
+        self.assertEqual(rebuilt["player_identities"][0]["source_name"], "Deuce Bailey")
+        self.assertEqual(
+            rebuilt["player_identities"][0]["evidence_refs"],
+            ["event:1/text:0-12"],
+        )
         self.assertEqual(rebuilt["team_attributions"][0]["selected_team_id"], 11)
+        self.assertEqual(rebuilt["team_attributions"][0]["source_value"], "UAB")
+        self.assertEqual(
+            rebuilt["team_attributions"][0]["evidence_ref"],
+            "record:1/field:possession_team/value:0",
+        )
         self.assertEqual(len(rebuilt["review_history"]), 2)
         self.assertEqual(
             rebuilt["coverage"]["team_attribution_coverage_statuses"]["resolved"],
