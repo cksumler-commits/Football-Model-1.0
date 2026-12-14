@@ -69,6 +69,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget.source_review_history = self.widget.game_source_document["review_history"]
 
         self.widget._populate_identity_team_review()
+        self.assertIn("do not write", self.widget.source_review_scope_note.text())
         self.assertEqual(self.widget.identity_review_table.rowCount(), 1)
         self.assertEqual(self.widget.team_review_table.rowCount(), 1)
         self.widget.identity_review_table.setCurrentCell(0, 0)
