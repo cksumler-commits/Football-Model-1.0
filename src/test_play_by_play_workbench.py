@@ -218,11 +218,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._record_source_review_decision("player_identity", key, "accepted", 71)
 
         changed_identity = dict(identity)
-        changed_identity["source_evidence"] = [{
-            "evidence_ref": "event:1/text:0-12",
-            "source_excerpt": "Different source wording at the same locator",
-            "source_role": "ball_carrier",
-        }]
+        # The source wording and locator are unchanged; only the newly
+        # discovered review candidates changed. Old acceptance must not replay.
+        changed_identity["near_name_candidate_player_ids"] = [72]
+        changed_identity["source_identifier_candidate_player_ids"] = [73]
+        changed_identity["source_player_ids"] = ["provider-73"]
         changed_identity["selected_player_id"] = None
         changed_identity["identity_review_status"] = "not_reviewed"
         self.widget.game_source_document = {
@@ -235,6 +235,39 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIsNone(changed_identity.get("selected_player_id"))
         self.assertEqual(changed_identity["identity_review_status"], "not_reviewed")
         self.assertEqual(len(self.widget.source_review_history), 1)
+
+    def test_identity_review_table_labels_spelling_and_source_id_suggestions(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[
+                {"player_id": 71, "full_name": "Deuce Bailey", "team_name": "UAB"},
+                {"player_id": 72, "full_name": "Clayton Coppock", "team_name": "Florida A&M"},
+            ],
+            teams=[{"id": 11, "name": "UAB"}, {"id": 22, "name": "Florida A&M"}],
+        )
+        self.widget.game_source_document = {
+            "player_identities": [{
+                "source_name": "Deuce Baily",
+                "candidate_player_ids": [],
+                "name_match_candidate_player_ids": [],
+                "near_name_candidate_player_ids": [71],
+                "source_identifier_candidate_player_ids": [72],
+                "near_name_candidate_names": ["Deuce Bailey"],
+                "source_identifier_candidate_names": ["Clayton Coppock"],
+                "roles": ["ball_carrier"],
+                "evidence_refs": ["event:1/text:0-12"],
+                "identity_review_status": "not_reviewed",
+                "status": "unmatched",
+            }],
+            "team_attributions": [],
+            "coverage": {},
+        }
+        self.widget._populate_identity_team_review()
+        labels = self.widget.identity_review_table.item(0, 2).text()
+        self.assertIn("Deuce Bailey", labels)
+        self.assertIn("possible spelling", labels)
+        self.assertIn("Clayton Coppock", labels)
+        self.assertIn("source ID suggestion", labels)
 
     def test_changed_team_candidates_do_not_reapply_stale_review(self):
         self.widget.set_game_context(
