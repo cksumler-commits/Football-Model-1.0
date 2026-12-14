@@ -601,6 +601,15 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(attributions["credited_team"]["candidate_team_ids"], [22])
         self.assertEqual(attributions["penalty_responsible_team"]["candidate_team_ids"], [11])
         self.assertEqual(attributions["return_team"]["candidate_team_ids"], [22])
+        for attribution in attributions.values():
+            self.assertEqual(attribution["team_assignment_status"], "candidate")
+            self.assertIsNone(attribution["selected_team_id"])
+            self.assertEqual(attribution["review_status"], "not_reviewed")
+        coverage = document["coverage"]["team_attribution_coverage_statuses"]
+        self.assertEqual(coverage["candidate"], len(attributions))
+        self.assertEqual(coverage["resolved"], 0)
+        self.assertEqual(coverage["unresolved"], 0)
+        self.assertIn("requires an explicit accepted/confirmed decision", coverage["semantics"])
         self.assertNotEqual(
             attributions["possession_team"]["attribution_type"],
             attributions["defensive_team"]["attribution_type"],
