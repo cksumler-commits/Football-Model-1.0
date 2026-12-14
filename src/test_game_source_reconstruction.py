@@ -847,7 +847,7 @@ class GameSourceReconstructionTests(unittest.TestCase):
                 "headers": ["Down", "YDS", "Mystery"],
                 "rows": [
                     {"source_row_index": 10, "values": ["1", "7", "opaque"]},
-                    {"source_row_index": 11, "values": ["2", "4", ""]},
+                    {"source_row_index": 11, "values": ["", "4", ""]},
                 ],
             }],
             "source_table_inventory": [{
