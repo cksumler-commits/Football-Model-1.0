@@ -2944,19 +2944,19 @@ def _extract_pdf_page_text(page, fitz, page_number):
             return ocr_text, mode, diagnostic
 
         existing_lines = {
-            re.sub(r"\\s+", " ", line).strip().casefold()
+            re.sub(r"\s+", " ", line).strip().casefold()
             for line in text.splitlines() if _clean(line)
         }
         supplemental_lines = []
         for line in ocr_text.splitlines():
-            normalized = re.sub(r"\\s+", " ", line).strip().casefold()
+            normalized = re.sub(r"\s+", " ", line).strip().casefold()
             if normalized and normalized not in existing_lines:
                 supplemental_lines.append(line)
                 existing_lines.add(normalized)
         diagnostic["ocr_added_line_count"] = len(supplemental_lines)
         if supplemental_lines:
             mode = "pdf_text_ocr_supplement"
-            text = text.rstrip() + "\\n" + "\\n".join(supplemental_lines)
+            text = text.rstrip() + "\n" + "\n".join(supplemental_lines)
         return text, mode, diagnostic
     except Exception as error:
         diagnostic["ocr_status"] = "failed"
