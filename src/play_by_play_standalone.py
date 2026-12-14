@@ -1910,6 +1910,341 @@ class PbpWorkbenchWidget(QWidget):
             display_payload, indent=2, ensure_ascii=False, default=str
         ))
 
+    @staticmethod
+    def _source_review_key(item_type, item):
+        """Stable key for a review decision, tied to source evidence rather than row order."""
+        if item_type == "player_identity":
+            evidence = sorted(str(value) for value in item.get("evidence_refs") or [])
+            fallback = json.dumps({
+                "roles": sorted(str(value) for value in item.get("roles") or []),
+                "candidates": sorted(str(value) for value in item.get("candidate_player_ids") or []),
+            }, sort_keys=True)
+            return "player:" + json.dumps([
+                str(item.get("source_name") or "").strip().casefold(),
+                evidence or [fallback],
+            ], ensure_ascii=False, separators=(",", ":"))
+        if item_type == "team_attribution":
+            return "team:" + json.dumps([
+                str(item.get("attribution_type") or ""),
+                str(item.get("evidence_ref") or ""),
+                str(item.get("source_label") or ""),
+                str(item.get("source_value") or ""),
+            ], ensure_ascii=False, separators=(",", ":"))
+        raise ValueError("Unsupported source review item type.")
+
+    @staticmethod
+    def _source_review_snapshot(item_type, item):
+        if item_type == "player_identity":
+            return {
+                "source_name": item.get("source_name"),
+                "evidence_refs": sorted(str(value) for value in item.get("evidence_refs") or []),
+            }
+        return {
+            "attribution_type": item.get("attribution_type"),
+            "source_label": item.get("source_label"),
+            "source_value": item.get("source_value"),
+            "evidence_ref": item.get("evidence_ref"),
+        }
+
+    def _reapply_source_review_history(self):
+        """Reapply decisions only when the same source evidence is still present."""
+        document = self.game_source_document or {}
+        collections = {
+            "player_identity": document.get("player_identities") or [],
+            "team_attribution": document.get("team_attributions") or [],
+        }
+        indexed = {}
+        for item_type, items in collections.items():
+            for item in items:
+                indexed[(item_type, self._source_review_key(item_type, item))] = item
+        latest = {}
+        for entry in self.source_review_history:
+            key = (entry.get("item_type"), entry.get("item_key"))
+            if key in indexed:
+                latest[key] = entry
+        for key, entry in latest.items():
+            item = indexed[key]
+            if entry.get("source_snapshot") != self._source_review_snapshot(key[0], item):
+                continue
+            after = entry.get("after_payload")
+            if isinstance(after, dict):
+                item.update(deepcopy(after))
+        document["review_history"] = self.source_review_history
+
+    def _record_source_review_decision(self, item_type, item_key, action, selected_id=None):
+        """Apply a local preview decision and append an auditable before/after event."""
+        action = str(action or "").casefold()
+        if action not in {"accepted", "rejected", "ignored", "corrected"}:
+            raise ValueError("Choose Accept, Reject, Ignore, or Correct.")
+        document = self.game_source_document or {}
+        collection_key = (
+            "player_identities" if item_type == "player_identity"
+            else "team_attributions" if item_type == "team_attribution"
+            else None
+        )
+        if collection_key is None:
+            raise ValueError("Unsupported source review item type.")
+        item = next((
+            candidate for candidate in document.get(collection_key) or []
+            if self._source_review_key(item_type, candidate) == item_key
+        ), None)
+        if item is None:
+            raise ValueError("The selected source evidence is no longer present.")
+        source_snapshot = self._source_review_snapshot(item_type, item)
+        before = {
+            key: deepcopy(item.get(key))
+            for key in (
+                ("selected_player_id", "resolved_player_name", "identity_resolution_status",
+                 "identity_review_status", "review_status")
+                if item_type == "player_identity"
+                else ("selected_team_id", "selected_team_name", "team_assignment_status",
+                      "review_status", "status")
+            )
+        }
+        if item_type == "player_identity":
+            participants = {
+                str(person.get("player_id", person.get("id"))): person
+                for person in self.game_participants
+                if person.get("player_id", person.get("id")) is not None
+            }
+            if action in {"accepted", "corrected"}:
+                selected_key = str(selected_id) if selected_id is not None else ""
+                person = participants.get(selected_key)
+                if person is None:
+                    raise ValueError("Choose a player from this game's roster.")
+                candidate_ids = {
+                    str(value) for value in (
+                        item.get("candidate_player_ids")
+                        or item.get("name_match_candidate_player_ids") or []
+                    )
+                }
+                if action == "accepted" and selected_key not in candidate_ids:
+                    raise ValueError(
+                        "Accept is limited to a player already listed as a source-supported candidate. "
+                        "Use Correct to choose a different game-roster player."
+                    )
+                after = {
+                    "selected_player_id": person.get("player_id", person.get("id")),
+                    "resolved_player_name": person.get("full_name") or " ".join(filter(
+                        None, (person.get("first_name"), person.get("last_name"))
+                    )),
+                    "identity_resolution_status": action,
+                    "identity_review_status": action,
+                    "review_status": action,
+                }
+            else:
+                after = {
+                    "selected_player_id": None,
+                    "resolved_player_name": None,
+                    "identity_resolution_status": action,
+                    "identity_review_status": action,
+                    "review_status": action,
+                }
+        else:
+            teams = {
+                str(team.get("id")): team for team in self.game_teams
+                if team.get("id") is not None
+            }
+            if action in {"accepted", "corrected"}:
+                selected_key = str(selected_id) if selected_id is not None else ""
+                team = teams.get(selected_key)
+                if team is None:
+                    raise ValueError("Choose a team from this game's home/away team context.")
+                candidate_ids = {
+                    str(value) for value in item.get("candidate_team_ids") or []
+                }
+                if action == "accepted" and selected_key not in candidate_ids:
+                    raise ValueError(
+                        "Accept is limited to a source-supported team candidate. "
+                        "Use Correct to choose a different game team."
+                    )
+                after = {
+                    "selected_team_id": team.get("id"),
+                    "selected_team_name": team.get("name"),
+                    "team_assignment_status": "resolved",
+                    "review_status": action,
+                    "status": "reviewer_confirmed_team_assignment",
+                }
+            else:
+                after = {
+                    "selected_team_id": None,
+                    "selected_team_name": None,
+                    "team_assignment_status": action,
+                    "review_status": action,
+                    "status": "reviewer_" + action + "_team_attribution",
+                }
+        item.update(deepcopy(after))
+        entry = {
+            "item_type": item_type,
+            "item_key": item_key,
+            "action": action,
+            "reviewed_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "reviewer_user_id": None,
+            "source_snapshot": source_snapshot,
+            "before_payload": before,
+            "after_payload": deepcopy(after),
+        }
+        self.source_review_history.append(entry)
+        document["review_history"] = self.source_review_history
+        return entry
+
+    def _populate_identity_team_review(self):
+        document = self.game_source_document or {}
+        self.identity_review_table.setRowCount(0)
+        self.team_review_table.setRowCount(0)
+        participants = {
+            str(person.get("player_id", person.get("id"))): person
+            for person in self.game_participants
+            if person.get("player_id", person.get("id")) is not None
+        }
+        self.identity_player_choice.blockSignals(True)
+        self.identity_player_choice.clear()
+        self.identity_player_choice.addItem("Select a game-roster player", None)
+        for player_id, person in participants.items():
+            label = person.get("full_name") or " ".join(filter(
+                None, (person.get("first_name"), person.get("last_name"))
+            )) or f"Player {player_id}"
+            jersey = person.get("jersey_number_snapshot")
+            if jersey not in (None, ""):
+                label += f" · #{jersey}"
+            self.identity_player_choice.addItem(label, player_id)
+        self.identity_player_choice.blockSignals(False)
+
+        for identity in document.get("player_identities") or []:
+            candidate_ids = (
+                identity.get("candidate_player_ids")
+                or identity.get("name_match_candidate_player_ids") or []
+            )
+            candidate_labels = [
+                (participants.get(str(player_id), {}).get("full_name")
+                 or next(iter(identity.get("candidate_names") or []), str(player_id)))
+                for player_id in candidate_ids
+            ]
+            roles = ", ".join(identity.get("roles") or []) or "not specified"
+            decision = identity.get("identity_review_status") or "not_reviewed"
+            key = self._source_review_key("player_identity", identity)
+            self._add_row(self.identity_review_table, [
+                identity.get("source_name"),
+                identity.get("status"),
+                ", ".join(str(value) for value in candidate_labels) or "No roster candidate",
+                roles,
+                decision,
+                "; ".join(identity.get("evidence_refs") or [])[:240],
+            ], {"item_type": "player_identity", "item_key": key})
+        self.accept_identity_button.setEnabled(False)
+        self.reject_identity_button.setEnabled(False)
+        self.ignore_identity_button.setEnabled(False)
+        self.correct_identity_button.setEnabled(False)
+
+        self.team_choice.blockSignals(True)
+        self.team_choice.clear()
+        self.team_choice.addItem("Select a game team", None)
+        for team in self.game_teams:
+            if team.get("id") is not None:
+                self.team_choice.addItem(
+                    team.get("name") or f"Team {team.get('id')}", team.get("id")
+                )
+        self.team_choice.blockSignals(False)
+        for attribution in document.get("team_attributions") or []:
+            key = self._source_review_key("team_attribution", attribution)
+            self._add_row(self.team_review_table, [
+                attribution.get("attribution_type"),
+                attribution.get("source_value"),
+                ", ".join(attribution.get("candidate_teams") or []) or "No team candidate",
+                attribution.get("selected_team_name") or attribution.get("selected_team_id") or "None",
+                attribution.get("review_status") or "not_reviewed",
+                attribution.get("evidence_ref"),
+            ], {"item_type": "team_attribution", "item_key": key})
+        self.accept_team_button.setEnabled(False)
+        self.reject_team_button.setEnabled(False)
+        self.ignore_team_button.setEnabled(False)
+        self.correct_team_button.setEnabled(False)
+
+    def _show_identity_review_detail(self):
+        row = self.identity_review_table.currentRow()
+        selected = self.identity_review_table.item(row, 0) if row >= 0 else None
+        payload = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        identity = next((
+            item for item in (self.game_source_document or {}).get("player_identities") or []
+            if payload and self._source_review_key("player_identity", item) == payload.get("item_key")
+        ), None)
+        if identity is None:
+            self.identity_review_detail.clear()
+            for button in (self.accept_identity_button, self.reject_identity_button,
+                           self.ignore_identity_button, self.correct_identity_button):
+                button.setEnabled(False)
+            return
+        self.identity_review_detail.setPlainText(json.dumps(identity, indent=2, ensure_ascii=False, default=str))
+        candidate_ids = {
+            str(value) for value in (
+                identity.get("candidate_player_ids")
+                or identity.get("name_match_candidate_player_ids") or []
+            )
+        }
+        preferred = next(iter(candidate_ids), None)
+        index = self.identity_player_choice.findData(preferred)
+        self.identity_player_choice.setCurrentIndex(index if index >= 0 else 0)
+        self.accept_identity_button.setEnabled(bool(candidate_ids))
+        self.reject_identity_button.setEnabled(True)
+        self.ignore_identity_button.setEnabled(True)
+        self.correct_identity_button.setEnabled(bool(self.game_participants))
+
+    def _show_team_review_detail(self):
+        row = self.team_review_table.currentRow()
+        selected = self.team_review_table.item(row, 0) if row >= 0 else None
+        payload = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        attribution = next((
+            item for item in (self.game_source_document or {}).get("team_attributions") or []
+            if payload and self._source_review_key("team_attribution", item) == payload.get("item_key")
+        ), None)
+        if attribution is None:
+            self.team_review_detail.clear()
+            for button in (self.accept_team_button, self.reject_team_button,
+                           self.ignore_team_button, self.correct_team_button):
+                button.setEnabled(False)
+            return
+        self.team_review_detail.setPlainText(json.dumps(attribution, indent=2, ensure_ascii=False, default=str))
+        candidate_ids = {str(value) for value in attribution.get("candidate_team_ids") or []}
+        preferred = next(iter(candidate_ids), None)
+        index = self.team_choice.findData(preferred)
+        self.team_choice.setCurrentIndex(index if index >= 0 else 0)
+        self.accept_team_button.setEnabled(bool(candidate_ids))
+        self.reject_team_button.setEnabled(True)
+        self.ignore_team_button.setEnabled(True)
+        self.correct_team_button.setEnabled(bool(self.game_teams))
+
+    def _apply_identity_review(self, action):
+        row = self.identity_review_table.currentRow()
+        selected = self.identity_review_table.item(row, 0) if row >= 0 else None
+        payload = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        if not payload:
+            return
+        try:
+            self._record_source_review_decision(
+                "player_identity", payload["item_key"], action,
+                self.identity_player_choice.currentData(),
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Player Identity Review", str(error))
+            return
+        self._refresh_views()
+
+    def _apply_team_review(self, action):
+        row = self.team_review_table.currentRow()
+        selected = self.team_review_table.item(row, 0) if row >= 0 else None
+        payload = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        if not payload:
+            return
+        try:
+            self._record_source_review_decision(
+                "team_attribution", payload["item_key"], action,
+                self.team_choice.currentData(),
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Team Attribution Review", str(error))
+            return
+        self._refresh_views()
+
     def _populate_game_document(self):
         document = self.game_source_document or {}
         coverage = document.get("coverage") or {}
