@@ -37,6 +37,7 @@ from play_by_play_import import (
     fetch_website_records,
     _detect_source_team_prefix,
     _source_names_compatible,
+    _aggregate_website_source_coverage,
     _merge_website_record_sets,
     _website_record_origin,
     _extract_action_sequence,
@@ -3466,6 +3467,114 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "source_occurrences": occurrences,
         })
         self.assertEqual(locator["source_occurrences"], occurrences)
+
+    def test_interactive_table_coverage_deduplicates_shared_inventory_across_tabs(self):
+        page_url = "https://school.example/game"
+        play_table = {
+            "source_table_index": 0,
+            "source_table_id": "play-by-play",
+            "source_table_heading": "Play by Play",
+            "section_type": "play_by_play",
+            "row_count": 10,
+            "header_detected": True,
+            "classification_status": "classified",
+            "extraction_status": "play_rows_extracted",
+            "extracted_row_count": 10,
+        }
+        stats_table = {
+            "source_table_index": 1,
+            "source_table_id": "team-stats",
+            "source_table_heading": "Team Statistics",
+            "section_type": "team_statistics",
+            "row_count": 5,
+            "header_detected": True,
+            "classification_status": "classified",
+            "extraction_status": "structured_section_extracted",
+            "extracted_row_count": 5,
+        }
+        unknown_table = {
+            "source_table_index": 2,
+            "source_table_id": "extra",
+            "source_table_heading": "Additional Information",
+            "section_type": "unknown",
+            "row_count": 2,
+            "header_detected": True,
+            "classification_status": "unclassified",
+            "extraction_status": "unclassified_rows_extracted",
+            "extracted_row_count": 2,
+            "unclassified_headers": ["Notes"],
+            "unclassified_sample_rows": [["Special teams note"]],
+        }
+        base = {
+            "source_url": page_url,
+            "source_frame_url": page_url,
+            "source_frame_kind": "main_document",
+            "source_parent_page_url": page_url,
+            "source_table_inventory": [play_table, stats_table],
+            "source_coverage": {
+                "source_url": page_url,
+                "frame_url": page_url,
+                "frame_kind": "main_document",
+                "parent_page_url": page_url,
+                "tables_discovered": 2,
+                "tables_recognized": 2,
+                "pbp_tables_recognized": 1,
+                "table_coverage": {
+                    "tables_discovered": 2,
+                    "tables_structurally_recognized": 2,
+                    "tables_classified": 2,
+                    "pbp_tables_identified": 1,
+                    "tables_with_extracted_rows": 2,
+                    "tables_unclassified": 0,
+                    "by_extraction_status": {
+                        "play_rows_extracted": 1,
+                        "structured_section_extracted": 1,
+                    },
+                },
+            },
+        }
+        tab = {
+            **base,
+            "source_table_inventory": [
+                {**play_table, "row_count": 12, "extracted_row_count": 12},
+                stats_table,
+                unknown_table,
+            ],
+            "source_coverage": {
+                **base["source_coverage"],
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "More Stats",
+                "tables_discovered": 3,
+                "tables_recognized": 2,
+                "unclassified_table_count": 1,
+                "table_coverage": {
+                    "tables_discovered": 3,
+                    "tables_structurally_recognized": 3,
+                    "tables_classified": 2,
+                    "pbp_tables_identified": 1,
+                    "tables_with_extracted_rows": 3,
+                    "tables_unclassified": 1,
+                    "by_extraction_status": {
+                        "play_rows_extracted": 1,
+                        "structured_section_extracted": 1,
+                        "unclassified_rows_extracted": 1,
+                    },
+                },
+            },
+        }
+        coverage = _aggregate_website_source_coverage(
+            [base, tab],
+            [
+                {"record_kind": "event", "source_extraction_method": "html_table"},
+                {"record_kind": "event", "source_extraction_method": "html_table"},
+            ],
+        )
+        self.assertEqual(coverage["tables_discovered"], 3)
+        self.assertEqual(coverage["table_coverage"]["tables_discovered"], 3)
+        self.assertEqual(coverage["tables_recognized"], 2)
+        self.assertEqual(coverage["pbp_tables_recognized"], 1)
+        self.assertEqual(coverage["unclassified_table_count"], 1)
+        self.assertEqual(len(coverage["unclassified_tables"]), 1)
 
     def test_website_merge_keeps_same_table_row_locator_separate_between_tabs(self):
         shared = {
