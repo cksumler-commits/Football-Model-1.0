@@ -1620,7 +1620,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(source_record["source_text"], "Original drive row")
 
 
-    def test_system_preview_has_coach_readable_summary_and_raw_handoff(self):
+    def test_system_preview_shows_compact_summary_without_rendering_large_raw_handoff(self):
         self.widget.records = [{"record_kind": "source_page_context"}]
         self.widget.events = [{
             "event_type": "scrimmage",
@@ -1631,8 +1631,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("MODEL PREPARATION SUMMARY", summary)
         self.assertIn("Normalized play candidates: 1", summary)
         self.assertIn("IMPORT STATE", summary)
-        self.assertIn("RAW HANDOFF PAYLOAD", summary)
-        self.assertIn('"database_writes": false', summary)
+        self.assertIn("full reviewed payload is passed directly", summary)
+        self.assertNotIn("RAW HANDOFF PAYLOAD", summary)
+        self.assertNotIn('"database_writes": false', summary)
+        payload = self.widget._system_preview_payload()
+        self.assertFalse(payload["database_writes"])
+        self.assertIn("reviewed_source_records", payload)
 
 if __name__ == "__main__":
     unittest.main()
