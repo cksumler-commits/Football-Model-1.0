@@ -69,11 +69,22 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._populate_identity_team_review()
         self.assertEqual(self.widget.identity_review_table.rowCount(), 1)
         self.assertEqual(self.widget.team_review_table.rowCount(), 1)
-        self.assertTrue(self.widget.accept_identity_button.text())
-        self.assertTrue(self.widget.correct_team_button.text())
+        self.widget.identity_review_table.setCurrentCell(0, 0)
+        self.widget.team_review_table.setCurrentCell(0, 0)
+        self.widget._show_identity_review_detail()
+        self.widget._show_team_review_detail()
+        self.assertTrue(self.widget.accept_identity_button.isEnabled())
+        self.assertTrue(self.widget.correct_identity_button.isEnabled())
+        self.assertTrue(self.widget.accept_team_button.isEnabled())
+        self.assertTrue(self.widget.correct_team_button.isEnabled())
 
         player_key = self.widget._source_review_key("player_identity", identity)
         team_key = self.widget._source_review_key("team_attribution", attribution)
+        with self.assertRaisesRegex(ValueError, "Accept is limited"):
+            self.widget._record_source_review_decision(
+                "player_identity", player_key, "accepted", 72
+            )
+        self.assertEqual(self.widget.source_review_history, [])
         self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
         self.assertEqual(identity["selected_player_id"], 71)
         self.assertEqual(identity["identity_review_status"], "accepted")
@@ -100,6 +111,14 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(self.widget.source_review_history[-1]["before_payload"]["team_assignment_status"], "resolved")
         self.assertEqual(self.widget.source_review_history[-1]["after_payload"]["team_assignment_status"], "ignored")
         self.assertTrue(all(entry.get("source_snapshot") for entry in self.widget.source_review_history))
+        self.assertEqual(
+            self.widget.game_source_document["coverage"]["identity_review_statuses"]["rejected"],
+            1,
+        )
+        self.assertEqual(
+            self.widget.game_source_document["coverage"]["team_attribution_coverage_statuses"]["ignored"],
+            1,
+        )
 
     def test_source_identity_and_team_decisions_survive_same_source_reextraction(self):
         self.widget.set_game_context(
