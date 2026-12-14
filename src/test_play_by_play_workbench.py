@@ -248,6 +248,16 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._load_preview("clipboard", "same source payload", [source])
         identity = self.widget.game_source_document["player_identities"][0]
         attribution = self.widget.game_source_document["team_attributions"][0]
+        self.widget.identity_review_table.setCurrentCell(0, 0)
+        self.widget._show_identity_review_detail()
+        self.assertIn(
+            "Deuce Bailey rushes left for 5 yards",
+            self.widget.identity_review_detail.toPlainText(),
+        )
+        self.assertEqual(
+            self.widget.identity_review_table.rowCount(),
+            len(self.widget.game_source_document["player_identities"]),
+        )
         player_key = self.widget._source_review_key("player_identity", identity)
         team_key = self.widget._source_review_key("team_attribution", attribution)
         self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
