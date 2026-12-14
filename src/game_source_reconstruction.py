@@ -1098,7 +1098,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # derive offense/defense/return/credited teams from possession or play type.
     team_attributions = []
     seen_attributions = set()
-    sources = [("record", record) for record in records if isinstance(record, dict)]
+    sources = [
+        ("record", record) for record in records
+        if isinstance(record, dict) and record.get("record_kind") != "event"
+    ]
     sources.extend(
         ("event", event.get("source_record") or event)
         for event in (events or []) if isinstance(event, dict)
