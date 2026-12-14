@@ -1031,12 +1031,20 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     ],
                     "candidate_teams": [team.get("name") for team in candidates if team.get("name")],
                     "status": "source_reported" if not candidates else "source_reported_team_candidate",
+                    "team_assignment_status": "candidate" if candidates else "unresolved",
+                    "candidate_team_ids": [
+                        team.get("id") for team in candidates if team.get("id") is not None
+                    ],
+                    "candidate_teams": [
+                        team.get("name") for team in candidates if team.get("name")
+                    ],
+                    "selected_team_id": None,
                     "evidence_ref": (
                         f"{source_kind_name}:{source_order if source_order is not None else 'na'}"
                         f"/field:{normalized_label}/value:{value_index}"
                     ),
                     "confidence": 1.0,
-                    "confidence_basis": "explicit_source_field",
+                    "confidence_basis": "explicit_source_field_team_match_is_candidate_only",
                     "extraction_status": "extracted",
                     "interpretation_status": "not_interpreted",
                     "mapping_status": "not_evaluated",
@@ -1079,9 +1087,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     ],
                     "candidate_teams": [team.get("name") for team in candidates if team.get("name")],
                     "status": "source_reported" if not candidates else "source_reported_team_candidate",
+                    "team_assignment_status": "candidate" if candidates else "unresolved",
+                    "candidate_team_ids": [
+                        team.get("id") for team in candidates if team.get("id") is not None
+                    ],
+                    "candidate_teams": [
+                        team.get("name") for team in candidates if team.get("name")
+                    ],
+                    "selected_team_id": None,
                     "evidence_ref": evidence_ref,
                     "confidence": 1.0,
-                    "confidence_basis": "explicit_source_table_field",
+                    "confidence_basis": "explicit_source_table_field_team_match_is_candidate_only",
                     "extraction_status": "extracted",
                     "interpretation_status": "not_interpreted",
                     "mapping_status": "not_evaluated",
@@ -1189,8 +1205,24 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         },
         "team_attribution_coverage_statuses": {
             "source_reported": len(team_attributions),
-            "resolved": sum(1 for item in team_attributions if item.get("candidate_team_ids")),
-            "unresolved": sum(1 for item in team_attributions if not item.get("candidate_team_ids")),
+            "candidate": sum(
+                1 for item in team_attributions
+                if item.get("team_assignment_status") == "candidate"
+            ),
+            "resolved": sum(
+                1 for item in team_attributions
+                if item.get("team_assignment_status") == "resolved"
+                and item.get("selected_team_id") is not None
+                and item.get("review_status") in {"accepted", "confirmed"}
+            ),
+            "unresolved": sum(
+                1 for item in team_attributions
+                if item.get("team_assignment_status") == "unresolved"
+            ),
+            "semantics": (
+                "A unique or multiple roster/team match is a candidate, not a resolved "
+                "assignment. Resolution requires an explicit accepted/confirmed decision."
+            ),
         },
         "coverage_statuses_not_assessable": [
             "not_present", "not_discovered",
