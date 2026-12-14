@@ -230,8 +230,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
             if item["source_name"] == "Deuce Bailey"
         )
         self.assertEqual(len(identity["evidence_refs"]), 25)
-        self.assertEqual(len(identity["source_evidence"]), 20)
-        self.assertEqual(identity["source_evidence_omitted_count"], 5)
+        self.assertEqual(len(identity["source_evidence"]), 12)
+        self.assertEqual(identity["source_evidence_omitted_count"], 13)
         self.assertTrue(identity["source_evidence_fingerprint"])
 
     def test_drive_context_is_not_used_as_identity_proof(self):
