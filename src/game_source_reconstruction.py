@@ -812,6 +812,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     discovered_pages = set()
     unavailable_pages = set()
     extraction_warnings = []
+    page_extraction_diagnostics = []
     for record_index, record in enumerate(records, start=1):
         for page in record.get("source_pages") or record.get("pages") or []:
             page_value = page.get("page_number", page.get("page")) if isinstance(page, dict) else page
@@ -845,6 +846,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         extraction_warnings.extend(
             coverage_data.get("extraction_warnings")
             or coverage_data.get("warnings") or []
+        )
+        page_extraction_diagnostics.extend(
+            item for item in (coverage_data.get("page_extraction_diagnostics") or [])
+            if isinstance(item, dict)
         )
         for page in coverage_data.get("unreadable_pages") or coverage_data.get("unavailable_pages") or []:
             unavailable_pages.add(str(page))
@@ -1114,6 +1119,16 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         "discovered_page_count": len(discovered_pages),
         "discovered_pages": sorted(discovered_pages),
         "unavailable_pages": sorted(unavailable_pages),
+        "page_extraction_diagnostics": page_extraction_diagnostics,
+        "ocr_attempted_pages": sorted({
+            str(item.get("page_number")) for item in page_extraction_diagnostics
+            if item.get("ocr_attempted") and item.get("page_number") is not None
+        }),
+        "ocr_failed_pages": sorted({
+            str(item.get("page_number")) for item in page_extraction_diagnostics
+            if item.get("ocr_status") in {"failed", "dependency_missing"}
+            and item.get("page_number") is not None
+        }),
         "extraction_warning_count": len(extraction_warnings),
         "extraction_warnings": list(dict.fromkeys(str(warning) for warning in extraction_warnings if warning)),
         "source_sections_discovered": sum(len(record.get("source_sections") or []) for record in records),
