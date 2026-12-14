@@ -2442,6 +2442,23 @@ class PbpWorkbenchWidget(QWidget):
         lines.extend(["", "TEAM ATTRIBUTION COVERAGE STATES"])
         for status, count in sorted((coverage.get("team_attribution_coverage_statuses") or {}).items()):
             lines.append(f"{status.replace('_', ' ').title()}: {count}")
+        game_identity = coverage.get("game_identity_validation") or {}
+        lines.extend(["", "SOURCE GAME IDENTITY VALIDATION"])
+        lines.append(f"Overall: {game_identity.get('status', 'not assessed')}")
+        for role in ("home_team", "away_team"):
+            role_result = game_identity.get(role) or {}
+            lines.append(
+                f"{role.replace('_', ' ').title()}: expected "
+                f"{role_result.get('expected_team_name') or 'not supplied'} · "
+                f"source {', '.join(str(value) for value in role_result.get('source_values') or []) or 'not provided'} · "
+                f"{role_result.get('status', 'not assessed')}"
+            )
+        if game_identity.get("unresolved_attributions"):
+            lines.append(
+                f"Unresolved source team labels: {len(game_identity['unresolved_attributions'])}"
+            )
+        if game_identity.get("semantics"):
+            lines.append(str(game_identity["semantics"]))
         lines.extend(["", "TABLE INVENTORY COVERAGE"])
         inventory = document.get("table_inventory") or []
         for table in inventory[:100]:
