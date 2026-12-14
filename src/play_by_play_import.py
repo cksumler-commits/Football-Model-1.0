@@ -3721,7 +3721,7 @@ def _aggregate_website_source_coverage(
                 ),
                 "tables_with_extracted_rows": sum(
                     1 for table in unique_inventory
-                    if count(table, "extracted_row_count") or count(table, "row_count")
+                    if count(table, "extracted_row_count") > 0
                 ),
                 "tables_unclassified": sum(
                     1 for table in unique_inventory
