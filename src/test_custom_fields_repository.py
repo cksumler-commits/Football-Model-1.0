@@ -116,6 +116,23 @@ class CustomFieldValidationTests(unittest.TestCase):
         self.assertEqual(cursor.execute.call_count, 1)
         self.assertNotIn("UPDATE", cursor.execute.call_args.args[0].upper())
 
+    def test_import_can_reuse_a_field_for_its_existing_record_scope(self):
+        cursor = Mock()
+        cursor.fetchone.return_value = (21, "Hometown", "player")
+        field_id = ensure_import_custom_field_definition(
+            cursor, 4, "Hometown", "text", "both", record_scope="player"
+        )
+        self.assertEqual(field_id, 21)
+
+    def test_import_rejects_a_field_owned_by_another_record_scope(self):
+        cursor = Mock()
+        cursor.fetchone.return_value = (22, "Offensive System", "team")
+        with self.assertRaisesRegex(ValueError, "different record type"):
+            ensure_import_custom_field_definition(
+                cursor, 4, "Offensive System", "text", "both",
+                record_scope="player",
+            )
+
     def test_import_definition_resolves_display_name_key_collisions(self):
         cursor = Mock()
         cursor.fetchone.side_effect = [
