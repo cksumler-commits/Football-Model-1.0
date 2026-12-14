@@ -3189,7 +3189,6 @@ class PbpWorkbenchWidget(QWidget):
         }
 
     def _system_preview_text(self):
-        payload = self._system_preview_payload()
         plays = [
             event for event in self.events
             if event.get("event_type") in {
@@ -3197,12 +3196,30 @@ class PbpWorkbenchWidget(QWidget):
             }
         ]
         timeline = len(self.events) - len(plays)
-        fields = payload.get("source_intelligence_metadata") or {}
-        stats = fields.get("stat_intelligence") or {}
+        fields = self.intelligence.get("fields") or {}
+        stats = self.intelligence.get("stats") or {}
         unresolved_fields = len(fields.get("review_labels") or [])
         unresolved_stats = len(stats.get("review_labels") or [])
-        readiness = payload.get("review_readiness") or {}
-        performance = payload.get("standalone_performance") or {}
+        readiness = self._review_readiness()
+        performance = self._performance_summary()
+
+        def total_rows(table):
+            return len(table._paged_rows) if hasattr(table, "_paged_rows") else table.rowCount()
+
+        statistic_rows = 0
+        for index in range(self.stats_tabs.count()):
+            tab = self.stats_tabs.widget(index)
+            table = tab.findChild(QTableWidget) if tab is not None else None
+            if table is not None:
+                statistic_rows += total_rows(table)
+        source_context_count = sum(
+            1 for record in self.records
+            if record.get("record_kind") == "source_page_context"
+        )
+        reviewed_count = sum(
+            1 for event in self.events if event.get("review_changes")
+        )
+        source_document = self.game_source_document or {}
         lines = [
             "MODEL PREPARATION SUMMARY",
             "",
@@ -3216,12 +3233,13 @@ class PbpWorkbenchWidget(QWidget):
             f"Extracted source records: {len(self.records)}",
             f"Normalized play candidates: {len(plays)}",
             f"Timeline / administrative events: {timeline}",
-            f"Source-only context records: {len(payload.get('source_context_records') or [])}",
-            f"Preview corrections: {payload.get('reviewed_event_count', 0)}",
+            f"Source-only context records: {source_context_count}",
+            f"Preview corrections: {reviewed_count}",
             f"Normalization errors: {len(self.normalization_errors)}",
-            f"Participant evidence rows: {self.participants_table.rowCount()}",
-            f"Source statistic rows: {sum(self.stats_tabs.widget(index).rowCount() for index in range(self.stats_tabs.count()))}",
-            f"Source drive rows: {self.drives_table.rowCount()}",
+            f"Participant evidence rows: {total_rows(self.participants_table)}",
+            f"Source statistic rows: {statistic_rows}",
+            f"Source drive rows: {total_rows(self.drives_table)}",
+            f"Player identity decisions: {len(source_document.get('review_history') or [])}",
             f"Unresolved source-field labels: {unresolved_fields}",
             f"Unresolved statistic labels: {unresolved_stats}",
             "",
@@ -3229,23 +3247,19 @@ class PbpWorkbenchWidget(QWidget):
             "No database writes have occurred in this workbench preview.",
             "Staging creates a review batch; it does not automatically accept plays or statistics.",
             "Insert/update/reject counts become available only after comparison with the selected game's existing records.",
+            "The full reviewed payload is passed directly to the explicit staging action; it is not duplicated into this large-source text view.",
             "",
             "REVIEW WARNINGS",
         ]
         warnings = list(readiness.get("blocking_issues") or [])
         warnings.extend(readiness.get("warnings") or [])
-        if not self.participants_table.rowCount():
+        if not total_rows(self.participants_table):
             warnings.append("No structured participant identities were extracted.")
-        if not self.drives_table.rowCount():
+        if not total_rows(self.drives_table):
             warnings.append("No source drive chart was extracted; drive boundaries remain unresolved.")
         if not warnings:
             warnings.append("No extraction-level warnings were recorded; this does not replace coach review.")
         lines.extend(f"• {warning}" for warning in warnings)
-        lines.extend([
-            "",
-            "RAW HANDOFF PAYLOAD",
-            self._system_preview(),
-        ])
         return "\n".join(lines)
 
     def _system_preview(self):
