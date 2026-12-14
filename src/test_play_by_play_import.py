@@ -2533,6 +2533,34 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(any(p["proposed_action"] == "insert" for p in plan["proposals"]))
         self.assertFalse(plan["missing_existing"])
 
+    def test_reconciliation_flags_clock_and_quarter_chronology_conflicts(self):
+        events = normalize_events([
+            {
+                "source_sequence": "1", "quarter": 1, "clock": "10:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 10:00 QB rush for 4 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "down": 2, "distance": 6,
+                "description": "2nd and 6 Q1 11:00 QB rush for 3 yards",
+            },
+            {
+                "source_sequence": "3", "quarter": 2, "clock": "15:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q2 15:00 QB rush for 2 yards",
+            },
+            {
+                "source_sequence": "4", "quarter": 1, "clock": "14:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 14:00 QB rush for 1 yard",
+            },
+        ])
+        plan = build_reconciliation_plan(events, [])
+        anomaly_types = {item["anomaly_type"] for item in plan["sequence_anomalies"]}
+        self.assertIn("source_clock_out_of_order", anomaly_types)
+        self.assertIn("source_quarter_out_of_order", anomaly_types)
+
     def test_missing_existing_plays_are_listed_in_game_order(self):
         existing = [
             {"id": 101, "quarter": 1, "game_time": "14:00", "down": 1},
