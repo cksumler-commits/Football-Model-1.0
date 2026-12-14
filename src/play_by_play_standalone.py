@@ -2221,10 +2221,13 @@ class PbpWorkbenchWidget(QWidget):
                     if selected_key not in participants:
                         continue
                     candidate_ids = {
-                        str(value) for value in (
-                            item.get("candidate_player_ids")
-                            or item.get("name_match_candidate_player_ids") or []
+                        str(value)
+                        for field in (
+                            "candidate_player_ids", "name_match_candidate_player_ids",
+                            "near_name_candidate_player_ids",
+                            "source_identifier_candidate_player_ids",
                         )
+                        for value in item.get(field) or []
                     }
                     if action == "accepted" and selected_key not in candidate_ids:
                         continue
@@ -2308,10 +2311,13 @@ class PbpWorkbenchWidget(QWidget):
                 if person is None:
                     raise ValueError("Choose a player from this game's roster.")
                 candidate_ids = {
-                    str(value) for value in (
-                        item.get("candidate_player_ids")
-                        or item.get("name_match_candidate_player_ids") or []
+                    str(value)
+                    for field in (
+                        "candidate_player_ids", "name_match_candidate_player_ids",
+                        "near_name_candidate_player_ids",
+                        "source_identifier_candidate_player_ids",
                     )
+                    for value in item.get(field) or []
                 }
                 if action == "accepted" and selected_key not in candidate_ids:
                     raise ValueError(
