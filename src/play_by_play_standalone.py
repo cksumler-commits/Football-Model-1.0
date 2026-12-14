@@ -1796,6 +1796,8 @@ class PbpWorkbenchWidget(QWidget):
         created_tables = []
         for group_key, group in grouped_sections.items():
             headers = group["headers"] or ["Value"]
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
             table = QTableWidget(0, 1 + len(headers))
             table.setHorizontalHeaderLabels(["Source Section"] + headers)
             table.setAlternatingRowColors(True)
@@ -1803,12 +1805,14 @@ class PbpWorkbenchWidget(QWidget):
             table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
             table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             table.horizontalHeader().setStretchLastSection(True)
+            self._enable_table_pagination(table, page_layout)
+            page_layout.addWidget(table, 1)
             for section_title, source_headers, mapped, payload in group["rows"]:
                 self._add_row(table, [section_title] + [mapped.get(header, "") for header in headers], payload)
             table.itemSelectionChanged.connect(
                 lambda t=table: self._show_structured_detail(t, self.stats_detail)
             )
-            self.stats_tabs.addTab(table, group["label"])
+            self.stats_tabs.addTab(page, group["label"])
             created_tables.append(table)
         if created_tables:
             self.stats_table = created_tables[0]
@@ -1831,6 +1835,8 @@ class PbpWorkbenchWidget(QWidget):
             and item[4] != "unclassified_embedded_data"
         ]
         if other_sections:
+            other_page = QWidget()
+            other_layout = QVBoxLayout(other_page)
             other_table = QTableWidget(0, 4)
             other_table.setHorizontalHeaderLabels([
                 "Section", "Source Row", "Field", "Source Value",
@@ -1842,6 +1848,8 @@ class PbpWorkbenchWidget(QWidget):
                 QHeaderView.ResizeMode.ResizeToContents
             )
             other_table.horizontalHeader().setStretchLastSection(True)
+            self._enable_table_pagination(other_table, other_layout)
+            other_layout.addWidget(other_table, 1)
             for record_index, record, section, source_row, kind, mapped in other_sections:
                 heading = (
                     section.get("source_table_heading")
@@ -1860,7 +1868,7 @@ class PbpWorkbenchWidget(QWidget):
             other_table.itemSelectionChanged.connect(
                 lambda t=other_table: self._show_structured_detail(t, self.stats_detail)
             )
-            self.stats_tabs.addTab(other_table, "Game / Other")
+            self.stats_tabs.addTab(other_page, "Game / Other")
 
         # Unknown tables remain inspectable even when their meaning cannot
         # yet be classified. Display source headers and actual sample rows.
@@ -1927,6 +1935,8 @@ class PbpWorkbenchWidget(QWidget):
                 seen_embedded.add(identity)
                 unknown_embedded.append((record, item))
         if unknown_embedded:
+            embedded_page = QWidget()
+            embedded_layout = QVBoxLayout(embedded_page)
             embedded_table = QTableWidget(0, 5)
             embedded_table.setHorizontalHeaderLabels([
                 "Embedded Section", "Rows", "Fields", "Field Names", "Sample Rows",
@@ -1938,6 +1948,8 @@ class PbpWorkbenchWidget(QWidget):
                 QHeaderView.ResizeMode.ResizeToContents
             )
             embedded_table.horizontalHeader().setStretchLastSection(True)
+            self._enable_table_pagination(embedded_table, embedded_layout)
+            embedded_layout.addWidget(embedded_table, 1)
             for record, item in unknown_embedded:
                 headers = item.get("headers") or []
                 samples = []
@@ -1958,7 +1970,7 @@ class PbpWorkbenchWidget(QWidget):
             embedded_table.itemSelectionChanged.connect(
                 lambda t=embedded_table: self._show_structured_detail(t, self.stats_detail)
             )
-            self.stats_tabs.addTab(embedded_table, "Unclassified Embedded Data")
+            self.stats_tabs.addTab(embedded_page, "Unclassified Embedded Data")
 
         role_labels = {
             "passer": "Passer", "ball_carrier": "Ball carrier", "receiver": "Receiver",
