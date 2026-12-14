@@ -389,6 +389,7 @@ class PbpWorkbenchWidget(QWidget):
         ("Source Evidence", "Original extracted records and retained source payloads for traceability."),
         ("System Preview", "A read-only preview of the structured handoff; nothing is committed to Football Model here."),
         ("Reconstructed Game", "A source-faithful reconstruction of game context, source facts, team identities, and player identity evidence."),
+        ("Identity & Team Review", "Accept, reject, ignore, or correct proposed player identities and team assignments while retaining original evidence and review history."),
     ]
 
     def __init__(self):
@@ -409,6 +410,7 @@ class PbpWorkbenchWidget(QWidget):
         self.game_teams = []
         self.game_team_labels = []
         self.game_source_document = {}
+        self.source_review_history = []
         self._build_shell()
 
     def _build_shell(self):
@@ -584,6 +586,76 @@ class PbpWorkbenchWidget(QWidget):
         self.game_document_text = self._text(
             self.page_widgets[9][1],
             "Extract a website or PDF to inspect the reconstructed game document and player/team identity evidence."
+        )
+;
+        review_layout = self.page_widgets[10][1]
+        self.identity_review_table = self._table(
+            review_layout,
+            ["Source Player", "Automatic Match", "Candidates", "Roles", "Decision", "Evidence"],
+        )
+        self.identity_review_detail = self._text(
+            review_layout,
+            "Select a player identity to inspect the source evidence and available roster candidates.",
+        )
+        identity_form = QHBoxLayout()
+        self.identity_player_choice = QComboBox()
+        self.identity_player_choice.addItem("Select a game-roster player", None)
+        identity_form.addWidget(QLabel("Player"))
+        identity_form.addWidget(self.identity_player_choice, 1)
+        review_layout.addLayout(identity_form)
+        identity_buttons = QHBoxLayout()
+        self.accept_identity_button = QPushButton("Accept Candidate")
+        self.reject_identity_button = QPushButton("Reject Identity")
+        self.ignore_identity_button = QPushButton("Ignore Mention")
+        self.correct_identity_button = QPushButton("Correct to Selected Player")
+        for button, action in (
+            (self.accept_identity_button, "accepted"),
+            (self.reject_identity_button, "rejected"),
+            (self.ignore_identity_button, "ignored"),
+            (self.correct_identity_button, "corrected"),
+        ):
+            button.setEnabled(False)
+            button.clicked.connect(
+                lambda checked=False, decision=action: self._apply_identity_review(decision)
+            )
+            identity_buttons.addWidget(button)
+        review_layout.addLayout(identity_buttons)
+        self.team_review_table = self._table(
+            review_layout,
+            ["Attribution", "Source Value", "Candidate Teams", "Selected Team", "Decision", "Evidence"],
+        )
+        self.team_review_detail = self._text(
+            review_layout,
+            "Select a team attribution to inspect the original source value and candidate teams.",
+        )
+        team_form = QHBoxLayout()
+        self.team_choice = QComboBox()
+        self.team_choice.addItem("Select a game team", None)
+        team_form.addWidget(QLabel("Team"))
+        team_form.addWidget(self.team_choice, 1)
+        review_layout.addLayout(team_form)
+        team_buttons = QHBoxLayout()
+        self.accept_team_button = QPushButton("Accept Candidate")
+        self.reject_team_button = QPushButton("Reject Attribution")
+        self.ignore_team_button = QPushButton("Ignore Attribution")
+        self.correct_team_button = QPushButton("Correct Team")
+        for button, action in (
+            (self.accept_team_button, "accepted"),
+            (self.reject_team_button, "rejected"),
+            (self.ignore_team_button, "ignored"),
+            (self.correct_team_button, "corrected"),
+        ):
+            button.setEnabled(False)
+            button.clicked.connect(
+                lambda checked=False, decision=action: self._apply_team_review(decision)
+            )
+            team_buttons.addWidget(button)
+        review_layout.addLayout(team_buttons)
+        self.identity_review_table.itemSelectionChanged.connect(
+            self._show_identity_review_detail
+        )
+        self.team_review_table.itemSelectionChanged.connect(
+            self._show_team_review_detail
         )
         for table in (self.plays_table, self.events_table, self.intelligence_table):
             table.itemSelectionChanged.connect(lambda t=table: self._show_row_detail(t))
@@ -819,6 +891,14 @@ class PbpWorkbenchWidget(QWidget):
 
     def _load_preview(self, kind, value, extracted):
         source_identity = (kind, str(value))
+        previous_source_identity = getattr(self, "_last_loaded_source_identity", None)
+        preserved_source_reviews = (
+            deepcopy(
+                (self.game_source_document or {}).get("review_history")
+                or self.source_review_history
+            )
+            if previous_source_identity == source_identity else []
+        )
         preserved_corrections = {}
         if getattr(self, "_last_loaded_source_identity", None) == source_identity:
             for previous_event in self.events:
@@ -888,6 +968,9 @@ class PbpWorkbenchWidget(QWidget):
             participants=self.game_participants, drives=self.reconstructed_drives,
             source_kind=self.source_kind,
         )
+        self.source_review_history = preserved_source_reviews
+        self.game_source_document["review_history"] = self.source_review_history
+        self._reapply_source_review_history()
         normalization_seconds = time.perf_counter() - normalization_started
         intelligence_started = time.perf_counter()
         self._run_intelligence()
@@ -983,6 +1066,7 @@ class PbpWorkbenchWidget(QWidget):
         self._populate_structured_tables()
         self._populate_intelligence()
         self._populate_game_document()
+        self._populate_identity_team_review()
         self.system_text.setPlainText(self._system_preview_text())
         self.preview_updated.emit(self._system_preview_payload())
 
