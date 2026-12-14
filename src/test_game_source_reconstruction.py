@@ -807,6 +807,9 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(attributions["offensive_team"]["candidate_team_ids"], [11])
         self.assertEqual(attributions["defensive_team"]["candidate_team_ids"], [22])
         self.assertIn("/row:2/column:0", attributions["home_team"]["evidence_ref"])
+        for attribution in attributions.values():
+            self.assertIsNone(attribution["confidence"])
+            self.assertEqual(attribution["confidence_status"], "not_calibrated")
 
     def test_additional_special_teams_and_turnover_roles_are_retained(self):
         events = [
