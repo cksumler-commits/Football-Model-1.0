@@ -24,6 +24,126 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
     def setUp(self):
         self.widget = PbpWorkbenchWidget()
 
+    def test_identity_and_team_review_controls_record_all_decision_types(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[
+                {"player_id": 71, "full_name": "Deuce Bailey", "team_id": 11},
+                {"player_id": 72, "full_name": "Clayton Coppock", "team_id": 22},
+            ],
+            teams=[
+                {"id": 11, "name": "UAB"},
+                {"id": 22, "name": "Florida A&M"},
+            ],
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71],
+            "name_match_candidate_player_ids": [71],
+            "candidate_names": ["Deuce Bailey"],
+            "roles": ["ball_carrier"],
+            "jersey_numbers": ["7"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "selected_player_id": None,
+            "identity_review_status": "not_reviewed",
+            "status": "matched",
+        }
+        attribution = {
+            "attribution_type": "possession_team",
+            "source_label": "Possession Team",
+            "source_value": "UAB",
+            "candidate_team_ids": [11],
+            "candidate_teams": ["UAB"],
+            "selected_team_id": None,
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+            "evidence_ref": "record:1/field:possession_team/value:0",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [attribution],
+            "review_history": [],
+        }
+        self.widget.source_review_history = self.widget.game_source_document["review_history"]
+
+        self.widget._populate_identity_team_review()
+        self.assertEqual(self.widget.identity_review_table.rowCount(), 1)
+        self.assertEqual(self.widget.team_review_table.rowCount(), 1)
+        self.assertTrue(self.widget.accept_identity_button.text())
+        self.assertTrue(self.widget.correct_team_button.text())
+
+        player_key = self.widget._source_review_key("player_identity", identity)
+        team_key = self.widget._source_review_key("team_attribution", attribution)
+        self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
+        self.assertEqual(identity["selected_player_id"], 71)
+        self.assertEqual(identity["identity_review_status"], "accepted")
+        self.assertEqual(identity["source_name"], "Deuce Bailey")
+
+        self.widget._record_source_review_decision("player_identity", player_key, "corrected", 72)
+        self.assertEqual(identity["selected_player_id"], 72)
+        self.assertEqual(identity["resolved_player_name"], "Clayton Coppock")
+
+        self.widget._record_source_review_decision("team_attribution", team_key, "accepted", 11)
+        self.assertEqual(attribution["selected_team_id"], 11)
+        self.assertEqual(attribution["team_assignment_status"], "resolved")
+
+        self.widget._record_source_review_decision("team_attribution", team_key, "corrected", 22)
+        self.assertEqual(attribution["selected_team_id"], 22)
+        self.assertEqual(attribution["selected_team_name"], "Florida A&M")
+
+        self.widget._record_source_review_decision("player_identity", player_key, "rejected")
+        self.assertIsNone(identity["selected_player_id"])
+        self.assertEqual(identity["identity_resolution_status"], "rejected")
+        self.widget._record_source_review_decision("team_attribution", team_key, "ignored")
+        self.assertEqual(attribution["team_assignment_status"], "ignored")
+        self.assertEqual(len(self.widget.source_review_history), 6)
+        self.assertEqual(self.widget.source_review_history[-1]["before_payload"]["team_assignment_status"], "resolved")
+        self.assertEqual(self.widget.source_review_history[-1]["after_payload"]["team_assignment_status"], "ignored")
+        self.assertTrue(all(entry.get("source_snapshot") for entry in self.widget.source_review_history))
+
+    def test_source_identity_and_team_decisions_survive_same_source_reextraction(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{
+                "player_id": 71, "full_name": "Deuce Bailey",
+                "team_id": 11, "team_name": "UAB", "jersey_number_snapshot": "7",
+            }],
+            teams=[
+                {"id": 11, "name": "UAB", "abbreviation": "UAB", "aliases": []},
+                {"id": 22, "name": "Florida A&M", "abbreviation": "FAMU", "aliases": []},
+            ],
+        )
+        source = {
+            "record_kind": "event",
+            "description": "Deuce Bailey rushes left for 5 yards",
+            "possession_team_name": "UAB",
+            "source_sequence": 1,
+        }
+        self.widget._load_preview("clipboard", "same source payload", [source])
+        identity = self.widget.game_source_document["player_identities"][0]
+        attribution = self.widget.game_source_document["team_attributions"][0]
+        player_key = self.widget._source_review_key("player_identity", identity)
+        team_key = self.widget._source_review_key("team_attribution", attribution)
+        self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
+        self.widget._record_source_review_decision("team_attribution", team_key, "accepted", 11)
+
+        self.widget._load_preview("clipboard", "same source payload", [dict(source)])
+        identity_after = self.widget.game_source_document["player_identities"][0]
+        attribution_after = self.widget.game_source_document["team_attributions"][0]
+        self.assertEqual(identity_after["selected_player_id"], 71)
+        self.assertEqual(identity_after["identity_review_status"], "accepted")
+        self.assertEqual(attribution_after["selected_team_id"], 11)
+        self.assertEqual(attribution_after["review_status"], "accepted")
+        self.assertEqual(len(self.widget.game_source_document["review_history"]), 2)
+        payload = self.widget._system_preview_payload()
+        self.assertEqual(
+            len(payload["game_source_document"]["review_history"]), 2
+        )
+        self.assertEqual(
+            len(payload["source_intelligence_metadata"]["game_source_document"]["review_history"]),
+            2,
+        )
+
     def test_standalone_reconstructs_game_document_and_compacts_event_evidence(self):
         self.widget.set_game_context(
             "UAB vs Florida A&M",
