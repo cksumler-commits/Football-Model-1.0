@@ -505,12 +505,19 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         f"/row:{source_row_index}/column:{column_index}"
                     )
                     is_empty = value in (None, "")
+                    cell_confidence = (
+                        {
+                            "confidence": None,
+                            "confidence_basis": "empty_source_cell",
+                            "confidence_status": "not_applicable",
+                        }
+                        if is_empty else _source_field_confidence(record, page_number)
+                    )
                     values.append({
                         "source_label": label, "source_value": value,
                         "source_column_index": column_index,
                         "evidence_ref": field_ref,
-                        "confidence": 0.0 if is_empty else 1.0,
-                        "confidence_basis": "empty_source_cell" if is_empty else "verbatim_source_value",
+                        **cell_confidence,
                         "extraction_status": "empty_source_cell" if is_empty else "extracted",
                         "interpretation_status": "not_interpreted",
                         "mapping_status": "not_evaluated",
