@@ -3544,6 +3544,30 @@ def _aggregate_website_source_coverage(
     warnings = set()
     source_frames = []
     for origin, captures in grouped.items():
+        # The initial DOM and its lazy-scroll snapshots are alternative views
+        # of one base state. Tab/disclosure/load-more captures are distinct
+        # source states and must contribute their discovered sections instead
+        # of being collapsed by a page-wide maximum.
+        state_groups = {}
+        for capture in captures:
+            interaction_kind = _clean(capture.get("interaction_kind"))
+            interaction_label = _clean(capture.get("interaction_label"))
+            if interaction_kind in {"", "main_document", "main_document_lazy_load"}:
+                state_key = ("base_dom", "")
+            else:
+                state_key = (interaction_kind, interaction_label)
+            state_groups.setdefault(state_key, []).append(capture)
+        state_best = {
+            state_key: max(
+                state_captures,
+                key=lambda item: (
+                    count(item, "pbp_rows_extracted"),
+                    count(item, "tables_recognized"),
+                    count(item, "tables_discovered"),
+                ),
+            )
+            for state_key, state_captures in state_groups.items()
+        }
         best = max(
             captures,
             key=lambda item: (
@@ -3589,6 +3613,8 @@ def _aggregate_website_source_coverage(
                 candidate["frame_url"] = item.get("frame_url")
                 identity = (
                     origin,
+                    item.get("interaction_kind"),
+                    item.get("interaction_label"),
                     candidate.get("table_index"),
                     candidate.get("table_id"),
                     candidate.get("heading"),
@@ -3596,6 +3622,8 @@ def _aggregate_website_source_coverage(
                 if not any(
                     (
                         existing.get("source_origin"),
+                        existing.get("interaction_kind"),
+                        existing.get("interaction_label"),
                         existing.get("table_index"),
                         existing.get("table_id"),
                         existing.get("heading"),
@@ -3610,26 +3638,34 @@ def _aggregate_website_source_coverage(
             "frame_url": best.get("frame_url"),
             "frame_kind": best.get("frame_kind"),
             "capture_modes": modes,
-            "tables_discovered": max(count(item, "tables_discovered") for item in captures),
-            "tables_recognized": max(count(item, "tables_recognized") for item in captures),
-            "tables_structurally_recognized": max(
-                count(item, "tables_structurally_recognized") for item in captures
+            "interaction_states": [
+                {"kind": state[0], "label": state[1]}
+                for state in sorted(state_groups)
+            ],
+            "tables_discovered": sum(count(item, "tables_discovered") for item in state_best.values()),
+            "tables_recognized": sum(count(item, "tables_recognized") for item in state_best.values()),
+            "tables_structurally_recognized": sum(
+                count(item, "tables_structurally_recognized") for item in state_best.values()
             ),
-            "tables_classified": max(count(item, "tables_classified") for item in captures),
-            "pbp_tables_recognized": max(count(item, "pbp_tables_recognized") for item in captures),
+            "tables_classified": sum(count(item, "tables_classified") for item in state_best.values()),
+            "pbp_tables_recognized": sum(count(item, "pbp_tables_recognized") for item in state_best.values()),
             "pbp_extraction_sources": {
-                method: max(
+                method: sum(
                     count(item.get("pbp_extraction_sources") or {}, method)
-                    for item in captures
+                    for item in state_best.values()
                 )
                 for method in ("html_table", "embedded_json", "visible_text", "other")
             },
             "table_coverage": dict(best.get("table_coverage") or {}),
-            "non_play_sections_extracted": max(
-                count(item, "non_play_sections_extracted") for item in captures
+            "table_coverage_by_interaction_state": {
+                f"{state[0]}:{state[1]}": dict(item.get("table_coverage") or {})
+                for state, item in state_best.items()
+            },
+            "non_play_sections_extracted": sum(
+                count(item, "non_play_sections_extracted") for item in state_best.values()
             ),
-            "unclassified_table_count": max(
-                count(item, "unclassified_table_count") for item in captures
+            "unclassified_table_count": sum(
+                count(item, "unclassified_table_count") for item in state_best.values()
             ),
         })
 
@@ -4218,6 +4254,10 @@ def fetch_website_records(
                     parent_page_url=normalized_url,
                     response_metadata=document_response_metadata,
                 )
+                for record in document_records:
+                    coverage = record.setdefault("source_coverage", {})
+                    coverage["interaction_kind"] = document["kind"]
+                    coverage["interaction_label"] = document.get("interaction_label")
                 rendered_records.extend(document_records)
 
             # Some providers keep the visible page shell empty and load the
