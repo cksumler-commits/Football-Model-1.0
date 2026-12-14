@@ -3641,6 +3641,34 @@ def _aggregate_website_source_coverage(
                 ):
                     unclassified_tables.append(candidate)
 
+        state_table_coverage = {
+            field: sum(
+                count(item.get("table_coverage") or {}, field)
+                for item in state_best.values()
+            )
+            for field in (
+                "tables_discovered", "tables_structurally_recognized",
+                "tables_classified", "pbp_tables_identified",
+                "tables_with_extracted_rows", "tables_unclassified",
+            )
+        }
+        extraction_statuses = {
+            status
+            for item in state_best.values()
+            for status in (
+                (item.get("table_coverage") or {}).get("by_extraction_status") or {}
+            )
+        }
+        state_table_coverage["by_extraction_status"] = {
+            status: sum(
+                count(
+                    (item.get("table_coverage") or {}).get("by_extraction_status") or {},
+                    status,
+                )
+                for item in state_best.values()
+            )
+            for status in extraction_statuses
+        }
         retrieval_sources = []
         for capture in captures:
             retrieval = capture.get("retrieval")
@@ -3671,7 +3699,7 @@ def _aggregate_website_source_coverage(
                 )
                 for method in ("html_table", "embedded_json", "visible_text", "other")
             },
-            "table_coverage": dict(best.get("table_coverage") or {}),
+            "table_coverage": state_table_coverage,
             "table_coverage_by_interaction_state": {
                 f"{state[0]}:{state[1]}": dict(item.get("table_coverage") or {})
                 for state, item in state_best.items()
@@ -3686,6 +3714,34 @@ def _aggregate_website_source_coverage(
 
     modes = sorted(extraction_modes)
     providers = sorted(provider_families)
+    aggregate_table_coverage = {
+        field: sum(
+            count(item.get("table_coverage") or {}, field)
+            for item in source_documents
+        )
+        for field in (
+            "tables_discovered", "tables_structurally_recognized",
+            "tables_classified", "pbp_tables_identified",
+            "tables_with_extracted_rows", "tables_unclassified",
+        )
+    }
+    aggregate_extraction_statuses = {
+        status
+        for item in source_documents
+        for status in (
+            (item.get("table_coverage") or {}).get("by_extraction_status") or {}
+        )
+    }
+    aggregate_table_coverage["by_extraction_status"] = {
+        status: sum(
+            count(
+                (item.get("table_coverage") or {}).get("by_extraction_status") or {},
+                status,
+            )
+            for item in source_documents
+        )
+        for status in aggregate_extraction_statuses
+    }
     primary_url = next(
         (
             _clean(record.get("source_parent_page_url"))
@@ -3709,6 +3765,7 @@ def _aggregate_website_source_coverage(
             item["tables_structurally_recognized"] for item in source_documents
         ),
         "tables_classified": sum(item["tables_classified"] for item in source_documents),
+        "table_coverage": aggregate_table_coverage,
         # Top-level extraction-method counts reconcile to the deduplicated
         # event records. Per-interaction-state discovery counts remain available
         # on each source document above and may legitimately include repeated
