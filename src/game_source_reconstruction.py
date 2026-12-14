@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+from difflib import SequenceMatcher
 from collections.abc import Mapping
 
 
@@ -23,6 +24,13 @@ _PLAYER_FIELDS = {
     "punter", "holder", "long snapper", "snapper", "gunner", "blocker",
     "assist tackler", "sack player", "forced fumble", "fumble recovery",
     "coverage player", "kick returner", "punt returner",
+}
+_SOURCE_PLAYER_ID_FIELDS = {
+    "athlete id", "athlete_id", "player key", "player_key",
+    "player identifier", "player_identifier", "player ref", "player_ref",
+    "source player id", "source_player_id", "provider player id",
+    "provider_player_id", "external player id", "external_player_id",
+    "participant id", "participant_id",
 }
 _TEAM_FIELDS = {"team", "team name", "school", "squad", "possession", "offense", "defense"}
 _TEAM_ATTRIBUTION_FIELDS = {
@@ -276,6 +284,63 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
             context_conflict = True
     return ([] if context_conflict else matches), original, context_conflict
 
+
+
+def _near_name_candidates(name, participants):
+    """Return spelling suggestions without treating them as identity matches."""
+    query = _norm(name).split()
+    if not query:
+        return []
+    suggestions = []
+    seen = set()
+    for participant in participants or []:
+        pid = participant.get("player_id", participant.get("id"))
+        if pid is None:
+            continue
+        for variant in _player_name_keys(participant):
+            tokens = variant.split()
+            if len(tokens) != len(query):
+                continue
+            differences = [(left, right) for left, right in zip(query, tokens) if left != right]
+            if len(differences) != 1:
+                continue
+            left, right = differences[0]
+            if min(len(left), len(right)) < 4 or abs(len(left) - len(right)) > 2:
+                continue
+            if SequenceMatcher(None, left, right).ratio() < 0.84:
+                continue
+            if pid not in seen:
+                seen.add(pid)
+                suggestions.append({
+                    "player_id": pid,
+                    "full_name": participant.get("full_name") or variant,
+                    "matched_variant": variant,
+                    "match_method": "near_spelling_candidate",
+                })
+            break
+    return suggestions
+
+
+def _participant_source_ids(participant):
+    """Collect explicitly namespaced external identifiers from a participant."""
+    values = []
+    for field in (
+        "source_player_id", "provider_player_id", "external_player_id",
+        "source_participant_id", "provider_participant_id",
+    ):
+        value = participant.get(field)
+        if value not in (None, ""):
+            values.append(str(value).strip())
+    for field in ("source_ids", "provider_ids", "external_ids"):
+        raw = participant.get(field)
+        if isinstance(raw, Mapping):
+            values.extend(str(value).strip() for value in raw.values() if value not in (None, ""))
+        elif isinstance(raw, (list, tuple, set)):
+            values.extend(
+                str(item.get("value") or item.get("id") or "").strip()
+                for item in raw if isinstance(item, Mapping)
+            )
+    return {value for value in values if value}
 
 
 def _source_field_confidence(record, source_page=None):
