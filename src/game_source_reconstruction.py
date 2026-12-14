@@ -697,7 +697,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "roster_team_ids": [], "roster_teams": [], "roles": [],
             "name_match_methods": [],
             "selected_player_id": None,
-            "jersey_numbers": [], "evidence_refs": [], "confidence": 0.0,
+            "jersey_numbers": [], "evidence_refs": [], "confidence": None, "confidence_status": "not_calibrated",
             "confidence_basis": "no_corresponding_roster_identity",
             "status": "unmatched",
             "identity_review_status": "not_reviewed",
@@ -776,13 +776,15 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         if item["context_conflict"]:
             item["selected_player_id"] = None
             item["status"] = "identity_context_conflict"
-            item["confidence"] = 0.20
+            item["confidence"] = None
+            item["confidence_status"] = "not_calibrated"
             item["confidence_basis"] = "name_match_conflicts_with_source_team_or_jersey"
             item["team_assignment_status"] = "conflicting"
         elif player_count > 1 or team_count > 1:
             item["selected_player_id"] = None
             item["status"] = "ambiguous"
-            item["confidence"] = 0.35
+            item["confidence"] = None
+            item["confidence_status"] = "not_calibrated"
             item["confidence_basis"] = "multiple_roster_or_team_candidates"
             item["team_assignment_status"] = "ambiguous" if team_count > 1 else "unresolved"
         elif player_count == 1 and team_count <= 1:
@@ -808,7 +810,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             context_boost = 0.10 if has_jersey and has_team else (
                 0.06 if has_jersey or has_team else 0.0
             )
-            item["confidence"] = min(0.98, base_confidence + context_boost)
+            item["confidence"] = None
+            item["confidence_status"] = "not_calibrated"
             confidence_label = {
                 "exact_name": "exact_name",
                 "preferred_name": "preferred_name",
@@ -824,12 +827,14 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             item["team_assignment_status"] = "source_team_candidate" if team_count else "unresolved"
         elif team_count == 1:
             item["status"] = "team_identified_player_unmatched"
-            item["confidence"] = 0.72
+            item["confidence"] = None
+            item["confidence_status"] = "not_calibrated"
             item["confidence_basis"] = "explicit_source_team_without_roster_identity"
             item["team_assignment_status"] = "source_team_candidate"
         else:
             item["status"] = "unmatched"
-            item["confidence"] = 0.0
+            item["confidence"] = None
+            item["confidence_status"] = "not_calibrated"
             item["confidence_basis"] = "no_corresponding_roster_identity"
         item.pop("context_conflict", None)
 
