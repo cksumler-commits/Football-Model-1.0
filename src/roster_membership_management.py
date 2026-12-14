@@ -2417,6 +2417,7 @@ class RosterMembershipManagementDialog(QDialog):
                 display_name,
                 data_type=data_type,
                 applies_to="both",
+                record_scope="staff" if staff_membership_id is not None else "player",
             )
             accepted_updates = record.get("accepted_updates") or {}
             custom_update_key = f"custom_field::{display_name}"
