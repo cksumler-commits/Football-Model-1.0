@@ -38,6 +38,7 @@ from play_by_play_import import (
     _detect_source_team_prefix,
     _source_names_compatible,
     _merge_website_record_sets,
+    _website_record_origin,
     _extract_action_sequence,
     _persist_play_action_sequence,
     _resolve_candidate_team_context,
@@ -3336,6 +3337,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
             coverage["source_documents"][0]["interaction_states"],
         )
         self.assertFalse(coverage["coverage_complete"])
+
+    def test_interactive_iframe_snapshots_keep_frame_specific_origin(self):
+        record = {
+            "source_frame_url": "https://stats.example/frame/pbp",
+            "source_frame_kind": "embedded_frame_tab",
+            "source_parent_page_url": "https://school.example/game",
+            "source_url": "https://stats.example/frame/pbp",
+        }
+        self.assertEqual(
+            _website_record_origin(record),
+            "frame:https://stats.example/frame/pbp",
+        )
 
     def test_website_merge_collapses_cross_capture_copies_but_preserves_duplicate_source_rows(self):
         shared = {
