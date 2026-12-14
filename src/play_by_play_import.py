@@ -4268,7 +4268,7 @@ def fetch_website_records(
                 main_document_url.rstrip("/"),
             }
             for frame_index, frame in enumerate(getattr(page, "frames", []) or []):
-                if frame_index >= 12:
+                if frame_index >= 6:
                     break
                 frame_url = _clean(getattr(frame, "url", ""))
                 if not frame_url or frame_url.rstrip("/") in seen_frame_urls:
@@ -4292,7 +4292,7 @@ def fetch_website_records(
                     cancel_callback=cancel_callback,
                     kind_prefix="embedded_frame",
                     wait_page=page,
-                    max_interactions=8,
+                    max_interactions=4,
                 ):
                     interaction_document["url"] = (
                         interaction_document.get("url") or frame_url
