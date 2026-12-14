@@ -266,6 +266,12 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(fact["confidence_status"], "not_scored_ocr_assisted")
         self.assertEqual(fact["extraction_status"], "extracted")
         self.assertEqual(fact["review_status"], "not_reviewed")
+        cell = document["sections"][0]["rows"][0]["values"][0]
+        self.assertIsNone(cell["confidence"])
+        self.assertEqual(
+            cell["confidence_basis"],
+            "ocr_assisted_source_text_requires_review",
+        )
 
     def test_source_field_confidence_extraction_mapping_and_review_are_separate(self):
         document = build_game_source_document([{
