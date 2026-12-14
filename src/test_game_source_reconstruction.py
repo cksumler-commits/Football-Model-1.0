@@ -71,6 +71,14 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identities["Deuce Bailey"]["confidence_basis"], "exact_name_plus_jersey_and_team")
         self.assertEqual(identities["Deuce Bailey"]["team_assignment_status"], "source_team_candidate")
         self.assertEqual(identities["Deuce Bailey"]["identity_review_status"], "not_reviewed")
+        self.assertIn(
+            "Team: UAB",
+            identities["Deuce Bailey"]["source_evidence"][0]["source_excerpt"],
+        )
+        self.assertEqual(
+            identities["Deuce Bailey"]["source_evidence"][0]["source_role"],
+            "player_statistics",
+        )
         self.assertEqual(identities["Clayton Coppock"]["candidate_player_ids"], [202])
         self.assertEqual(identities["Clayton Coppock"]["candidate_team_ids"], [22])
 
@@ -814,6 +822,7 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(attributions["offensive_team"]["candidate_team_ids"], [11])
         self.assertEqual(attributions["defensive_team"]["candidate_team_ids"], [22])
         self.assertIn("/row:2/column:0", attributions["home_team"]["evidence_ref"])
+        self.assertIn("Home Team: UAB", attributions["home_team"]["source_excerpt"])
         for attribution in attributions.values():
             self.assertIsNone(attribution["confidence"])
             self.assertEqual(attribution["confidence_status"], "not_calibrated")
