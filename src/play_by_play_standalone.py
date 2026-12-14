@@ -2065,7 +2065,15 @@ class PbpWorkbenchWidget(QWidget):
             evidence = sorted(str(value) for value in item.get("evidence_refs") or [])
             fallback = json.dumps({
                 "roles": sorted(str(value) for value in item.get("roles") or []),
-                "candidates": sorted(str(value) for value in item.get("candidate_player_ids") or []),
+                "candidates": sorted({
+                    str(value)
+                    for field in (
+                        "candidate_player_ids", "name_match_candidate_player_ids",
+                        "near_name_candidate_player_ids",
+                        "source_identifier_candidate_player_ids",
+                    )
+                    for value in item.get(field) or []
+                }),
             }, sort_keys=True)
             return "player:" + json.dumps([
                 str(item.get("source_name") or "").strip().casefold(),
@@ -2091,6 +2099,15 @@ class PbpWorkbenchWidget(QWidget):
                 ),
                 "name_match_candidate_player_ids": sorted(
                     str(value) for value in item.get("name_match_candidate_player_ids") or []
+                ),
+                "near_name_candidate_player_ids": sorted(
+                    str(value) for value in item.get("near_name_candidate_player_ids") or []
+                ),
+                "source_identifier_candidate_player_ids": sorted(
+                    str(value) for value in item.get("source_identifier_candidate_player_ids") or []
+                ),
+                "source_player_ids": sorted(
+                    str(value) for value in item.get("source_player_ids") or []
                 ),
                 "roles": sorted(str(value) for value in item.get("roles") or []),
                 "jersey_numbers": sorted(str(value) for value in item.get("jersey_numbers") or []),
