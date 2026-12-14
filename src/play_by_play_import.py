@@ -9346,7 +9346,9 @@ def _source_document_review_item_snapshot(item_type, item):
     }
 
 
-def _apply_source_document_review_history(reconstructed_document, supplied_document):
+def _apply_source_document_review_history(
+    reconstructed_document, supplied_document, participants=None, teams=None
+):
     """Carry standalone source-review decisions into the staged batch document.
 
     Decisions are replayed only when the rebuilt source evidence has the same
@@ -9375,14 +9377,73 @@ def _apply_source_document_review_history(reconstructed_document, supplied_docum
         if key in indexed:
             latest[key] = entry
     applied = 0
+    participant_ids = {
+        str(person.get("player_id", person.get("id")))
+        for person in (participants or [])
+        if person.get("player_id", person.get("id")) is not None
+    }
+    team_ids = {
+        str(team.get("id")) for team in (teams or [])
+        if team.get("id") is not None
+    }
     for key, entry in latest.items():
+        item_type = key[0]
         item = indexed[key]
-        if entry.get("source_snapshot") != _source_document_review_item_snapshot(key[0], item):
+        if entry.get("source_snapshot") != _source_document_review_item_snapshot(item_type, item):
             continue
+        action = entry.get("action")
         after_payload = entry.get("after_payload")
         if not isinstance(after_payload, dict):
             continue
-        item.update(after_payload)
+        if item_type == "player_identity":
+            allowed_fields = {
+                "selected_player_id", "resolved_player_name",
+                "identity_resolution_status", "identity_review_status",
+                "review_status",
+            }
+            if action in {"accepted", "corrected"}:
+                selected_id = after_payload.get("selected_player_id")
+                if selected_id is None or str(selected_id) not in participant_ids:
+                    continue
+                candidate_ids = {
+                    str(value) for value in (
+                        item.get("candidate_player_ids")
+                        or item.get("name_match_candidate_player_ids") or []
+                    )
+                }
+                if action == "accepted" and str(selected_id) not in candidate_ids:
+                    continue
+            elif action in {"rejected", "ignored"}:
+                if after_payload.get("selected_player_id") is not None:
+                    continue
+            else:
+                continue
+        else:
+            allowed_fields = {
+                "selected_team_id", "selected_team_name",
+                "team_assignment_status", "review_status",
+            }
+            if action in {"accepted", "corrected"}:
+                selected_id = after_payload.get("selected_team_id")
+                if selected_id is None or str(selected_id) not in team_ids:
+                    continue
+                candidate_ids = {
+                    str(value) for value in item.get("candidate_team_ids") or []
+                }
+                if action == "accepted" and str(selected_id) not in candidate_ids:
+                    continue
+            elif action in {"rejected", "ignored"}:
+                if after_payload.get("selected_team_id") is not None:
+                    continue
+            else:
+                continue
+        filtered_payload = {
+            field: value for field, value in after_payload.items()
+            if field in allowed_fields
+        }
+        if not filtered_payload:
+            continue
+        item.update(filtered_payload)
         applied += 1
     reconstructed_document["review_history"] = history
     coverage = reconstructed_document.setdefault("coverage", {})
@@ -9548,7 +9609,8 @@ def create_import_batch(
                 "game_source_document"
             )
             _apply_source_document_review_history(
-                game_source_document, supplied_game_source_document
+                game_source_document, supplied_game_source_document,
+                participants=participants, teams=game_teams,
             )
             compact_game_source_document = {
                 "schema_version": game_source_document.get("schema_version"),
