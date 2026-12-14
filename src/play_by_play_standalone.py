@@ -2405,10 +2405,19 @@ class PbpWorkbenchWidget(QWidget):
         self.identity_player_choice.blockSignals(False)
 
         for identity in document.get("player_identities") or []:
-            candidate_ids = (
-                identity.get("candidate_player_ids")
-                or identity.get("name_match_candidate_player_ids") or []
+            exact_candidate_ids = list(dict.fromkeys(
+                list(identity.get("candidate_player_ids") or [])
+                + list(identity.get("name_match_candidate_player_ids") or [])
+            ))
+            source_id_candidate_ids = list(
+                identity.get("source_identifier_candidate_player_ids") or []
             )
+            spelling_candidate_ids = list(
+                identity.get("near_name_candidate_player_ids") or []
+            )
+            candidate_ids = list(dict.fromkeys(
+                exact_candidate_ids + source_id_candidate_ids + spelling_candidate_ids
+            ))
             candidate_names = list(identity.get("candidate_names") or [])
             candidate_labels = []
             for candidate_index, player_id in enumerate(candidate_ids):
@@ -2419,6 +2428,10 @@ class PbpWorkbenchWidget(QWidget):
                 if not label and candidate_index < len(candidate_names):
                     label = candidate_names[candidate_index]
                 label = label or str(player_id)
+                if player_id in source_id_candidate_ids and player_id not in exact_candidate_ids:
+                    label += " · source ID suggestion"
+                elif player_id in spelling_candidate_ids and player_id not in exact_candidate_ids:
+                    label += " · possible spelling"
                 if person.get("team_name"):
                     label += f" · {person['team_name']}"
                 if person.get("jersey_number_snapshot") not in (None, ""):
@@ -2492,13 +2505,20 @@ class PbpWorkbenchWidget(QWidget):
         self.identity_review_detail.setPlainText(
             json.dumps(identity_detail, indent=2, ensure_ascii=False, default=str)
         )
-        candidate_ids = {
-            str(value) for value in (
-                identity.get("candidate_player_ids")
-                or identity.get("name_match_candidate_player_ids") or []
-            )
-        }
-        preferred = next(iter(candidate_ids), None) if len(candidate_ids) == 1 else None
+        exact_candidate_ids = list(dict.fromkeys(
+            list(identity.get("candidate_player_ids") or [])
+            + list(identity.get("name_match_candidate_player_ids") or [])
+        ))
+        all_candidate_ids = list(dict.fromkeys(
+            exact_candidate_ids
+            + list(identity.get("source_identifier_candidate_player_ids") or [])
+            + list(identity.get("near_name_candidate_player_ids") or [])
+        ))
+        candidate_ids = {str(value) for value in all_candidate_ids}
+        preferred = (
+            str(exact_candidate_ids[0])
+            if len(exact_candidate_ids) == 1 else None
+        )
         index = self.identity_player_choice.findData(preferred)
         self.identity_player_choice.setCurrentIndex(index if index >= 0 else 0)
         self.accept_identity_button.setEnabled(bool(candidate_ids))
