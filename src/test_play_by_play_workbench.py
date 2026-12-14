@@ -236,6 +236,54 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(changed_identity["identity_review_status"], "not_reviewed")
         self.assertEqual(len(self.widget.source_review_history), 1)
 
+    def test_changed_team_candidates_do_not_reapply_stale_review(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            teams=[
+                {"id": 11, "name": "UAB"},
+                {"id": 22, "name": "Florida A&M"},
+            ],
+        )
+        attribution = {
+            "attribution_type": "possession_team",
+            "source_label": "Possession Team",
+            "source_value": "UAB",
+            "source_excerpt": "Possession: UAB",
+            "candidate_team_ids": [11],
+            "candidate_teams": ["UAB"],
+            "evidence_ref": "record:1/field:possession_team/value:0",
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [],
+            "team_attributions": [attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        key = self.widget._source_review_key("team_attribution", attribution)
+        self.widget._record_source_review_decision(
+            "team_attribution", key, "accepted", 11
+        )
+
+        changed_attribution = dict(attribution)
+        changed_attribution["candidate_team_ids"] = [11, 22]
+        changed_attribution["candidate_teams"] = ["UAB", "Florida A&M"]
+        changed_attribution["selected_team_id"] = None
+        changed_attribution["team_assignment_status"] = "candidate"
+        changed_attribution["review_status"] = "not_reviewed"
+        self.widget.game_source_document = {
+            "player_identities": [],
+            "team_attributions": [changed_attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget._reapply_source_review_history()
+        self.assertIsNone(changed_attribution.get("selected_team_id"))
+        self.assertEqual(changed_attribution["review_status"], "not_reviewed")
+        self.assertEqual(len(self.widget.source_review_history), 1)
+
     def test_source_identity_and_team_decisions_survive_same_source_reextraction(self):
         self.widget.set_game_context(
             "UAB vs Florida A&M",
