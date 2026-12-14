@@ -4,6 +4,7 @@ from unittest.mock import Mock
 from custom_fields_repository import (
     ensure_import_custom_field_definition,
     make_custom_field_key,
+    merge_custom_field_options,
     normalize_custom_field_data_type,
     normalize_custom_field_options,
     validate_custom_field_value,
@@ -38,6 +39,22 @@ class CustomFieldValidationTests(unittest.TestCase):
             normalize_custom_field_options(["Cover 3", "cover 3"])
         with self.assertRaises(ValueError):
             normalize_custom_field_options([""])
+
+    def test_removed_choice_options_are_preserved_as_inactive(self):
+        merged = merge_custom_field_options(
+            [
+                {"value": "cover_3", "label": "Cover 3", "is_active": True},
+                {"value": "man", "label": "Man", "is_active": True},
+            ],
+            [{"value": "cover_3", "label": "Cover 3 Match"}],
+        )
+        self.assertEqual(
+            merged,
+            [
+                {"value": "cover_3", "label": "Cover 3 Match", "is_active": True},
+                {"value": "man", "label": "Man", "is_active": False},
+            ],
+        )
 
     def test_typed_value_validation(self):
         self.assertEqual(
