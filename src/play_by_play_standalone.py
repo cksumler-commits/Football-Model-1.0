@@ -1953,6 +1953,49 @@ class PbpWorkbenchWidget(QWidget):
             "evidence_ref": item.get("evidence_ref"),
         }
 
+    def _refresh_source_review_coverage(self):
+        document = self.game_source_document or {}
+        coverage = document.setdefault("coverage", {})
+        identities = document.get("player_identities") or []
+        attributions = document.get("team_attributions") or []
+        coverage["identity_review_statuses"] = {
+            status: sum(
+                1 for item in identities
+                if item.get("identity_review_status", "not_reviewed") == status
+            )
+            for status in ("not_reviewed", "accepted", "rejected", "ignored", "corrected")
+        }
+        coverage["team_attribution_coverage_statuses"] = {
+            "source_reported": len(attributions),
+            "candidate": sum(
+                1 for item in attributions
+                if item.get("team_assignment_status") == "candidate"
+            ),
+            "resolved": sum(
+                1 for item in attributions
+                if item.get("team_assignment_status") == "resolved"
+                and item.get("selected_team_id") is not None
+                and item.get("review_status") in {"accepted", "corrected", "confirmed"}
+            ),
+            "unresolved": sum(
+                1 for item in attributions
+                if item.get("team_assignment_status") == "unresolved"
+            ),
+            "rejected": sum(
+                1 for item in attributions
+                if item.get("team_assignment_status") == "rejected"
+            ),
+            "ignored": sum(
+                1 for item in attributions
+                if item.get("team_assignment_status") == "ignored"
+            ),
+            "semantics": (
+                "A source team match is a candidate, not a resolved assignment. "
+                "Accepted or corrected assignments are resolved only after an explicit human decision."
+            ),
+        }
+        document["review_history"] = self.source_review_history
+
     def _reapply_source_review_history(self):
         """Reapply decisions only when the same source evidence is still present."""
         document = self.game_source_document or {}
@@ -1977,6 +2020,7 @@ class PbpWorkbenchWidget(QWidget):
             if isinstance(after, dict):
                 item.update(deepcopy(after))
         document["review_history"] = self.source_review_history
+        self._refresh_source_review_coverage()
 
     def _record_source_review_decision(self, item_type, item_key, action, selected_id=None):
         """Apply a local preview decision and append an auditable before/after event."""
@@ -2093,6 +2137,7 @@ class PbpWorkbenchWidget(QWidget):
         }
         self.source_review_history.append(entry)
         document["review_history"] = self.source_review_history
+        self._refresh_source_review_coverage()
         return entry
 
     def _populate_identity_team_review(self):
@@ -2860,7 +2905,6 @@ class PbpWorkbenchWidget(QWidget):
         pending_identities = sum(
             1 for item in document.get("player_identities") or []
             if item.get("identity_review_status", "not_reviewed") == "not_reviewed"
-            and item.get("status") not in {"unmatched"}
         )
         pending_team_attributions = sum(
             1 for item in document.get("team_attributions") or []
