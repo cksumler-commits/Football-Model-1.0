@@ -1000,7 +1000,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             item["confidence"] = None
             item["confidence_status"] = "not_calibrated"
             item["confidence_basis"] = "no_corresponding_roster_identity"
-        item.pop("context_conflict", None)
+        # Keep the explicit false state as well as true conflicts. Consumers
+        # and reviewers need to distinguish "checked with no conflict" from
+        # "conflict state was never evaluated".
 
     # A drive is context only. It can support a team hypothesis, never prove a player identity.
     for identity in identities.values():
@@ -1208,10 +1210,36 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # derive offense/defense/return/credited teams from possession or play type.
     team_attributions = []
     seen_attributions = set()
-    sources = [
-        ("record", record) for record in records
-        if isinstance(record, dict) and record.get("record_kind") != "event"
-    ]
+    def source_event_key(source):
+        if not isinstance(source, dict):
+            return None
+        for field in ("source_event_id", "source_order", "source_sequence", "sequence"):
+            value = source.get(field)
+            if value not in (None, ""):
+                return field, str(value)
+        return None
+
+    normalized_event_keys = set()
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        source = event.get("source_record") or event
+        key = source_event_key(event) or source_event_key(source)
+        if key is not None:
+            normalized_event_keys.add(key)
+
+    sources = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if record.get("record_kind") == "event":
+            key = source_event_key(record)
+            # Raw event records still carry explicit team facts when no
+            # normalized event was supplied. When both representations exist,
+            # use the normalized event once and preserve its source_record.
+            if key is not None and key in normalized_event_keys:
+                continue
+        sources.append(("record", record))
     sources.extend(
         ("event", event.get("source_record") or event)
         for event in (events or []) if isinstance(event, dict)
