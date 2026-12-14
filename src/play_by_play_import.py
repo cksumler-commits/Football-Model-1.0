@@ -3904,7 +3904,9 @@ def _website_response_metadata(response, requested_url):
     }
 
 
-def _capture_interactive_page_documents(page, cancel_callback=None):
+def _capture_interactive_page_documents(
+    page, cancel_callback=None, *, kind_prefix="main_document", wait_page=None
+):
     """Capture bounded lazy-load, tab, and disclosure states from a rendered page.
 
     Only semantic tab controls, explicit collapsed controls, and native details
@@ -3932,7 +3934,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
             "interaction_label": label,
         })
 
-    wait = getattr(page, "wait_for_timeout", None)
+    wait = getattr(wait_page or page, "wait_for_timeout", None)
     evaluate = getattr(page, "evaluate", None)
     if callable(evaluate):
         for _ in range(3):
@@ -3943,7 +3945,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
                 break
             if callable(wait):
                 wait(250)
-        capture("main_document_lazy_load", "bounded page-bottom scrolling")
+        capture(f"{kind_prefix}_lazy_load", "bounded page-bottom scrolling")
 
     locator_factory = getattr(page, "locator", None)
     if not callable(locator_factory):
@@ -3979,16 +3981,16 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
 
     activate(
         '[role="tab"], [data-bs-toggle="tab"], [data-toggle="tab"]',
-        "main_document_tab", 8, "Tab",
+        f"{kind_prefix}_tab", 8, "Tab",
     )
     activate(
         'details:not([open]) > summary',
-        "main_document_disclosure", 4, "Disclosure",
+        f"{kind_prefix}_disclosure", 4, "Disclosure",
     )
     activate(
         'button[aria-expanded="false"][aria-controls], '
         '[role="button"][aria-expanded="false"][aria-controls]',
-        "main_document_collapsible", 4, "Collapsible section",
+        f"{kind_prefix}_collapsible", 4, "Collapsible section",
     )
     try:
         load_controls = locator_factory("button")
@@ -4014,7 +4016,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
                 control.click(timeout=750)
                 if callable(wait):
                     wait(100)
-                capture("main_document_load_more", label)
+                capture(f"{kind_prefix}_load_more", label)
             except Exception:
                 continue
     # A second bounded scroll after activating controls can trigger content
@@ -4024,7 +4026,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
             evaluate("window.scrollTo(0, document.body.scrollHeight)")
             if callable(wait):
                 wait(250)
-            capture("main_document_lazy_load", "post-interaction page-bottom scroll")
+            capture(f"{kind_prefix}_lazy_load", "post-interaction page-bottom scroll")
         except Exception:
             pass
     return snapshots
@@ -4282,6 +4284,16 @@ def fetch_website_records(
                         "html": frame_html,
                         "kind": "embedded_frame",
                     })
+                for interaction_document in _capture_interactive_page_documents(
+                    frame,
+                    cancel_callback=cancel_callback,
+                    kind_prefix="embedded_frame",
+                    wait_page=page,
+                ):
+                    interaction_document["url"] = (
+                        interaction_document.get("url") or frame_url
+                    )
+                    rendered_documents.append(interaction_document)
 
             rendered_records = []
             for document in rendered_documents:
