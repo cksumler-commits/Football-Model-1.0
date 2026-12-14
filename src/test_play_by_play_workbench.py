@@ -77,6 +77,37 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
                                               for i in range(self.widget.navigation.count())])
 
+    def test_reconstructed_game_displays_ocr_confidence_as_not_scored(self):
+        self.widget._run_intelligence = lambda: None
+        self.widget._load_preview(
+            "pdf",
+            "ocr-confidence.pdf",
+            [{
+                "record_kind": "source_page_context",
+                "source_coverage": {
+                    "page_count": 1,
+                    "page_extraction_diagnostics": [{
+                        "page_number": 1,
+                        "selectable_text_status": "sparse",
+                        "selectable_word_count": 2,
+                        "ocr_attempted": True,
+                        "ocr_status": "succeeded",
+                        "ocr_added_line_count": 2,
+                    }],
+                },
+                "source_sections": [{
+                    "section_type": "game_metadata",
+                    "source_page": 1,
+                    "headers": ["Venue"],
+                    "rows": [{"values": ["Example Stadium"]}],
+                }],
+            }],
+        )
+        rendered = self.widget.game_document_text.toPlainText()
+        self.assertIn("confidence not scored", rendered)
+        self.assertIn("ocr_assisted_source_text_requires_review", rendered)
+        self.assertIn("TEAM ATTRIBUTION COVERAGE STATES", rendered)
+
     def test_reconstructed_game_displays_source_relative_coverage_states(self):
         self.widget._run_intelligence = lambda: None
         self.widget._load_preview(
