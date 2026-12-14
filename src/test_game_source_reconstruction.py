@@ -234,6 +234,28 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["source_evidence_omitted_count"], 13)
         self.assertTrue(identity["source_evidence_fingerprint"])
 
+    def test_event_team_attributions_are_not_duplicated_from_raw_and_normalized_records(self):
+        source_record = {
+            "record_kind": "event",
+            "source_order": 1,
+            "description": "QB rush for 4 yards",
+            "possession_team_name": "UAB",
+        }
+        event = {
+            "source_order": 1,
+            "description": "QB rush for 4 yards",
+            "source_record": source_record,
+        }
+        document = build_game_source_document(
+            [source_record], [event], teams=self.teams,
+        )
+        possession_attributions = [
+            item for item in document["team_attributions"]
+            if item["attribution_type"] == "possession_team"
+        ]
+        self.assertEqual(len(possession_attributions), 1)
+        self.assertEqual(possession_attributions[0]["candidate_team_ids"], [11])
+
     def test_possession_team_is_not_assigned_to_explicit_defensive_actor(self):
         event = {
             "source_order": 1,
