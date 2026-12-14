@@ -30,10 +30,12 @@ FIELD_ALIASES = {
 
 ROSTER_CUSTOM_FIELD_TYPE_ALIASES = {
     "text": "text", "string": "text", "str": "text", "varchar": "text",
-    "char": "text", "memo": "text", "long_text": "text",
-    "number": "number", "numeric": "number", "int": "number",
-    "integer": "number", "float": "number", "decimal": "number",
-    "double": "number", "real": "number",
+    "char": "text", "short_text": "text",
+    "memo": "long_text", "long_text": "long_text", "textarea": "long_text",
+    "number": "number", "int": "integer", "integer": "integer",
+    "whole_number": "integer", "numeric": "decimal", "float": "decimal",
+    "decimal": "decimal", "double": "decimal", "real": "decimal",
+    "date": "date", "calendar": "date",
     "boolean": "boolean", "bool": "boolean", "yes_no": "boolean",
     "yes/no": "boolean", "checkbox": "boolean",
     "dropdown": "dropdown", "choice": "dropdown", "select": "dropdown",
