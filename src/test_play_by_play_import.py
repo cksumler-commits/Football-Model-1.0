@@ -47,6 +47,7 @@ from play_by_play_import import (
     _compact_repeated_source_payloads,
     _strip_source_document_fields,
     _verify_source_document_archive,
+    _source_locator,
     _source_stat_header_code,
     _source_stat_components,
     _team_stat_label_column,
@@ -3388,6 +3389,29 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {item["source_extraction_mode"] for item in merged[0]["source_occurrences"]},
             {"static_html_tables", "rendered_html_tables"},
         )
+
+    def test_event_source_locator_carries_all_merged_occurrences(self):
+        occurrences = [
+            {
+                "source_url": "https://school.example/game",
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Play by Play",
+                "source_table_index": 0,
+                "source_row_index": 2,
+            },
+            {
+                "source_url": "https://school.example/game",
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Scoring Summary",
+                "source_table_index": 1,
+                "source_row_index": 4,
+            },
+        ]
+        locator = _source_locator({
+            "source_sequence": "2",
+            "source_occurrences": occurrences,
+        })
+        self.assertEqual(locator["source_occurrences"], occurrences)
 
     def test_website_merge_keeps_same_table_row_locator_separate_between_tabs(self):
         shared = {
