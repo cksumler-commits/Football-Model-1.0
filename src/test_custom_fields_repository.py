@@ -110,6 +110,18 @@ class CustomFieldValidationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_custom_field_value(definition, value)
 
+    def test_required_multi_select_rejects_empty_selection(self):
+        definition = {
+            "display_name": "Scouting Tags",
+            "data_type": "multi_select",
+            "is_required": True,
+            "options": [{"value": "red_zone", "label": "Red Zone"}],
+        }
+        with self.assertRaisesRegex(ValueError, "required"):
+            validate_custom_field_value(definition, [])
+        definition["is_required"] = False
+        self.assertIsNone(validate_custom_field_value(definition, []))
+
     def test_required_field_rejects_empty_value(self):
         with self.assertRaisesRegex(ValueError, "required"):
             validate_custom_field_value(
