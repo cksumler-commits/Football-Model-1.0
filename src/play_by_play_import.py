@@ -4000,7 +4000,6 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
         for index in range(load_count):
             if remaining_interactions <= 0:
                 break
-            remaining_interactions -= 1
             _check_import_cancelled(cancel_callback)
             try:
                 control = load_controls.nth(index)
@@ -4011,6 +4010,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
                     label, re.I,
                 ):
                     continue
+                remaining_interactions -= 1
                 control.click(timeout=750)
                 if callable(wait):
                     wait(100)
@@ -4194,7 +4194,10 @@ def fetch_website_records(
             ):
                 return
             body = response.body()
-            if not body or len(body) > 8_000_000:
+            if (
+                not body or len(body) > 8_000_000
+                or captured_json_bytes + len(body) > 20_000_000
+            ):
                 return
             captured_json_bytes += len(body)
             captured_json_documents.append({
