@@ -2800,6 +2800,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "review_status": "accepted",
         }
         team.update(team_after)
+        team_after_payload = {
+            **team_after,
+            "source_value": "Tampered Team",
+            "evidence_ref": "tampered-evidence",
+        }
         supplied["review_history"] = [
             {
                 "item_type": "player_identity",
