@@ -2217,16 +2217,28 @@ class PbpWorkbenchWidget(QWidget):
             for person in self.game_participants
             if person.get("player_id", person.get("id")) is not None
         }
-        self.identity_player_choice.blockSignals(True)
-        self.identity_player_choice.clear()
-        self.identity_player_choice.addItem("Select a game-roster player", None)
+        participant_labels = {}
         for player_id, person in participants.items():
             label = person.get("full_name") or " ".join(filter(
                 None, (person.get("first_name"), person.get("last_name"))
             )) or f"Player {player_id}"
+            team_name = person.get("team_name")
             jersey = person.get("jersey_number_snapshot")
+            if team_name:
+                label += f" · {team_name}"
             if jersey not in (None, ""):
                 label += f" · #{jersey}"
+            participant_labels[player_id] = label
+        label_counts = {
+            label: sum(1 for value in participant_labels.values() if value == label)
+            for label in participant_labels.values()
+        }
+        self.identity_player_choice.blockSignals(True)
+        self.identity_player_choice.clear()
+        self.identity_player_choice.addItem("Select a game-roster player", None)
+        for player_id, label in participant_labels.items():
+            if label_counts[label] > 1:
+                label += f" · Player ID {player_id}"
             self.identity_player_choice.addItem(label, player_id)
         self.identity_player_choice.blockSignals(False)
 
