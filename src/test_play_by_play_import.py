@@ -3676,6 +3676,37 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_coverage"]["extraction_mode"], "pdf_text_and_ocr")
 
 
+    def test_website_fetcher_preserves_redirect_and_http_response_metadata(self):
+        html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+        </table>
+        """
+        response = Mock()
+        response.text = html
+        response.content = html.encode("utf-8")
+        response.url = "https://www.example.test/games/42/pbp"
+        response.status_code = 200
+        response.headers = {
+            "Content-Type": "text/html; charset=utf-8",
+            "ETag": '"game-42"',
+            "Last-Modified": "Sun, 13 Dec 2026 12:00:00 GMT",
+        }
+        response.raise_for_status.return_value = None
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records("https://example.test/old-pbp-url")
+        self.assertTrue(records)
+        metadata = records[0]["source_coverage"]["retrieval"]
+        self.assertEqual(metadata["requested_url"], "https://example.test/old-pbp-url")
+        self.assertEqual(metadata["resolved_url"], "https://www.example.test/games/42/pbp")
+        self.assertTrue(metadata["redirected"])
+        self.assertEqual(metadata["http_status"], 200)
+        self.assertEqual(metadata["content_type"], "text/html; charset=utf-8")
+        self.assertEqual(metadata["response_headers"]["etag"], '"game-42"')
+        self.assertEqual(records[0]["source_resolved_url"], metadata["resolved_url"])
+
     def test_website_fetcher_returns_complete_static_play_table(self):
         html = """
         <table>
