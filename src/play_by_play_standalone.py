@@ -1941,9 +1941,16 @@ class PbpWorkbenchWidget(QWidget):
         for player in document.get("player_identities") or []:
             teams = ", ".join(player.get("candidate_teams") or []) or "team unresolved"
             candidates = ", ".join(player.get("candidate_names") or []) or "no roster match"
+            identity_confidence = player.get("confidence")
+            confidence_label = (
+                f"{identity_confidence:.2f}"
+                if isinstance(identity_confidence, (int, float))
+                else "not calibrated"
+            )
             lines.append(
                 f"{player.get('source_name')} · {player.get('status')} · "
-                f"confidence {player.get('confidence', 0):.2f} · "
+                f"confidence {confidence_label} "
+                f"({player.get('confidence_basis')}) · "
                 f"candidate: {candidates} · team: {teams} · "
                 f"roles: {', '.join(player.get('roles') or []) or 'not specified'}"
             )
