@@ -1908,9 +1908,11 @@ class PbpWorkbenchWidget(QWidget):
             lines.append(
                 f"{attribution.get('attribution_type')} · "
                 f"{attribution.get('source_label')}: {attribution.get('source_value')} · "
-                f"{attribution.get('status')} · confidence "
+                f"{attribution.get('status')} · assignment "
+                f"{attribution.get('team_assignment_status', 'unresolved')} · confidence "
                 f"{attribution.get('confidence', 0):.2f} "
                 f"({attribution.get('confidence_basis')}) · candidates: {candidates} · "
+                f"selected team {attribution.get('selected_team_id') or 'none'} · "
                 f"review {attribution.get('review_status', 'not_reviewed')} · "
                 f"{attribution.get('evidence_ref')}"
             )
@@ -1998,14 +2000,22 @@ class PbpWorkbenchWidget(QWidget):
                 )
             for row in visible_rows:
                 values = row.get("values") or []
-                rendered = " | ".join(
-                    f"{item.get('source_label')} [column {item.get('source_column_index', '?')}]: "
-                    f"{item.get('source_value')} · confidence {item.get('confidence', 0):.2f} "
-                    f"({item.get('confidence_basis')}) · extraction {item.get('extraction_status')} · "
-                    f"interpretation {item.get('interpretation_status')} · mapping {item.get('mapping_status')} · "
-                    f"review {item.get('review_status')} · {item.get('evidence_ref')}"
-                    for item in values
-                )
+                rendered_parts = []
+                for item in values:
+                    confidence = item.get("confidence")
+                    confidence_label = (
+                        f"{confidence:.2f}"
+                        if isinstance(confidence, (int, float))
+                        else "not scored"
+                    )
+                    rendered_parts.append(
+                        f"{item.get('source_label')} [column {item.get('source_column_index', '?')}]: "
+                        f"{item.get('source_value')} · confidence {confidence_label} "
+                        f"({item.get('confidence_basis')}) · extraction {item.get('extraction_status')} · "
+                        f"interpretation {item.get('interpretation_status')} · mapping {item.get('mapping_status')} · "
+                        f"review {item.get('review_status')} · {item.get('evidence_ref')}"
+                    )
+                rendered = " | ".join(rendered_parts)
                 if rendered:
                     lines.append("  " + rendered[:1200])
         lines.extend(["", "IMPORTANT INTERPRETATION RULES"])
