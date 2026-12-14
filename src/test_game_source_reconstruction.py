@@ -222,7 +222,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
         document = build_game_source_document(records, [], drives=drives)
         identity = document["player_identities"][0]
         self.assertEqual(identity["status"], "unmatched")
-        self.assertEqual(identity["confidence"], 0.0)
+        self.assertIsNone(identity["confidence"])
+        self.assertEqual(identity["confidence_status"], "not_calibrated")
         self.assertEqual(identity["drive_context"][0]["possession_team_name"], "UAB")
 
 
@@ -762,7 +763,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["selected_player_id"], 101)
         self.assertEqual(identity["status"], "matched_team_unresolved")
         self.assertEqual(identity["confidence_basis"], "initial_abbreviation_only")
-        self.assertLess(identity["confidence"], 0.88)
+        self.assertIsNone(identity["confidence"])
+        self.assertEqual(identity["confidence_status"], "not_calibrated")
 
     def test_near_spelling_is_not_fuzzy_auto_matched(self):
         records = [{
