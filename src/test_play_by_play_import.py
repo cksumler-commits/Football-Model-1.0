@@ -3399,6 +3399,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "source_table_index": 0,
             "source_row_index": 2,
             "source_extraction_mode": "rendered_html_tables",
+            "source_coverage": {
+                "interaction_kind": "main_document",
+                "interaction_label": "initial rendered document",
+            },
         }
         merged = _merge_website_record_sets([static_copy], [rendered_copy])
         self.assertEqual(len(merged), 1)
