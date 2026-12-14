@@ -2754,6 +2754,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
                     return FakeLocator([FakeControl(self, "Drive Chart")])
                 if "aria-expanded" in selector:
                     return FakeLocator([FakeControl(self, "Scoring Summary")])
+                if selector == "button":
+                    return FakeLocator([FakeControl(self, "Load More Plays")])
                 return FakeLocator([])
 
             def content(self):
@@ -2772,6 +2774,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn("Box Score", labels)
         self.assertIn("Drive Chart", labels)
         self.assertIn("Scoring Summary", labels)
+        self.assertIn("Load More Plays", labels)
+        self.assertIn("main_document_load_more", kinds)
         self.assertTrue(all(item["url"] == page.url for item in snapshots))
 
     def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
