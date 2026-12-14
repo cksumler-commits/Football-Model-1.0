@@ -3769,6 +3769,35 @@ def _mark_static_website_fallback(
     return records
 
 
+def _website_response_metadata(response, requested_url):
+    """Retain safe HTTP retrieval facts, including redirect destinations."""
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        normalized_headers = {
+            str(key).casefold(): value
+            for key, value in headers.items()
+        }
+    except (AttributeError, TypeError, ValueError):
+        normalized_headers = {}
+    selected_headers = {}
+    for name in ("content-type", "last-modified", "etag", "date", "cache-control"):
+        value = normalized_headers.get(name)
+        if value not in (None, "") and not isinstance(value, (dict, list, tuple)):
+            selected_headers[name] = _clean(value)
+    resolved_url = _clean(getattr(response, "url", "") or requested_url)
+    status = getattr(response, "status_code", None)
+    if status is None:
+        status = getattr(response, "status", None)
+    return {
+        "requested_url": _clean(requested_url),
+        "resolved_url": resolved_url,
+        "redirected": bool(resolved_url and resolved_url != _clean(requested_url)),
+        "http_status": status if isinstance(status, int) else None,
+        "content_type": selected_headers.get("content-type", ""),
+        "response_headers": selected_headers,
+    }
+
+
 def fetch_website_records(
     url: str, timeout: int = 30, cancel_callback=None
 ) -> list[dict[str, Any]]:
