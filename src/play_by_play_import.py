@@ -3896,8 +3896,8 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
                 control = load_controls.nth(index)
                 label = _clean(control.inner_text(timeout=500))
                 if not re.search(
-                    r"\\b(?:load|show)\\s+more\\b|\\bview\\s+all\\b|"
-                    r"\\bmore\\s+(?:plays|stats|events)\\b|\\bshow\\s+all\\b",
+                    r"\b(?:load|show)\s+more\b|\bview\s+all\b|"
+                    r"\bmore\s+(?:plays|stats|events)\b|\bshow\s+all\b",
                     label, re.I,
                 ):
                     continue
