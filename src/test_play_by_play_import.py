@@ -16,6 +16,9 @@ from play_by_play_core import (
 from play_by_play_import import (
     _participant_candidates,
     _capture_interactive_page_documents,
+    _apply_source_document_review_history,
+    _source_document_review_item_key,
+    _source_document_review_item_snapshot,
     _append_batch_review_event,
     _append_reconciliation_review_history,
     _name_matches,
@@ -2704,6 +2707,96 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
         self.assertIn("1st and 10", records[0]["source_document_text"])
         self.assertIn("T.Carter", records[0]["description"])
+
+    def test_staged_game_document_replays_only_matching_source_review_decisions(self):
+        rebuilt = {
+            "player_identities": [{
+                "source_name": "Deuce Bailey",
+                "candidate_player_ids": [71],
+                "name_match_candidate_player_ids": [71],
+                "roles": ["ball_carrier"],
+                "jersey_numbers": ["7"],
+                "evidence_refs": ["event:1/text:0-12"],
+                "source_evidence": [],
+                "source_evidence_fingerprint": "identity-evidence-hash",
+                "selected_player_id": None,
+                "identity_review_status": "not_reviewed",
+                "status": "matched",
+            }],
+            "team_attributions": [{
+                "attribution_type": "possession_team",
+                "source_label": "Possession Team",
+                "source_value": "UAB",
+                "source_excerpt": "Deuce Bailey rushes for 5 yards",
+                "candidate_team_ids": [11],
+                "candidate_teams": ["UAB"],
+                "evidence_ref": "record:1/field:possession_team/value:0",
+                "team_assignment_status": "candidate",
+                "review_status": "not_reviewed",
+                "status": "source_reported_team_candidate",
+            }],
+            "coverage": {},
+        }
+        supplied = json.loads(json.dumps(rebuilt))
+        identity = supplied["player_identities"][0]
+        identity_after = {
+            "selected_player_id": 71,
+            "resolved_player_name": "Deuce Bailey",
+            "identity_resolution_status": "accepted",
+            "identity_review_status": "accepted",
+            "review_status": "accepted",
+        }
+        identity.update(identity_after)
+        team = supplied["team_attributions"][0]
+        team_after = {
+            "selected_team_id": 11,
+            "selected_team_name": "UAB",
+            "team_assignment_status": "resolved",
+            "review_status": "accepted",
+        }
+        team.update(team_after)
+        supplied["review_history"] = [
+            {
+                "item_type": "player_identity",
+                "item_key": _source_document_review_item_key("player_identity", identity),
+                "action": "accepted",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "player_identity", identity
+                ),
+                "after_payload": identity_after,
+            },
+            {
+                "item_type": "team_attribution",
+                "item_key": _source_document_review_item_key("team_attribution", team),
+                "action": "accepted",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "team_attribution", team
+                ),
+                "after_payload": team_after,
+            },
+        ]
+
+        applied = _apply_source_document_review_history(rebuilt, supplied)
+        self.assertEqual(applied, 2)
+        self.assertEqual(rebuilt["player_identities"][0]["selected_player_id"], 71)
+        self.assertEqual(rebuilt["team_attributions"][0]["selected_team_id"], 11)
+        self.assertEqual(len(rebuilt["review_history"]), 2)
+        self.assertEqual(
+            rebuilt["coverage"]["team_attribution_coverage_statuses"]["resolved"],
+            1,
+        )
+
+        changed = json.loads(json.dumps(rebuilt))
+        changed["player_identities"][0]["source_evidence_fingerprint"] = "new-source-content"
+        changed["player_identities"][0]["selected_player_id"] = None
+        changed["player_identities"][0]["identity_review_status"] = "not_reviewed"
+        applied = _apply_source_document_review_history(changed, supplied)
+        self.assertEqual(applied, 1)
+        self.assertIsNone(changed["player_identities"][0]["selected_player_id"])
+        self.assertEqual(changed["team_attributions"][0]["selected_team_id"], 11)
+        self.assertEqual(len(changed["review_history"]), 2)
 
     def test_interactive_page_capture_expands_tabs_disclosures_and_lazy_content(self):
         class FakeControl:
