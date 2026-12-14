@@ -861,6 +861,13 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         page_count = coverage_data.get("page_count") or record.get("source_document_page_count")
         if isinstance(page_count, int) and page_count > 0:
             discovered_pages.update(str(page_number) for page_number in range(1, page_count + 1))
+    # PDF coverage metadata is repeated on each event record by the
+    # adapter. Deduplicate diagnostics by page so the reconstructed view
+    # reports one extraction result per source page.
+    page_extraction_diagnostics = list({
+        str(item.get("page_number")): item
+        for item in page_extraction_diagnostics
+    }.values())
     known_table_keys = {
         (item.get("record_index"), item.get("source_table_index"))
         for item in table_inventory
