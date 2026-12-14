@@ -3812,6 +3812,7 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
     """
     snapshots = []
     seen_html = set()
+    remaining_interactions = 12
 
     def capture(kind, label):
         _check_import_cancelled(cancel_callback)
@@ -3847,23 +3848,27 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
         return snapshots
 
     def activate(selector, kind, limit, label_prefix):
+        nonlocal remaining_interactions
         try:
             controls = locator_factory(selector)
-            count = min(int(controls.count()), limit)
+            count = min(int(controls.count()), limit, remaining_interactions)
         except Exception:
             return
         for index in range(count):
+            if remaining_interactions <= 0:
+                break
+            remaining_interactions -= 1
             _check_import_cancelled(cancel_callback)
             try:
                 control = controls.nth(index)
                 label = (
                     _clean(control.get_attribute("aria-label") or "")
-                    or _clean(control.inner_text(timeout=750))
+                    or _clean(control.inner_text(timeout=300))
                     or f"{label_prefix} {index + 1}"
                 )
-                control.click(timeout=1200)
+                control.click(timeout=750)
                 if callable(wait):
-                    wait(180)
+                    wait(100)
                 capture(kind, label)
             except Exception:
                 # One inaccessible or detached control must not discard other
@@ -3885,25 +3890,28 @@ def _capture_interactive_page_documents(page, cancel_callback=None):
     )
     try:
         load_controls = locator_factory("button")
-        load_count = min(int(load_controls.count()), 40)
+        load_count = min(int(load_controls.count()), 40, remaining_interactions)
     except Exception:
         load_count = 0
         load_controls = None
     if load_controls is not None:
         for index in range(load_count):
+            if remaining_interactions <= 0:
+                break
+            remaining_interactions -= 1
             _check_import_cancelled(cancel_callback)
             try:
                 control = load_controls.nth(index)
-                label = _clean(control.inner_text(timeout=500))
+                label = _clean(control.inner_text(timeout=300))
                 if not re.search(
                     r"\b(?:load|show)\s+more\b|\bview\s+all\b|"
                     r"\bmore\s+(?:plays|stats|events)\b|\bshow\s+all\b",
                     label, re.I,
                 ):
                     continue
-                control.click(timeout=1200)
+                control.click(timeout=750)
                 if callable(wait):
-                    wait(200)
+                    wait(100)
                 capture("main_document_load_more", label)
             except Exception:
                 continue
