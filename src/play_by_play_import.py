@@ -4003,11 +4003,13 @@ def _merge_website_record_sets(
             def item_key(item):
                 if not isinstance(item, Mapping):
                     return repr(item)
-                state = (
-                    _clean(item.get("source_interaction_kind")),
-                    _clean(item.get("source_interaction_label")),
-                )
-                if not state[0]:
+                state_kind = _clean(item.get("source_interaction_kind"))
+                state_label = _clean(item.get("source_interaction_label"))
+                if state_kind in {"", "main_document", "main_document_lazy_load"}:
+                    state = ("base_dom", "")
+                else:
+                    state = (state_kind, state_label)
+                if not state_kind:
                     state = interaction_state(source)
                 if field == "source_sections":
                     return (
@@ -4624,6 +4626,19 @@ def fetch_website_records(
                     coverage = record.setdefault("source_coverage", {})
                     coverage["interaction_kind"] = document["kind"]
                     coverage["interaction_label"] = document.get("interaction_label")
+                    for field in (
+                        "source_sections", "source_table_inventory",
+                        "source_embedded_data_inventory", "source_pdf_page_sections",
+                    ):
+                        for source_item in record.get(field) or []:
+                            if isinstance(source_item, dict):
+                                source_item.setdefault(
+                                    "source_interaction_kind", document["kind"]
+                                )
+                                source_item.setdefault(
+                                    "source_interaction_label",
+                                    document.get("interaction_label"),
+                                )
                 rendered_records.extend(document_records)
 
             # Some providers keep the visible page shell empty and load the
