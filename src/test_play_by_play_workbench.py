@@ -134,8 +134,14 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget.set_game_context(
             "UAB vs Florida A&M",
             participants=[
-                {"player_id": 71, "full_name": "Deuce Bailey"},
-                {"player_id": 72, "full_name": "Deuce Bailey"},
+                {
+                    "player_id": 71, "full_name": "Deuce Bailey",
+                    "team_name": "UAB", "jersey_number_snapshot": "7",
+                },
+                {
+                    "player_id": 72, "full_name": "Deuce Bailey",
+                    "team_name": "Florida A&M", "jersey_number_snapshot": "11",
+                },
             ],
             teams=[
                 {"id": 11, "name": "UAB"},
@@ -174,6 +180,8 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._show_identity_review_detail()
         self.widget._show_team_review_detail()
         self.assertIsNone(self.widget.identity_player_choice.currentData())
+        self.assertIn("UAB", self.widget.identity_player_choice.itemText(1))
+        self.assertIn("Florida A&M", self.widget.identity_player_choice.itemText(2))
         self.assertIsNone(self.widget.team_choice.currentData())
         self.assertTrue(self.widget.accept_identity_button.isEnabled())
         self.assertTrue(self.widget.accept_team_button.isEnabled())
