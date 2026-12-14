@@ -3768,14 +3768,48 @@ def _merge_website_record_sets(
     """Merge static/rendered copies only within the same source page or frame."""
     merged: dict[tuple[Any, ...], dict[str, Any]] = {}
     unkeyed: list[dict[str, Any]] = []
+
+    def occurrence(record):
+        coverage = record.get("source_coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        return {
+            "source_url": record.get("source_url"),
+            "source_parent_page_url": record.get("source_parent_page_url"),
+            "source_frame_url": record.get("source_frame_url"),
+            "source_frame_kind": record.get("source_frame_kind"),
+            "interaction_kind": coverage.get("interaction_kind"),
+            "interaction_label": coverage.get("interaction_label"),
+            "source_extraction_mode": record.get("source_extraction_mode"),
+            "source_table_index": record.get("source_table_index"),
+            "source_table_id": record.get("source_table_id"),
+            "source_row_index": record.get("source_row_index"),
+            "source_record_index": record.get("source_record_index"),
+            "source_sequence": record.get("source_sequence"),
+            "source_page": record.get("source_page"),
+            "source_line_start": record.get("source_line_start"),
+            "source_line_end": record.get("source_line_end"),
+        }
+
+    def retain_occurrence(target, source):
+        candidate = occurrence(source)
+        occurrences = target.setdefault("source_occurrences", [])
+        if candidate not in occurrences:
+            occurrences.append(candidate)
+
     for record in [*rendered_records, *static_records]:
+        retain_occurrence(record, record)
         description = _clean(record.get("description")).casefold()
         table_index = record.get("source_table_index")
         row_index = record.get("source_row_index")
         origin = _website_record_origin(record)
+        coverage = record.get("source_coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        interaction_kind = _clean(coverage.get("interaction_kind"))
+        interaction_label = _clean(coverage.get("interaction_label"))
         if description and table_index is not None and row_index is not None:
             key = (
-                "event_locator", origin, table_index, row_index,
+                "event_locator", origin, interaction_kind, interaction_label,
+                table_index, row_index,
                 _clean(record.get("quarter")), _clean(record.get("clock")),
                 _clean(record.get("down")), _clean(record.get("distance")),
                 _clean(record.get("possession_team_name")).casefold(), description,
@@ -3798,8 +3832,14 @@ def _merge_website_record_sets(
             merged[key] = record
             continue
         existing = merged[key]
+        retain_occurrence(existing, record)
         if len(_clean(record.get("source_document_text"))) > len(_clean(existing.get("source_document_text"))):
-            merged[key] = record
+            replacement = record
+            replacement["source_occurrences"] = deepcopy(
+                existing.get("source_occurrences") or []
+            )
+            retain_occurrence(replacement, record)
+            merged[key] = replacement
 
     records = [*merged.values(), *unkeyed]
     aggregate_coverage = _aggregate_website_source_coverage(
