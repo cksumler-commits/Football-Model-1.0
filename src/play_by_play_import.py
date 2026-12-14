@@ -4941,12 +4941,13 @@ def _prepare_source_document(
                     key = (
                         state, item.get("source_page"), item.get("source_table_index"),
                         item.get("source_table_id"), item.get("source_table_heading"),
-                        item.get("source_table_caption"),
+                        item.get("source_table_caption"), repr(item.get("source_locator")),
                     )
                 elif field == "source_embedded_data_inventory":
                     key = (
                         state, item.get("source_json_script_index"),
                         tuple(item.get("source_json_path") or ()), item.get("title"),
+                        repr(item.get("source_locator")),
                     )
                 else:
                     key = (
