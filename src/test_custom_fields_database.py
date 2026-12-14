@@ -8,6 +8,7 @@ from custom_fields_repository import (
     load_custom_field_values,
     save_custom_field_value,
     set_custom_field_active,
+    update_custom_field_definition,
 )
 from database import get_connection
 from database_migrations import apply_database_migrations
@@ -225,6 +226,38 @@ class CustomFieldValueDatabaseTests(unittest.TestCase):
                     self.fields["team"], "Cross-organization",
                 )
             cursor.close()
+
+    def test_choice_option_changes_preserve_historical_values(self):
+        with get_connection() as connection:
+            save_custom_field_value(
+                connection, self.organization_id, "player",
+                self.player_membership_id, self.fields["roster"], "Starter",
+            )
+            update_custom_field_definition(
+                connection,
+                self.organization_id,
+                self.fields["roster"],
+                "Roster Role",
+                description="Role assigned for this season",
+                options=["Captain", "Coach"],
+                section_name="Team",
+                display_order=2,
+            )
+            with self.assertRaisesRegex(ValueError, "active option"):
+                save_custom_field_value(
+                    connection, self.organization_id, "player",
+                    self.player_membership_id, self.fields["roster"], "Starter",
+                )
+            save_custom_field_value(
+                connection, self.organization_id, "player",
+                self.player_membership_id, self.fields["roster"], "Coach",
+            )
+
+        with get_connection() as connection:
+            values = load_custom_field_values(
+                connection, self.organization_id, "player", self.player_membership_id
+            )
+            self.assertEqual(values[self.fields["roster"]], "Coach")
 
     def test_deactivation_preserves_values_and_blocks_new_edits(self):
         with get_connection() as connection:
