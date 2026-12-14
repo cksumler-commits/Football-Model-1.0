@@ -37,12 +37,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   python-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     services:
       postgres:
@@ -812,15 +813,30 @@ jobs:
           PYTHONPATH: src
         run: python -m unittest test_stat_entry_grid
 
-      - name: Test play-by-play source parsing and reconciliation
+      - name: Test play-by-play core
         env:
           PYTHONPATH: src
-        run: |
-          python -m unittest test_play_by_play_core
-          python -m unittest test_play_by_play_import
-          python -m unittest test_football_play_language
-          python -m unittest test_play_by_play_workbench
-          python -m unittest test_game_source_reconstruction
+        run: python -m unittest -v test_play_by_play_core
+
+      - name: Test play-by-play import and reconciliation
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_play_by_play_import
+
+      - name: Test football play language
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_football_play_language
+
+      - name: Test play-by-play workbench
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_play_by_play_workbench
+
+      - name: Test game source reconstruction
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_game_source_reconstruction
 
 
       - name: Test Play Log automatic calculations
