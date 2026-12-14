@@ -3641,7 +3641,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
 
         pytesseract_module = ModuleType("pytesseract")
         pytesseract_module.image_to_string = lambda _image: (
-            "Game Book Header\\n"
+            "Game Book Header\n"
             "1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards"
         )
 
