@@ -1962,11 +1962,20 @@ class PbpWorkbenchWidget(QWidget):
                 ),
                 "roles": sorted(str(value) for value in item.get("roles") or []),
                 "jersey_numbers": sorted(str(value) for value in item.get("jersey_numbers") or []),
+                "source_evidence_fingerprint": hashlib.sha256(
+                    json.dumps(
+                        item.get("source_evidence") or [],
+                        sort_keys=True,
+                        ensure_ascii=False,
+                        default=str,
+                    ).encode("utf-8", errors="replace")
+                ).hexdigest(),
             }
         return {
             "attribution_type": item.get("attribution_type"),
             "source_label": item.get("source_label"),
             "source_value": item.get("source_value"),
+            "source_excerpt": item.get("source_excerpt"),
             "evidence_ref": item.get("evidence_ref"),
         }
 
