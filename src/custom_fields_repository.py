@@ -203,6 +203,12 @@ def validate_custom_field_value(field, value):
             selected = list(value)
         if not isinstance(selected, list):
             raise ValueError("Choose one or more valid options.")
+        if not selected:
+            if required:
+                raise ValueError(
+                    f"{field.get('display_name', 'This field')} is required."
+                )
+            return None
         selected = [str(item).strip() for item in selected]
         if len(selected) != len(set(selected)):
             raise ValueError("A multi-select value cannot contain duplicates.")
