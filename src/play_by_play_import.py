@@ -4798,15 +4798,29 @@ def _compact_repeated_source_payloads(records):
     seen = set()
     for record in records or []:
         for field in _SOURCE_DOCUMENT_FIELDS:
-            value = record.get(field)
-            if value in (None, ""):
+            raw_values = record.get(field)
+            if raw_values in (None, ""):
                 continue
-            raw = bytes(value) if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-8", errors="replace")
-            identity = (field, hashlib.sha256(raw).hexdigest())
-            if identity in seen:
-                record.pop(field, None)
+            values = (
+                list(raw_values) if isinstance(raw_values, (list, tuple))
+                else [raw_values]
+            )
+            retained = []
+            for value in values:
+                if value in (None, ""):
+                    continue
+                raw = (
+                    bytes(value) if isinstance(value, (bytes, bytearray))
+                    else str(value).encode("utf-8", errors="replace")
+                )
+                identity = (field, hashlib.sha256(raw).hexdigest())
+                if identity not in seen:
+                    seen.add(identity)
+                    retained.append(value)
+            if retained:
+                record[field] = retained[0] if len(retained) == 1 else retained
             else:
-                seen.add(identity)
+                record.pop(field, None)
     return records
 
 _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
