@@ -247,8 +247,7 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
     matches = []
     for participant in participants:
         variants = _player_name_keys(participant)
-        if key in variants or (
-            len(key.split()) >= 2
+        if key in variants or (            len(key.split()) >= 2
             and any(set(key.split()) == set(variant.split()) for variant in variants)
         ):
             matches.append(participant)
@@ -497,8 +496,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     player_mentions.append({
                         "name": name, "team_source_value": team_value,
                         "team_matches": team_matches,
-                        "jersey_number": (
-                            row_map.get(number_label)
+                        "jersey_number": (                            row_map.get(number_label)
                             if number_label and len(player_labels) == 1 else None
                         ),
                         "source_role": source_role,
@@ -747,7 +745,6 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "possession_team_name": drive.get("possession_team_name"),
                     "status": drive.get("review_status"),
                 })
-
     # Coverage is source-relative: optional categories absent from a document
     # are not extraction failures. Inventory data is retained independently
     # from the subset of tables that the adapters classified into sections.
@@ -997,8 +994,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 dedupe_key = ("section", evidence_ref, attribution_type, str(value))
                 if dedupe_key in seen_attributions:
                     continue
-                seen_attributions.add(dedupe_key)
-                candidates = _team_candidates(value, teams)
+                seen_attributions.add(dedupe_key)                candidates = _team_candidates(value, teams)
                 team_attributions.append({
                     "attribution_type": attribution_type,
                     "source_label": field.get("source_label"),
@@ -1047,6 +1043,55 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             or fact.get("mapping_status") == "excluded"
         ),
     }
+    # Row-level coverage is calculated from distinct source-row locators.
+    # A row can legitimately contain fields in several different states, so
+    # each metric below means "rows with at least one field in this state";
+    # it does not imply that every field in the row shares that state.
+    row_field_states = {}
+    for fact in facts:
+        evidence_ref = str(fact.get("evidence_ref") or "")
+        if "/row:" not in evidence_ref or "/column:" not in evidence_ref:
+            continue
+        row_ref = evidence_ref.rsplit("/column:", 1)[0]
+        states = row_field_states.setdefault(row_ref, set())
+        interpretation = fact.get("interpretation_status")
+        mapping = fact.get("mapping_status")
+        extraction = fact.get("extraction_status")
+        if interpretation in {"interpreted", "resolved"}:
+            states.add("interpreted")
+        if mapping in {"mapped", "accepted"}:
+            states.add("mapped")
+        if (
+            interpretation in {"unresolved", "conflict"}
+            or mapping in {"unresolved", "unmapped", "conflict"}
+            or extraction in {"unresolved", "partial", "failed"}
+        ):
+            states.add("unresolved")
+        if extraction == "excluded" or mapping == "excluded":
+            states.add("excluded")
+    discovered_rows = sum(
+        int(table.get("row_count") or 0) for table in table_inventory
+    )
+    rows_with_any_field = len(row_field_states)
+    row_state_counts = {
+        state: sum(1 for states in row_field_states.values() if state in states)
+        for state in ("interpreted", "mapped", "unresolved", "excluded")
+    }
+    field_state_counts = {
+        "extracted": sum(1 for fact in facts if fact.get("extraction_status") == "extracted"),
+        "interpreted": sum(1 for fact in facts if fact.get("interpretation_status") in {"interpreted", "resolved"}),
+        "mapped": sum(1 for fact in facts if fact.get("mapping_status") in {"mapped", "accepted"}),
+        "unresolved": sum(
+            1 for fact in facts
+            if fact.get("interpretation_status") in {"unresolved", "conflict"}
+            or fact.get("mapping_status") in {"unresolved", "unmapped", "conflict"}
+            or fact.get("extraction_status") in {"unresolved", "partial", "failed"}
+        ),
+        "excluded": sum(
+            1 for fact in facts
+            if fact.get("extraction_status") == "excluded" or fact.get("mapping_status") == "excluded"
+        ),
+    }
     coverage = {
         "source_record_count": len(records),
         "reconstructed_section_count": len(sections),
@@ -1090,6 +1135,17 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 or table.get("matched_event_count", 0)
                 for table in table_inventory
             ),
+            "rows_discovered": discovered_rows,
+            "rows_with_extracted_fields": rows_with_any_field,
+            "rows_with_interpreted_fields": row_state_counts["interpreted"],
+            "rows_with_mapped_fields": row_state_counts["mapped"],
+            "rows_with_unresolved_fields": row_state_counts["unresolved"],
+            "rows_with_excluded_fields": row_state_counts["excluded"],
+            "row_metric_semantics": (
+                "Each state counts distinct source rows with at least one field in that state; "
+                "rows may appear in multiple state counts when their fields have mixed outcomes."
+            ),
+            "field_processing_stages": field_state_counts,
             "unclassified": sum(
                 1 for table in table_inventory
                 if table.get("classification_status") == "unclassified"
@@ -1247,8 +1303,7 @@ def apply_source_intelligence_coverage(document, intelligence):
                 fact["mapping_status"] = "not_evaluated"
 
     facts = document.get("facts") or []
-    identities = document.get("player_identities") or []
-    attributions = document.get("team_attributions") or []
+    identities = document.get("player_identities") or []    attributions = document.get("team_attributions") or []
     inventory = document.get("table_inventory") or []
     statuses = document.setdefault("coverage", {}).setdefault("coverage_statuses", {})
     statuses.update({
@@ -1282,9 +1337,3 @@ def apply_source_intelligence_coverage(document, intelligence):
         ),
         "excluded": sum(
             1 for fact in facts
-            if fact.get("extraction_status") == "excluded"
-            or fact.get("mapping_status") == "excluded"
-        ),
-    })
-    return document
-
