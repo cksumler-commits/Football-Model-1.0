@@ -3634,10 +3634,16 @@ def _aggregate_website_source_coverage(
                 ):
                     unclassified_tables.append(candidate)
 
+        retrieval_sources = []
+        for capture in captures:
+            retrieval = capture.get("retrieval")
+            if isinstance(retrieval, Mapping) and retrieval not in retrieval_sources:
+                retrieval_sources.append(dict(retrieval))
         source_documents.append({
             "origin": origin,
             "source_url": best.get("source_url"),
             "frame_url": best.get("frame_url"),
+            "retrieval_sources": retrieval_sources,
             "frame_kind": best.get("frame_kind"),
             "capture_modes": modes,
             "interaction_states": [
@@ -3719,6 +3725,16 @@ def _aggregate_website_source_coverage(
         "unclassified_tables": unclassified_tables[:10],
         "source_documents": source_documents,
         "source_frames": source_frames,
+        "retrieval": next((
+            retrieval
+            for document in source_documents
+            for retrieval in document.get("retrieval_sources") or []
+        ), None),
+        "retrieval_sources": [
+            retrieval
+            for document in source_documents
+            for retrieval in document.get("retrieval_sources") or []
+        ],
         "frame_url": source_frames[0]["url"] if len(source_frames) == 1 else None,
         "frame_kind": source_frames[0]["kind"] if len(source_frames) == 1 else None,
         "parent_page_url": (
