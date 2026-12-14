@@ -114,6 +114,12 @@ class CustomFieldsManagementDialog(QDialog):
         self.type_input.currentIndexChanged.connect(
             self.update_option_editor_visibility
         )
+        self.scope_input.setToolTip(
+            "Record scope is fixed after creation to protect existing values."
+        )
+        self.type_input.setToolTip(
+            "Data type is fixed after creation. Create a new field to change types."
+        )
 
         self.section_input = QLineEdit("General")
         self.description_input = QLineEdit()
