@@ -3784,7 +3784,11 @@ def _website_response_metadata(response, requested_url):
         value = normalized_headers.get(name)
         if value not in (None, "") and not isinstance(value, (dict, list, tuple)):
             selected_headers[name] = _clean(value)
-    resolved_url = _clean(getattr(response, "url", "") or requested_url)
+    raw_resolved_url = getattr(response, "url", None)
+    resolved_url = _clean(
+        raw_resolved_url if isinstance(raw_resolved_url, str) and raw_resolved_url
+        else requested_url
+    )
     status = getattr(response, "status_code", None)
     if status is None:
         status = getattr(response, "status", None)
