@@ -2179,29 +2179,73 @@ class PbpWorkbenchWidget(QWidget):
             key = (entry.get("item_type"), entry.get("item_key"))
             if key in indexed:
                 latest[key] = entry
+        participants = {
+            str(person.get("player_id", person.get("id"))): person
+            for person in self.game_participants
+            if person.get("player_id", person.get("id")) is not None
+        }
+        teams = {
+            str(team.get("id")): team for team in self.game_teams
+            if team.get("id") is not None
+        }
         for key, entry in latest.items():
+            item_type = key[0]
             item = indexed[key]
-            if entry.get("source_snapshot") != self._source_review_snapshot(key[0], item):
+            if entry.get("source_snapshot") != self._source_review_snapshot(item_type, item):
                 continue
             after = entry.get("after_payload")
-            if isinstance(after, dict):
-                allowed_fields = (
-                    {
-                        "selected_player_id", "resolved_player_name",
-                        "identity_resolution_status", "identity_review_status",
-                        "review_status",
+            action = str(entry.get("action") or "").casefold()
+            if not isinstance(after, dict):
+                continue
+            if item_type == "player_identity":
+                selected_id = after.get("selected_player_id")
+                if action in {"accepted", "corrected"}:
+                    selected_key = str(selected_id) if selected_id is not None else ""
+                    if selected_key not in participants:
+                        continue
+                    candidate_ids = {
+                        str(value) for value in (
+                            item.get("candidate_player_ids")
+                            or item.get("name_match_candidate_player_ids") or []
+                        )
                     }
-                    if key[0] == "player_identity"
-                    else {
-                        "selected_team_id", "selected_team_name",
-                        "team_assignment_status", "review_status",
+                    if action == "accepted" and selected_key not in candidate_ids:
+                        continue
+                elif action in {"rejected", "ignored"}:
+                    if selected_id is not None:
+                        continue
+                else:
+                    continue
+                allowed_fields = {
+                    "selected_player_id", "resolved_player_name",
+                    "identity_resolution_status", "identity_review_status",
+                    "review_status",
+                }
+            else:
+                selected_id = after.get("selected_team_id")
+                if action in {"accepted", "corrected"}:
+                    selected_key = str(selected_id) if selected_id is not None else ""
+                    if selected_key not in teams:
+                        continue
+                    candidate_ids = {
+                        str(value) for value in item.get("candidate_team_ids") or []
                     }
-                )
-                item.update({
-                    field: deepcopy(value)
-                    for field, value in after.items()
-                    if field in allowed_fields
-                })
+                    if action == "accepted" and selected_key not in candidate_ids:
+                        continue
+                elif action in {"rejected", "ignored"}:
+                    if selected_id is not None:
+                        continue
+                else:
+                    continue
+                allowed_fields = {
+                    "selected_team_id", "selected_team_name",
+                    "team_assignment_status", "review_status",
+                }
+            item.update({
+                field: deepcopy(value)
+                for field, value in after.items()
+                if field in allowed_fields
+            })
         document["review_history"] = self.source_review_history
         self._refresh_source_review_coverage()
 
