@@ -3521,6 +3521,7 @@ def _aggregate_website_source_coverage(
 ) -> dict[str, Any] | None:
     """Combine per-page/frame diagnostics without double-counting static/rendered copies."""
     grouped: dict[str, list[Mapping[str, Any]]] = {}
+    inventory_by_origin = {}
     for record in source_records:
         coverage = record.get("source_coverage")
         if not isinstance(coverage, Mapping):
@@ -3529,6 +3530,39 @@ def _aggregate_website_source_coverage(
             "unlocated:" + _clean(coverage.get("source_url"))
         )
         grouped.setdefault(origin, []).append(coverage)
+        inventory = record.get("source_table_inventory")
+        if isinstance(inventory, list) and inventory:
+            table_map = inventory_by_origin.setdefault(origin, {})
+            for table in inventory:
+                if not isinstance(table, Mapping):
+                    continue
+                table_id = _clean(table.get("source_table_id"))
+                table_index = table.get("source_table_index")
+                headers = tuple(str(value) for value in table.get("headers") or [])
+                samples = tuple(
+                    tuple(str(value) for value in row[:8])
+                    for row in (table.get("unclassified_sample_rows") or [])[:2]
+                    if isinstance(row, (list, tuple))
+                )
+                identity = (
+                    ("id", table_id) if table_id else (
+                        "locator", table_index,
+                        _clean(table.get("source_table_heading")),
+                        _clean(table.get("source_table_caption")),
+                        headers, samples,
+                    )
+                )
+                existing = table_map.get(identity)
+                if existing is None or (
+                    count_value := int(table.get("row_count") or 0)
+                ) > int(existing.get("row_count") or 0):
+                    table_map[identity] = {
+                        **dict(table),
+                        "_capture_source_url": record.get("source_url"),
+                        "_capture_frame_url": record.get("source_frame_url"),
+                        "_capture_interaction_kind": coverage.get("interaction_kind"),
+                        "_capture_interaction_label": coverage.get("interaction_label"),
+                    }
 
     if not grouped:
         return None
@@ -3669,6 +3703,64 @@ def _aggregate_website_source_coverage(
             )
             for status in extraction_statuses
         }
+        unique_inventory = list(inventory_by_origin.get(origin, {}).values())
+        if unique_inventory:
+            state_table_coverage = {
+                "tables_discovered": len(unique_inventory),
+                "tables_structurally_recognized": sum(
+                    1 for table in unique_inventory if table.get("header_detected")
+                ),
+                "tables_classified": sum(
+                    1 for table in unique_inventory
+                    if table.get("classification_status") == "classified"
+                    or table.get("section_type") not in (None, "", "unknown")
+                ),
+                "pbp_tables_identified": sum(
+                    1 for table in unique_inventory
+                    if table.get("section_type") == "play_by_play"
+                ),
+                "tables_with_extracted_rows": sum(
+                    1 for table in unique_inventory
+                    if count(table, "extracted_row_count") or count(table, "row_count")
+                ),
+                "tables_unclassified": sum(
+                    1 for table in unique_inventory
+                    if table.get("section_type") in (None, "", "unknown")
+                ),
+            }
+            unique_statuses = {
+                _clean(table.get("extraction_status")) or "not_reported"
+                for table in unique_inventory
+            }
+            state_table_coverage["by_extraction_status"] = {
+                status: sum(
+                    1 for table in unique_inventory
+                    if (_clean(table.get("extraction_status")) or "not_reported") == status
+                )
+                for status in unique_statuses
+            }
+            unclassified_tables = [
+                item for item in unclassified_tables
+                if item.get("source_origin") != origin
+            ]
+            for table in unique_inventory:
+                if table.get("section_type") not in (None, "", "unknown"):
+                    continue
+                unclassified_tables.append({
+                    "table_index": table.get("source_table_index"),
+                    "table_id": table.get("source_table_id"),
+                    "heading": table.get("source_table_heading"),
+                    "caption": table.get("source_table_caption"),
+                    "row_count": table.get("row_count", 0),
+                    "column_count": table.get("column_count", 0),
+                    "headers": list(table.get("unclassified_headers") or []),
+                    "sample_rows": list(table.get("unclassified_sample_rows") or []),
+                    "source_origin": origin,
+                    "source_url": table.get("_capture_source_url"),
+                    "frame_url": table.get("_capture_frame_url"),
+                    "interaction_kind": table.get("_capture_interaction_kind"),
+                    "interaction_label": table.get("_capture_interaction_label"),
+                })
         retrieval_sources = []
         for capture in captures:
             retrieval = capture.get("retrieval")
@@ -3685,13 +3777,11 @@ def _aggregate_website_source_coverage(
                 {"kind": state[0], "label": state[1]}
                 for state in sorted(state_groups)
             ],
-            "tables_discovered": sum(count(item, "tables_discovered") for item in state_best.values()),
-            "tables_recognized": sum(count(item, "tables_recognized") for item in state_best.values()),
-            "tables_structurally_recognized": sum(
-                count(item, "tables_structurally_recognized") for item in state_best.values()
-            ),
-            "tables_classified": sum(count(item, "tables_classified") for item in state_best.values()),
-            "pbp_tables_recognized": sum(count(item, "pbp_tables_recognized") for item in state_best.values()),
+            "tables_discovered": state_table_coverage["tables_discovered"],
+            "tables_recognized": state_table_coverage["tables_classified"],
+            "tables_structurally_recognized": state_table_coverage["tables_structurally_recognized"],
+            "tables_classified": state_table_coverage["tables_classified"],
+            "pbp_tables_recognized": state_table_coverage["pbp_tables_identified"],
             "pbp_extraction_sources": {
                 method: sum(
                     count(item.get("pbp_extraction_sources") or {}, method)
@@ -3707,9 +3797,7 @@ def _aggregate_website_source_coverage(
             "non_play_sections_extracted": sum(
                 count(item, "non_play_sections_extracted") for item in state_best.values()
             ),
-            "unclassified_table_count": sum(
-                count(item, "unclassified_table_count") for item in state_best.values()
-            ),
+            "unclassified_table_count": state_table_coverage["tables_unclassified"],
         })
 
     modes = sorted(extraction_modes)
