@@ -3356,6 +3356,68 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {2, 3},
         )
 
+    def test_website_merge_retains_all_provenance_for_deduplicated_occurrences(self):
+        shared = {
+            "quarter": 1,
+            "clock": "10:15",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAB",
+            "description": "Deuce Bailey rushes left for 4 yards",
+            "source_sequence": "2",
+            "source_parent_page_url": "https://school.example/game",
+        }
+        static_copy = {
+            **shared,
+            "source_url": "https://school.example/game",
+            "source_table_index": 0,
+            "source_row_index": 2,
+            "source_extraction_mode": "static_html_tables",
+        }
+        rendered_copy = {
+            **shared,
+            "source_url": "https://school.example/game",
+            "source_table_index": 0,
+            "source_row_index": 2,
+            "source_extraction_mode": "rendered_html_tables",
+        }
+        merged = _merge_website_record_sets([static_copy], [rendered_copy])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(len(merged[0]["source_occurrences"]), 2)
+        self.assertEqual(
+            {item["source_extraction_mode"] for item in merged[0]["source_occurrences"]},
+            {"static_html_tables", "rendered_html_tables"},
+        )
+
+    def test_website_merge_keeps_same_table_row_locator_separate_between_tabs(self):
+        shared = {
+            "quarter": 1,
+            "clock": "10:15",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAB",
+            "description": "Deuce Bailey rushes left for 4 yards",
+            "source_table_index": 0,
+            "source_row_index": 2,
+            "source_parent_page_url": "https://school.example/game",
+        }
+        first_tab = {
+            **shared,
+            "source_coverage": {
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Play by Play",
+            },
+        }
+        second_tab = {
+            **shared,
+            "source_coverage": {
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Scoring Summary",
+            },
+        }
+        merged = _merge_website_record_sets([], [first_tab, second_tab])
+        self.assertEqual(len(merged), 2)
+
     def test_website_merge_preserves_repeated_unlocated_event_wording(self):
         repeated = {
             "quarter": 1,
