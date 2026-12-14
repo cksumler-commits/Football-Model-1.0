@@ -1604,6 +1604,8 @@ def _website_pbp_extraction_source_counts(records):
         if record.get("record_kind") == "source_page_context":
             continue
         method = _clean(record.get("source_extraction_method")).casefold()
+        if method == "network_json_endpoint":
+            method = "embedded_json"
         if not method and record.get("source_json_locator"):
             method = "embedded_json"
         if not method and record.get("source_table_index") is not None:
