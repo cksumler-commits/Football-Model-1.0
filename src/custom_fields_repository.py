@@ -501,6 +501,14 @@ ENTITY_VALUE_TABLES = {
     "play": ("organization_play_custom_field_values", "play_id"),
 }
 
+ENTITY_TABLES = {
+    "player_identity": ("players", "id"),
+    "staff_identity": ("staff", "id"),
+    "team": ("teams", "id"),
+    "game": ("games", "id"),
+    "play": ("plays", "id"),
+}
+
 ROSTER_VALUE_TABLES = {
     "player": (
         "roster_membership_custom_field_values",
@@ -595,6 +603,16 @@ def save_custom_field_value(
             )
 
         stored_value = validate_custom_field_value(field, value)
+
+        if record_type in ENTITY_TABLES:
+            entity_table, entity_id_column = ENTITY_TABLES[record_type]
+            cursor.execute(
+                f"SELECT 1 FROM {entity_table} "
+                f"WHERE organization_id = %s AND {entity_id_column} = %s",
+                (int(organization_id), int(record_id)),
+            )
+            if cursor.fetchone() is None:
+                raise ValueError(f"The {record_type} record was not found.")
 
         if record_type in ROSTER_VALUE_TABLES:
             value_table, entity_column, parent_table = ROSTER_VALUE_TABLES[record_type]
