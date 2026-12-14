@@ -877,6 +877,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
     # Explicit player fields on events are stronger than names inferred from prose.
     for event in events or []:
         source = event.get("source_record") or {}
+        explicit_actor_field_count = sum(
+            1 for field in _ROLE_FIELDS
+            if source.get(field, source.get(_key(field))) not in (None, "")
+        )
         for field, role in _ROLE_FIELDS.items():
             value = source.get(field, source.get(_key(field)))
             if value in (None, ""):
@@ -892,7 +896,8 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 source_player_id = next((
                     source.get(field, source.get(_key(field)))
                     for field in sorted(_SOURCE_PLAYER_ID_FIELDS)
-                    if source.get(field, source.get(_key(field))) not in (None, "")
+                    if explicit_actor_field_count == 1
+                    and source.get(field, source.get(_key(field))) not in (None, "")
                 ), None)
                 player_mentions.append({
                     "name": str(name), "team_source_value": actor_team_value,
