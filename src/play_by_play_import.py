@@ -3106,6 +3106,17 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
             "text-based PDF to attempt recovery."
         )
 
+    ocr_failure_pages = [
+        item["page_number"] for item in page_extraction_diagnostics
+        if item.get("ocr_status") in {"failed", "dependency_missing"}
+    ]
+    if ocr_failure_pages:
+        extraction_warnings.append(
+            "OCR recovery was attempted but failed or was unavailable on pages: "
+            + ", ".join(str(page) for page in ocr_failure_pages)
+            + ". Selectable text, if any, remains preserved."
+        )
+
     full_document_text = "\n\n".join(
         f"--- Page {page_number} ---\n{page_text}"
         for page_number, page_text in page_texts
@@ -3307,6 +3318,17 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
             "Some PDF pages could not be extracted and remain explicitly unresolved: "
             f"{pages}. Install Tesseract OCR and pytesseract/Pillow or provide a "
             "text-based PDF to attempt recovery."
+        )
+
+    ocr_failure_pages = [
+        item["page_number"] for item in page_extraction_diagnostics
+        if item.get("ocr_status") in {"failed", "dependency_missing"}
+    ]
+    if ocr_failure_pages:
+        extraction_warnings.append(
+            "OCR recovery was attempted but failed or was unavailable on pages: "
+            + ", ".join(str(page) for page in ocr_failure_pages)
+            + ". Selectable text, if any, remains preserved."
         )
 
     full_document_text = "\n\n".join(
