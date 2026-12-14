@@ -3426,6 +3426,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "source_table_index": 0,
             "source_row_index": 2,
             "source_extraction_mode": "static_html_tables",
+            "source_static_html": "<html>static</html>",
+            "source_sections": [{
+                "section_type": "team_statistics",
+                "source_table_index": 2,
+                "title": "Team Statistics",
+                "rows": [{"values": ["First Downs", "12"]}],
+            }],
+            "source_table_inventory": [{
+                "source_table_index": 2,
+                "source_table_heading": "Team Statistics",
+                "section_type": "team_statistics",
+                "row_count": 1,
+            }],
         }
         rendered_copy = {
             **shared,
@@ -3433,6 +3446,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
             "source_table_index": 0,
             "source_row_index": 2,
             "source_extraction_mode": "rendered_html_tables",
+            "source_rendered_html": "<html>rendered</html>",
+            "source_sections": [{
+                "section_type": "play_by_play",
+                "source_table_index": 0,
+                "title": "Play by Play",
+                "rows": [{"values": ["Rush for 4 yards"]}],
+            }],
+            "source_table_inventory": [{
+                "source_table_index": 0,
+                "source_table_heading": "Play by Play",
+                "section_type": "play_by_play",
+                "row_count": 1,
+            }],
             "source_coverage": {
                 "interaction_kind": "main_document",
                 "interaction_label": "initial rendered document",
@@ -3445,6 +3471,10 @@ class PlayByPlayParsingTests(unittest.TestCase):
             {item["source_extraction_mode"] for item in merged[0]["source_occurrences"]},
             {"static_html_tables", "rendered_html_tables"},
         )
+        self.assertEqual(len(merged[0]["source_sections"]), 2)
+        self.assertEqual(len(merged[0]["source_table_inventory"]), 2)
+        self.assertEqual(merged[0]["source_static_html"], "<html>static</html>")
+        self.assertEqual(merged[0]["source_rendered_html"], "<html>rendered</html>")
 
     def test_event_source_locator_carries_all_merged_occurrences(self):
         occurrences = [
