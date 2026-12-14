@@ -3157,6 +3157,59 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertFalse(coverage["coverage_complete"])
 
+    def test_website_merge_collapses_cross_capture_copies_but_preserves_duplicate_source_rows(self):
+        shared = {
+            "quarter": 1,
+            "clock": "10:15",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAB",
+            "description": "Deuce Bailey rushes left for 4 yards",
+            "source_sequence": "2",
+            "source_table_index": 0,
+            "source_document_text": "game book",
+            "source_parent_page_url": "https://school.example/game",
+        }
+        static_copy = {
+            **shared,
+            "source_row_index": 2,
+            "source_extraction_mode": "static_html_tables",
+        }
+        rendered_copy = {
+            **shared,
+            "source_row_index": 2,
+            "source_extraction_mode": "rendered_html_tables",
+        }
+        genuine_duplicate_row = {
+            **shared,
+            "source_sequence": "3",
+            "source_row_index": 3,
+            "source_extraction_mode": "rendered_html_tables",
+        }
+        merged = _merge_website_record_sets(
+            [static_copy], [rendered_copy, genuine_duplicate_row]
+        )
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            {record["source_row_index"] for record in merged},
+            {2, 3},
+        )
+
+    def test_website_merge_preserves_repeated_unlocated_event_wording(self):
+        repeated = {
+            "quarter": 1,
+            "clock": "08:00",
+            "down": 1,
+            "distance": 10,
+            "description": "Rush for 5 yards",
+            "source_parent_page_url": "https://school.example/game",
+        }
+        merged = _merge_website_record_sets(
+            [{**repeated, "source_extraction_mode": "static_html_text"}],
+            [{**repeated, "source_extraction_mode": "rendered_html_text"}],
+        )
+        self.assertEqual(len(merged), 2)
+
     def test_website_merge_does_not_deduplicate_identical_rows_from_distinct_frames(self):
         shared = {
             "quarter": 1,
