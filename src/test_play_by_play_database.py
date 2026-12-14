@@ -12,9 +12,13 @@ from statistics_repository import (
     set_custom_stat_active,
 )
 from player_identity import resolve_team, save_team_alias
+from game_source_reconstruction import build_game_source_document
 from play_by_play_import import (
     _insert_imported_play,
     _load_game_team_context,
+    _source_document_review_item_key,
+    _source_document_review_item_snapshot,
+    normalize_import_event_records,
     apply_reconciliation_decision,
     apply_source_stat_observation_decision,
     backfill_legacy_source_documents,
@@ -2568,6 +2572,198 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         )
         self.assertEqual(batch_status, "accepted")
 
+
+    def test_staged_batch_preserves_standalone_identity_and_team_review_history(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("source-review-handoff-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "UAPB", "UAPB"),
+                )
+                home_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                away_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    ) VALUES (%s, %s, 2026, 'active') RETURNING id
+                    """,
+                    (organization_id, away_team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    ) VALUES (%s, %s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Trey Carter", "Trey", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    ) VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Source review handoff game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        records = [{
+            "record_kind": "event",
+            "source_order": 1,
+            "description": "Trey Carter rushes left for 5 yards",
+            "possession_team_name": "Prairie View A&M",
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "yards_gained": 5,
+        }]
+        participants = [{
+            "player_id": player_id,
+            "full_name": "Trey Carter",
+            "team_id": away_team_id,
+            "team_name": "Prairie View A&M",
+            "jersey_number_snapshot": "21",
+        }]
+        teams = [
+            {"id": home_team_id, "name": "UAPB", "abbreviation": "UAPB", "aliases": []},
+            {
+                "id": away_team_id,
+                "name": "Prairie View A&M",
+                "abbreviation": "PVU",
+                "aliases": ["PVU"],
+            },
+        ]
+        source_document = build_game_source_document(
+            records,
+            normalize_import_event_records(records),
+            teams=teams,
+            participants=participants,
+            source_kind="website",
+        )
+        identity = next(
+            item for item in source_document["player_identities"]
+            if item["source_name"] == "Trey Carter"
+        )
+        identity_after = {
+            "selected_player_id": player_id,
+            "resolved_player_name": "Trey Carter",
+            "identity_resolution_status": "accepted",
+            "identity_review_status": "accepted",
+            "review_status": "accepted",
+        }
+        identity.update(identity_after)
+        attribution = next(
+            item for item in source_document["team_attributions"]
+            if item["attribution_type"] == "possession_team"
+        )
+        team_after = {
+            "selected_team_id": away_team_id,
+            "selected_team_name": "Prairie View A&M",
+            "team_assignment_status": "resolved",
+            "review_status": "corrected",
+        }
+        attribution.update(team_after)
+        source_document["review_history"] = [
+            {
+                "item_type": "player_identity",
+                "item_key": _source_document_review_item_key("player_identity", identity),
+                "action": "accepted",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "player_identity", identity
+                ),
+                "after_payload": identity_after,
+            },
+            {
+                "item_type": "team_attribution",
+                "item_key": _source_document_review_item_key("team_attribution", attribution),
+                "action": "corrected",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "team_attribution", attribution
+                ),
+                "after_payload": team_after,
+            },
+        ]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            records,
+            source_intelligence_metadata={"game_source_document": source_document},
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT source_metadata -> 'game_source_document',
+                           source_metadata -> 'source_intelligence'
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                staged_document, source_intelligence = cursor.fetchone()
+                cursor.execute(
+                    "SELECT COUNT(*) FROM plays WHERE organization_id = %s AND game_id = %s",
+                    (organization_id, game_id),
+                )
+                canonical_play_count = cursor.fetchone()[0]
+        self.assertEqual(len(staged_document["review_history"]), 2)
+        staged_identity = next(
+            item for item in staged_document["player_identities"]
+            if item["source_name"] == "Trey Carter"
+        )
+        staged_attribution = next(
+            item for item in staged_document["team_attributions"]
+            if item["attribution_type"] == "possession_team"
+        )
+        self.assertEqual(staged_identity["identity_review_status"], "accepted")
+        self.assertEqual(staged_identity["selected_player_id"], player_id)
+        self.assertEqual(staged_attribution["review_status"], "corrected")
+        self.assertEqual(staged_attribution["selected_team_id"], away_team_id)
+        self.assertEqual(
+            staged_document["coverage"]["team_attribution_coverage_statuses"]["resolved"],
+            1,
+        )
+        self.assertEqual(
+            len(source_intelligence["game_source_document"]["review_history"]), 2
+        )
+        self.assertEqual(canonical_play_count, 0)
 
     def test_prestosports_html_flows_through_sections_and_stat_observations(self):
         with get_connection() as connection:
