@@ -2533,6 +2533,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(any(p["proposed_action"] == "insert" for p in plan["proposals"]))
         self.assertFalse(plan["missing_existing"])
 
+    def test_missing_existing_plays_are_listed_in_game_order(self):
+        existing = [
+            {"id": 101, "quarter": 1, "game_time": "14:00", "down": 1},
+            {"id": 102, "quarter": 1, "game_time": "13:00", "down": 2},
+            {"id": 103, "quarter": 1, "game_time": "12:00", "down": 3},
+        ]
+        plan = build_reconciliation_plan([], existing)
+        self.assertEqual(
+            [item["existing_play_id"] for item in plan["missing_existing"]],
+            [101, 102, 103],
+        )
+
     def test_integrated_reconciliation_keeps_missing_extra_reordered_duplicate_and_combined_rows(self):
         events = normalize_events([
             {
