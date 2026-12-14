@@ -3840,6 +3840,112 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_coverage"]["extraction_mode"], "pdf_text_and_ocr")
 
 
+    def test_website_fetcher_preserves_network_json_endpoint_redirect_metadata(self):
+        page_url = "https://school.example/game"
+        endpoint_requested = "https://api.example.test/old-play-feed"
+        endpoint_resolved = "https://api.example.test/game/play-by-play"
+        json_body = json.dumps({
+            "plays": [{
+                "description": "QB rush for 4 yards",
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+            }]
+        }).encode("utf-8")
+        original_request = SimpleNamespace(
+            url=endpoint_requested,
+            redirected_from=None,
+        )
+        final_request = SimpleNamespace(
+            url=endpoint_resolved,
+            redirected_from=original_request,
+        )
+        json_response = SimpleNamespace(
+            url=endpoint_resolved,
+            status=200,
+            headers={
+                "content-type": "application/json",
+                "etag": '"feed-42"',
+            },
+            request=final_request,
+            body=lambda: json_body,
+        )
+        static_response = Mock()
+        static_response.text = "<html><body><div id='app'></div></body></html>"
+        static_response.content = static_response.text.encode("utf-8")
+        static_response.url = page_url
+        static_response.status_code = 200
+        static_response.headers = {"Content-Type": "text/html"}
+        static_response.raise_for_status.return_value = None
+
+        class FakePage:
+            url = page_url
+            frames = []
+
+            def on(self, event_name, callback):
+                if event_name == "response":
+                    self.response_callback = callback
+
+            def goto(self, *_args, **_kwargs):
+                self.response_callback(json_response)
+                return SimpleNamespace(
+                    url=page_url, status=200, headers={"content-type": "text/html"}
+                )
+
+            def wait_for_load_state(self, *_args, **_kwargs):
+                return None
+
+            def wait_for_timeout(self, *_args):
+                return None
+
+            def content(self):
+                return "<html><body><div id='app'></div></body></html>"
+
+        class FakeBrowser:
+            def new_page(self):
+                return FakePage()
+
+        class FakePlaywrightContext:
+            def __enter__(self):
+                return SimpleNamespace(
+                    chromium=SimpleNamespace(
+                        launch=lambda **_kwargs: FakeBrowser()
+                    )
+                )
+
+            def __exit__(self, *_args):
+                return False
+
+        playwright_module = ModuleType("playwright")
+        playwright_module.__path__ = []
+        sync_api_module = ModuleType("playwright.sync_api")
+        sync_api_module.sync_playwright = FakePlaywrightContext
+        playwright_module.sync_api = sync_api_module
+
+        with patch("play_by_play_import.requests.get", return_value=static_response):
+            with patch.dict(
+                "sys.modules",
+                {
+                    "playwright": playwright_module,
+                    "playwright.sync_api": sync_api_module,
+                },
+            ):
+                records = fetch_website_records(page_url)
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["source_extraction_method"], "network_json_endpoint")
+        self.assertEqual(records[0]["source_requested_url"], endpoint_requested)
+        self.assertEqual(records[0]["source_resolved_url"], endpoint_resolved)
+        retrieval = records[0]["source_coverage"]["retrieval"]
+        self.assertEqual(retrieval["requested_url"], endpoint_requested)
+        self.assertEqual(retrieval["resolved_url"], endpoint_resolved)
+        self.assertTrue(retrieval["redirected"])
+        self.assertEqual(retrieval["http_status"], 200)
+        self.assertEqual(retrieval["response_headers"]["etag"], '"feed-42"')
+        self.assertEqual(retrieval["parent_page_url"], page_url)
+        self.assertEqual(retrieval["response_kind"], "captured_json_endpoint")
+
     def test_website_fetcher_preserves_redirect_and_http_response_metadata(self):
         html = """
         <table>
