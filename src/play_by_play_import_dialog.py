@@ -2127,6 +2127,24 @@ class PlayByPlayImportDialog(QDialog):
                     batch_metadata = {}
             if not isinstance(batch_metadata, dict):
                 batch_metadata = {}
+            raw_review_history = batch_metadata.get("review_history")
+            matching_review_history = []
+            if isinstance(raw_review_history, list):
+                for history_item in raw_review_history:
+                    if not isinstance(history_item, dict):
+                        continue
+                    after_payload = history_item.get("after_payload")
+                    if not isinstance(after_payload, dict):
+                        after_payload = {}
+                    mapped_ids = after_payload.get("mapped_observation_ids") or []
+                    if (
+                        history_item.get("item_id") == observation_ids[0]
+                        or (
+                            isinstance(mapped_ids, list)
+                            and observation_ids[0] in mapped_ids
+                        )
+                    ):
+                        matching_review_history.append(history_item)
             detail = {
                 "section_type": row[0], "stat_group": row[1],
                 "scope": row[2], "source_team": row[3], "team_id": row[4],
@@ -2138,13 +2156,7 @@ class PlayByPlayImportDialog(QDialog):
                 "source_locator": row[15], "notes": row[16],
                 "section_title": row[17], "section_headers": row[18],
                 "section_rows": row[19],
-                "review_history": [
-                    item for item in batch_metadata.get("review_history", [])
-                    if item.get("item_id") == observation_ids[0]
-                    or observation_ids[0] in (
-                        (item.get("after_payload") or {}).get("mapped_observation_ids") or []
-                    )
-                ] if isinstance(batch_metadata.get("review_history", []), list) else [],
+                "review_history": matching_review_history,
             }
             self.stat_detail_preview.setPlainText(
                 json.dumps(detail, indent=2, ensure_ascii=False, default=str)
