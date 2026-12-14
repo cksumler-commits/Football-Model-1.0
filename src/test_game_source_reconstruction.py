@@ -839,6 +839,25 @@ class GameSourceReconstructionTests(unittest.TestCase):
 
 
 
+    def test_repeated_pdf_page_diagnostics_are_deduplicated(self):
+        diagnostic = {
+            "page_number": 2, "selectable_text_status": "present",
+            "ocr_attempted": True, "ocr_status": "failed",
+        }
+        coverage = {
+            "page_count": 2,
+            "page_extraction_diagnostics": [diagnostic],
+        }
+        document = build_game_source_document([
+            {"record_kind": "source_page_context", "source_coverage": coverage},
+            {"record_kind": "event", "source_coverage": coverage},
+        ], [], source_kind="pdf")
+        self.assertEqual(
+            document["coverage"]["page_extraction_diagnostics"],
+            [diagnostic],
+        )
+
+
     def test_row_level_coverage_counts_distinct_rows_with_mixed_field_states(self):
         document = build_game_source_document([{
             "source_sections": [{
