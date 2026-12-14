@@ -838,5 +838,48 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(len(identity["context_conflict_evidence_refs"]), 1)
 
 
+
+    def test_row_level_coverage_counts_distinct_rows_with_mixed_field_states(self):
+        document = build_game_source_document([{
+            "source_sections": [{
+                "section_type": "game_events",
+                "source_table_index": 8,
+                "headers": ["Down", "YDS", "Mystery"],
+                "rows": [
+                    {"source_row_index": 10, "values": ["1", "7", "opaque"]},
+                    {"source_row_index": 11, "values": ["2", "4", ""]},
+                ],
+            }],
+            "source_table_inventory": [{
+                "source_table_index": 8,
+                "section_type": "game_events",
+                "row_count": 2,
+                "headers": ["Down", "YDS", "Mystery"],
+            }],
+        }], [])
+        apply_source_intelligence_coverage(document, {
+            "fields": {
+                "recognized_mappings": [{
+                    "source_label": "Down", "canonical_field": "down",
+                    "source": "test", "confidence": 1.0,
+                }],
+                "review_labels": [{
+                    "source_label": "Mystery", "status": "ambiguous",
+                    "explanation": "Multiple possible meanings.",
+                }],
+            },
+            "stats": {"recognized_mappings": [], "review_labels": []},
+        })
+        stages = document["coverage"]["table_processing_stages"]
+        self.assertEqual(stages["rows_discovered"], 2)
+        self.assertEqual(stages["rows_with_extracted_fields"], 2)
+        self.assertEqual(stages["rows_with_interpreted_fields"], 1)
+        self.assertEqual(stages["rows_with_mapped_fields"], 1)
+        self.assertEqual(stages["rows_with_unresolved_fields"], 1)
+        self.assertEqual(stages["rows_with_excluded_fields"], 0)
+        self.assertIn("rows may appear in multiple state counts", stages["row_metric_semantics"])
+        self.assertEqual(stages["field_processing_stages"]["mapped"], 1)
+        self.assertEqual(stages["field_processing_stages"]["unresolved"], 1)
+
+
 if __name__ == "__main__":
-    unittest.main()
