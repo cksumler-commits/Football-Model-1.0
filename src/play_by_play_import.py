@@ -9534,6 +9534,10 @@ def _apply_source_document_review_history(
         )
         for status in ("not_reviewed", "accepted", "rejected", "ignored", "corrected")
     }
+    from game_source_reconstruction import validate_game_identity_team_attributions
+    coverage["game_identity_validation"] = validate_game_identity_team_attributions(
+        reconstructed_document.get("teams") or [], attributions
+    )
     coverage["team_attribution_coverage_statuses"] = {
         "source_reported": len(attributions),
         "candidate": sum(
