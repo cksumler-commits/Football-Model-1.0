@@ -1014,7 +1014,7 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
 
     def test_new_source_idaho(self):
         self._check_game_page_provider_agnostic(
-            "https://govandals.com/sports/football/stats/2026/montana-state/boxscore/10649"
+            "https://govandals.com/sports/football/stats/2026/idaho-state/boxscore/10656?path=scholarshipfund"
         )
 
     def test_new_source_southern_illinois(self):
