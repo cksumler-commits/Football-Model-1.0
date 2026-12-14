@@ -119,12 +119,12 @@ class CustomFieldValidationTests(unittest.TestCase):
     def test_import_definition_resolves_display_name_key_collisions(self):
         cursor = Mock()
         cursor.fetchone.side_effect = [
-            (12, "3rd Down", "both"),
+            (12, "Coverage Shell", "both"),
             None,
             (19,),
         ]
         field_id = ensure_import_custom_field_definition(
-            cursor, 4, "3rd Down Conversion", "text", "both"
+            cursor, 4, "Coverage-Shell", "text", "both"
         )
         self.assertEqual(field_id, 19)
         insert_sql = cursor.execute.call_args.args[0]
