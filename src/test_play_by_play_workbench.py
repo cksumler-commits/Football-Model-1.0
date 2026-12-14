@@ -86,11 +86,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 "record_kind": "source_page_context",
                 "source_table_inventory": [
                     {"source_table_index": 1, "source_page": 1,
-                     "section_type": "unknown", "headers": ["Mystery"]},
+                     "section_type": "unknown", "headers": ["Mystery"], "row_count": 1},
                     {"source_table_index": 2, "source_page": 1,
-                     "section_type": "team_statistics", "headers": ["First Downs"]},
+                     "section_type": "team_statistics", "headers": ["First Downs"], "row_count": 1},
                     {"source_table_index": 3, "source_page": 2,
-                     "section_type": "player_statistics", "headers": ["Player", "YDS"]},
+                     "section_type": "player_statistics", "headers": ["Player", "YDS"], "row_count": 1},
                 ],
                 "source_sections": [{
                     "section_type": "unknown", "source_table_index": 1,
@@ -105,6 +105,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                     "page_count": 2,
                     "unreadable_pages": [2],
                     "extraction_warnings": ["Page 2 text layer unavailable."],
+                    "page_extraction_diagnostics": [{
+                        "page_number": 1, "selectable_text_status": "present",
+                        "selectable_word_count": 8, "ocr_attempted": True,
+                        "ocr_status": "succeeded", "ocr_added_line_count": 2,
+                    }],
                 },
             }],
         )
@@ -117,6 +122,10 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Unavailable pages: 2", rendered)
         self.assertIn("Table 1", rendered)
         self.assertIn("discovered_not_extracted", rendered)
+        self.assertIn("ROW AND FIELD PROCESSING COVERAGE", rendered)
+        self.assertIn("Rows discovered: 3", rendered)
+        self.assertIn("PDF PAGE EXTRACTION DIAGNOSTICS", rendered)
+        self.assertIn("OCR status succeeded", rendered)
 
     def test_preview_corrections_survive_reextracting_the_same_source(self):
         source_record = {
