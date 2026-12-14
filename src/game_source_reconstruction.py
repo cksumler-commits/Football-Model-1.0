@@ -800,29 +800,12 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 )
                 if method in methods
             ), "normalized_name_variant")
-            base_confidence = {
-                "exact_name": 0.88,
-                "preferred_name": 0.86,
-                "verified_alias": 0.86,
-                "normalized_name_variant": 0.82,
-                "initial_abbreviation": 0.78,
-            }[name_method]
-            context_boost = 0.10 if has_jersey and has_team else (
-                0.06 if has_jersey or has_team else 0.0
-            )
             item["confidence"] = None
             item["confidence_status"] = "not_calibrated"
-            confidence_label = {
-                "exact_name": "exact_name",
-                "preferred_name": "preferred_name",
-                "verified_alias": "verified_alias",
-                "normalized_name_variant": "normalized_name_variant",
-                "initial_abbreviation": "initial_abbreviation",
-            }[name_method]
             item["confidence_basis"] = (
-                f"{confidence_label}_plus_jersey_and_team" if has_jersey and has_team
-                else f"{confidence_label}_plus_jersey_or_team" if has_jersey or has_team
-                else f"{confidence_label}_only"
+                f"{name_method}_plus_jersey_and_team" if has_jersey and has_team
+                else f"{name_method}_plus_jersey_or_team" if has_jersey or has_team
+                else f"{name_method}_only"
             )
             item["team_assignment_status"] = "source_team_candidate" if team_count else "unresolved"
         elif team_count == 1:
