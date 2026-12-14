@@ -2102,6 +2102,12 @@ class PbpWorkbenchWidget(QWidget):
             "source_value": item.get("source_value"),
             "source_excerpt": item.get("source_excerpt"),
             "evidence_ref": item.get("evidence_ref"),
+            "candidate_team_ids": sorted(
+                str(value) for value in item.get("candidate_team_ids") or []
+            ),
+            "candidate_teams": sorted(
+                str(value) for value in item.get("candidate_teams") or []
+            ),
         }
 
     def _refresh_source_review_coverage(self):
