@@ -286,6 +286,15 @@ jobs:
               "play_import_reconciliations",
               "source_documents",
               "organization_roster_custom_fields",
+              "staff",
+              "roster_staff_memberships",
+              "roster_membership_custom_field_values",
+              "roster_staff_custom_field_values",
+              "organization_player_custom_field_values",
+              "organization_staff_custom_field_values",
+              "organization_team_custom_field_values",
+              "organization_game_custom_field_values",
+              "organization_play_custom_field_values",
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:
@@ -837,6 +846,16 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m unittest test_play_log_calculations
+
+      - name: Test custom field value persistence
+        env:
+          PYTHONPATH: src
+          FOOTBALL_DB_NAME: football_intelligence_test
+          FOOTBALL_DB_USER: postgres
+          FOOTBALL_DB_PASSWORD: postgres
+          FOOTBALL_DB_HOST: localhost
+          FOOTBALL_DB_PORT: 5432
+        run: python -m unittest test_custom_fields_database
 
       - name: Test database-backed play-by-play staging
         env:
