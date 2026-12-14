@@ -868,6 +868,55 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["status"], "unmatched")
         self.assertIsNone(identity["selected_player_id"])
 
+    def test_source_home_and_away_claims_are_validated_against_game_teams(self):
+        teams = [
+            {"id": 11, "name": "UAB", "abbreviation": "UAB", "game_role": "home"},
+            {
+                "id": 22, "name": "Florida A&M", "abbreviation": "FAMU",
+                "game_role": "away",
+            },
+        ]
+        matching = build_game_source_document(
+            [{
+                "record_kind": "game_metadata",
+                "source_order": 1,
+                "home_team": "UAB",
+                "away_team": "Florida A&M",
+            }],
+            [],
+            teams=teams,
+        )
+        validation = matching["coverage"]["game_identity_validation"]
+        self.assertEqual(validation["status"], "candidate_match")
+        self.assertEqual(validation["home_team"]["status"], "candidate_match")
+        self.assertEqual(validation["away_team"]["status"], "candidate_match")
+        self.assertEqual(validation["expected_team_ids"], ["11", "22"])
+
+        conflicting = build_game_source_document(
+            [{
+                "record_kind": "game_metadata",
+                "source_order": 1,
+                "home_team": "Florida A&M",
+                "away_team": "UAB",
+            }],
+            [],
+            teams=teams,
+        )
+        validation = conflicting["coverage"]["game_identity_validation"]
+        self.assertEqual(validation["status"], "conflict")
+        self.assertEqual(validation["home_team"]["status"], "conflict")
+        self.assertEqual(validation["away_team"]["status"], "conflict")
+
+        absent = build_game_source_document(
+            [{"record_kind": "game_metadata", "source_order": 1, "venue": "Stadium"}],
+            [],
+            teams=teams,
+        )
+        self.assertEqual(
+            absent["coverage"]["game_identity_validation"]["status"],
+            "not_provided",
+        )
+
     def test_team_attribution_is_extracted_from_source_table_fields(self):
         records = [{
             "source_sections": [{
