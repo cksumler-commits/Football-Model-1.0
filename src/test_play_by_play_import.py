@@ -4106,10 +4106,14 @@ class PlayByPlayParsingTests(unittest.TestCase):
             record.get("source_resolved_url") == endpoint_resolved
             for record in json_records
         ))
-        retrieval = next(
-            record["source_coverage"]["retrieval"]
+        retrieval_sources = next(
+            record["source_coverage"]["retrieval_sources"]
             for record in records
-            if record.get("source_coverage", {}).get("retrieval")
+            if record.get("source_coverage", {}).get("retrieval_sources")
+        )
+        retrieval = next(
+            item for item in retrieval_sources
+            if item.get("response_kind") == "captured_json_endpoint"
         )
         self.assertEqual(retrieval["requested_url"], endpoint_requested)
         self.assertEqual(retrieval["resolved_url"], endpoint_resolved)
@@ -4117,7 +4121,6 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(retrieval["http_status"], 200)
         self.assertEqual(retrieval["response_headers"]["etag"], '"feed-42"')
         self.assertEqual(retrieval["parent_page_url"], page_url)
-        self.assertEqual(retrieval["response_kind"], "captured_json_endpoint")
 
     def test_website_fetcher_preserves_redirect_and_http_response_metadata(self):
         html = """
