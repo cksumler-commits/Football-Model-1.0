@@ -994,5 +994,269 @@ class LiveNcaPbpSourceTests(unittest.TestCase):
         )
 
 
+    # Fifty additional programs, each represented by a previously unused
+    # official source host. Opponents may recur, but the PBP source website
+    # and the school represented by that source are new to this matrix.
+    def test_new_source_south_dakota(self):
+        self._check_game_page_provider_agnostic(
+            "https://goyotes.com/sports/football/stats/2026/south-dakota-state/boxscore/9523"
+        )
+
+    def test_new_source_eastern_washington(self):
+        self._check_game_page_provider_agnostic(
+            "https://goeags.com/sports/football/stats/2026/washington/boxscore/6133"
+        )
+
+    def test_new_source_north_dakota_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://stats.gobison.com/custompages/fb/2026/ndsu3.htm"
+        )
+
+    def test_new_source_idaho(self):
+        self._check_game_page_provider_agnostic(
+            "https://govandals.com/sports/football/stats/2026/montana-state/boxscore/10649"
+        )
+
+    def test_new_source_southern_illinois(self):
+        self._check_game_page_provider_agnostic(
+            "https://siusalukis.com/sports/football/stats/2026/south-dakota-st-/boxscore/13421"
+        )
+
+    def test_new_source_youngstown_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://ysusports.com/sports/football/stats/2026/indiana-st-/boxscore/9067"
+        )
+
+    def test_new_source_northern_arizona(self):
+        self._check_game_page_provider_agnostic(
+            "https://nauathletics.com/sports/football/stats/2026/uiw/boxscore/5111"
+        )
+
+    def test_new_source_weber_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://weberstatesports.com/sports/football/stats/2026/utah-tech/boxscore/9894"
+        )
+
+    def test_new_source_uc_davis(self):
+        self._check_game_page_provider_agnostic(
+            "https://ucdavisaggies.com/sports/football/stats/2026/smu/boxscore/28164"
+        )
+
+    def test_new_source_east_texas_am(self):
+        self._check_game_page_provider_agnostic(
+            "https://lionathletics.com/sports/football/stats/2026/sfa/boxscore/10737"
+        )
+
+    def test_new_source_mcneese(self):
+        self._check_game_page_provider_agnostic(
+            "https://mcneesesports.com/sports/football/stats/2026/lsu/boxscore/13058"
+        )
+
+    def test_new_source_texas_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://txst.com/sports/football/stats/2026/utsa/boxscore/9558"
+        )
+
+    def test_new_source_incarnate_word(self):
+        self._check_game_page_provider_agnostic(
+            "https://uiwcardinals.com/sports/football/stats/2026/northern-arizona-university/boxscore/7634"
+        )
+
+    def test_new_source_tarleton_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://tarletonsports.com/sports/football/stats/2026/bowling-green/boxscore/7457"
+        )
+
+    def test_new_source_nicholls(self):
+        self._check_game_page_provider_agnostic(
+            "https://geauxcolonels.com/sports/football/stats/2026/uiw/boxscore/11292"
+        )
+
+    def test_new_source_houston_christian(self):
+        self._check_game_page_provider_agnostic(
+            "https://hcuhuskies.com/sports/football/stats/2026/arkansas-baptist/boxscore/6601"
+        )
+
+    def test_new_source_mercer(self):
+        self._check_game_page_provider_agnostic(
+            "https://mercerbears.com/sports/football/stats/2026/furman/boxscore/18753"
+        )
+
+    def test_new_source_rhode_island(self):
+        self._check_game_page_provider_agnostic(
+            "https://gorhody.com/sports/football/stats/2026/elon/boxscore/11749"
+        )
+
+    def test_new_source_vmi(self):
+        self._check_game_page_provider_agnostic(
+            "https://vmikeydets.com/sports/football/stats/2026/the-citadel/boxscore/11717"
+        )
+
+    def test_new_source_wofford(self):
+        self._check_game_page_provider_agnostic(
+            "https://woffordterriers.com/sports/football/stats/2026/the-citadel/boxscore/12021"
+        )
+
+    def test_new_source_the_citadel(self):
+        self._check_game_page_provider_agnostic(
+            "https://citadelsports.com/sports/football/stats/2026/charlotte/boxscore/12022"
+        )
+
+    def test_new_source_new_hampshire(self):
+        self._check_game_page_provider_agnostic(
+            "https://unhwildcats.com/sports/football/stats/2026/harvard/boxscore/9483"
+        )
+
+    def test_new_source_villanova(self):
+        self._check_game_page_provider_agnostic(
+            "https://villanova.com/sports/football/stats/2026/colgate/boxscore/17565"
+        )
+
+    def test_new_source_albany(self):
+        self._check_game_page_provider_agnostic(
+            "https://ualbanysports.com/sports/football/stats/2026/buffalo/boxscore/9940"
+        )
+
+    def test_new_source_monmouth(self):
+        self._check_game_page_provider_agnostic(
+            "https://monmouthhawks.com/sports/football/stats/2026/merrimack/boxscore/31619"
+        )
+
+    def test_new_source_stony_brook(self):
+        self._check_game_page_provider_agnostic(
+            "https://stonybrookathletics.com/sports/football/stats/2026/bryant/boxscore/12488"
+        )
+
+    def test_new_source_hampton(self):
+        self._check_game_page_provider_agnostic(
+            "https://hamptonpirates.com/sports/football/stats/2026/n-c-a-t/boxscore/9927"
+        )
+
+    def test_new_source_towson(self):
+        self._check_game_page_provider_agnostic(
+            "https://towsontigers.com/sports/football/stats/2026/morgan-state/boxscore/29554"
+        )
+
+    def test_new_source_colgate(self):
+        self._check_game_page_provider_agnostic(
+            "https://colgateathletics.com/sports/football/stats/2026/lafayette/boxscore/14789"
+        )
+
+    def test_new_source_lehigh(self):
+        self._check_game_page_provider_agnostic(
+            "https://lehighsports.com/sports/football/stats/2026/sfa/boxscore/16393"
+        )
+
+    def test_new_source_william_and_mary(self):
+        self._check_game_page_provider_agnostic(
+            "https://tribeathletics.com/sports/football/stats/2026/lehigh/boxscore/27905"
+        )
+
+    def test_new_source_maine(self):
+        self._check_game_page_provider_agnostic(
+            "https://goblackbears.com/sports/football/stats/2026/appalachian-state-university/boxscore/16418"
+        )
+
+    def test_new_source_stonehill(self):
+        self._check_game_page_provider_agnostic(
+            "https://stonehillskyhawks.com/sports/football/stats/2026/bryant/boxscore/10655"
+        )
+
+    def test_new_source_charleston_southern(self):
+        self._check_game_page_provider_agnostic(
+            "https://csusports.com/sports/football/stats/2026/rv-rv-the-citadel/boxscore/15032"
+        )
+
+    def test_new_source_duquesne(self):
+        self._check_game_page_provider_agnostic(
+            "https://goduquesne.com/sports/football/stats/2026/wagner/boxscore/22915"
+        )
+
+    def test_new_source_saint_francis(self):
+        self._check_game_page_provider_agnostic(
+            "https://sfuathletics.com/sports/football/stats/2026/bethany-college/boxscore/13751"
+        )
+
+    def test_new_source_presbyterian(self):
+        self._check_game_page_provider_agnostic(
+            "https://gobluehose.com/sports/football/stats/2026/morehead-state/boxscore/14316"
+        )
+
+    def test_new_source_tennessee_tech(self):
+        self._check_game_page_provider_agnostic(
+            "https://ttusports.com/sports/football/stats/2026/chattanooga/boxscore/5989"
+        )
+
+    def test_new_source_southeast_missouri_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://semoredhawks.com/sports/football/stats/2026/central-arkansas/boxscore/18869"
+        )
+
+    def test_new_source_illinois_state(self):
+        self._check_game_page_provider_agnostic(
+            "https://goredbirds.com/sports/football/stats/2026/northern-iowa/boxscore/23595"
+        )
+
+    def test_new_source_gardner_webb(self):
+        self._check_game_page_provider_agnostic(
+            "https://gwusports.com/sports/football/stats/2026/liberty/boxscore/9101"
+        )
+
+    def test_new_source_robert_morris(self):
+        self._check_game_page_provider_agnostic(
+            "https://rmucolonials.com/sports/football/stats/2026/buffalo/boxscore/15192"
+        )
+
+    def test_new_source_columbia_pdf(self):
+        url = "https://gocolumbialions.com/documents/download/2026/11/21/FB_vs._Cornell_Game_Book__11.20.26_.PDF"
+        try:
+            response = requests.get(
+                url, timeout=35, headers={"User-Agent": self.USER_AGENT}
+            )
+            response.raise_for_status()
+        except requests.RequestException as error:
+            self.skipTest(f"Live PDF source unavailable from this runner: {error}")
+        self.assertTrue(response.content.startswith(b"%PDF"), f"Not a PDF: {url}")
+        records = parse_pdf_bytes(response.content)
+        self.assertTrue(records, f"No records extracted from PDF {url}")
+        self._assert_meaningful_pdf_pbp(records, url)
+
+    def test_new_source_penn(self):
+        self._check_game_page_provider_agnostic(
+            "https://pennathletics.com/sports/football/stats/2026/bucknell/boxscore/30334"
+        )
+
+    def test_new_source_harvard(self):
+        self._check_game_page_provider_agnostic(
+            "https://gocrimson.com/sports/football/stats/2026/holy-cross/boxscore/33141"
+        )
+
+    def test_new_source_brown(self):
+        self._check_game_page_provider_agnostic(
+            "https://brownbears.com/sports/football/stats/2026/columbia/boxscore/12741"
+        )
+
+    def test_new_source_dartmouth(self):
+        self._check_game_page_provider_agnostic(
+            "https://dartmouthsports.com/sports/football/stats/2026/brown/boxscore/31429"
+        )
+
+    def test_new_source_yale(self):
+        self._check_game_page_provider_agnostic(
+            "https://yalebulldogs.com/sports/football/stats/2026/cornell/boxscore/20198"
+        )
+
+    def test_new_source_princeton(self):
+        self._check_game_page_provider_agnostic(
+            "https://goprincetontigers.com/sports/football/stats/2026/dartmouth/boxscore/21602"
+        )
+
+    def test_new_source_cornell(self):
+        self._check_game_page_provider_agnostic(
+            "https://cornellbigred.com/boxscore.aspx?id=63176&path=football"
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
