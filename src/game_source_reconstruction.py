@@ -770,6 +770,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 ]
                 team_label = next((k for k in row_map if _norm(k) in _TEAM_FIELDS), None)
                 number_label = next((k for k in row_map if _norm(k) in _JERSEY_FIELDS), None)
+                source_id_label = next((
+                    k for k in row_map if _norm(k) in _SOURCE_PLAYER_ID_FIELDS
+                ), None)
                 team_value = row_map.get(team_label) if team_label else None
                 team_matches = _team_candidates(team_value, teams)
                 for player_label in player_labels:
@@ -792,6 +795,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                             row_map.get(number_label)
                             if number_label and len(player_labels) == 1 else None
                         ),
+                        "source_player_id": row_map.get(source_id_label) if source_id_label else None,
                         "source_role": source_role,
                         "source_excerpt": source_row_excerpt,
                         "evidence_ref": field_evidence,
@@ -908,7 +912,11 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "source_evidence_fingerprint": "",
             "source_evidence_omitted_count": 0,
             "selected_player_id": None,
-            "jersey_numbers": [], "evidence_refs": [], "confidence": None, "confidence_status": "not_calibrated",
+            "jersey_numbers": [], "source_player_ids": [],
+            "near_name_candidate_player_ids": [], "near_name_candidate_names": [],
+            "source_identifier_candidate_player_ids": [],
+            "source_identifier_candidate_names": [],
+            "evidence_refs": [], "confidence": None, "confidence_status": "not_calibrated",
             "confidence_basis": "no_corresponding_roster_identity",
             "status": "unmatched",
             "identity_review_status": "not_reviewed",
@@ -921,6 +929,28 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             name, participants, mention.get("team_matches"),
             mention.get("jersey_number"),
         )
+        for suggestion in _near_name_candidates(name, participants):
+            pid = suggestion["player_id"]
+            if pid not in item["near_name_candidate_player_ids"]:
+                item["near_name_candidate_player_ids"].append(pid)
+            if suggestion["full_name"] not in item["near_name_candidate_names"]:
+                item["near_name_candidate_names"].append(suggestion["full_name"])
+        source_player_id = mention.get("source_player_id")
+        if source_player_id not in (None, ""):
+            source_player_id = str(source_player_id).strip()
+            if source_player_id not in item["source_player_ids"]:
+                item["source_player_ids"].append(source_player_id)
+            for participant in participants:
+                if source_player_id not in _participant_source_ids(participant):
+                    continue
+                pid = participant.get("player_id", participant.get("id"))
+                if pid is not None and pid not in item["source_identifier_candidate_player_ids"]:
+                    item["source_identifier_candidate_player_ids"].append(pid)
+                pname = participant.get("full_name") or " ".join(filter(
+                    None, (participant.get("first_name"), participant.get("last_name"))
+                ))
+                if pname and pname not in item["source_identifier_candidate_names"]:
+                    item["source_identifier_candidate_names"].append(pname)
         evidence_ref = mention.get("evidence_ref")
         evidence_already_seen = bool(
             evidence_ref and evidence_ref in item["evidence_refs"]
@@ -933,6 +963,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "source_role": mention.get("source_role"),
             "team_source_value": mention.get("team_source_value"),
             "jersey_number": mention.get("jersey_number"),
+            "source_player_id": mention.get("source_player_id"),
             "candidate_team_ids": [
                 team.get("id") for team in mention.get("team_matches") or []
                 if team.get("id") is not None
@@ -946,7 +977,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             evidence_digest = hashlib.sha256(
                 "|".join(str(source_evidence.get(key) or "") for key in (
                     "evidence_ref", "source_excerpt", "source_role",
-                    "team_source_value", "jersey_number",
+                    "team_source_value", "jersey_number", "source_player_id",
                 )).encode("utf-8", errors="replace")
             ).hexdigest()
             item["source_evidence_fingerprint"] = hashlib.sha256(
