@@ -123,7 +123,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Table 1", rendered)
         self.assertIn("discovered_not_extracted", rendered)
         self.assertIn("ROW AND FIELD PROCESSING COVERAGE", rendered)
-        self.assertIn("Rows discovered: 3", rendered)
+        self.assertIn("Rows Discovered: 3", rendered)
         self.assertIn("PDF PAGE EXTRACTION DIAGNOSTICS", rendered)
         self.assertIn("OCR status succeeded", rendered)
 
