@@ -4018,6 +4018,7 @@ def _merge_website_record_sets(
                         item.get("section_type"), item.get("title"),
                         item.get("source_json_script_index"),
                         tuple(item.get("source_json_path") or ()),
+                        repr(item.get("source_locator")), item.get("evidence_ref"),
                     )
                 if field == "source_table_inventory":
                     return (
@@ -4030,7 +4031,7 @@ def _merge_website_record_sets(
                     return (
                         state, item.get("source_json_script_index"),
                         tuple(item.get("source_json_path") or ()),
-                        item.get("title"),
+                        item.get("title"), repr(item.get("source_locator")),
                     )
                 return (
                     item.get("source_page"), item.get("section_type"),
@@ -4934,7 +4935,6 @@ def _prepare_source_document(
                         item.get("source_table_id"), item.get("section_type"),
                         item.get("title"), item.get("source_json_script_index"),
                         tuple(item.get("source_json_path") or ()),
-                        repr(item.get("source_locator")), item.get("evidence_ref"),
                         repr(item.get("source_locator")), item.get("evidence_ref"),
                     )
                 elif field == "source_table_inventory":
