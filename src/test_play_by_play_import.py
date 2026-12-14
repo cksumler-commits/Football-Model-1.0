@@ -2940,6 +2940,24 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn("main_document_load_more", kinds)
         self.assertTrue(all(item["url"] == page.url for item in snapshots))
 
+        frame_snapshots = _capture_interactive_page_documents(
+            page, kind_prefix="embedded_frame", wait_page=page,
+            max_interactions=2,
+        )
+        self.assertTrue(frame_snapshots)
+        self.assertTrue(all(
+            item["kind"].startswith("embedded_frame_")
+            for item in frame_snapshots
+        ))
+        self.assertEqual(
+            sum(item["kind"] == "embedded_frame_tab" for item in frame_snapshots),
+            2,
+        )
+        self.assertFalse(any(
+            item["kind"] == "embedded_frame_disclosure"
+            for item in frame_snapshots
+        ))
+
     def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
         static_html = """
         <table>
