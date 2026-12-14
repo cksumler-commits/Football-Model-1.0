@@ -3905,7 +3905,8 @@ def _website_response_metadata(response, requested_url):
 
 
 def _capture_interactive_page_documents(
-    page, cancel_callback=None, *, kind_prefix="main_document", wait_page=None
+    page, cancel_callback=None, *, kind_prefix="main_document", wait_page=None,
+    max_interactions=20
 ):
     """Capture bounded lazy-load, tab, and disclosure states from a rendered page.
 
@@ -3916,7 +3917,7 @@ def _capture_interactive_page_documents(
     """
     snapshots = []
     seen_html = set()
-    remaining_interactions = 20
+    remaining_interactions = max(0, int(max_interactions))
 
     def capture(kind, label):
         _check_import_cancelled(cancel_callback)
@@ -4266,7 +4267,9 @@ def fetch_website_records(
                 normalized_url.rstrip("/"),
                 main_document_url.rstrip("/"),
             }
-            for frame in getattr(page, "frames", []) or []:
+            for frame_index, frame in enumerate(getattr(page, "frames", []) or []):
+                if frame_index >= 12:
+                    break
                 frame_url = _clean(getattr(frame, "url", ""))
                 if not frame_url or frame_url.rstrip("/") in seen_frame_urls:
                     continue
@@ -4289,6 +4292,7 @@ def fetch_website_records(
                     cancel_callback=cancel_callback,
                     kind_prefix="embedded_frame",
                     wait_page=page,
+                    max_interactions=8,
                 ):
                     interaction_document["url"] = (
                         interaction_document.get("url") or frame_url
