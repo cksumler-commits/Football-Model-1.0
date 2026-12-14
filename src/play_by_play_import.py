@@ -4024,6 +4024,7 @@ def _merge_website_record_sets(
                         state, item.get("source_page"),
                         item.get("source_table_index"), item.get("source_table_id"),
                         item.get("source_table_heading"), item.get("source_table_caption"),
+                        repr(item.get("source_locator")),
                     )
                 if field == "source_embedded_data_inventory":
                     return (
@@ -4933,6 +4934,8 @@ def _prepare_source_document(
                         item.get("source_table_id"), item.get("section_type"),
                         item.get("title"), item.get("source_json_script_index"),
                         tuple(item.get("source_json_path") or ()),
+                        repr(item.get("source_locator")), item.get("evidence_ref"),
+                        repr(item.get("source_locator")), item.get("evidence_ref"),
                     )
                 elif field == "source_table_inventory":
                     key = (
