@@ -3704,6 +3704,31 @@ def _aggregate_website_source_coverage(
             for status in extraction_statuses
         }
         unique_inventory = list(inventory_by_origin.get(origin, {}).values())
+        if not unique_inventory:
+            state_table_coverage.update({
+                "tables_discovered": sum(
+                    count(item, "tables_discovered") for item in state_best.values()
+                ),
+                "tables_structurally_recognized": sum(
+                    count(item, "tables_structurally_recognized")
+                    for item in state_best.values()
+                ),
+                "tables_classified": sum(
+                    count(item, "tables_classified") or count(item, "tables_recognized")
+                    for item in state_best.values()
+                ),
+                "pbp_tables_identified": sum(
+                    count(item, "pbp_tables_recognized") for item in state_best.values()
+                ),
+                "tables_with_extracted_rows": sum(
+                    count(item, "tables_with_extracted_rows")
+                    for item in state_best.values()
+                ),
+                "tables_unclassified": sum(
+                    count(item, "unclassified_table_count")
+                    for item in state_best.values()
+                ),
+            })
         if unique_inventory:
             state_table_coverage = {
                 "tables_discovered": len(unique_inventory),
@@ -3984,7 +4009,14 @@ def _merge_website_record_sets(
                     fingerprints.add(fingerprint)
                     values.append(value)
             if values:
-                target[field] = values[0] if len(values) == 1 else values
+                if field == "source_document_text":
+                    target[field] = "\n\n".join(
+                        value.decode("utf-8", errors="replace")
+                        if isinstance(value, (bytes, bytearray)) else str(value)
+                        for value in values
+                    )
+                else:
+                    target[field] = values[0] if len(values) == 1 else values
 
         list_fields = (
             "source_sections", "source_table_inventory",
