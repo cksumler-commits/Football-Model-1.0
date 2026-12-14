@@ -2299,7 +2299,16 @@ class PbpWorkbenchWidget(QWidget):
                            self.ignore_identity_button, self.correct_identity_button):
                 button.setEnabled(False)
             return
-        self.identity_review_detail.setPlainText(json.dumps(identity, indent=2, ensure_ascii=False, default=str))
+        identity_detail = deepcopy(identity)
+        identity_detail["review_history"] = [
+            entry for entry in self.source_review_history
+            if isinstance(entry, dict)
+            and entry.get("item_type") == "player_identity"
+            and entry.get("item_key") == payload.get("item_key")
+        ]
+        self.identity_review_detail.setPlainText(
+            json.dumps(identity_detail, indent=2, ensure_ascii=False, default=str)
+        )
         candidate_ids = {
             str(value) for value in (
                 identity.get("candidate_player_ids")
@@ -2328,7 +2337,16 @@ class PbpWorkbenchWidget(QWidget):
                            self.ignore_team_button, self.correct_team_button):
                 button.setEnabled(False)
             return
-        self.team_review_detail.setPlainText(json.dumps(attribution, indent=2, ensure_ascii=False, default=str))
+        team_detail = deepcopy(attribution)
+        team_detail["review_history"] = [
+            entry for entry in self.source_review_history
+            if isinstance(entry, dict)
+            and entry.get("item_type") == "team_attribution"
+            and entry.get("item_key") == payload.get("item_key")
+        ]
+        self.team_review_detail.setPlainText(
+            json.dumps(team_detail, indent=2, ensure_ascii=False, default=str)
+        )
         candidate_ids = {str(value) for value in attribution.get("candidate_team_ids") or []}
         preferred = next(iter(candidate_ids), None) if len(candidate_ids) == 1 else None
         index = self.team_choice.findData(preferred)
