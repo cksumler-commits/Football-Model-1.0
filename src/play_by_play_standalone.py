@@ -2238,7 +2238,7 @@ class PbpWorkbenchWidget(QWidget):
                 or identity.get("name_match_candidate_player_ids") or []
             )
         }
-        preferred = next(iter(candidate_ids), None)
+        preferred = next(iter(candidate_ids), None) if len(candidate_ids) == 1 else None
         index = self.identity_player_choice.findData(preferred)
         self.identity_player_choice.setCurrentIndex(index if index >= 0 else 0)
         self.accept_identity_button.setEnabled(bool(candidate_ids))
@@ -2262,7 +2262,7 @@ class PbpWorkbenchWidget(QWidget):
             return
         self.team_review_detail.setPlainText(json.dumps(attribution, indent=2, ensure_ascii=False, default=str))
         candidate_ids = {str(value) for value in attribution.get("candidate_team_ids") or []}
-        preferred = next(iter(candidate_ids), None)
+        preferred = next(iter(candidate_ids), None) if len(candidate_ids) == 1 else None
         index = self.team_choice.findData(preferred)
         self.team_choice.setCurrentIndex(index if index >= 0 else 0)
         self.accept_team_button.setEnabled(bool(candidate_ids))
