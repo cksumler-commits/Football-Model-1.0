@@ -285,6 +285,7 @@ jobs:
               "play_import_record_play_links",
               "play_import_reconciliations",
               "source_documents",
+              "organization_roster_custom_fields",
           }
           with get_connection() as connection:
               with connection.cursor() as cursor:
@@ -326,6 +327,10 @@ jobs:
               "plays": {"event_type", "possession_team_id"},
               "play_participants": {"data_origin"},
               "players": {"needs_identity_review", "identity_review_notes"},
+              "organization_roster_custom_fields": {
+                  "description", "is_required", "default_value", "options",
+                  "section_name", "display_order",
+              },
               "play_import_batches": {"source_document_id"},
               "play_import_source_records": {"source_document_id", "source_locator"},
               "source_documents": {
@@ -789,6 +794,11 @@ jobs:
         env:
           PYTHONPATH: src
         run: python -m unittest test_roster_field_normalization
+
+      - name: Test custom field definition validation
+        env:
+          PYTHONPATH: src
+        run: python -m unittest test_custom_fields_repository
 
       - name: Test player names and roster page intelligence
         env:
