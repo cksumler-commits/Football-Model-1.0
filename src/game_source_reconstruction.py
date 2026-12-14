@@ -739,8 +739,14 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             name, participants, mention.get("team_matches"),
             mention.get("jersey_number"),
         )
+        evidence_ref = mention.get("evidence_ref")
+        evidence_already_seen = bool(
+            evidence_ref and evidence_ref in item["evidence_refs"]
+        )
+        if evidence_ref and not evidence_already_seen:
+            item["evidence_refs"].append(evidence_ref)
         source_evidence = {
-            "evidence_ref": mention.get("evidence_ref"),
+            "evidence_ref": evidence_ref,
             "source_excerpt": str(mention.get("source_excerpt") or name)[:800],
             "source_role": mention.get("source_role"),
             "team_source_value": mention.get("team_source_value"),
@@ -754,11 +760,6 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 if team.get("name")
             ],
         }
-        evidence_already_seen = any(
-            existing.get("evidence_ref") == source_evidence.get("evidence_ref")
-            and existing.get("source_role") == source_evidence.get("source_role")
-            for existing in item["source_evidence"]
-        )
         if not evidence_already_seen:
             evidence_digest = hashlib.sha256(
                 "|".join(str(source_evidence.get(key) or "") for key in (
@@ -824,9 +825,6 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         jersey = mention.get("jersey_number")
         if jersey not in (None, "") and str(jersey) not in item["jersey_numbers"]:
             item["jersey_numbers"].append(str(jersey))
-        evidence_ref = mention.get("evidence_ref")
-        if evidence_ref and evidence_ref not in item["evidence_refs"]:
-            item["evidence_refs"].append(evidence_ref)
         if context_conflict:
             item["context_conflict"] = True
             if evidence_ref and evidence_ref not in item["context_conflict_evidence_refs"]:
