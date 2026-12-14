@@ -234,6 +234,32 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["source_evidence_omitted_count"], 13)
         self.assertTrue(identity["source_evidence_fingerprint"])
 
+    def test_possession_team_is_not_assigned_to_explicit_defensive_actor(self):
+        event = {
+            "source_order": 1,
+            "description": "Pass intercepted by Clayton Coppock",
+            "source_record": {
+                "interceptor": "Clayton Coppock",
+                "possession_team_name": "UAB",
+            },
+        }
+        document = build_game_source_document(
+            [], [event], teams=self.teams, participants=self.participants,
+        )
+        identity = next(
+            item for item in document["player_identities"]
+            if item["source_name"] == "Clayton Coppock"
+        )
+        self.assertEqual(identity["candidate_player_ids"], [202])
+        self.assertEqual(identity["candidate_team_ids"], [])
+        self.assertFalse(identity["context_conflict"])
+        self.assertEqual(identity["status"], "matched_team_unresolved")
+        possession = next(
+            item for item in document["team_attributions"]
+            if item["attribution_type"] == "possession_team"
+        )
+        self.assertEqual(possession["candidate_team_ids"], [11])
+
     def test_drive_context_is_not_used_as_identity_proof(self):
         records = [{
             "source_sections": [{
