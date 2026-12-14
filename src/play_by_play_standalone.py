@@ -411,6 +411,7 @@ class PbpWorkbenchWidget(QWidget):
         self.game_team_labels = []
         self.game_source_document = {}
         self.source_review_history = []
+        self._source_review_sessions = {}
         self._build_shell()
 
     def _build_shell(self):
@@ -891,12 +892,18 @@ class PbpWorkbenchWidget(QWidget):
     def _load_preview(self, kind, value, extracted):
         source_identity = (kind, str(value))
         previous_source_identity = getattr(self, "_last_loaded_source_identity", None)
-        preserved_source_reviews = (
-            deepcopy(
+        if previous_source_identity is not None:
+            previous_history = deepcopy(
                 (self.game_source_document or {}).get("review_history")
                 or self.source_review_history
             )
-            if previous_source_identity == source_identity else []
+            self._source_review_sessions[previous_source_identity] = previous_history
+        preserved_source_reviews = deepcopy(
+            self._source_review_sessions.get(
+                source_identity,
+                self.source_review_history
+                if previous_source_identity == source_identity else [],
+            )
         )
         preserved_corrections = {}
         if getattr(self, "_last_loaded_source_identity", None) == source_identity:
@@ -2137,6 +2144,11 @@ class PbpWorkbenchWidget(QWidget):
         }
         self.source_review_history.append(entry)
         document["review_history"] = self.source_review_history
+        current_source_identity = getattr(self, "_last_loaded_source_identity", None)
+        if current_source_identity is not None:
+            self._source_review_sessions[current_source_identity] = deepcopy(
+                self.source_review_history
+            )
         self._refresh_source_review_coverage()
         return entry
 
