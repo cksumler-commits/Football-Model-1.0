@@ -5780,7 +5780,8 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
 def _load_game_team_context(cur, organization_id: int, game_id: int):
     cur.execute(
         """
-        SELECT t.id, t.name, COALESCE(t.abbreviation, '')
+        SELECT t.id, t.name, COALESCE(t.abbreviation, ''),
+               g.home_team_id, g.away_team_id
         FROM games g
         JOIN teams t
           ON t.organization_id = g.organization_id
@@ -5791,7 +5792,7 @@ def _load_game_team_context(cur, organization_id: int, game_id: int):
         (organization_id, game_id),
     )
     teams = []
-    for team_id, name, abbreviation in cur.fetchall():
+    for team_id, name, abbreviation, home_team_id, away_team_id in cur.fetchall():
         cur.execute(
             """
             SELECT alias
@@ -5808,6 +5809,11 @@ def _load_game_team_context(cur, organization_id: int, game_id: int):
             "name": name,
             "abbreviation": abbreviation,
             "aliases": aliases,
+            "game_role": (
+                "home" if team_id == home_team_id
+                else "away" if team_id == away_team_id
+                else None
+            ),
         })
     return teams
 
