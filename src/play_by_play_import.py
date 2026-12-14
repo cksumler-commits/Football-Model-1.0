@@ -1470,7 +1470,10 @@ def _extract_website_source_sections(soup, cancel_callback=None):
                 ] if section_type == "unknown" else []
             ),
         })
-        if section_type in {"unknown", "play_by_play"} or not values_rows:
+        # Keep unknown tables as first-class source sections. The table inventory
+        # is useful for coverage, but sample rows alone are not enough to review
+        # unfamiliar source content or recover unmapped columns later.
+        if section_type == "play_by_play" or not values_rows:
             continue
         sections.append({
             "section_type": section_type,
@@ -2558,6 +2561,38 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                 best_score = score
                 header_index = row_index
         if header_index is None or best_score < 2:
+            # A detected PDF table is still source evidence even when its
+            # columns are not recognizable. Preserve every cell in a neutral
+            # column layout instead of silently dropping the table.
+            source_table_index = table_index_start + local_index
+            raw_width = max((len(row) for row in normalized), default=0)
+            raw_headers = [f"Column {index + 1}" for index in range(raw_width)]
+            sections.append({
+                "section_type": "unknown",
+                "stat_group": None,
+                "source_page": page_number,
+                "source_table_index": source_table_index,
+                "source_table_heading": heading or None,
+                "source_table_caption": None,
+                "headers": raw_headers,
+                "rows": [
+                    {
+                        "source_row_index": row_index,
+                        "values": [
+                            row[column] if column < len(row) else ""
+                            for column in range(raw_width)
+                        ],
+                    }
+                    for row_index, row in enumerate(normalized, start=1)
+                ],
+                "source_locator": {
+                    "kind": "pdf_table", "page": page_number,
+                    "table_index": source_table_index,
+                    "bbox": list(bbox) if bbox else None,
+                },
+                "extraction_status": "pdf_table_extracted_unclassified",
+                "interpretation_status": "not_interpreted",
+            })
             continue
 
         raw_headers = normalized[header_index]
@@ -2617,7 +2652,9 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                 first_key = _header_key(headers[0]) if headers else ""
                 if first_key in {"", stat_group, "full game", "individual statistics"} or first_key.startswith(stat_group + " "):
                     headers[0] = "Player"
-        if section_type in {"unknown", "play_by_play"}:
+        # Preserve classified-but-unmapped table content as an unknown source
+        # section. PBP tables are represented by chronological event records.
+        if section_type == "play_by_play":
             continue
 
         source_table_index = table_index_start + local_index
