@@ -417,11 +417,11 @@ def validate_game_identity_team_attributions(teams, team_attributions):
         elif selected_ids:
             status = (
                 "confirmed_match"
-                if str(expected_team["id"]) in selected_ids
+                if len(selected_ids) == 1 and str(expected_team["id"]) in selected_ids
                 else "reviewed_conflict"
             )
         elif str(expected_team["id"]) in candidate_ids:
-            status = "candidate_match"
+            status = "candidate_match" if len(candidate_ids) == 1 else "ambiguous_candidate"
         elif candidate_ids:
             status = "conflict"
         else:
@@ -459,6 +459,8 @@ def validate_game_identity_team_attributions(teams, team_attributions):
     role_statuses = [item["status"] for item in roles.values()]
     if "reviewed_conflict" in role_statuses or "conflict" in role_statuses:
         overall = "conflict"
+    elif "ambiguous_candidate" in role_statuses:
+        overall = "ambiguous"
     elif "unresolved" in role_statuses or unresolved:
         overall = "unresolved"
     elif "candidate_match" in role_statuses:
