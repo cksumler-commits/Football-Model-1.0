@@ -702,3 +702,124 @@ def load_custom_field_values(connection, organization_id, record_type, record_id
         field_id: _deserialize_custom_field_value(data_type, value)
         for field_id, value, data_type in rows
     }
+
+
+def merge_custom_field_options(existing_options, proposed_options):
+    """Retain removed options as inactive so saved historical values stay readable."""
+    existing = normalize_custom_field_options(existing_options or [])
+    proposed = normalize_custom_field_options(proposed_options or [])
+    proposed_by_key = {item["value"].casefold(): item for item in proposed}
+    existing_keys = set()
+    merged = []
+
+    for previous in existing:
+        key = previous["value"].casefold()
+        existing_keys.add(key)
+        replacement = proposed_by_key.get(key)
+        if replacement is not None:
+            merged.append(replacement)
+        else:
+            merged.append({
+                **previous,
+                "is_active": False,
+            })
+
+    for option in proposed:
+        if option["value"].casefold() not in existing_keys:
+            merged.append(option)
+    return merged
+
+
+def update_custom_field_definition(
+    connection,
+    organization_id,
+    field_id,
+    display_name,
+    description=None,
+    is_required=False,
+    default_value=None,
+    options=None,
+    section_name="General",
+    display_order=0,
+):
+    """Update editable metadata while keeping field identity, scope, and type stable.
+
+    Field keys, record scopes, and data types are deliberately immutable here.
+    Type changes need a separate conversion workflow once stored values exist.
+    Removed choice options are retained as inactive instead of being deleted.
+    """
+    name = str(display_name or "").strip()
+    if not name:
+        raise ValueError("Custom field display name is required.")
+    if len(name) > 120:
+        raise ValueError("Custom field display name cannot exceed 120 characters.")
+    order = int(display_order)
+    if order < 0:
+        raise ValueError("Display order cannot be negative.")
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT data_type, options
+            FROM organization_roster_custom_fields
+            WHERE organization_id = %s AND id = %s
+            """,
+            (int(organization_id), int(field_id)),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise ValueError("The organization custom field was not found.")
+
+        data_type, existing_options = row
+        if isinstance(existing_options, str):
+            existing_options = json.loads(existing_options)
+        if data_type in {"dropdown", "multi_select"}:
+            merged_options = merge_custom_field_options(
+                existing_options or [],
+                existing_options if options is None else options,
+            )
+        else:
+            if options:
+                raise ValueError("Only dropdown and multi-select fields can define options.")
+            merged_options = []
+
+        normalized_default = (
+            None if default_value is None else str(default_value)
+        )
+        if normalized_default is not None:
+            validate_custom_field_value(
+                {
+                    "display_name": name,
+                    "data_type": data_type,
+                    "is_required": False,
+                    "options": merged_options,
+                },
+                normalized_default,
+            )
+
+        cursor.execute(
+            """
+            UPDATE organization_roster_custom_fields
+            SET display_name = %s,
+                description = %s,
+                is_required = %s,
+                default_value = %s,
+                options = %s::jsonb,
+                section_name = %s,
+                display_order = %s,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE organization_id = %s AND id = %s
+            """,
+            (
+                name,
+                str(description or "").strip() or None,
+                bool(is_required),
+                normalized_default,
+                json.dumps(merged_options, ensure_ascii=False),
+                str(section_name or "General").strip() or "General",
+                order,
+                int(organization_id),
+                int(field_id),
+            ),
+        )
+    return int(field_id)
