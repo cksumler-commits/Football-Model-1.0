@@ -297,6 +297,27 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             2,
         )
 
+    def test_large_source_tables_are_paginated_and_remain_navigable(self):
+        table = self.widget.source_table
+        for index in range(450):
+            self.widget._add_row(
+                table,
+                [index, "event", "Test provider", 0, f"Source row {index}"],
+                {"source_record_index": index},
+            )
+        self.assertEqual(table.rowCount(), 200)
+        self.assertEqual(table._page_selector.count(), 3)
+        table._page_selector.setCurrentIndex(2)
+        self.assertEqual(table.rowCount(), 50)
+        self.assertEqual(table.item(0, 0).text(), "400")
+        self.assertEqual(
+            table.item(0, 0).data(standalone.Qt.ItemDataRole.UserRole),
+            {"source_record_index": 400},
+        )
+        self.widget._clear_table(table)
+        self.assertEqual(table.rowCount(), 0)
+        self.assertEqual(table._page_selector.count(), 1)
+
     def test_standalone_reconstructs_game_document_and_compacts_event_evidence(self):
         self.widget.set_game_context(
             "UAB vs Florida A&M",
