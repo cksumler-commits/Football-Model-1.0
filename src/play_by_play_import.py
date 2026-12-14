@@ -6800,6 +6800,7 @@ def build_reconciliation_plan(
                     "decision_status": "pending",
                 })
 
+    missing_existing.reverse()
     return {
         "proposals": sorted(aligned + timeline, key=lambda item: item["source_index"]),
         "missing_existing": missing_existing,
