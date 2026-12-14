@@ -3426,6 +3426,7 @@ def _update_website_record_diagnostics(
     frame_kind: str | None = None,
     parent_page_url: str | None = None,
     warning: str | None = None,
+    response_metadata: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach consistent retrieval and extraction diagnostics to every staged row."""
     for record in records:
@@ -3446,6 +3447,12 @@ def _update_website_record_diagnostics(
         coverage["provider_kind"] = record.get("source_provider_kind")
         coverage["provider_confidence"] = record.get("source_provider_confidence")
         coverage["source_extraction_mode"] = extraction_mode
+        if response_metadata:
+            record["source_requested_url"] = response_metadata.get("requested_url")
+            record["source_resolved_url"] = response_metadata.get("resolved_url")
+            record["source_http_status"] = response_metadata.get("http_status")
+            record["source_content_type"] = response_metadata.get("content_type")
+            coverage["retrieval"] = dict(response_metadata)
         coverage["frame_kind"] = frame_kind
         coverage["frame_url"] = source_url if frame_kind else None
         coverage["parent_page_url"] = parent_page_url
@@ -3778,6 +3785,7 @@ def fetch_website_records(
     html = None
     response_content = None
     response_content_type = ""
+    response_metadata = None
     try:
         response = requests.get(
             normalized_url,
@@ -3785,6 +3793,7 @@ def fetch_website_records(
             headers={"User-Agent": "FootballModel/1.0 play-by-play importer"},
         )
         response.raise_for_status()
+        response_metadata = _website_response_metadata(response, normalized_url)
         _check_import_cancelled(cancel_callback)
         response_content = getattr(response, "content", None)
         response_content_type = _clean(
@@ -3807,6 +3816,11 @@ def fetch_website_records(
                 record["source_provider_kind"] = provider["provider_kind"]
                 record["source_provider_confidence"] = provider["confidence"]
                 record["source_extraction_mode"] = "website_pdf"
+                record["source_requested_url"] = response_metadata["requested_url"]
+                record["source_resolved_url"] = response_metadata["resolved_url"]
+                record["source_http_status"] = response_metadata["http_status"]
+                record["source_content_type"] = response_metadata["content_type"]
+                record.setdefault("source_coverage", {})["retrieval"] = dict(response_metadata)
             # The document-level archive consumes the original bytes once;
             # do not attach the full PDF payload to every parsed page record.
             pdf_records[0]["source_pdf_bytes"] = bytes(response_content)
@@ -3840,6 +3854,7 @@ def fetch_website_records(
             ) else "static_html_sections" if any(
                 record.get("record_kind") == "source_page_context" for record in static_records
             ) else "static_html_text_fallback",
+            response_metadata=response_metadata,
         )
         _compact_repeated_source_payloads(static_records)
 
