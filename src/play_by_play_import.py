@@ -9489,6 +9489,12 @@ def _source_document_review_item_snapshot(item_type, item):
         "source_value": item.get("source_value"),
         "source_excerpt": item.get("source_excerpt"),
         "evidence_ref": item.get("evidence_ref"),
+        "candidate_team_ids": sorted(
+            str(value) for value in item.get("candidate_team_ids") or []
+        ),
+        "candidate_teams": sorted(
+            str(value) for value in item.get("candidate_teams") or []
+        ),
     }
 
 
