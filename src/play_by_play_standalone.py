@@ -2256,11 +2256,12 @@ class PbpWorkbenchWidget(QWidget):
                 ))
                 if not label and candidate_index < len(candidate_names):
                     label = candidate_names[candidate_index]
+                label = label or str(player_id)
                 if person.get("team_name"):
-                    label = f"{label} · {person['team_name']}" if label else person["team_name"]
+                    label += f" · {person['team_name']}"
                 if person.get("jersey_number_snapshot") not in (None, ""):
-                    label = f"{label} · #{person['jersey_number_snapshot']}"
-                candidate_labels.append(label or str(player_id))
+                    label += f" · #{person['jersey_number_snapshot']}"
+                candidate_labels.append(label)
             roles = ", ".join(identity.get("roles") or []) or "not specified"
             decision = identity.get("identity_review_status") or "not_reviewed"
             key = self._source_review_key("player_identity", identity)
