@@ -828,10 +828,32 @@ jobs:
           PYTHONPATH: src
         run: python -m unittest -v test_football_play_language
 
-      - name: Test play-by-play workbench
+      - name: Test play-by-play workbench with per-test diagnostics
         env:
           PYTHONPATH: src
-        run: python -m unittest -v test_play_by_play_workbench
+        run: |
+          python - <<'PY'
+          import faulthandler
+          import importlib
+          import sys
+          import unittest
+
+          faulthandler.enable()
+          module = importlib.import_module("test_play_by_play_workbench")
+          test_class = module.PlayByPlayWorkbenchTests
+          loader = unittest.defaultTestLoader
+          test_names = loader.getTestCaseNames(test_class)
+
+          for test_name in test_names:
+              print(f"START workbench test: {test_name}", flush=True)
+              faulthandler.dump_traceback_later(120, repeat=True)
+              suite = unittest.TestSuite([test_class(test_name)])
+              result = unittest.TextTestRunner(verbosity=2).run(suite)
+              faulthandler.cancel_dump_traceback_later()
+              if not result.wasSuccessful():
+                  sys.exit(1)
+              print(f"PASS workbench test: {test_name}", flush=True)
+          PY
 
       - name: Test game source reconstruction
         env:
