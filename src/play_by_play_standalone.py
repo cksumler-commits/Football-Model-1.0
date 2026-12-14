@@ -587,7 +587,6 @@ class PbpWorkbenchWidget(QWidget):
             self.page_widgets[9][1],
             "Extract a website or PDF to inspect the reconstructed game document and player/team identity evidence."
         )
-;
         review_layout = self.page_widgets[10][1]
         self.identity_review_table = self._table(
             review_layout,
@@ -1938,6 +1937,14 @@ class PbpWorkbenchWidget(QWidget):
             return {
                 "source_name": item.get("source_name"),
                 "evidence_refs": sorted(str(value) for value in item.get("evidence_refs") or []),
+                "candidate_player_ids": sorted(
+                    str(value) for value in item.get("candidate_player_ids") or []
+                ),
+                "name_match_candidate_player_ids": sorted(
+                    str(value) for value in item.get("name_match_candidate_player_ids") or []
+                ),
+                "roles": sorted(str(value) for value in item.get("roles") or []),
+                "jersey_numbers": sorted(str(value) for value in item.get("jersey_numbers") or []),
             }
         return {
             "attribution_type": item.get("attribution_type"),
@@ -2115,11 +2122,16 @@ class PbpWorkbenchWidget(QWidget):
                 identity.get("candidate_player_ids")
                 or identity.get("name_match_candidate_player_ids") or []
             )
-            candidate_labels = [
-                (participants.get(str(player_id), {}).get("full_name")
-                 or next(iter(identity.get("candidate_names") or []), str(player_id)))
-                for player_id in candidate_ids
-            ]
+            candidate_names = list(identity.get("candidate_names") or [])
+            candidate_labels = []
+            for candidate_index, player_id in enumerate(candidate_ids):
+                person = participants.get(str(player_id), {})
+                label = person.get("full_name") or " ".join(filter(
+                    None, (person.get("first_name"), person.get("last_name"))
+                ))
+                if not label and candidate_index < len(candidate_names):
+                    label = candidate_names[candidate_index]
+                candidate_labels.append(label or str(player_id))
             roles = ", ".join(identity.get("roles") or []) or "not specified"
             decision = identity.get("identity_review_status") or "not_reviewed"
             key = self._source_review_key("player_identity", identity)
