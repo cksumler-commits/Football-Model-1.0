@@ -3672,6 +3672,8 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(diagnostic["ocr_status"], "succeeded")
         self.assertGreater(diagnostic["ocr_added_line_count"], 0)
         self.assertEqual(diagnostic["selectable_text_status"], "present")
+        self.assertEqual(records[0]["source_coverage"]["ocr_pages"], [1])
+        self.assertEqual(records[0]["source_coverage"]["extraction_mode"], "pdf_text_and_ocr")
 
 
     def test_website_fetcher_returns_complete_static_play_table(self):
