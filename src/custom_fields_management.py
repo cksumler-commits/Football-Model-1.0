@@ -278,7 +278,7 @@ class CustomFieldsManagementDialog(QDialog):
         self.toggle_button.setText("Deactivate Field")
         self.update_option_editor_visibility()
 
-    def update_option_editor_visibility(self):
+    def update_option_editor_visibility(self, *_args):
         is_choice = self.type_input.currentData() in {"dropdown", "multi_select"}
         self.options_input.setVisible(is_choice)
         self.options_note.setVisible(is_choice)
