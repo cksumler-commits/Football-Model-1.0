@@ -57,6 +57,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             "selected_team_id": None,
             "team_assignment_status": "candidate",
             "review_status": "not_reviewed",
+            "status": "source_reported_team_candidate",
             "evidence_ref": "record:1/field:possession_team/value:0",
         }
         self.widget.game_source_document = {
@@ -97,10 +98,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._record_source_review_decision("team_attribution", team_key, "accepted", 11)
         self.assertEqual(attribution["selected_team_id"], 11)
         self.assertEqual(attribution["team_assignment_status"], "resolved")
+        self.assertEqual(attribution["status"], "source_reported_team_candidate")
 
         self.widget._record_source_review_decision("team_attribution", team_key, "corrected", 22)
         self.assertEqual(attribution["selected_team_id"], 22)
         self.assertEqual(attribution["selected_team_name"], "Florida A&M")
+        self.assertEqual(attribution["status"], "source_reported_team_candidate")
 
         self.widget._record_source_review_decision("player_identity", player_key, "rejected")
         self.assertIsNone(identity["selected_player_id"])
