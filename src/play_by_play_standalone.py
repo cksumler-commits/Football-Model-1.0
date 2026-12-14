@@ -591,6 +591,14 @@ class PbpWorkbenchWidget(QWidget):
             "Extract a website or PDF to inspect the reconstructed game document and player/team identity evidence."
         )
         review_layout = self.page_widgets[10][1]
+        self.source_review_scope_note = QLabel(
+            "These are source-document review decisions. They preserve the original source "
+            "and are carried into the staged batch's review metadata. They do not write "
+            "canonical plays, player credits, roster changes, or automatic possession/team "
+            "assignments. Those remain separate host reconciliation decisions."
+        )
+        self.source_review_scope_note.setWordWrap(True)
+        review_layout.addWidget(self.source_review_scope_note)
         self.identity_review_table = self._table(
             review_layout,
             ["Source Player", "Automatic Match", "Candidates", "Roles", "Decision", "Evidence"],
@@ -617,6 +625,12 @@ class PbpWorkbenchWidget(QWidget):
             (self.correct_identity_button, "corrected"),
         ):
             button.setEnabled(False)
+            button.setToolTip({
+                "accepted": "Confirm this source-supported player candidate in the source document only.",
+                "rejected": "Reject this source-to-roster match; retain the original mention and evidence.",
+                "ignored": "Ignore this mention for identity resolution without deleting its source evidence.",
+                "corrected": "Assign this source identity to another player on the selected game's roster.",
+            }[action])
             button.clicked.connect(
                 lambda checked=False, decision=action: self._apply_identity_review(decision)
             )
@@ -648,6 +662,12 @@ class PbpWorkbenchWidget(QWidget):
             (self.correct_team_button, "corrected"),
         ):
             button.setEnabled(False)
+            button.setToolTip({
+                "accepted": "Confirm this source-supported team candidate for this attribution only.",
+                "rejected": "Reject this source-to-team match while retaining the source value.",
+                "ignored": "Ignore this attribution for team resolution without deleting its evidence.",
+                "corrected": "Assign this source attribution to another team participating in this game.",
+            }[action])
             button.clicked.connect(
                 lambda checked=False, decision=action: self._apply_team_review(decision)
             )
