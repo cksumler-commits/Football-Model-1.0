@@ -3703,13 +3703,11 @@ def _aggregate_website_source_coverage(
             item["tables_structurally_recognized"] for item in source_documents
         ),
         "tables_classified": sum(item["tables_classified"] for item in source_documents),
-        "pbp_extraction_sources": {
-            method: sum(
-                (item.get("pbp_extraction_sources") or {}).get(method, 0)
-                for item in source_documents
-            )
-            for method in ("html_table", "embedded_json", "visible_text", "other")
-        },
+        # Top-level extraction-method counts reconcile to the deduplicated
+        # event records. Per-interaction-state discovery counts remain available
+        # on each source document above and may legitimately include repeated
+        # representations of the same event.
+        "pbp_extraction_sources": _website_pbp_extraction_source_counts(merged_records),
         "pbp_rows_extracted": sum(
             1 for record in merged_records
             if record.get("record_kind") != "source_page_context"
