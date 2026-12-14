@@ -1426,7 +1426,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 1 for item in team_attributions
                 if item.get("team_assignment_status") == "resolved"
                 and item.get("selected_team_id") is not None
-                and item.get("review_status") in {"accepted", "confirmed"}
+                and item.get("review_status") in {"accepted", "corrected", "confirmed"}
             ),
             "unresolved": sum(
                 1 for item in team_attributions
