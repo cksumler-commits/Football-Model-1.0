@@ -478,3 +478,214 @@ def ensure_import_custom_field_definition(
     if existing[2] not in {applies_to, "both"}:
         raise ValueError("The imported custom field belongs to a different record type.")
     return existing[0]
+
+
+ENTITY_VALUE_TABLES = {
+    "player_identity": ("organization_player_custom_field_values", "player_id"),
+    "staff_identity": ("organization_staff_custom_field_values", "staff_id"),
+    "team": ("organization_team_custom_field_values", "team_id"),
+    "game": ("organization_game_custom_field_values", "game_id"),
+    "play": ("organization_play_custom_field_values", "play_id"),
+}
+
+ROSTER_VALUE_TABLES = {
+    "player": (
+        "roster_membership_custom_field_values",
+        "membership_id",
+        "roster_memberships",
+    ),
+    "staff": (
+        "roster_staff_custom_field_values",
+        "staff_membership_id",
+        "roster_staff_memberships",
+    ),
+}
+
+
+def _deserialize_custom_field_value(data_type, value):
+    """Return a useful Python value while tolerating legacy malformed values."""
+    if value is None:
+        return None
+    try:
+        normalized_type = normalize_custom_field_data_type(data_type)
+        if normalized_type == "integer":
+            return int(value)
+        if normalized_type in {"number", "decimal"}:
+            return Decimal(str(value))
+        if normalized_type == "boolean":
+            normalized = str(value).strip().casefold()
+            if normalized in {"true", "yes", "1"}:
+                return True
+            if normalized in {"false", "no", "0"}:
+                return False
+            return value
+        if normalized_type == "multi_select":
+            decoded = json.loads(value) if isinstance(value, str) else value
+            return decoded if isinstance(decoded, list) else value
+    except (ValueError, TypeError, InvalidOperation, json.JSONDecodeError):
+        return value
+    return value
+
+
+def _field_applies_to_record(field_scope, record_type):
+    if record_type in {"player", "staff"}:
+        return field_scope in {record_type, "both"}
+    return field_scope == record_type
+
+
+def save_custom_field_value(
+    connection,
+    organization_id,
+    record_type,
+    record_id,
+    field_id,
+    value,
+    source_type="manual",
+    source_reference=None,
+):
+    """Validate and save a field value against its correctly scoped record."""
+    record_type = str(record_type or "").strip().casefold()
+    if record_type not in set(ENTITY_VALUE_TABLES) | set(ROSTER_VALUE_TABLES):
+        raise ValueError(f"Unsupported custom-field record type: {record_type!r}")
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                id, display_name, data_type, applies_to, is_required,
+                default_value, options, is_active
+            FROM organization_roster_custom_fields
+            WHERE organization_id = %s AND id = %s
+            """,
+            (int(organization_id), int(field_id)),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise ValueError("The custom field does not belong to this organization.")
+
+        field = {
+            "id": row[0],
+            "display_name": row[1],
+            "data_type": row[2],
+            "applies_to": row[3],
+            "is_required": row[4],
+            "default_value": row[5],
+            "options": row[6] if row[6] is not None else [],
+        }
+        if isinstance(field["options"], str):
+            field["options"] = json.loads(field["options"])
+        if not row[7]:
+            raise ValueError("This custom field is inactive and cannot be edited.")
+        if not _field_applies_to_record(field["applies_to"], record_type):
+            raise ValueError(
+                f"This field applies to {field['applies_to']}, not {record_type} records."
+            )
+
+        stored_value = validate_custom_field_value(field, value)
+
+        if record_type in ROSTER_VALUE_TABLES:
+            value_table, entity_column, parent_table = ROSTER_VALUE_TABLES[record_type]
+            cursor.execute(
+                f"""
+                SELECT roster_id
+                FROM {parent_table}
+                WHERE organization_id = %s AND id = %s
+                """,
+                (int(organization_id), int(record_id)),
+            )
+            parent = cursor.fetchone()
+            if parent is None:
+                raise ValueError(f"The {record_type} roster record was not found.")
+            roster_id = parent[0]
+            if stored_value is None:
+                cursor.execute(
+                    f"""
+                    DELETE FROM {value_table}
+                    WHERE organization_id = %s AND {entity_column} = %s
+                      AND field_id = %s
+                    """,
+                    (int(organization_id), int(record_id), int(field_id)),
+                )
+                return None
+            cursor.execute(
+                f"""
+                INSERT INTO {value_table} (
+                    organization_id, roster_id, {entity_column}, field_id,
+                    field_value, source_type, source_reference
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT ({entity_column}, field_id)
+                DO UPDATE SET
+                    field_value = EXCLUDED.field_value,
+                    source_type = EXCLUDED.source_type,
+                    source_reference = EXCLUDED.source_reference,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (
+                    int(organization_id), roster_id, int(record_id), int(field_id),
+                    stored_value, str(source_type or "manual"), source_reference,
+                ),
+            )
+            return stored_value
+
+        value_table, entity_column = ENTITY_VALUE_TABLES[record_type]
+        if stored_value is None:
+            cursor.execute(
+                f"""
+                DELETE FROM {value_table}
+                WHERE organization_id = %s AND {entity_column} = %s
+                  AND field_id = %s
+                """,
+                (int(organization_id), int(record_id), int(field_id)),
+            )
+            return None
+        cursor.execute(
+            f"""
+            INSERT INTO {value_table} (
+                organization_id, {entity_column}, field_id, field_value,
+                source_type, source_reference
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (organization_id, {entity_column}, field_id)
+            DO UPDATE SET
+                field_value = EXCLUDED.field_value,
+                source_type = EXCLUDED.source_type,
+                source_reference = EXCLUDED.source_reference,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (
+                int(organization_id), int(record_id), int(field_id), stored_value,
+                str(source_type or "manual"), source_reference,
+            ),
+        )
+        return stored_value
+
+
+def load_custom_field_values(connection, organization_id, record_type, record_id):
+    """Load typed custom values, including values for fields later deactivated."""
+    record_type = str(record_type or "").strip().casefold()
+    if record_type in ROSTER_VALUE_TABLES:
+        value_table, entity_column, _parent_table = ROSTER_VALUE_TABLES[record_type]
+    elif record_type in ENTITY_VALUE_TABLES:
+        value_table, entity_column = ENTITY_VALUE_TABLES[record_type]
+    else:
+        raise ValueError(f"Unsupported custom-field record type: {record_type!r}")
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT v.field_id, v.field_value, d.data_type
+            FROM {value_table} v
+            JOIN organization_roster_custom_fields d
+              ON d.id = v.field_id
+             AND d.organization_id = v.organization_id
+            WHERE v.organization_id = %s AND v.{entity_column} = %s
+            """,
+            (int(organization_id), int(record_id)),
+        )
+        rows = cursor.fetchall()
+
+    return {
+        field_id: _deserialize_custom_field_value(data_type, value)
+        for field_id, value, data_type in rows
+    }
