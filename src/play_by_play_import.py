@@ -4116,6 +4116,17 @@ def fetch_website_records(
                 return
             if response.status >= 400:
                 return
+            request = getattr(response, "request", None)
+            request_url = _clean(getattr(request, "url", "") or response_url)
+            redirect_request = request
+            redirect_seen = set()
+            while redirect_request is not None and id(redirect_request) not in redirect_seen:
+                redirect_seen.add(id(redirect_request))
+                previous_request = getattr(redirect_request, "redirected_from", None)
+                if previous_request is None:
+                    break
+                request_url = _clean(getattr(previous_request, "url", "") or request_url)
+                redirect_request = previous_request
             content_type = _clean(response.headers.get("content-type", "")).casefold()
             if "json" not in content_type:
                 return
@@ -4131,6 +4142,8 @@ def fetch_website_records(
             captured_json_bytes += len(body)
             captured_json_documents.append({
                 "url": response_url,
+                "requested_url": request_url,
+                "response_metadata": _website_response_metadata(response, request_url),
                 "http_status": response.status,
                 "content_type": content_type,
                 "body": bytes(body),
@@ -4298,17 +4311,18 @@ def fetch_website_records(
                     record["source_parent_page_url"] = normalized_url
                     record["source_json_content_type"] = json_document["content_type"]
                     record["source_http_status"] = json_document.get("http_status")
-                    record["source_requested_url"] = normalized_url
+                    record["source_requested_url"] = json_document.get(
+                        "requested_url"
+                    ) or json_document["url"]
                     record["source_resolved_url"] = json_document["url"]
-                    record.setdefault("source_coverage", {})["retrieval"] = {
-                        "requested_url": normalized_url,
-                        "resolved_url": json_document["url"],
-                        "redirected": json_document["url"] != normalized_url,
-                        "http_status": json_document.get("http_status"),
-                        "content_type": json_document["content_type"],
-                        "response_headers": {},
-                        "response_kind": "captured_json_endpoint",
-                    }
+                    retrieval_metadata = dict(
+                        json_document.get("response_metadata") or {}
+                    )
+                    retrieval_metadata["parent_page_url"] = normalized_url
+                    retrieval_metadata["response_kind"] = "captured_json_endpoint"
+                    record.setdefault("source_coverage", {})["retrieval"] = (
+                        retrieval_metadata
+                    )
                 rendered_records.extend(json_records)
 
             if rendered_records:
