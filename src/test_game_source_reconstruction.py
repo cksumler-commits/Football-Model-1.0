@@ -239,6 +239,33 @@ class GameSourceReconstructionTests(unittest.TestCase):
         labels = {fact["source_label"] for fact in document["facts"]}
         self.assertEqual(labels, {"opponent"})
 
+    def test_ocr_assisted_source_fields_are_not_given_selectable_text_confidence(self):
+        document = build_game_source_document([{
+            "source_coverage": {
+                "page_extraction_diagnostics": [{
+                    "page_number": 1,
+                    "selectable_text_status": "sparse",
+                    "ocr_status": "succeeded",
+                    "ocr_added_line_count": 3,
+                }],
+            },
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "source_page": 1,
+                "headers": ["Venue"],
+                "rows": [{"values": ["Example Stadium"]}],
+            }],
+        }], [])
+        fact = document["facts"][0]
+        self.assertIsNone(fact["confidence"])
+        self.assertEqual(
+            fact["confidence_basis"],
+            "ocr_assisted_source_text_requires_review",
+        )
+        self.assertEqual(fact["confidence_status"], "not_scored_ocr_assisted")
+        self.assertEqual(fact["extraction_status"], "extracted")
+        self.assertEqual(fact["review_status"], "not_reviewed")
+
     def test_source_field_confidence_extraction_mapping_and_review_are_separate(self):
         document = build_game_source_document([{
             "source_sections": [{
@@ -250,6 +277,8 @@ class GameSourceReconstructionTests(unittest.TestCase):
         fact = document["facts"][0]
         self.assertEqual(fact["status"], "source_reported")
         self.assertEqual(fact["confidence"], 1.0)
+        self.assertEqual(fact["confidence_basis"], "verbatim_source_value")
+        self.assertEqual(fact["confidence_status"], "scored_verbatim_source")
         self.assertEqual(fact["extraction_status"], "extracted")
         self.assertEqual(fact["interpretation_status"], "not_interpreted")
         self.assertEqual(fact["mapping_status"], "not_evaluated")
