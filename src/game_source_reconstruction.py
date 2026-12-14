@@ -376,6 +376,114 @@ def _row_field_coverage_metrics(facts):
     }
 
 
+def validate_game_identity_team_attributions(teams, team_attributions):
+    """Compare source home/away claims with the selected game's team context."""
+    teams = [team for team in (teams or []) if isinstance(team, dict)]
+    attributions = [
+        item for item in (team_attributions or []) if isinstance(item, dict)
+    ]
+    expected = {
+        str(team.get("game_role")): team
+        for team in teams
+        if team.get("game_role") in {"home", "away"} and team.get("id") is not None
+    }
+    roles = {}
+    for role in ("home", "away"):
+        expected_team = expected.get(role)
+        source_items = [
+            item for item in attributions
+            if item.get("attribution_type") == f"{role}_team"
+        ]
+        candidate_ids = sorted({
+            str(team_id)
+            for item in source_items
+            for team_id in item.get("candidate_team_ids") or []
+            if team_id is not None
+        })
+        selected_ids = sorted({
+            str(item.get("selected_team_id"))
+            for item in source_items
+            if item.get("selected_team_id") is not None
+            and item.get("review_status") in {"accepted", "corrected", "confirmed"}
+        })
+        source_values = [
+            item.get("source_value") for item in source_items
+            if item.get("source_value") not in (None, "")
+        ]
+        if expected_team is None:
+            status = "not_available"
+        elif not source_items:
+            status = "not_provided"
+        elif selected_ids:
+            status = (
+                "confirmed_match"
+                if str(expected_team["id"]) in selected_ids
+                else "reviewed_conflict"
+            )
+        elif str(expected_team["id"]) in candidate_ids:
+            status = "candidate_match"
+        elif candidate_ids:
+            status = "conflict"
+        else:
+            status = "unresolved"
+        roles[role] = {
+            "expected_team_id": expected_team.get("id") if expected_team else None,
+            "expected_team_name": expected_team.get("name") if expected_team else None,
+            "source_values": source_values,
+            "candidate_team_ids": candidate_ids,
+            "selected_team_ids": selected_ids,
+            "attribution_count": len(source_items),
+            "status": status,
+        }
+
+    source_candidate_ids = sorted({
+        str(team_id)
+        for item in attributions
+        for team_id in item.get("candidate_team_ids") or []
+        if team_id is not None
+    })
+    expected_team_ids = sorted(
+        str(team.get("id")) for team in teams if team.get("id") is not None
+    )
+    unresolved = [
+        {
+            "attribution_type": item.get("attribution_type"),
+            "source_label": item.get("source_label"),
+            "source_value": item.get("source_value"),
+            "evidence_ref": item.get("evidence_ref"),
+        }
+        for item in attributions
+        if not item.get("candidate_team_ids")
+        and item.get("selected_team_id") is None
+    ]
+    role_statuses = [item["status"] for item in roles.values()]
+    if "reviewed_conflict" in role_statuses or "conflict" in role_statuses:
+        overall = "conflict"
+    elif "unresolved" in role_statuses or unresolved:
+        overall = "unresolved"
+    elif "candidate_match" in role_statuses:
+        overall = "candidate_match"
+    elif "confirmed_match" in role_statuses:
+        overall = "confirmed_match"
+    elif all(status == "not_available" for status in role_statuses):
+        overall = "not_available"
+    else:
+        overall = "not_provided"
+    return {
+        "status": overall,
+        "home_team": roles["home"],
+        "away_team": roles["away"],
+        "expected_team_ids": expected_team_ids,
+        "source_team_candidate_ids": source_candidate_ids,
+        "unresolved_attributions": unresolved,
+        "semantics": (
+            "Home/away source names are candidates until explicitly reviewed. "
+            "Possession, offense, defense, credited, penalty, return, and special-teams "
+            "attributions remain separate dimensions and are not substituted for home/away."
+        ),
+    }
+
+
 def build_game_source_document(records, events, *, teams=None, participants=None, drives=None,
                                source_kind="unknown"):
     """Build a bounded, source-linked reconstruction and identity audit."""
@@ -1327,6 +1435,9 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "assignment. Resolution requires an explicit accepted/confirmed decision."
             ),
         },
+        "game_identity_validation": validate_game_identity_team_attributions(
+            teams, team_attributions
+        ),
         "coverage_statuses_not_assessable": [
             "not_present", "not_discovered",
         ],
