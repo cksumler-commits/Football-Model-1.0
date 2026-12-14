@@ -1817,9 +1817,13 @@ class PbpWorkbenchWidget(QWidget):
         if created_tables:
             self.stats_table = created_tables[0]
         else:
+            empty_stats_page = QWidget()
+            empty_stats_layout = QVBoxLayout(empty_stats_page)
             self.stats_table = QTableWidget(0, 3)
             self.stats_table.setHorizontalHeaderLabels(["Source Section", "Statistic", "Value"])
-            self.stats_tabs.addTab(self.stats_table, "Statistics")
+            self._enable_table_pagination(self.stats_table, empty_stats_layout)
+            empty_stats_layout.addWidget(self.stats_table, 1)
+            self.stats_tabs.addTab(empty_stats_page, "Statistics")
         
 
         # Keep non-statistical structured sections (game metadata, venue,
