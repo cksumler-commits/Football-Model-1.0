@@ -3504,7 +3504,7 @@ def _parse_website_text_fallback(html: str, cancel_callback=None, source_url: st
 def _website_record_origin(record: Mapping[str, Any]) -> str:
     """Identify the exact page/frame before comparing otherwise similar rows."""
     frame_kind = _clean(record.get("source_frame_kind")).casefold()
-    if frame_kind == "embedded_frame":
+    if frame_kind.startswith("embedded_frame"):
         source = _clean(record.get("source_frame_url") or record.get("source_url"))
         return "frame:" + source.rstrip("/")
     source = _clean(
