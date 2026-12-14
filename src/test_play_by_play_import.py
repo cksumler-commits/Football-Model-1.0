@@ -4,6 +4,8 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from bs4 import BeautifulSoup
+
 from play_by_play_core import (
     EVENT_ADMIN,
     EVENT_PENALTY_ONLY,
@@ -58,6 +60,7 @@ from play_by_play_import import (
     _source_section_player_identity,
     _classify_embedded_json_section,
     _extract_pdf_source_sections,
+    _extract_website_source_sections,
     _build_pdf_table_inventory,
     _extract_pdf_text_layout_sections,
     _classify_pdf_page_section,
@@ -5100,6 +5103,73 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(interception[12], "interception")
 
 
+
+
+    def test_website_unknown_tables_preserve_all_rows_as_source_sections(self):
+        html = """
+        <table id="unmapped-game-table">
+          <tr><th>Tempo Marker</th><th>Custom Adjustment</th></tr>
+          <tr><td>Fast</td><td>42</td></tr>
+          <tr><td>Slow</td><td>17</td></tr>
+          <tr><td>Neutral</td><td>9</td></tr>
+        </table>
+        """
+        sections, inventory = _extract_website_source_sections(
+            BeautifulSoup(html, "html.parser")
+        )
+        self.assertEqual(len(inventory), 1)
+        self.assertEqual(inventory[0]["section_type"], "unknown")
+        self.assertEqual(len(sections), 1)
+        section = sections[0]
+        self.assertEqual(section["section_type"], "unknown")
+        self.assertEqual(
+            section["rows"],
+            [
+                {"source_row_index": 1, "values": ["Fast", "42"],
+                 "source_field_values": {"Tempo Marker": "Fast", "Custom Adjustment": "42"}},
+                {"source_row_index": 2, "values": ["Slow", "17"],
+                 "source_field_values": {"Tempo Marker": "Slow", "Custom Adjustment": "17"}},
+                {"source_row_index": 3, "values": ["Neutral", "9"],
+                 "source_field_values": {"Tempo Marker": "Neutral", "Custom Adjustment": "9"}},
+            ],
+        )
+
+    def test_pdf_tables_without_recognized_headers_are_preserved_unclassified(self):
+        class FakeTable:
+            bbox = (10, 20, 300, 120)
+
+            def extract(self):
+                return [
+                    ["Metric Alpha", "Metric Beta"],
+                    ["Unfamiliar value", "42"],
+                    ["Second value", "17"],
+                ]
+
+        class FakePage:
+            def find_tables(self):
+                return SimpleNamespace(tables=[FakeTable()])
+
+            def get_text(self, kind):
+                return []
+
+        sections = _extract_pdf_source_sections(
+            FakePage(), "Game notes", page_number=4, table_index_start=12
+        )
+        self.assertEqual(len(sections), 1)
+        section = sections[0]
+        self.assertEqual(section["section_type"], "unknown")
+        self.assertEqual(section["source_page"], 4)
+        self.assertEqual(section["source_table_index"], 12)
+        self.assertEqual(section["headers"], ["Column 1", "Column 2"])
+        self.assertEqual(
+            [row["values"] for row in section["rows"]],
+            [
+                ["Metric Alpha", "Metric Beta"],
+                ["Unfamiliar value", "42"],
+                ["Second value", "17"],
+            ],
+        )
+        self.assertEqual(section["extraction_status"], "pdf_table_extracted_unclassified")
 
 
 
