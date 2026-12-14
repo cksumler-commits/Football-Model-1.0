@@ -3927,6 +3927,7 @@ def fetch_website_records(
             captured_json_bytes += len(body)
             captured_json_documents.append({
                 "url": response_url,
+                "http_status": response.status,
                 "content_type": content_type,
                 "body": bytes(body),
             })
@@ -3943,7 +3944,7 @@ def fetch_website_records(
             # Playwright's response event API. DOM extraction must still work.
             if callable(getattr(page, "on", None)):
                 page.on("response", capture_json_response)
-            page.goto(
+            navigation_response = page.goto(
                 normalized_url,
                 wait_until="domcontentloaded",
                 timeout=timeout * 1000,
@@ -4025,6 +4026,18 @@ def fetch_website_records(
                     record["source_parent_page_url"] = normalized_url
                     if html is not None:
                         record["source_static_html"] = html
+                document_response_metadata = (
+                    _website_response_metadata(navigation_response, normalized_url)
+                    if document["kind"] == "main_document"
+                    else {
+                        "requested_url": normalized_url,
+                        "resolved_url": document_url,
+                        "redirected": document_url != normalized_url,
+                        "http_status": None,
+                        "content_type": "",
+                        "response_headers": {},
+                    }
+                )
                 _update_website_record_diagnostics(
                     document_records,
                     source_url=document_url,
@@ -4035,6 +4048,7 @@ def fetch_website_records(
                     ) else "rendered_html_text_fallback",
                     frame_kind=document["kind"],
                     parent_page_url=normalized_url,
+                    response_metadata=document_response_metadata,
                 )
                 rendered_records.extend(document_records)
 
@@ -4063,6 +4077,18 @@ def fetch_website_records(
                     record["source_json_response_index"] = json_index
                     record["source_parent_page_url"] = normalized_url
                     record["source_json_content_type"] = json_document["content_type"]
+                    record["source_http_status"] = json_document.get("http_status")
+                    record["source_requested_url"] = normalized_url
+                    record["source_resolved_url"] = json_document["url"]
+                    record.setdefault("source_coverage", {})["retrieval"] = {
+                        "requested_url": normalized_url,
+                        "resolved_url": json_document["url"],
+                        "redirected": json_document["url"] != normalized_url,
+                        "http_status": json_document.get("http_status"),
+                        "content_type": json_document["content_type"],
+                        "response_headers": {},
+                        "response_kind": "captured_json_endpoint",
+                    }
                 rendered_records.extend(json_records)
 
             if rendered_records:
