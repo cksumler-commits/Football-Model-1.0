@@ -5134,6 +5134,60 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ],
         )
 
+    def test_website_and_pdf_tables_share_the_same_reconstruction_contract(self):
+        headers = ["Player", "Att", "Yds"]
+        values = [["Jordan Smith", "12", "84"], ["Alex Brown", "7", "31"]]
+        html = (
+            "<table><tr>" + "".join(f"<th>{value}</th>" for value in headers) + "</tr>"
+            + "".join(
+                "<tr>" + "".join(f"<td>{value}</td>" for value in row) + "</tr>"
+                for row in values
+            )
+            + "</table>"
+        )
+        website_sections, _inventory = _extract_website_source_sections(
+            BeautifulSoup(html, "html.parser")
+        )
+
+        class FakeTable:
+            bbox = (10, 20, 300, 120)
+
+            def extract(self):
+                return [headers, *values]
+
+        class FakePage:
+            def find_tables(self):
+                return SimpleNamespace(tables=[FakeTable()])
+
+            def get_text(self, kind):
+                return []
+
+        pdf_sections = _extract_pdf_source_sections(
+            FakePage(), "Rushing", page_number=1
+        )
+        self.assertEqual(len(website_sections), 1)
+        self.assertEqual(len(pdf_sections), 1)
+        website_section, pdf_section = website_sections[0], pdf_sections[0]
+        self.assertEqual(website_section["section_type"], "player_statistics")
+        self.assertEqual(pdf_section["section_type"], "player_statistics")
+        self.assertEqual(website_section["headers"], pdf_section["headers"])
+        self.assertEqual(
+            [row["values"] for row in website_section["rows"]],
+            [row["values"] for row in pdf_section["rows"]],
+        )
+
+        website_document = build_game_source_document(
+            [{"source_sections": website_sections}], [], source_kind="website"
+        )
+        pdf_document = build_game_source_document(
+            [{"source_sections": pdf_sections}], [], source_kind="pdf"
+        )
+        project = lambda document: [
+            (fact["source_label"], fact["source_value"], fact["destination_hint"])
+            for fact in document["facts"]
+        ]
+        self.assertEqual(project(website_document), project(pdf_document))
+
     def test_pdf_tables_without_recognized_headers_are_preserved_unclassified(self):
         class FakeTable:
             bbox = (10, 20, 300, 120)
