@@ -269,6 +269,48 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Clayton Coppock", labels)
         self.assertIn("source ID suggestion", labels)
 
+    def test_source_identifier_suggestion_can_be_accepted_and_replayed(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{"player_id": 73, "full_name": "Jordan Smith"}],
+            teams=[{"id": 11, "name": "UAB"}],
+        )
+        identity = {
+            "source_name": "Unlisted Source Name",
+            "candidate_player_ids": [],
+            "name_match_candidate_player_ids": [],
+            "near_name_candidate_player_ids": [],
+            "source_identifier_candidate_player_ids": [73],
+            "source_player_ids": ["provider-73"],
+            "roles": ["listed_participant"],
+            "jersey_numbers": [],
+            "evidence_refs": ["record:1/section:1/row:1"],
+            "source_evidence": [{
+                "evidence_ref": "record:1/section:1/row:1",
+                "source_excerpt": "Unlisted Source Name · provider-73",
+            }],
+            "identity_review_status": "not_reviewed",
+            "status": "unmatched",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        key = self.widget._source_review_key("player_identity", identity)
+        self.widget._record_source_review_decision(
+            "player_identity", key, "accepted", 73
+        )
+        self.assertEqual(identity["selected_player_id"], 73)
+        identity["selected_player_id"] = None
+        identity["identity_review_status"] = "not_reviewed"
+        identity["review_status"] = None
+        self.widget._reapply_source_review_history()
+        self.assertEqual(identity["selected_player_id"], 73)
+        self.assertEqual(identity["identity_review_status"], "accepted")
+
     def test_changed_team_candidates_do_not_reapply_stale_review(self):
         self.widget.set_game_context(
             "UAB vs Florida A&M",
