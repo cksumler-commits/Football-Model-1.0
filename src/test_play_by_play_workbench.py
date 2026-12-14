@@ -120,6 +120,95 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             1,
         )
 
+    def test_ambiguous_review_candidates_are_not_preselected(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[
+                {"player_id": 71, "full_name": "Deuce Bailey"},
+                {"player_id": 72, "full_name": "Deuce Bailey"},
+            ],
+            teams=[
+                {"id": 11, "name": "UAB"},
+                {"id": 22, "name": "Florida A&M"},
+            ],
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71, 72],
+            "candidate_names": ["Deuce Bailey", "Deuce Bailey"],
+            "roles": ["ball_carrier"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "identity_review_status": "not_reviewed",
+            "status": "ambiguous",
+        }
+        attribution = {
+            "attribution_type": "credited_team",
+            "source_label": "Team",
+            "source_value": "UAB / Florida A&M",
+            "candidate_team_ids": [11, 22],
+            "candidate_teams": ["UAB", "Florida A&M"],
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+            "evidence_ref": "record:1/field:team/value:0",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        self.widget._populate_identity_team_review()
+        self.widget.identity_review_table.setCurrentCell(0, 0)
+        self.widget.team_review_table.setCurrentCell(0, 0)
+        self.widget._show_identity_review_detail()
+        self.widget._show_team_review_detail()
+        self.assertIsNone(self.widget.identity_player_choice.currentData())
+        self.assertIsNone(self.widget.team_choice.currentData())
+        self.assertTrue(self.widget.accept_identity_button.isEnabled())
+        self.assertTrue(self.widget.accept_team_button.isEnabled())
+
+    def test_changed_identity_evidence_does_not_reapply_stale_review(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{"player_id": 71, "full_name": "Deuce Bailey"}],
+            teams=[{"id": 11, "name": "UAB"}],
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71],
+            "name_match_candidate_player_ids": [71],
+            "roles": ["ball_carrier"],
+            "jersey_numbers": ["7"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "identity_review_status": "not_reviewed",
+            "status": "matched",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        key = self.widget._source_review_key("player_identity", identity)
+        self.widget._record_source_review_decision("player_identity", key, "accepted", 71)
+
+        changed_identity = dict(identity)
+        changed_identity["roles"] = ["tackler"]
+        changed_identity["selected_player_id"] = None
+        changed_identity["identity_review_status"] = "not_reviewed"
+        self.widget.game_source_document = {
+            "player_identities": [changed_identity],
+            "team_attributions": [],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget._reapply_source_review_history()
+        self.assertIsNone(changed_identity.get("selected_player_id"))
+        self.assertEqual(changed_identity["identity_review_status"], "not_reviewed")
+        self.assertEqual(len(self.widget.source_review_history), 1)
+
     def test_source_identity_and_team_decisions_survive_same_source_reextraction(self):
         self.widget.set_game_context(
             "UAB vs Florida A&M",
