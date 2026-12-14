@@ -88,6 +88,47 @@ CREATE TABLE IF NOT EXISTS staff (
     archived_at TIMESTAMPTZ
 );
 
+CREATE TABLE IF NOT EXISTS roster_staff_memberships (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id),
+    roster_id INTEGER NOT NULL REFERENCES team_rosters(id),
+    staff_id BIGINT NOT NULL REFERENCES staff(id),
+    role_title VARCHAR,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    archived_at TIMESTAMPTZ,
+    UNIQUE (organization_id, roster_id, staff_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_roster_staff_memberships_roster
+    ON roster_staff_memberships (organization_id, roster_id, archived_at);
+
+CREATE TABLE IF NOT EXISTS roster_membership_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL,
+    roster_id INTEGER NOT NULL,
+    membership_id INTEGER NOT NULL REFERENCES roster_memberships(id),
+    field_id BIGINT NOT NULL REFERENCES organization_roster_custom_fields(id),
+    field_value TEXT,
+    source_type TEXT,
+    source_reference TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (membership_id, field_id)
+);
+
+CREATE TABLE IF NOT EXISTS roster_staff_custom_field_values (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    organization_id INTEGER NOT NULL,
+    roster_id INTEGER NOT NULL,
+    staff_membership_id BIGINT NOT NULL REFERENCES roster_staff_memberships(id),
+    field_id BIGINT NOT NULL REFERENCES organization_roster_custom_fields(id),
+    field_value TEXT,
+    source_type TEXT,
+    source_reference TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (staff_membership_id, field_id)
+);
+
 -- Composite unique indexes let custom-value rows enforce tenant consistency
 -- in both their entity reference and their field-definition reference.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_custom_fields_org_id
