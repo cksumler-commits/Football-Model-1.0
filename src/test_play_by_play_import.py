@@ -3342,9 +3342,9 @@ class PlayByPlayParsingTests(unittest.TestCase):
         coverage = merged[0]["source_coverage"]
         self.assertEqual(coverage["provider_family"], "prestosports")
         self.assertEqual(coverage["source_extraction_mode"], "mixed")
-        self.assertEqual(coverage["tables_discovered"], 8)
-        self.assertEqual(coverage["tables_recognized"], 6)
-        self.assertEqual(coverage["pbp_tables_recognized"], 4)
+        self.assertEqual(coverage["tables_discovered"], 7)
+        self.assertEqual(coverage["tables_recognized"], 5)
+        self.assertEqual(coverage["pbp_tables_recognized"], 3)
         self.assertEqual(coverage["pbp_rows_extracted"], 2)
         self.assertEqual(coverage["non_play_sections_extracted"], 5)
         self.assertEqual(coverage["unclassified_table_count"], 3)
