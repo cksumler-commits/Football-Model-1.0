@@ -4250,7 +4250,10 @@ def fetch_website_records(
                     ) else "rendered_html_sections" if any(
                         record.get("record_kind") == "source_page_context" for record in document_records
                     ) else "rendered_html_text_fallback",
-                    frame_kind=document["kind"],
+                    frame_kind=(
+                        "main_document" if document["kind"].startswith("main_document")
+                        else document["kind"]
+                    ),
                     parent_page_url=normalized_url,
                     response_metadata=document_response_metadata,
                 )
