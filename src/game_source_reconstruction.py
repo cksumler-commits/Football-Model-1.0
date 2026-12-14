@@ -888,7 +888,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 ), None)
                 source_player_id = next((
                     source.get(field, source.get(_key(field)))
-                    for field in _SOURCE_PLAYER_ID_FIELDS
+                    for field in sorted(_SOURCE_PLAYER_ID_FIELDS)
                     if source.get(field, source.get(_key(field))) not in (None, "")
                 ), None)
                 player_mentions.append({
