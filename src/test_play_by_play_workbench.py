@@ -1436,6 +1436,18 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             standalone.parse_source = original
 
 
+    def test_preview_analysis_failure_does_not_open_modal_dialog_offscreen(self):
+        with mock.patch.object(
+            self.widget, "_load_preview", side_effect=RuntimeError("synthetic preview failure")
+        ), mock.patch.object(standalone, "record_exception", return_value="synthetic traceback"), \
+             mock.patch.object(standalone, "show_exception_dialog") as show_dialog:
+            self.widget._on_extraction_completed(
+                [], "clipboard", "synthetic source", "synthetic source"
+            )
+        self.assertIn("Preview analysis failed", self.widget.status.text())
+        show_dialog.assert_not_called()
+
+
     def test_cancel_requests_worker_interruption_and_cleans_up_thread(self):
         original = standalone.parse_source
         observed = {"cancelled": False}
