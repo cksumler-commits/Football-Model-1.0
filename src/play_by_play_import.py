@@ -3807,9 +3807,13 @@ def _merge_website_record_sets(
         coverage = coverage if isinstance(coverage, Mapping) else {}
         interaction_kind = _clean(coverage.get("interaction_kind"))
         interaction_label = _clean(coverage.get("interaction_label"))
+        if interaction_kind in {"", "main_document", "main_document_lazy_load"}:
+            interaction_key = ("base_dom", "")
+        else:
+            interaction_key = (interaction_kind, interaction_label)
         if description and table_index is not None and row_index is not None:
             key = (
-                "event_locator", origin, interaction_kind, interaction_label,
+                "event_locator", origin, *interaction_key,
                 table_index, row_index,
                 _clean(record.get("quarter")), _clean(record.get("clock")),
                 _clean(record.get("down")), _clean(record.get("distance")),
