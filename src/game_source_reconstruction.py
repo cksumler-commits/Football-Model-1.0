@@ -886,10 +886,16 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     )
                     if source.get(field) not in (None, "")
                 ), None)
+                source_player_id = next((
+                    source.get(field, source.get(_key(field)))
+                    for field in _SOURCE_PLAYER_ID_FIELDS
+                    if source.get(field, source.get(_key(field))) not in (None, "")
+                ), None)
                 player_mentions.append({
                     "name": str(name), "team_source_value": actor_team_value,
                     "team_matches": _team_candidates(actor_team_value, teams),
-                    "jersey_number": None, "source_role": role,
+                    "jersey_number": None, "source_player_id": source_player_id,
+                    "source_role": role,
                     "source_excerpt": str(
                         event.get("description") or source.get("description")
                         or f"{field}: {name}"
