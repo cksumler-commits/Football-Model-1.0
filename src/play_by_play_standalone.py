@@ -1891,6 +1891,8 @@ class PbpWorkbenchWidget(QWidget):
                 seen_unknown.add(identity)
                 unknown_inventory.append((record, item))
         if unknown_inventory:
+            unknown_page = QWidget()
+            unknown_layout = QVBoxLayout(unknown_page)
             unknown_table = QTableWidget(0, 5)
             unknown_table.setHorizontalHeaderLabels([
                 "Source Table", "Rows", "Columns", "Headers", "Sample Rows",
@@ -1902,6 +1904,8 @@ class PbpWorkbenchWidget(QWidget):
                 QHeaderView.ResizeMode.ResizeToContents
             )
             unknown_table.horizontalHeader().setStretchLastSection(True)
+            self._enable_table_pagination(unknown_table, unknown_layout)
+            unknown_layout.addWidget(unknown_table, 1)
             for record, item in unknown_inventory:
                 label = (
                     item.get("source_table_heading")
@@ -1919,7 +1923,7 @@ class PbpWorkbenchWidget(QWidget):
             unknown_table.itemSelectionChanged.connect(
                 lambda t=unknown_table: self._show_structured_detail(t, self.stats_detail)
             )
-            self.stats_tabs.addTab(unknown_table, "Unclassified Source")
+            self.stats_tabs.addTab(unknown_page, "Unclassified Source")
 
         # Embedded JSON arrays with unknown semantics are shown separately
         # from classified statistical sections; their rows remain source evidence,
