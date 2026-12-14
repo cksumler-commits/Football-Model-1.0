@@ -15,6 +15,7 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    _capture_interactive_page_documents,
     _append_batch_review_event,
     _append_reconciliation_review_history,
     _name_matches,
@@ -2703,6 +2704,75 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
         self.assertIn("1st and 10", records[0]["source_document_text"])
         self.assertIn("T.Carter", records[0]["description"])
+
+    def test_interactive_page_capture_expands_tabs_disclosures_and_lazy_content(self):
+        class FakeControl:
+            def __init__(self, page, label):
+                self.page = page
+                self.label = label
+
+            def get_attribute(self, name):
+                return self.label if name == "aria-label" else None
+
+            def inner_text(self, timeout=None):
+                return self.label
+
+            def click(self, timeout=None):
+                self.page.state.append(self.label)
+
+        class FakeLocator:
+            def __init__(self, controls):
+                self.controls = controls
+
+            def count(self):
+                return len(self.controls)
+
+            def nth(self, index):
+                return self.controls[index]
+
+        class FakePage:
+            url = "https://example.test/game"
+
+            def __init__(self):
+                self.state = []
+                self.scrolls = 0
+
+            def evaluate(self, script):
+                self.scrolls += 1
+                self.state.append(f"lazy-{self.scrolls}")
+
+            def wait_for_timeout(self, milliseconds):
+                return None
+
+            def locator(self, selector):
+                if "[role=\"tab\"]" in selector:
+                    return FakeLocator([
+                        FakeControl(self, "Play-by-Play"),
+                        FakeControl(self, "Box Score"),
+                    ])
+                if "details:not([open])" in selector:
+                    return FakeLocator([FakeControl(self, "Drive Chart")])
+                if "aria-expanded" in selector:
+                    return FakeLocator([FakeControl(self, "Scoring Summary")])
+                return FakeLocator([])
+
+            def content(self):
+                return "<html><body>" + "|".join(self.state) + "</body></html>"
+
+        page = FakePage()
+        snapshots = _capture_interactive_page_documents(page)
+        kinds = [item["kind"] for item in snapshots]
+        labels = [item["interaction_label"] for item in snapshots]
+        self.assertGreaterEqual(page.scrolls, 2)
+        self.assertIn("main_document_lazy_load", kinds)
+        self.assertIn("main_document_tab", kinds)
+        self.assertIn("main_document_disclosure", kinds)
+        self.assertIn("main_document_collapsible", kinds)
+        self.assertIn("Play-by-Play", labels)
+        self.assertIn("Box Score", labels)
+        self.assertIn("Drive Chart", labels)
+        self.assertIn("Scoring Summary", labels)
+        self.assertTrue(all(item["url"] == page.url for item in snapshots))
 
     def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
         static_html = """
