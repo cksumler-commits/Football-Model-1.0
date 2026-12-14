@@ -2865,6 +2865,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(applied, 1)
         self.assertIsNone(changed["player_identities"][0]["selected_player_id"])
+
+        changed_team = json.loads(json.dumps(rebuilt))
+        changed_team["team_attributions"][0]["candidate_team_ids"] = [11, 22]
+        changed_team["team_attributions"][0]["candidate_teams"] = ["UAB", "Florida A&M"]
+        changed_team["team_attributions"][0]["selected_team_id"] = None
+        changed_team["team_attributions"][0]["selected_team_name"] = None
+        changed_team["team_attributions"][0]["team_assignment_status"] = "candidate"
+        changed_team["team_attributions"][0]["review_status"] = "not_reviewed"
+        applied = _apply_source_document_review_history(
+            changed_team, supplied,
+            participants=[{"player_id": 71}],
+            teams=[{"id": 11}, {"id": 22}],
+        )
+        self.assertEqual(applied, 1)
+        self.assertIsNone(changed_team["team_attributions"][0]["selected_team_id"])
+        self.assertEqual(
+            changed_team["team_attributions"][0]["review_status"],
+            "not_reviewed",
+        )
         self.assertEqual(changed["team_attributions"][0]["selected_team_id"], 11)
         self.assertEqual(len(changed["review_history"]), 2)
 
