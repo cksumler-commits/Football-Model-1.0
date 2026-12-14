@@ -2874,6 +2874,96 @@ def _extract_pdf_team_statistics_layout(page, page_number, table_index_start=0, 
     }
 
 
+
+def _extract_pdf_page_text(page, fitz, page_number):
+    """Extract selectable text and OCR image-backed pages with sparse text.
+
+    OCR is attempted on image-only pages and on image-backed pages whose text
+    layer is unusually sparse. When both layers exist, only OCR lines not
+    already represented in selectable text are appended as supplemental
+    evidence; original selectable text is never replaced.
+    """
+    diagnostic = {
+        "page_number": page_number,
+        "selectable_text_status": "unavailable",
+        "selectable_character_count": 0,
+        "selectable_word_count": 0,
+        "image_count": 0,
+        "ocr_attempted": False,
+        "ocr_status": "not_needed",
+        "ocr_character_count": 0,
+        "ocr_added_line_count": 0,
+        "error": None,
+    }
+    try:
+        text = page.get_text("text") or ""
+        diagnostic["selectable_text_status"] = "present" if _clean(text) else "empty"
+    except Exception as error:
+        text = ""
+        diagnostic["selectable_text_status"] = "failed"
+        diagnostic["error"] = f"selectable_text:{type(error).__name__}: {error}"
+    diagnostic["selectable_character_count"] = len(_clean(text))
+    diagnostic["selectable_word_count"] = len(_clean(text).split())
+    try:
+        diagnostic["image_count"] = len(page.get_images(full=True) or [])
+    except Exception:
+        diagnostic["image_count"] = 0
+
+    needs_ocr = (
+        not _clean(text)
+        or (
+            diagnostic["image_count"] > 0
+            and diagnostic["selectable_word_count"] < 35
+        )
+    )
+    mode = "pdf_text"
+    if not needs_ocr:
+        return text, mode, diagnostic
+
+    diagnostic["ocr_attempted"] = True
+    try:
+        import io
+        import pytesseract
+        from PIL import Image
+    except ImportError as error:
+        diagnostic["ocr_status"] = "dependency_missing"
+        diagnostic["error"] = f"{type(error).__name__}: {error}"
+        return text, mode, diagnostic
+
+    try:
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+        image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+        ocr_text = pytesseract.image_to_string(image) or ""
+        diagnostic["ocr_character_count"] = len(_clean(ocr_text))
+        if not _clean(ocr_text):
+            diagnostic["ocr_status"] = "completed_no_text"
+            return text, mode, diagnostic
+        diagnostic["ocr_status"] = "succeeded"
+        if not _clean(text):
+            mode = "pdf_ocr"
+            return ocr_text, mode, diagnostic
+
+        existing_lines = {
+            re.sub(r"\\s+", " ", line).strip().casefold()
+            for line in text.splitlines() if _clean(line)
+        }
+        supplemental_lines = []
+        for line in ocr_text.splitlines():
+            normalized = re.sub(r"\\s+", " ", line).strip().casefold()
+            if normalized and normalized not in existing_lines:
+                supplemental_lines.append(line)
+                existing_lines.add(normalized)
+        diagnostic["ocr_added_line_count"] = len(supplemental_lines)
+        if supplemental_lines:
+            mode = "pdf_text_ocr_supplement"
+            text = text.rstrip() + "\\n" + "\\n".join(supplemental_lines)
+        return text, mode, diagnostic
+    except Exception as error:
+        diagnostic["ocr_status"] = "failed"
+        diagnostic["error"] = f"{type(error).__name__}: {error}"
+        return text, mode, diagnostic
+
+
 def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
@@ -2897,30 +2987,16 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
+    page_extraction_diagnostics: list[dict[str, Any]] = []
     pdf_source_sections: list[dict[str, Any]] = []
     pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
-            try:
-                page_text = page.get_text("text") or ""
-            except Exception:
-                # A failed text layer can still have a renderable page for OCR.
-                page_text = ""
-            page_extraction_mode = "pdf_text"
-            if not _clean(page_text):
-                try:
-                    import pytesseract
-                    from PIL import Image
-                    import io
-
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
-                    page_text = pytesseract.image_to_string(image) or ""
-                    if _clean(page_text):
-                        page_extraction_mode = "pdf_ocr"
-                except Exception:
-                    page_text = ""
+            page_text, page_extraction_mode, page_diagnostic = _extract_pdf_page_text(
+                page, fitz, page_number
+            )
+            page_extraction_diagnostics.append(page_diagnostic)
 
             if not _clean(page_text):
                 unreadable_pages.append(page_number)
@@ -3001,6 +3077,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 record.setdefault("source_section_type", page_section_type)
                 record.setdefault("source_stat_group", page_stat_group)
                 record["source_extraction_mode"] = page_extraction_mode
+                record["source_page_extraction_diagnostic"] = dict(page_diagnostic)
                 record["source_page_text"] = page_text
                 record["source_document_text"] = page_text
                 record["source_text"] = record.get("source_text") or record.get("description", "")
@@ -3067,6 +3144,9 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "pages_without_play_rows": pages_without_records,
         "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
+        "page_extraction_diagnostics": page_extraction_diagnostics,
+        "ocr_attempted_pages": [item["page_number"] for item in page_extraction_diagnostics if item["ocr_attempted"]],
+        "ocr_failed_pages": [item["page_number"] for item in page_extraction_diagnostics if item["ocr_status"] in {"failed", "dependency_missing"}],
         "partial_extraction": partial_extraction,
         "extraction_warnings": extraction_warnings,
         "coverage_complete": len(page_texts) == document_page_count,
@@ -3120,25 +3200,10 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
-            try:
-                page_text = page.get_text("text") or ""
-            except Exception:
-                # A failed text layer can still have a renderable page for OCR.
-                page_text = ""
-            page_extraction_mode = "pdf_text"
-            if not _clean(page_text):
-                try:
-                    import pytesseract
-                    from PIL import Image
-                    import io
-
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
-                    page_text = pytesseract.image_to_string(image) or ""
-                    if _clean(page_text):
-                        page_extraction_mode = "pdf_ocr"
-                except Exception:
-                    page_text = ""
+            page_text, page_extraction_mode, page_diagnostic = _extract_pdf_page_text(
+                page, fitz, page_number
+            )
+            page_extraction_diagnostics.append(page_diagnostic)
 
             if not _clean(page_text):
                 unreadable_pages.append(page_number)
