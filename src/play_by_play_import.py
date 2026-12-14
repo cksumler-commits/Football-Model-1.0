@@ -4366,6 +4366,29 @@ def fetch_website_records(
         ) from error
 
 
+def _quarter_order_value(value):
+    text = _clean(value).upper().replace("QUARTER", "").replace("Q", "").strip()
+    if not text:
+        return None
+    if text == "OT":
+        return 5
+    match = re.match(r"^(\\d+)", text)
+    if not match:
+        return None
+    number = int(match.group(1))
+    return 4 + number if "OT" in text else number
+
+
+def _clock_seconds_remaining(value):
+    match = re.match(r"^\\s*(\\d{1,2}):(\\d{2})(?:\\.\\d+)?", _clean(value))
+    if not match:
+        return None
+    minutes, seconds = int(match.group(1)), int(match.group(2))
+    if seconds > 59:
+        return None
+    return minutes * 60 + seconds
+
+
 def _is_combined_event(description: str) -> bool:
     """Flag likely concatenated play rows without trying to split them blindly."""
     down_markers = len(re.findall(
@@ -6770,6 +6793,51 @@ def build_reconciliation_plan(
             })
         elif normalized_description:
             seen_content[content_key] = source_index
+
+    # Football clocks count down within a quarter. Validate chronology
+    # independently of source sequence numbers so providers with missing or
+    # non-numeric sequences still expose obvious ordering conflicts.
+    previous_quarter_order = None
+    previous_clock_seconds = None
+    previous_clock_index = None
+    for source_index, event in candidates:
+        quarter_order = _quarter_order_value(event.quarter)
+        clock_seconds = _clock_seconds_remaining(event.clock)
+        if quarter_order is None:
+            continue
+        if (
+            previous_quarter_order is not None
+            and quarter_order < previous_quarter_order
+        ):
+            sequence_anomalies.append({
+                "anomaly_type": "source_quarter_out_of_order",
+                "source_index": source_index,
+                "related_source_index": previous_clock_index,
+                "quarter": event.quarter,
+                "previous_quarter_order": previous_quarter_order,
+                "status": "review_required",
+            })
+        if quarter_order != previous_quarter_order:
+            previous_clock_seconds = None
+            previous_clock_index = None
+        elif (
+            clock_seconds is not None
+            and previous_clock_seconds is not None
+            and clock_seconds > previous_clock_seconds + 1
+        ):
+            sequence_anomalies.append({
+                "anomaly_type": "source_clock_out_of_order",
+                "source_index": source_index,
+                "related_source_index": previous_clock_index,
+                "quarter": event.quarter,
+                "clock": event.clock,
+                "previous_clock_seconds_remaining": previous_clock_seconds,
+                "status": "review_required",
+            })
+        previous_quarter_order = quarter_order
+        if clock_seconds is not None:
+            previous_clock_seconds = clock_seconds
+            previous_clock_index = source_index
 
     # Non-play timeline records remain preserved but never become play-log rows.
     timeline = []
