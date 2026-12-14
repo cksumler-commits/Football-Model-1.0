@@ -104,6 +104,10 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(attribution["selected_team_id"], 22)
         self.assertEqual(attribution["selected_team_name"], "Florida A&M")
         self.assertEqual(attribution["status"], "source_reported_team_candidate")
+        self.assertEqual(
+            self.widget.game_source_document["coverage"]["team_attribution_coverage_statuses"]["resolved"],
+            1,
+        )
 
         self.widget._record_source_review_decision("player_identity", player_key, "rejected")
         self.assertIsNone(identity["selected_player_id"])
