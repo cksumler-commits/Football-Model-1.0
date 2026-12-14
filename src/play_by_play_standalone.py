@@ -519,8 +519,87 @@ class PbpWorkbenchWidget(QWidget):
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setStretchLastSection(True)
+        self._enable_table_pagination(table, layout)
         layout.addWidget(table, 1)
         return table
+
+    def _enable_table_pagination(self, table, layout, page_size=200):
+        table._paged_rows = []
+        table._page_size = max(25, int(page_size))
+        pager = QHBoxLayout()
+        label = QLabel("0 rows")
+        selector = QComboBox()
+        selector.setMinimumWidth(150)
+        pager.addWidget(label)
+        pager.addStretch(1)
+        pager.addWidget(QLabel("Page"))
+        pager.addWidget(selector)
+        layout.addLayout(pager)
+        table._page_label = label
+        table._page_selector = selector
+        selector.currentIndexChanged.connect(
+            lambda index, target=table: self._render_table_page(target, index)
+        )
+        self._update_table_pager(table)
+
+    def _update_table_pager(self, table):
+        rows = getattr(table, "_paged_rows", None)
+        if rows is None:
+            return
+        page_size = table._page_size
+        page_count = max(1, (len(rows) + page_size - 1) // page_size)
+        selector = table._page_selector
+        current = max(0, min(selector.currentIndex(), page_count - 1))
+        selector.blockSignals(True)
+        selector.clear()
+        for index in range(page_count):
+            selector.addItem(f"{index + 1} of {page_count}", index)
+        selector.setCurrentIndex(current)
+        selector.blockSignals(False)
+        self._update_table_page_label(table)
+
+    def _update_table_page_label(self, table):
+        rows = table._paged_rows
+        total = len(rows)
+        page_size = table._page_size
+        page_index = max(0, table._page_selector.currentIndex())
+        start = min(total, page_index * page_size)
+        end = min(total, start + page_size)
+        table._page_label.setText(
+            f"Showing {start + 1 if total else 0}–{end} of {total} rows "
+            f"(up to {page_size} per page)"
+        )
+
+    def _insert_table_row(self, table, values, payload):
+        row = table.rowCount()
+        table.insertRow(row)
+        for column, value in enumerate(values):
+            item = QTableWidgetItem("" if value is None else str(value))
+            if column == 0:
+                item.setData(Qt.ItemDataRole.UserRole, payload)
+            table.setItem(row, column, item)
+        table.item(row, 0).setData(Qt.ItemDataRole.UserRole, payload)
+
+    def _render_table_page(self, table, page_index):
+        rows = getattr(table, "_paged_rows", None)
+        if rows is None:
+            return
+        page_size = table._page_size
+        page_count = max(1, (len(rows) + page_size - 1) // page_size)
+        page_index = max(0, min(int(page_index), page_count - 1))
+        table.setRowCount(0)
+        start = page_index * page_size
+        for values, payload in rows[start:start + page_size]:
+            self._insert_table_row(table, values, payload)
+        self._update_table_page_label(table)
+
+    def _clear_table(self, table):
+        if hasattr(table, "_paged_rows"):
+            table._paged_rows.clear()
+            table.setRowCount(0)
+            self._update_table_pager(table)
+        else:
+            table.setRowCount(0)
 
     def _text(self, layout, placeholder=""):
         view = QTextEdit()
@@ -1119,15 +1198,18 @@ class PbpWorkbenchWidget(QWidget):
             payload["source_document_content"] = self._source_document_content
             self.import_requested.emit(payload)
     def _add_row(self, table, values, payload):
-        row = table.rowCount()
-        table.insertRow(row)
-        for column, value in enumerate(values):
-            text = "" if value is None else str(value)
-            item = QTableWidgetItem(text)
-            if column == 0:
-                item.setData(Qt.ItemDataRole.UserRole, payload)
-            table.setItem(row, column, item)
-        table.item(row, 0).setData(Qt.ItemDataRole.UserRole, payload)
+        if hasattr(table, "_paged_rows"):
+            rows = table._paged_rows
+            rows.append((list(values), payload))
+            page_size = table._page_size
+            if table._page_selector.currentIndex() == 0 and len(rows) <= page_size:
+                self._insert_table_row(table, values, payload)
+            if len(rows) == 1 or (len(rows) - 1) % page_size == 0:
+                self._update_table_pager(table)
+            else:
+                self._update_table_page_label(table)
+            return
+        self._insert_table_row(table, values, payload)
 
     def _show_row_detail(self, table):
         row = table.currentRow()
