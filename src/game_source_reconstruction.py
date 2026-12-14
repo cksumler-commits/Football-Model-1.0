@@ -700,9 +700,16 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             if value in (None, ""):
                 continue
             for name in value if isinstance(value, (list, tuple)) else [value]:
+                actor_team_value = next((
+                    source.get(field) for field in (
+                        "player_team_name", "actor_team_name", "participant_team_name",
+                        "player_team", "actor_team", "participant_team",
+                    )
+                    if source.get(field) not in (None, "")
+                ), None)
                 player_mentions.append({
-                    "name": str(name), "team_source_value": source.get("team_name") or source.get("possession_team_name"),
-                    "team_matches": _team_candidates(source.get("team_name") or source.get("possession_team_name"), teams),
+                    "name": str(name), "team_source_value": actor_team_value,
+                    "team_matches": _team_candidates(actor_team_value, teams),
                     "jersey_number": None, "source_role": role,
                     "source_excerpt": str(
                         event.get("description") or source.get("description")
