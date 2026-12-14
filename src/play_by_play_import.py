@@ -4955,9 +4955,14 @@ def _prepare_source_document(
                     int(item.get("extracted_row_count") or item.get("row_count") or 0),
                     len(item.get("headers") or []),
                 )
+                candidate = dict(item)
+                if state_kind:
+                    candidate.setdefault("source_interaction_kind", state_kind)
+                if state_label:
+                    candidate.setdefault("source_interaction_label", state_label)
                 previous = collected.get(key)
                 if previous is None or completeness > previous[0]:
-                    collected[key] = (completeness, dict(item))
+                    collected[key] = (completeness, candidate)
         return [item for _score, item in collected.values()]
 
     page_section_index = (
