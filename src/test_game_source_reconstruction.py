@@ -867,6 +867,33 @@ class GameSourceReconstructionTests(unittest.TestCase):
         identity = document["player_identities"][0]
         self.assertEqual(identity["status"], "unmatched")
         self.assertIsNone(identity["selected_player_id"])
+        self.assertEqual(identity["near_name_candidate_player_ids"], [101])
+        self.assertEqual(identity["near_name_candidate_names"], ["Deuce Bailey"])
+        self.assertEqual(identity["candidate_player_ids"], [])
+
+    def test_source_player_identifiers_are_review_candidates_not_auto_matches(self):
+        participants = [
+            {
+                **self.participants[0],
+                "source_ids": {"sidearm": "athlete-101"},
+            },
+        ]
+        records = [{
+            "source_sections": [{
+                "section_type": "participation",
+                "headers": ["Player", "Provider Player ID"],
+                "rows": [{"values": ["Unlisted Source Name", "athlete-101"]}],
+            }],
+        }]
+        document = build_game_source_document(
+            records, [], teams=self.teams, participants=participants
+        )
+        identity = document["player_identities"][0]
+        self.assertEqual(identity["source_player_ids"], ["athlete-101"])
+        self.assertEqual(identity["source_identifier_candidate_player_ids"], [101])
+        self.assertEqual(identity["candidate_player_ids"], [])
+        self.assertEqual(identity["status"], "unmatched")
+        self.assertIsNone(identity["selected_player_id"])
 
     def test_source_home_and_away_claims_are_validated_against_game_teams(self):
         teams = [
