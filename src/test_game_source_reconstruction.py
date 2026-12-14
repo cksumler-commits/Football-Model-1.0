@@ -214,6 +214,26 @@ class GameSourceReconstructionTests(unittest.TestCase):
         self.assertEqual(identity["source_name"], "Deuce Bailey")
         self.assertIn("receiver", identity["roles"])
 
+    def test_player_identity_evidence_excerpts_are_bounded_but_all_mentions_are_fingerprinted(self):
+        events = [
+            {
+                "source_order": index,
+                "description": f"Deuce Bailey rushes for {index} yards",
+            }
+            for index in range(1, 26)
+        ]
+        document = build_game_source_document(
+            [], events, teams=self.teams, participants=self.participants,
+        )
+        identity = next(
+            item for item in document["player_identities"]
+            if item["source_name"] == "Deuce Bailey"
+        )
+        self.assertEqual(len(identity["evidence_refs"]), 25)
+        self.assertEqual(len(identity["source_evidence"]), 20)
+        self.assertEqual(identity["source_evidence_omitted_count"], 5)
+        self.assertTrue(identity["source_evidence_fingerprint"])
+
     def test_drive_context_is_not_used_as_identity_proof(self):
         records = [{
             "source_sections": [{
