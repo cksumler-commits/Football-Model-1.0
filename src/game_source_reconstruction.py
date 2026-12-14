@@ -795,7 +795,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                             row_map.get(number_label)
                             if number_label and len(player_labels) == 1 else None
                         ),
-                        "source_player_id": row_map.get(source_id_label) if source_id_label else None,
+                        "source_player_id": (
+                            row_map.get(source_id_label)
+                            if source_id_label and len(player_labels) == 1 else None
+                        ),
                         "source_role": source_role,
                         "source_excerpt": source_row_excerpt,
                         "evidence_ref": field_evidence,
