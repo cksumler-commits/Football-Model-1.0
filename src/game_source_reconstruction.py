@@ -688,7 +688,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "name": str(participant_name), "team_source_value": None,
                     "team_matches": [], "jersey_number": None,
                     "source_role": role,
-                    "source_excerpt": description[:1200],
+                    "source_excerpt": description[:800],
                     "evidence_ref": f"event:{event.get('source_order')}/known-player:{match.start()}-{match.end()}",
                 })
 
@@ -741,7 +741,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
         )
         source_evidence = {
             "evidence_ref": mention.get("evidence_ref"),
-            "source_excerpt": str(mention.get("source_excerpt") or name)[:1200],
+            "source_excerpt": str(mention.get("source_excerpt") or name)[:800],
             "source_role": mention.get("source_role"),
             "team_source_value": mention.get("team_source_value"),
             "jersey_number": mention.get("jersey_number"),
