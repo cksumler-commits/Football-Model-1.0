@@ -1054,10 +1054,6 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "attribution_type": attribution_type,
                     "source_label": str(raw_label),
                     "source_value": value,
-                    "candidate_team_ids": [
-                        team.get("id") for team in candidates if team.get("id") is not None
-                    ],
-                    "candidate_teams": [team.get("name") for team in candidates if team.get("name")],
                     "status": "source_reported" if not candidates else "source_reported_team_candidate",
                     "team_assignment_status": "candidate" if candidates else "unresolved",
                     "candidate_team_ids": [
