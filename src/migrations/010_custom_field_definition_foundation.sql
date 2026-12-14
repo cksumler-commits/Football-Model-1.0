@@ -49,15 +49,8 @@ SET data_type = CASE
 END
 WHERE data_type IS NULL
    OR LOWER(REPLACE(BTRIM(data_type), '-', '_')) NOT IN (
-       'text', 'string', 'str', 'varchar', 'char',
-       'long_text', 'memo', 'textarea',
-       'number', 'integer', 'int', 'whole_number',
-       'decimal', 'numeric', 'float', 'double', 'real',
-       'boolean', 'bool', 'yes_no', 'yes/no', 'checkbox',
-       'dropdown', 'choice', 'select', 'single_select',
-       'multi_select', 'multiselect', 'multi', 'multiple',
-       'multiple_values', 'tags', 'date', 'calendar',
-       'url', 'link', 'uri'
+       'text', 'long_text', 'number', 'integer', 'decimal',
+       'boolean', 'dropdown', 'multi_select', 'date', 'url'
    );
 
 ALTER TABLE organization_roster_custom_fields
