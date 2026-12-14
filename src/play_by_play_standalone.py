@@ -2067,7 +2067,23 @@ class PbpWorkbenchWidget(QWidget):
                 continue
             after = entry.get("after_payload")
             if isinstance(after, dict):
-                item.update(deepcopy(after))
+                allowed_fields = (
+                    {
+                        "selected_player_id", "resolved_player_name",
+                        "identity_resolution_status", "identity_review_status",
+                        "review_status",
+                    }
+                    if key[0] == "player_identity"
+                    else {
+                        "selected_team_id", "selected_team_name",
+                        "team_assignment_status", "review_status",
+                    }
+                )
+                item.update({
+                    field: deepcopy(value)
+                    for field, value in after.items()
+                    if field in allowed_fields
+                })
         document["review_history"] = self.source_review_history
         self._refresh_source_review_coverage()
 
