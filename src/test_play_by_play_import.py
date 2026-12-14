@@ -2397,7 +2397,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(inventory["unknown"]["classification_status"], "unclassified")
         self.assertEqual(
             inventory["unknown"]["extraction_status"],
-            "not_structured_extracted",
+            "unclassified_rows_extracted",
         )
         self.assertEqual(report["pbp_extraction_sources"]["html_table"], 1)
 
