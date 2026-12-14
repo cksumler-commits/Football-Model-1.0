@@ -3881,8 +3881,10 @@ class FootballApp(QMainWindow):
 
 
     def build_settings_page(self):
-        page = QWidget()
-        layout = QVBoxLayout(page)
+        page = QScrollArea()
+        page.setWidgetResizable(True)
+        content = QWidget()
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(30, 25, 30, 25)
         layout.setSpacing(18)
 
@@ -4041,6 +4043,7 @@ class FootballApp(QMainWindow):
 
         layout.addWidget(self.player_management_button)
         layout.addStretch()
+        page.setWidget(content)
 
         return page
 
