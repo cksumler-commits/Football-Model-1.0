@@ -3946,6 +3946,115 @@ def _merge_website_record_sets(
         if candidate not in occurrences:
             occurrences.append(candidate)
 
+    def interaction_state(record):
+        coverage = record.get("source_coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        kind = _clean(coverage.get("interaction_kind"))
+        label = _clean(coverage.get("interaction_label"))
+        if kind in {"", "main_document", "main_document_lazy_load"}:
+            return ("base_dom", "")
+        return (kind, label)
+
+    def merge_document_metadata(target, source):
+        # A deduplicated play can be present in both static and rendered
+        # captures. Keep every distinct source representation and every
+        # document-level section/inventory from both captures.
+        for field in _SOURCE_DOCUMENT_FIELDS:
+            incoming = source.get(field)
+            if incoming in (None, ""):
+                continue
+            current = target.get(field)
+            current_values = list(current) if isinstance(current, (list, tuple)) else (
+                [current] if current not in (None, "") else []
+            )
+            incoming_values = list(incoming) if isinstance(incoming, (list, tuple)) else [incoming]
+            values = []
+            fingerprints = set()
+            for value in [*current_values, *incoming_values]:
+                if value in (None, ""):
+                    continue
+                text_value = (
+                    value.decode("utf-8", errors="replace")
+                    if isinstance(value, (bytes, bytearray)) else str(value)
+                )
+                fingerprint = hashlib.sha256(
+                    text_value.encode("utf-8", errors="replace")
+                ).hexdigest()
+                if fingerprint not in fingerprints:
+                    fingerprints.add(fingerprint)
+                    values.append(value)
+            if values:
+                target[field] = values[0] if len(values) == 1 else values
+
+        list_fields = (
+            "source_sections", "source_table_inventory",
+            "source_embedded_data_inventory", "source_pdf_page_sections",
+        )
+        for field in list_fields:
+            current = target.get(field) or []
+            incoming = source.get(field) or []
+            if not isinstance(current, list):
+                current = []
+            if not isinstance(incoming, list):
+                continue
+            combined = list(current)
+            positions = {}
+
+            def item_key(item):
+                if not isinstance(item, Mapping):
+                    return repr(item)
+                state = (
+                    _clean(item.get("source_interaction_kind")),
+                    _clean(item.get("source_interaction_label")),
+                )
+                if not state[0]:
+                    state = interaction_state(source)
+                if field == "source_sections":
+                    return (
+                        state, item.get("source_page"),
+                        item.get("source_table_index"), item.get("source_table_id"),
+                        item.get("section_type"), item.get("title"),
+                        item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()),
+                    )
+                if field == "source_table_inventory":
+                    return (
+                        state, item.get("source_page"),
+                        item.get("source_table_index"), item.get("source_table_id"),
+                        item.get("source_table_heading"), item.get("source_table_caption"),
+                    )
+                if field == "source_embedded_data_inventory":
+                    return (
+                        state, item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()),
+                        item.get("title"),
+                    )
+                return (
+                    item.get("source_page"), item.get("section_type"),
+                    item.get("stat_group"), item.get("record_kind"),
+                )
+
+            def item_completeness(item):
+                if not isinstance(item, Mapping):
+                    return 0
+                return (
+                    len(item.get("rows") or []),
+                    int(item.get("extracted_row_count") or item.get("row_count") or 0),
+                    len(item.get("headers") or []),
+                )
+
+            for index, item in enumerate(combined):
+                positions[item_key(item)] = index
+            for item in incoming:
+                key = item_key(item)
+                if key not in positions:
+                    positions[key] = len(combined)
+                    combined.append(deepcopy(item))
+                elif item_completeness(item) > item_completeness(combined[positions[key]]):
+                    combined[positions[key]] = deepcopy(item)
+            if combined:
+                target[field] = combined
+
     for record in [*rendered_records, *static_records]:
         retain_occurrence(record, record)
         description = _clean(record.get("description")).casefold()
@@ -3992,8 +4101,11 @@ def _merge_website_record_sets(
             replacement["source_occurrences"] = deepcopy(
                 existing.get("source_occurrences") or []
             )
+            merge_document_metadata(replacement, existing)
             retain_occurrence(replacement, record)
             merged[key] = replacement
+        else:
+            merge_document_metadata(existing, record)
 
     records = [*merged.values(), *unkeyed]
     aggregate_coverage = _aggregate_website_source_coverage(
