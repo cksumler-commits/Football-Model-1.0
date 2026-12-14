@@ -560,6 +560,12 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         "mapping_status": "not_evaluated",
                         "review_status": "not_reviewed",
                     })
+                source_row_excerpt = " | ".join(
+                    f"{label}: {value}" for label, value in row_map.items()
+                )[:1200]
+                for source_field in values:
+                    if source_field.get("source_value") not in (None, ""):
+                        source_field["source_row_excerpt"] = source_row_excerpt
                 section_entry["rows"].append({
                     "source_row_index": source_row_index,
                     "source_table_index": table_index,
@@ -611,6 +617,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                             if number_label and len(player_labels) == 1 else None
                         ),
                         "source_role": source_role,
+                        "source_excerpt": source_row_excerpt,
                         "evidence_ref": field_evidence,
                     })
             sections.append(section_entry)
@@ -648,6 +655,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "name": match.group(1).strip().rstrip(".,!?;:"), "team_source_value": None,
                     "team_matches": [], "jersey_number": None,
                     "source_role": role,
+                    "source_excerpt": description[:1200],
                     "evidence_ref": f"event:{event.get('source_order')}/text:{match.start()}-{match.end()}",
                 })
 
@@ -679,6 +687,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "name": str(participant_name), "team_source_value": None,
                     "team_matches": [], "jersey_number": None,
                     "source_role": role,
+                    "source_excerpt": description[:1200],
                     "evidence_ref": f"event:{event.get('source_order')}/known-player:{match.start()}-{match.end()}",
                 })
 
@@ -694,6 +703,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     "name": str(name), "team_source_value": source.get("team_name") or source.get("possession_team_name"),
                     "team_matches": _team_candidates(source.get("team_name") or source.get("possession_team_name"), teams),
                     "jersey_number": None, "source_role": role,
+                    "source_excerpt": str(
+                        event.get("description") or source.get("description")
+                        or f"{field}: {name}"
+                    )[:1200],
                     "evidence_ref": f"event:{event.get('source_order')}",
                 })
 
@@ -708,6 +721,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             "candidate_team_ids": [], "candidate_teams": [],
             "roster_team_ids": [], "roster_teams": [], "roles": [],
             "name_match_methods": [],
+            "source_evidence": [],
             "selected_player_id": None,
             "jersey_numbers": [], "evidence_refs": [], "confidence": None, "confidence_status": "not_calibrated",
             "confidence_basis": "no_corresponding_roster_identity",
@@ -722,6 +736,27 @@ def build_game_source_document(records, events, *, teams=None, participants=None
             name, participants, mention.get("team_matches"),
             mention.get("jersey_number"),
         )
+        source_evidence = {
+            "evidence_ref": mention.get("evidence_ref"),
+            "source_excerpt": str(mention.get("source_excerpt") or name)[:1200],
+            "source_role": mention.get("source_role"),
+            "team_source_value": mention.get("team_source_value"),
+            "jersey_number": mention.get("jersey_number"),
+            "candidate_team_ids": [
+                team.get("id") for team in mention.get("team_matches") or []
+                if team.get("id") is not None
+            ],
+            "candidate_teams": [
+                team.get("name") for team in mention.get("team_matches") or []
+                if team.get("name")
+            ],
+        }
+        if not any(
+            existing.get("evidence_ref") == source_evidence.get("evidence_ref")
+            and existing.get("source_role") == source_evidence.get("source_role")
+            for existing in item["source_evidence"]
+        ):
+            item["source_evidence"].append(source_evidence)
         # Preserve every exact-name candidate independently of whether the
         # supplied jersey/team context corroborates it. A conflict is evidence,
         # not a reason to erase the candidate or allow another mention to
@@ -1080,6 +1115,10 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                         f"{source_kind_name}:{source_order if source_order is not None else 'na'}"
                         f"/field:{normalized_label}/value:{value_index}"
                     ),
+                    "source_excerpt": str(
+                        source.get("description") or source.get("source_text")
+                        or source.get("source_page_text") or ""
+                    )[:1200],
                     "confidence": None,
                     "confidence_status": "not_calibrated",
                     "confidence_basis": "explicit_source_field_team_match_is_candidate_only",
@@ -1130,6 +1169,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                     ],
                     "selected_team_id": None,
                     "selected_team_name": None,
+                    "source_excerpt": field.get("source_row_excerpt"),
                     "evidence_ref": evidence_ref,
                     "confidence": None,
                     "confidence_status": "not_calibrated",
