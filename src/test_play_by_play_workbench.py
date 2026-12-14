@@ -35,6 +35,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
                 {"id": 11, "name": "UAB"},
                 {"id": 22, "name": "Florida A&M"},
             ],
+            reviewer_user_id=9001,
         )
         identity = {
             "source_name": "Deuce Bailey",
@@ -115,6 +116,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.widget._record_source_review_decision("team_attribution", team_key, "ignored")
         self.assertEqual(attribution["team_assignment_status"], "ignored")
         self.assertEqual(len(self.widget.source_review_history), 6)
+        self.assertEqual(self.widget.source_review_history[0]["reviewer_user_id"], 9001)
         self.assertEqual(self.widget.source_review_history[-1]["before_payload"]["team_assignment_status"], "resolved")
         self.assertEqual(self.widget.source_review_history[-1]["after_payload"]["team_assignment_status"], "ignored")
         self.assertTrue(all(entry.get("source_snapshot") for entry in self.widget.source_review_history))
