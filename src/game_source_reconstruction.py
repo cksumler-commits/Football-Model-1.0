@@ -277,6 +277,48 @@ def _match_player(name, participants, team_matches=None, jersey_number=None):
 
 
 
+def _source_field_confidence(record, source_page=None):
+    """Describe extraction confidence without equating OCR with selectable text."""
+    record = record if isinstance(record, Mapping) else {}
+    diagnostics = []
+    coverage = record.get("source_coverage")
+    if isinstance(coverage, Mapping):
+        diagnostics.extend(
+            item for item in coverage.get("page_extraction_diagnostics", [])
+            if isinstance(item, Mapping)
+        )
+    page_diagnostic = record.get("source_page_extraction_diagnostic")
+    if isinstance(page_diagnostic, Mapping):
+        diagnostics.append(page_diagnostic)
+    for diagnostic in diagnostics:
+        if source_page is not None and diagnostic.get("page_number") != source_page:
+            continue
+        if diagnostic.get("ocr_status") == "succeeded" and diagnostic.get("ocr_added_line_count", 0):
+            return {
+                "confidence": None,
+                "confidence_basis": "ocr_assisted_source_text_requires_review",
+                "confidence_status": "not_scored_ocr_assisted",
+            }
+    mode = str(record.get("source_extraction_mode") or "").casefold()
+    if mode in {"pdf_ocr", "pdf_text_ocr_supplement"}:
+        return {
+            "confidence": None,
+            "confidence_basis": "ocr_assisted_source_text_requires_review",
+            "confidence_status": "not_scored_ocr_assisted",
+        }
+    if mode == "pdf_text":
+        return {
+            "confidence": 1.0,
+            "confidence_basis": "selectable_pdf_text_verbatim",
+            "confidence_status": "scored_selectable_text",
+        }
+    return {
+        "confidence": 1.0,
+        "confidence_basis": "verbatim_source_value",
+        "confidence_status": "scored_verbatim_source",
+    }
+
+
 def _row_field_coverage_metrics(facts):
     """Count distinct source rows with at least one field in each state.
 
@@ -401,8 +443,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                 "source_value": value,
                 "normalized_key": _key(label),
                 "destination_hint": "game_context",
-                "confidence": 1.0,
-                "confidence_basis": "verbatim_source_value",
+                **_source_field_confidence(record, record.get("source_page")),
                 "status": "source_reported",
                 "extraction_status": "extracted",
                 "interpretation_status": "not_interpreted",
@@ -500,8 +541,7 @@ def build_game_source_document(records, events, *, teams=None, participants=None
                             "game_context" if section_type in _METADATA_TERMS
                             else "source_section",
                         ),
-                        "confidence": 1.0,
-                        "confidence_basis": "verbatim_source_value",
+                        **_source_field_confidence(record, page_number),
                         "status": "source_reported",
                         "extraction_status": "extracted",
                         "interpretation_status": "not_interpreted",
