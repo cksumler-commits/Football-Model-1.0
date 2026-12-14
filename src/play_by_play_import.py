@@ -4888,14 +4888,68 @@ def _prepare_source_document(
 ) -> tuple[bytes | None, str | None, dict[str, Any]]:
     """Build one source archive payload per import, never one per event."""
     metadata: dict[str, Any] = {"source_type": source_type}
-    page_section_index = next(
-        (
-            record.get("source_sections")
-            or record.get("source_pdf_page_sections")
-            for record in records
-            if record.get("source_sections") or record.get("source_pdf_page_sections")
-        ),
-        None,
+
+    def collect_source_items(field):
+        collected = {}
+        for record in records:
+            raw_items = record.get(field) or []
+            if not isinstance(raw_items, list):
+                continue
+            coverage = record.get("source_coverage")
+            coverage = coverage if isinstance(coverage, Mapping) else {}
+            for item in raw_items:
+                if not isinstance(item, Mapping):
+                    continue
+                state_kind = _clean(
+                    item.get("source_interaction_kind")
+                    or coverage.get("interaction_kind")
+                )
+                state_label = _clean(
+                    item.get("source_interaction_label")
+                    or coverage.get("interaction_label")
+                )
+                state = (
+                    ("base_dom", "")
+                    if state_kind in {"", "main_document", "main_document_lazy_load"}
+                    else (state_kind, state_label)
+                )
+                if field == "source_sections":
+                    key = (
+                        state, item.get("source_page"), item.get("source_table_index"),
+                        item.get("source_table_id"), item.get("section_type"),
+                        item.get("title"), item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()),
+                    )
+                elif field == "source_table_inventory":
+                    key = (
+                        state, item.get("source_page"), item.get("source_table_index"),
+                        item.get("source_table_id"), item.get("source_table_heading"),
+                        item.get("source_table_caption"),
+                    )
+                elif field == "source_embedded_data_inventory":
+                    key = (
+                        state, item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()), item.get("title"),
+                    )
+                else:
+                    key = (
+                        item.get("source_page"), item.get("section_type"),
+                        item.get("stat_group"), item.get("record_kind"),
+                    )
+                completeness = (
+                    len(item.get("rows") or []),
+                    int(item.get("extracted_row_count") or item.get("row_count") or 0),
+                    len(item.get("headers") or []),
+                )
+                previous = collected.get(key)
+                if previous is None or completeness > previous[0]:
+                    collected[key] = (completeness, dict(item))
+        return [item for _score, item in collected.values()]
+
+    page_section_index = (
+        collect_source_items("source_sections")
+        or collect_source_items("source_pdf_page_sections")
+        or None
     )
     if supplied_content is not None:
         raw = (
@@ -4911,12 +4965,14 @@ def _prepare_source_document(
         if page_section_index:
             metadata["section_index"] = page_section_index
     else:
-        pdf_sources = {
-            bytes(record["source_pdf_bytes"])
-            for record in records
-            if isinstance(record.get("source_pdf_bytes"), (bytes, bytearray))
-            and record.get("source_pdf_bytes")
-        }
+        pdf_sources = set()
+        for record in records:
+            raw_pdf_values = record.get("source_pdf_bytes")
+            if not isinstance(raw_pdf_values, (list, tuple)):
+                raw_pdf_values = [raw_pdf_values]
+            for pdf_value in raw_pdf_values:
+                if isinstance(pdf_value, (bytes, bytearray)) and pdf_value:
+                    pdf_sources.add(bytes(pdf_value))
         if len(pdf_sources) > 1:
             raise ValueError("One website import returned conflicting original PDF documents.")
         if pdf_sources:
@@ -4934,35 +4990,33 @@ def _prepare_source_document(
             values = []
             seen_field = set()
             for record in records:
-                value = record.get(field)
-                if value is None or value == "":
-                    continue
-                text_value = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
-                identity = hashlib.sha256(
-                    text_value.encode("utf-8", errors="replace")
-                ).hexdigest()
-                if identity in seen_document_content:
-                    representation_aliases[field] = seen_document_content[identity]
-                    continue
-                if identity not in seen_field:
-                    seen_field.add(identity)
-                    seen_document_content[identity] = field
-                    values.append(text_value)
+                raw_values = record.get(field)
+                if not isinstance(raw_values, (list, tuple)):
+                    raw_values = [raw_values]
+                for value in raw_values:
+                    if value is None or value == "":
+                        continue
+                    text_value = (
+                        value.decode("utf-8", errors="replace")
+                        if isinstance(value, (bytes, bytearray)) else str(value)
+                    )
+                    identity = hashlib.sha256(
+                        text_value.encode("utf-8", errors="replace")
+                    ).hexdigest()
+                    if identity in seen_document_content:
+                        representation_aliases[field] = seen_document_content[identity]
+                        continue
+                    if identity not in seen_field:
+                        seen_field.add(identity)
+                        seen_document_content[identity] = field
+                        values.append(text_value)
             if values:
                 representations[field] = values[0] if len(values) == 1 else values
         # Store the structured interpretation beside the original page inside
         # the compressed source archive, not as oversized uncompressed JSON
         # metadata and not repeated inside every event payload.
-        extracted_sections = next(
-            (record.get("source_sections") for record in records
-             if record.get("source_sections")),
-            None,
-        )
-        table_inventory = next(
-            (record.get("source_table_inventory") for record in records
-             if record.get("source_table_inventory")),
-            None,
-        )
+        extracted_sections = collect_source_items("source_sections")
+        table_inventory = collect_source_items("source_table_inventory")
         if extracted_sections:
             representations["extracted_sections"] = json.dumps(
                 extracted_sections, ensure_ascii=False, separators=(",", ":"),
@@ -4971,11 +5025,7 @@ def _prepare_source_document(
             representations["table_inventory"] = json.dumps(
                 table_inventory, ensure_ascii=False, separators=(",", ":"),
             )
-        embedded_inventory = next(
-            (record.get("source_embedded_data_inventory") for record in records
-             if record.get("source_embedded_data_inventory")),
-            None,
-        )
+        embedded_inventory = collect_source_items("source_embedded_data_inventory")
         if embedded_inventory:
             representations["embedded_data_inventory"] = json.dumps(
                 embedded_inventory, ensure_ascii=False, separators=(",", ":"),
