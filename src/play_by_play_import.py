@@ -2777,7 +2777,9 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
                 first_key = _header_key(headers[0]) if headers else ""
                 if first_key in {"", stat_group, "full game", "individual statistics"}:
                     headers[0] = "Player"
-        if section_type in {"unknown", "play_by_play"}:
+        # If a layout-based PDF table is discoverable but cannot be
+        # classified, retain its cells as unresolved source evidence.
+        if section_type == "play_by_play":
             continue
 
         values_rows = []
