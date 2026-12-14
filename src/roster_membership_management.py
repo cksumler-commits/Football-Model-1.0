@@ -39,6 +39,7 @@ from roster_pdf_reconstruction import analyze_roster_pdf
 from roster_import_dialog import RosterImportDialog
 from roster_import_verification import RosterImportVerificationDialog
 from roster_import_mapping import build_pdf_mapping_result
+from custom_fields_repository import ensure_import_custom_field_definition
 from roster_field_normalization import (
     normalize_custom_field_data_type,
     normalize_roster_import_record,
@@ -2410,20 +2411,13 @@ class RosterMembershipManagementDialog(QDialog):
             data_type = normalize_custom_field_data_type(
                 custom_field_types.get(display_name)
             )
-            cur.execute(
-                """
-                INSERT INTO organization_roster_custom_fields (
-                    organization_id, field_key, display_name, data_type, applies_to
-                ) VALUES (%s, %s, %s, %s, 'both')
-                ON CONFLICT (organization_id, field_key)
-                DO UPDATE SET display_name = EXCLUDED.display_name,
-                              data_type = EXCLUDED.data_type,
-                              updated_at = CURRENT_TIMESTAMP
-                RETURNING id
-                """,
-                (self.organization_id, field_key, display_name, data_type),
+            field_id = ensure_import_custom_field_definition(
+                cur,
+                self.organization_id,
+                display_name,
+                data_type=data_type,
+                applies_to="both",
             )
-            field_id = cur.fetchone()[0]
             accepted_updates = record.get("accepted_updates") or {}
             custom_update_key = f"custom_field::{display_name}"
             allow_custom_update = custom_update_key in accepted_updates
