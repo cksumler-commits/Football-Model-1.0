@@ -9,6 +9,7 @@ through the shared import and reconciliation workflow.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -894,7 +895,12 @@ class PbpWorkbenchWidget(QWidget):
         event.accept()
 
     def _load_preview(self, kind, value, extracted):
-        source_identity = (kind, str(value))
+        source_identity = (
+            kind,
+            hashlib.sha256(
+                str(value).encode("utf-8", errors="replace")
+            ).hexdigest(),
+        )
         previous_source_identity = getattr(self, "_last_loaded_source_identity", None)
         if previous_source_identity is not None:
             previous_history = deepcopy(
