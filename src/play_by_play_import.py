@@ -3757,18 +3757,25 @@ def _merge_website_record_sets(
         table_index = record.get("source_table_index")
         row_index = record.get("source_row_index")
         origin = _website_record_origin(record)
-        if description and _clean(record.get("clock")):
+        if description and table_index is not None and row_index is not None:
             key = (
-                "event", origin, _clean(record.get("quarter")),
-                _clean(record.get("clock")), _clean(record.get("down")),
-                _clean(record.get("distance")),
+                "event_locator", origin, table_index, row_index,
+                _clean(record.get("quarter")), _clean(record.get("clock")),
+                _clean(record.get("down")), _clean(record.get("distance")),
+                _clean(record.get("possession_team_name")).casefold(), description,
+            )
+        elif description and record.get("source_sequence") not in (None, ""):
+            key = (
+                "event_sequence", origin, _clean(record.get("source_sequence")),
+                _clean(record.get("quarter")), _clean(record.get("clock")),
+                _clean(record.get("down")), _clean(record.get("distance")),
                 _clean(record.get("possession_team_name")).casefold(), description,
             )
         elif table_index is not None and row_index is not None:
             key = ("locator", origin, table_index, row_index, description)
         else:
-            # Same description without a reliable clock/locator is not proof
-            # of duplication. Preserve both rows rather than deleting plays.
+            # Repeated wording is not proof of duplication. Only collapse
+            # records that share a stable source locator or source sequence.
             unkeyed.append(record)
             continue
         if key not in merged:
