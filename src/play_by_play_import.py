@@ -9297,6 +9297,136 @@ def normalize_import_event_records(records: list[Mapping[str, Any]]) -> list[Nor
         for source_order, record in enumerate(records, start=1)
     ]
 
+def _source_document_review_item_key(item_type, item):
+    if item_type == "player_identity":
+        evidence = sorted(str(value) for value in item.get("evidence_refs") or [])
+        fallback = json.dumps({
+            "roles": sorted(str(value) for value in item.get("roles") or []),
+            "candidates": sorted(str(value) for value in item.get("candidate_player_ids") or []),
+        }, sort_keys=True)
+        return "player:" + json.dumps([
+            str(item.get("source_name") or "").strip().casefold(),
+            evidence or [fallback],
+        ], ensure_ascii=False, separators=(",", ":"))
+    return "team:" + json.dumps([
+        str(item.get("attribution_type") or ""),
+        str(item.get("evidence_ref") or ""),
+        str(item.get("source_label") or ""),
+        str(item.get("source_value") or ""),
+    ], ensure_ascii=False, separators=(",", ":"))
+
+
+def _source_document_review_item_snapshot(item_type, item):
+    if item_type == "player_identity":
+        source_evidence = item.get("source_evidence") or []
+        evidence_fingerprint = item.get("source_evidence_fingerprint") or hashlib.sha256(
+            json.dumps(
+                source_evidence, sort_keys=True, ensure_ascii=False, default=str
+            ).encode("utf-8", errors="replace")
+        ).hexdigest()
+        return {
+            "source_name": item.get("source_name"),
+            "evidence_refs": sorted(str(value) for value in item.get("evidence_refs") or []),
+            "candidate_player_ids": sorted(
+                str(value) for value in item.get("candidate_player_ids") or []
+            ),
+            "name_match_candidate_player_ids": sorted(
+                str(value) for value in item.get("name_match_candidate_player_ids") or []
+            ),
+            "roles": sorted(str(value) for value in item.get("roles") or []),
+            "jersey_numbers": sorted(str(value) for value in item.get("jersey_numbers") or []),
+            "source_evidence_fingerprint": evidence_fingerprint,
+        }
+    return {
+        "attribution_type": item.get("attribution_type"),
+        "source_label": item.get("source_label"),
+        "source_value": item.get("source_value"),
+        "source_excerpt": item.get("source_excerpt"),
+        "evidence_ref": item.get("evidence_ref"),
+    }
+
+
+def _apply_source_document_review_history(reconstructed_document, supplied_document):
+    """Carry standalone source-review decisions into the staged batch document.
+
+    Decisions are replayed only when the rebuilt source evidence has the same
+    stable key and evidence snapshot. Stale decisions remain in history but do
+    not alter newly reconstructed identities or team assignments.
+    """
+    supplied_document = supplied_document if isinstance(supplied_document, dict) else {}
+    raw_history = supplied_document.get("review_history")
+    history = [entry for entry in raw_history if isinstance(entry, dict)] if isinstance(
+        raw_history, list
+    ) else []
+    collections = {
+        "player_identity": reconstructed_document.get("player_identities") or [],
+        "team_attribution": reconstructed_document.get("team_attributions") or [],
+    }
+    indexed = {}
+    for item_type, items in collections.items():
+        for item in items:
+            indexed[(item_type, _source_document_review_item_key(item_type, item))] = item
+    latest = {}
+    for entry in history:
+        item_type = entry.get("item_type")
+        if item_type not in collections:
+            continue
+        key = (item_type, entry.get("item_key"))
+        if key in indexed:
+            latest[key] = entry
+    applied = 0
+    for key, entry in latest.items():
+        item = indexed[key]
+        if entry.get("source_snapshot") != _source_document_review_item_snapshot(key[0], item):
+            continue
+        after_payload = entry.get("after_payload")
+        if not isinstance(after_payload, dict):
+            continue
+        item.update(after_payload)
+        applied += 1
+    reconstructed_document["review_history"] = history
+    coverage = reconstructed_document.setdefault("coverage", {})
+    identities = collections["player_identity"]
+    attributions = collections["team_attribution"]
+    coverage["identity_review_statuses"] = {
+        status: sum(
+            1 for item in identities
+            if item.get("identity_review_status", "not_reviewed") == status
+        )
+        for status in ("not_reviewed", "accepted", "rejected", "ignored", "corrected")
+    }
+    coverage["team_attribution_coverage_statuses"] = {
+        "source_reported": len(attributions),
+        "candidate": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "candidate"
+        ),
+        "resolved": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "resolved"
+            and item.get("selected_team_id") is not None
+            and item.get("review_status") in {"accepted", "corrected", "confirmed"}
+        ),
+        "unresolved": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "unresolved"
+        ),
+        "rejected": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "rejected"
+        ),
+        "ignored": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "ignored"
+        ),
+        "semantics": (
+            "A source team match is a candidate, not a resolved assignment. "
+            "Accepted or corrected assignments are resolved only after an explicit human decision."
+        ),
+    }
+    return applied
+
+
 def create_import_batch(
     connection_factory,
     organization_id: int,
@@ -9414,12 +9544,19 @@ def create_import_batch(
                     ),
                 },
             )
+            supplied_game_source_document = intelligence_metadata.get(
+                "game_source_document"
+            )
+            _apply_source_document_review_history(
+                game_source_document, supplied_game_source_document
+            )
             compact_game_source_document = {
                 "schema_version": game_source_document.get("schema_version"),
                 "source_kind": game_source_document.get("source_kind"),
                 "teams": game_source_document.get("teams") or [],
                 "team_attributions": game_source_document.get("team_attributions") or [],
                 "player_identities": game_source_document.get("player_identities") or [],
+                "review_history": game_source_document.get("review_history") or [],
                 "drive_context": game_source_document.get("drive_context") or [],
                 "coverage": game_source_document.get("coverage") or {},
                 "fact_count": len(game_source_document.get("facts") or []),
