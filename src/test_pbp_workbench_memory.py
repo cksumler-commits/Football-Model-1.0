@@ -83,6 +83,16 @@ class PbpWorkbenchEvidenceMemoryTests(unittest.TestCase):
         self.assertIn("display truncated", bounded)
         self.assertEqual(len(oversized), 160_000)
 
+    def test_nested_evidence_is_bounded_before_json_serialization(self):
+        oversized = "x" * 2_000_000
+        bounded = self.widget._bounded_evidence_for_display({
+            "source_rendered_html": oversized,
+            "rows": [{"value": index} for index in range(2_000)],
+        })
+        self.assertLess(len(bounded["source_rendered_html"]), 9_000)
+        self.assertLessEqual(len(bounded["rows"]), 101)
+        self.assertEqual(len(oversized), 2_000_000)
+
     def test_pagination_retains_compact_payloads(self):
         host = QWidget()
         layout = QVBoxLayout(host)
