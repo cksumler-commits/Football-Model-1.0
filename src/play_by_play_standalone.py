@@ -1227,6 +1227,9 @@ class PbpWorkbenchWidget(QWidget):
         """Replace archive objects in Qt item data with stable references."""
         if not isinstance(payload, dict):
             return payload
+        direct_record_index = self._source_record_refs.get(id(payload))
+        if direct_record_index is not None:
+            return {"source_record_ref": direct_record_index}
         compact = {}
         record = payload.get("source_record")
         if isinstance(record, dict):
@@ -2153,9 +2156,19 @@ class PbpWorkbenchWidget(QWidget):
                         "yards_gained", "result", "review_status",
                     )
                 }
-        view.setPlainText(json.dumps(
+        rendered = json.dumps(
             display_payload, indent=2, ensure_ascii=False, default=str
-        ))
+        )
+        # Full evidence remains in self.records. Keep the Qt detail widget
+        # bounded so selecting a record with megabytes of embedded HTML/text
+        # cannot allocate another equally large display string.
+        detail_limit = 250_000
+        if len(rendered) > detail_limit:
+            rendered = (
+                rendered[:detail_limit]
+                + "\\n\\n[Display truncated for UI safety; complete evidence remains retained in the source archive.]"
+            )
+        view.setPlainText(rendered)
 
     @staticmethod
     def _source_review_key(item_type, item):
@@ -3253,7 +3266,10 @@ class PbpWorkbenchWidget(QWidget):
             ),
             "review_readiness": self._review_readiness(),
             "standalone_performance": self._performance_summary(),
-            "normalization_errors": self.normalization_errors,
+            "normalization_errors": [
+                {key: value for key, value in error.items() if key != "source_record"}
+                for error in self.normalization_errors
+            ],
             "proposed_events": self.events,
             "intelligence": self.intelligence,
             # The original source archive and reviewed source records retain
