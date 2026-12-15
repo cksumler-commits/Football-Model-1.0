@@ -396,6 +396,13 @@ class PbpWorkbenchWidget(QWidget):
     def __init__(self):
         super().__init__()
         self.records = []
+        # Table population also occurs in isolated review views/tests before
+        # extraction has populated an archive. Keep reference indexes valid
+        # from widget construction onward.
+        self._source_record_refs = {}
+        self._source_section_refs = {}
+        self._source_row_refs = {}
+        self._source_table_refs = {}
         self.events = []
         self.raw_source = ""
         self.source_kind = "clipboard"
