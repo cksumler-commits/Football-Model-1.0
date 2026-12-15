@@ -2145,7 +2145,7 @@ class PbpWorkbenchWidget(QWidget):
             self.source_detail.setPlainText("Extract a source to inspect its record inventory.")
 
     @staticmethod
-    def _bounded_evidence_for_display(value, max_string=20_000, max_items=250, depth=0):
+    def _bounded_evidence_for_display(value, max_string=8_000, max_items=100, depth=0):
         """Bound nested evidence before serialization, not after allocating it."""
         if isinstance(value, str):
             if len(value) > max_string:
