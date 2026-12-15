@@ -1242,6 +1242,12 @@ class PbpWorkbenchWidget(QWidget):
         direct_record_index = self._source_record_refs.get(id(payload))
         if direct_record_index is not None:
             return {"source_record_ref": direct_record_index}
+        if not any(key in payload for key in (
+            "source_record", "section", "row", "source_table",
+        )):
+            # Normalized event/identity payloads are already bounded and must
+            # retain their editable fields and action sequences.
+            return payload
         compact = {}
         record = payload.get("source_record")
         if isinstance(record, dict):
@@ -2148,9 +2154,9 @@ class PbpWorkbenchWidget(QWidget):
             return
         payload = self._resolve_table_payload(payload)
         if table is self.source_table:
-            # The Source Evidence page is the only place where raw wording and
-            # full provider payloads are intentionally shown.
-            display_payload = payload
+            # The Source Evidence page resolves the selected record on demand.
+            # Other tables never retain this complete archive object in Qt.
+            display_payload = payload.get("source_record", payload)
         else:
             display_payload = {
                 key: payload.get(key)
