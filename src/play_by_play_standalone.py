@@ -2144,6 +2144,38 @@ class PbpWorkbenchWidget(QWidget):
         if not self.source_table.rowCount():
             self.source_detail.setPlainText("Extract a source to inspect its record inventory.")
 
+    @staticmethod
+    def _bounded_evidence_for_display(value, max_string=20_000, max_items=250, depth=0):
+        """Bound nested evidence before serialization, not after allocating it."""
+        if isinstance(value, str):
+            if len(value) > max_string:
+                return value[:max_string] + "… [display truncated; full value remains in source archive]"
+            return value
+        if depth >= 8:
+            return "[nested evidence omitted from detail view; retained in source archive]"
+        if isinstance(value, dict):
+            items = list(value.items())
+            bounded = {
+                str(key): PbpWorkbenchWidget._bounded_evidence_for_display(
+                    item, max_string=max_string, max_items=max_items, depth=depth + 1
+                )
+                for key, item in items[:max_items]
+            }
+            if len(items) > max_items:
+                bounded["_display_omitted_key_count"] = len(items) - max_items
+            return bounded
+        if isinstance(value, (list, tuple)):
+            bounded = [
+                PbpWorkbenchWidget._bounded_evidence_for_display(
+                    item, max_string=max_string, max_items=max_items, depth=depth + 1
+                )
+                for item in value[:max_items]
+            ]
+            if len(value) > max_items:
+                bounded.append(f"[display omitted {len(value) - max_items} additional items]")
+            return bounded
+        return value
+
     def _show_structured_detail(self, table, view):
         row = table.currentRow()
         if row < 0:
@@ -2175,6 +2207,7 @@ class PbpWorkbenchWidget(QWidget):
                         "yards_gained", "result", "review_status",
                     )
                 }
+        display_payload = self._bounded_evidence_for_display(display_payload)
         rendered = json.dumps(
             display_payload, indent=2, ensure_ascii=False, default=str
         )
