@@ -3222,7 +3222,11 @@ class PbpWorkbenchWidget(QWidget):
         }
         reviewed_records = []
         for source_order, source_record in enumerate(self.records, start=1):
-            record = deepcopy(source_record)
+            # A shallow top-level copy is sufficient: review edits replace
+            # selected top-level fields, while nested original evidence stays
+            # shared with the single retained archive instead of being copied
+            # wholesale (HTML/PDF text can be megabytes per source).
+            record = dict(source_record)
             event = events_by_order.get(source_order)
             changes = (event or {}).get("review_changes") or []
             if changes:
