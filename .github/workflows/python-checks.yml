@@ -986,6 +986,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install requests beautifulsoup4 PyMuPDF "psycopg[binary]" python-dotenv PySide6
 
+      - name: Test PBP workbench memory safety
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest -v test_pbp_workbench_memory
+
       - name: Test live NCAA play-by-play website and PDF matrix
         env:
           PYTHONPATH: src
