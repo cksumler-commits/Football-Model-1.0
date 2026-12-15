@@ -570,11 +570,23 @@ class PbpWorkbenchWidget(QWidget):
             f"(up to {page_size} per page)"
         )
 
+    @staticmethod
+    def _bounded_table_values(values, limit=10_000):
+        """Keep pathological source cells out of Qt while retaining originals in the archive."""
+        bounded = []
+        for value in values:
+            rendered = "" if value is None else str(value)
+            if len(rendered) > limit:
+                rendered = rendered[:limit] + "… [cell display truncated; full value retained in source evidence]"
+            bounded.append(rendered)
+        return bounded
+
     def _insert_table_row(self, table, values, payload):
+        values = self._bounded_table_values(values)
         row = table.rowCount()
         table.insertRow(row)
         for column, value in enumerate(values):
-            item = QTableWidgetItem("" if value is None else str(value))
+            item = QTableWidgetItem(value)
             if column == 0:
                 item.setData(Qt.ItemDataRole.UserRole, payload)
             table.setItem(row, column, item)
@@ -1309,9 +1321,10 @@ class PbpWorkbenchWidget(QWidget):
 
     def _add_row(self, table, values, payload):
         payload = self._compact_table_payload(payload)
+        values = self._bounded_table_values(values)
         if hasattr(table, "_paged_rows"):
             rows = table._paged_rows
-            rows.append((list(values), payload))
+            rows.append((values, payload))
             page_size = table._page_size
             if table._page_selector.currentIndex() == 0 and len(rows) <= page_size:
                 self._insert_table_row(table, values, payload)
