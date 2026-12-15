@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+from copy import deepcopy
 import json
 import re
 import shutil
@@ -747,6 +748,7 @@ def parse_clipboard_text_with_report(text: str, cancel_callback=None) -> dict[st
             record["source_line_start"] = nonempty[row_index][0]
             record["source_line_end"] = nonempty[row_index][0]
             record["record_kind"] = "event"
+            record["source_extraction_method"] = "html_table"
             record["extraction_status"] = "extracted"
             record["source_document_text"] = source
             if not records:
@@ -945,6 +947,8 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         ),
         "coverage_complete": bool(report.get("coverage_complete", False)),
         "record_coverage_complete": bool(report.get("record_coverage_complete", report.get("coverage_complete", False))),
+        "page_section_identified": bool(report.get("page_section_identified", False)),
+        "page_section_boundary_status": report.get("page_section_boundary_status") or "not_reported",
         "page_section_coverage_complete": bool(report.get("page_section_coverage_complete", False)),
         "source_retained": bool(report.get("source_retained", True)),
         "extraction_mode": extraction_mode or report.get("extraction_mode"),
@@ -953,7 +957,11 @@ def _attach_source_coverage(records, report, extraction_mode=None):
         "provider_kind": (report.get("provider") or {}).get("provider_kind"),
         "tables_discovered": int(report.get("tables_discovered") or report.get("table_count") or 0),
         "tables_recognized": int(report.get("tables_recognized") or 0),
+        "tables_structurally_recognized": int(report.get("tables_structurally_recognized") or 0),
+        "tables_classified": int(report.get("tables_classified") or 0),
         "pbp_tables_recognized": int(report.get("pbp_tables_recognized") or 0),
+        "table_coverage": dict(report.get("table_coverage") or {}),
+        "pbp_extraction_sources": dict(report.get("pbp_extraction_sources") or {}),
         "pbp_rows_extracted": int(
             report["pbp_rows_extracted"]
             if report.get("pbp_rows_extracted") is not None
@@ -1003,9 +1011,9 @@ def _attach_source_coverage(records, report, extraction_mode=None):
 def parse_clipboard_text(text: str, cancel_callback=None) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable parser."""
     report = parse_clipboard_text_with_report(text, cancel_callback=cancel_callback)
-    return _attach_source_coverage(
+    return _compact_repeated_source_payloads(_attach_source_coverage(
         report["records"], report, extraction_mode="clipboard_text"
-    )
+    ))
 
 
 
@@ -1019,6 +1027,29 @@ _WEBSITE_PROVIDER_FAMILIES = {
             "sidearmsports.com", "dbukjj6eu5tsf.cloudfront.net",
             "goccusports.com", "uabsports.com", "gohuskies.com",
             "broncosports.com", "famuathletics.com",
+            # Official athletics hosts confirmed by the live game-page
+            # matrix. Some embed StatBroadcast widgets for auxiliary live
+            # stats, but the game/boxscore pages themselves are Sidearm.
+            "bceagles.com", "georgiadogs.com", "gophersports.com",
+            "msubobcats.com", "ohiostatebuckeyes.com", "utmsports.com",
+            # Additional official SIDEARM game-page hosts confirmed by live
+            # extraction. Embedded StatBroadcast widgets do not change the
+            # platform hosting the official game page.
+            "ballstatesports.com", "cubuffs.com", "goduke.com",
+            "seminoles.com", "fightingillini.com", "jaxstatesports.com",
+            "kuathletics.com", "latechsports.com", "umterps.com",
+            "meangreensports.com", "soonersports.com", "olemisssports.com",
+            "goducks.com", "scarletknights.com", "smumustangs.com",
+            "utsports.com", "umassathletics.com", "unipanthers.com",
+            "utahutes.com", "godeacs.com", "wvusports.com",
+            # SIDEARM pages can be served from dedicated CloudFront
+            # distributions rather than the school's public hostname.
+            "d11rxijfksshz7.cloudfront.net",
+            "d195hqvwre713v.cloudfront.net",
+            "d1tacpi2k4cwvj.cloudfront.net",
+            "d36uvayrreleya.cloudfront.net",
+            "d3jycsk0m72ya7.cloudfront.net",
+            "d3164imkzcru7c.cloudfront.net",
         ),
         "signatures": (
             "sidearm-responsive.js", "assets.sidearmsports.com",
@@ -1147,6 +1178,14 @@ def detect_website_provider(html: str, url: str | None = None) -> dict[str, Any]
     }
 
 
+def _website_table_rows(table):
+    """Return rows owned by this table, excluding nested-table descendants."""
+    return [
+        row for row in table.find_all("tr")
+        if row.find_parent("table") is table
+    ]
+
+
 def _table_header_score(row) -> tuple[int, list[str]]:
     cells = row.find_all(["th", "td"], recursive=False)
     headers = [_clean(cell.get_text(" ", strip=True)) for cell in cells]
@@ -1171,8 +1210,11 @@ def _find_website_table_header(rows, table=None):
     candidate_rows = []
     if table is not None:
         thead = table.find("thead")
-        if thead:
-            candidate_rows.extend(thead.find_all("tr"))
+        if thead and thead.find_parent("table") is table:
+            candidate_rows.extend(
+                row for row in thead.find_all("tr")
+                if row.find_parent("table") is table
+            )
     for row in rows[:15]:
         if row not in candidate_rows:
             candidate_rows.append(row)
@@ -1352,7 +1394,7 @@ def _extract_website_source_sections(soup, cancel_callback=None):
     inventory = []
     for table_index, table in enumerate(soup.find_all("table")):
         _check_import_cancelled(cancel_callback)
-        rows = table.find_all("tr")
+        rows = _website_table_rows(table)
         caption_node = table.find("caption")
         heading_node = table.find_previous(["h1", "h2", "h3", "h4", "h5", "h6"])
         caption = _clean(caption_node.get_text(" ", strip=True)) if caption_node else ""
@@ -1428,7 +1470,10 @@ def _extract_website_source_sections(soup, cancel_callback=None):
                 ] if section_type == "unknown" else []
             ),
         })
-        if section_type in {"unknown", "play_by_play"} or not values_rows:
+        # Keep unknown tables as first-class source sections. The table inventory
+        # is useful for coverage, but sample rows alone are not enough to review
+        # unfamiliar source content or recover unmapped columns later.
+        if section_type == "play_by_play" or not values_rows:
             continue
         sections.append({
             "section_type": section_type,
@@ -1462,6 +1507,117 @@ def _extract_website_source_sections(soup, cancel_callback=None):
             "interpretation_status": "unreconciled",
         })
     return sections, inventory
+
+
+def _finalize_website_table_inventory(table_inventory, records, source_sections):
+    """Attach independent discovery, recognition, extraction, and interpretation states."""
+    sections_by_table = {}
+    for section in source_sections or []:
+        table_index = section.get("source_table_index")
+        if table_index is not None:
+            sections_by_table.setdefault(table_index, []).append(section)
+
+    records_by_table = {}
+    for record in records or []:
+        table_index = record.get("source_table_index")
+        if table_index is not None and record.get("record_kind") != "source_page_context":
+            records_by_table[table_index] = records_by_table.get(table_index, 0) + 1
+
+    status_counts = {}
+    for table in table_inventory or []:
+        table_index = table.get("source_table_index")
+        section_type = table.get("section_type") or "unknown"
+        structurally_recognized = bool(table.get("header_detected"))
+        classified = section_type != "unknown"
+        extracted_record_count = records_by_table.get(table_index, 0)
+        matching_sections = sections_by_table.get(table_index, [])
+        extracted_section_count = len(matching_sections)
+        extracted_section_row_count = sum(
+            len(section.get("rows") or []) for section in matching_sections
+        )
+        extracted_row_count = max(
+            extracted_record_count, extracted_section_row_count
+        )
+
+        if not classified:
+            extraction_status = (
+                "unclassified_rows_extracted"
+                if extracted_record_count or extracted_section_count
+                else "not_structured_extracted"
+            )
+        elif section_type == "play_by_play":
+            extraction_status = (
+                "play_rows_extracted" if extracted_record_count
+                else "recognized_no_play_rows_extracted"
+            )
+        elif extracted_section_count:
+            extraction_status = "structured_section_extracted"
+        else:
+            extraction_status = "recognized_no_section_rows_extracted"
+
+        table["structural_status"] = (
+            "header_detected" if structurally_recognized
+            else "header_not_detected"
+        )
+        table["classification_status"] = (
+            "classified" if classified else "unclassified"
+        )
+        table["extraction_status"] = extraction_status
+        table["extracted_record_count"] = extracted_record_count
+        table["extracted_section_count"] = extracted_section_count
+        table["extracted_row_count"] = extracted_row_count
+        # Table rows are captured as source evidence here; canonical event and
+        # field interpretation is a later stage and must not be implied.
+        table["interpretation_status"] = "not_evaluated"
+        table["recognized"] = classified
+        status_counts[extraction_status] = status_counts.get(extraction_status, 0) + 1
+
+    inventory = list(table_inventory or [])
+    return {
+        "tables_discovered": len(inventory),
+        "tables_structurally_recognized": sum(
+            1 for item in inventory if item.get("structural_status") == "header_detected"
+        ),
+        "tables_classified": sum(
+            1 for item in inventory if item.get("classification_status") == "classified"
+        ),
+        "pbp_tables_identified": sum(
+            1 for item in inventory if item.get("section_type") == "play_by_play"
+        ),
+        "tables_with_extracted_rows": sum(
+            1 for item in inventory
+            if item.get("extracted_row_count", 0)
+        ),
+        "tables_unclassified": sum(
+            1 for item in inventory if item.get("classification_status") == "unclassified"
+        ),
+        "by_extraction_status": status_counts,
+    }
+
+
+def _website_pbp_extraction_source_counts(records):
+    """Count play rows by their actual extraction path, not by provider guess."""
+    counts = {
+        "html_table": 0,
+        "embedded_json": 0,
+        "visible_text": 0,
+        "other": 0,
+    }
+    for record in records or []:
+        if record.get("record_kind") == "source_page_context":
+            continue
+        method = _clean(record.get("source_extraction_method")).casefold()
+        if method == "network_json_endpoint":
+            method = "embedded_json"
+        if not method and record.get("source_json_locator"):
+            method = "embedded_json"
+        if not method and record.get("source_table_index") is not None:
+            method = "html_table"
+        if method in {"html_table", "embedded_json", "visible_text"}:
+            counts[method] += 1
+        else:
+            counts["other"] += 1
+    return counts
 
 
 def _json_value_name(value):
@@ -1844,7 +2000,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
 
     for table_index, table in enumerate(soup.find_all("table")):
         _check_import_cancelled(cancel_callback)
-        rows = table.find_all("tr")
+        rows = _website_table_rows(table)
         if len(rows) < 2:
             continue
         table_context = _table_context(table, table_index)
@@ -1914,6 +2070,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             record.setdefault("source_event_id", f"html-table-{table_index}-row-{row_index}")
             record["source_record_index"] = len(records) + 1
             record["record_kind"] = "event"
+            record["source_extraction_method"] = "html_table"
             record["extraction_status"] = "extracted"
             record["source_provider_family"] = provider["provider_family"]
             record["source_provider_label"] = provider["provider_label"]
@@ -1928,6 +2085,17 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             pbp_table_indices.append(table_index)
 
     records.extend(json_records)
+    table_coverage = _finalize_website_table_inventory(
+        table_inventory, records, source_sections
+    )
+    recognized_tables = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("classification_status") == "classified"
+    })
+    pbp_table_indices = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("section_type") == "play_by_play"
+    })
     # Expose document-level non-play sections on the first extracted record
     # for callers of the report API as well as the list compatibility wrapper.
     if records and source_sections:
@@ -1956,7 +2124,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "tables_recognized": len(set(recognized_tables)),
             "pbp_table_indices": pbp_table_indices,
             "pbp_tables_recognized": len(pbp_table_indices),
-            "pbp_rows_extracted": len(records),
+            "pbp_rows_extracted": sum(1 for record in records if record.get("record_kind") != "source_page_context"),
             "non_play_sections_extracted": len(source_sections),
             "unclassified_table_indices": unclassified_table_indices,
             "unclassified_table_count": len(unclassified_table_indices),
@@ -1966,6 +2134,10 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "table_inventory": table_inventory,
             "embedded_data_inventory": embedded_data_inventory,
             "embedded_json_play_rows_extracted": len(json_records),
+            "pbp_extraction_sources": _website_pbp_extraction_source_counts(records),
+            "table_coverage": table_coverage,
+            "tables_structurally_recognized": table_coverage["tables_structurally_recognized"],
+            "tables_classified": table_coverage["tables_classified"],
             "recognized_table_indices": recognized_tables,
             "unrecognized_table_count": max(0, table_count - len(recognized_tables)),
             "source_line_count": nonempty_lines,
@@ -1974,6 +2146,8 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             "unclassified_record_count": 0,
             "coverage_complete": False,
             "record_coverage_complete": True,
+            "page_section_identified": False,
+            "page_section_boundary_status": "not_applicable_structured_table_extraction",
             "page_section_coverage_complete": False,
             "source_retained": True,
             "extraction_mode": f"html_tables_{provider['provider_family']}",
@@ -2050,6 +2224,7 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                     or timeline_type
                     or (has_action and has_time and not scoring_summary_row)
                 ):
+                    record["source_extraction_method"] = "visible_text"
                     candidates.append(record)
             if candidates:
                 pbp_report = dict(candidate_report)
@@ -2065,7 +2240,17 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
             report["source_sections"] = source_sections
             report["table_inventory"] = table_inventory
             report["non_play_sections_extracted"] = len(source_sections)
-            report["page_section_coverage_complete"] = bool(heading_matches)
+            # A heading proves that a section start was found, not that its
+            # end boundary or all of its contents were captured. The current
+            # visible-text fallback parses through the remaining page text, so
+            # completeness must remain false until a real end boundary is
+            # identified and enforced.
+            report["page_section_identified"] = bool(heading_matches)
+            report["page_section_boundary_status"] = (
+                "start_heading_identified_end_unbounded"
+                if heading_matches else "sequence_start_inferred_end_unbounded"
+            )
+            report["page_section_coverage_complete"] = False
         else:
             # Statistical-only pages remain useful input; do not manufacture
             # chronological plays from scoring or box-score table rows.
@@ -2085,12 +2270,17 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
                 "unclassified_record_count": 1,
                 "coverage_complete": False,
                 "record_coverage_complete": False,
+                "page_section_identified": False,
+                "page_section_boundary_status": "not_identified",
                 "page_section_coverage_complete": False,
                 "source_retained": True,
                 "extraction_mode": "html_statistical_sections_without_pbp",
             }
     else:
         report = parse_clipboard_text_with_report(source_text, cancel_callback=cancel_callback)
+        for record in report.get("records") or []:
+            if record.get("record_kind") != "source_page_context":
+                record["source_extraction_method"] = "visible_text"
     report["source_text"] = source_text
     report["provider"] = provider
     report["source_url"] = source_url
@@ -2113,14 +2303,41 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
     if report.get("records") and embedded_data_inventory:
         report["records"][0]["source_embedded_data_inventory"] = embedded_data_inventory
     report["embedded_json_play_rows_extracted"] = len(json_records)
+    table_coverage = _finalize_website_table_inventory(
+        table_inventory, report.get("records") or [], source_sections
+    )
+    recognized_tables = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("classification_status") == "classified"
+    })
+    pbp_table_indices = sorted({
+        item["source_table_index"] for item in table_inventory
+        if item.get("section_type") == "play_by_play"
+    })
+    report["pbp_extraction_sources"] = _website_pbp_extraction_source_counts(
+        report.get("records") or []
+    )
+    report["table_coverage"] = table_coverage
+    report["tables_structurally_recognized"] = table_coverage["tables_structurally_recognized"]
+    report["tables_classified"] = table_coverage["tables_classified"]
     report["recognized_table_indices"] = list(recognized_tables)
     report["unrecognized_table_count"] = max(
         0, table_count - len(recognized_tables)
     )
     report["record_coverage_complete"] = False
     report["coverage_complete"] = False
+    report["page_section_identified"] = bool(
+        report.get("page_section_identified", False)
+    )
+    report["page_section_boundary_status"] = (
+        report.get("page_section_boundary_status") or "not_reported"
+    )
+    # Keep this false unless the parser has both identified and enforced a
+    # concrete section end boundary. A heading alone is not completeness.
     report["page_section_coverage_complete"] = bool(
         report.get("page_section_coverage_complete", False)
+        and report.get("page_section_identified", False)
+        and report.get("page_section_boundary_status") == "bounded"
     )
     if not source_sections:
         report["extraction_mode"] = "html_visible_text_unclassified"
@@ -2137,9 +2354,9 @@ def parse_website_html_with_report(html: str, cancel_callback=None, source_url: 
 def parse_website_html(html: str, cancel_callback=None, source_url: str | None = None) -> list[dict[str, Any]]:
     """Backward-compatible list API backed by the auditable HTML parser."""
     report = parse_website_html_with_report(html, cancel_callback=cancel_callback, source_url=source_url)
-    return _attach_source_coverage(
+    return _compact_repeated_source_payloads(_attach_source_coverage(
         report["records"], report, extraction_mode=report.get("extraction_mode", "website_html")
-    )
+    ))
 
 
 def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
@@ -2148,7 +2365,7 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
     # identified by their position at the start of a line.
     text = str(page_text or "").replace("\r\n", "\n").replace("\r", "\n")
     lower = text.casefold()
-    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play|game play by play)\s*$", lower):
+    if re.search(r"(?m)^\s*(?:play[- ]by[- ]play(?:\s+report)?|game play by play)\s*$", lower):
         return "play_by_play", None
     if re.search(r"(?m)^\s*(?:scoring summary|scoring plays|score by quarter)\s*$", lower):
         return "scoring_summary", "scoring"
@@ -2178,21 +2395,38 @@ def _classify_pdf_page_section(page_text: str) -> tuple[str, str | None]:
         return "participation", None
     if re.search(r"(?m)^\s*(?:roster|team roster)\s*$", lower):
         return "roster", None
-    stat_group = _classify_website_stat_group(text)
-    if stat_group:
-        return "player_statistics", stat_group
-    # Clemson-style game books often use compact rows such as:
-    # "1-10 CLE37 (01:47) ..." without a repeated PBP heading on each page.
+    # Detect chronological down-and-distance rows before broad statistical
+    # vocabulary. A game-book PBP page may also contain a running header/footer
+    # mentioning rushing or passing statistics; that must not mask the plays.
+    # Clemson-style game books use compact rows such as "1-10 CLE37 (01:47)".
     if re.search(
         r"(?m)^\s*(?:[1-4]\s*[-–]\s*\d{1,2}\s+[A-Z]{2,5}\d{1,2}\b"
         r"|[1-4](?:st|nd|rd|th)\s+(?:and|&)\s+\d{1,2}\b)",
         text, re.I,
     ):
         return "play_by_play", None
+    stat_group = _classify_website_stat_group(text)
+    if stat_group:
+        return "player_statistics", stat_group
     if re.search(r"(?m)^\s*(?:Q[1-4]|[1-4](?:st|nd|rd|th) quarter)\b", text, re.I):
         if re.search(r"\b(?:rush|pass|punt|kickoff|sack|incomplete|touchdown)\b", lower):
             return "play_by_play", None
     return "unknown", None
+
+
+def _drop_empty_pdf_table_columns(rows):
+    """Remove grid-artifact columns that contain no source text in any row."""
+    column_count = max((len(row) for row in rows), default=0)
+    retained_columns = [
+        index for index in range(column_count)
+        if any(index < len(row) and row[index] for row in rows)
+    ]
+    if len(retained_columns) == column_count:
+        return rows
+    return [
+        [row[index] if index < len(row) else "" for index in retained_columns]
+        for row in rows
+    ]
 
 
 def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=None):
@@ -2215,6 +2449,7 @@ def _build_pdf_table_inventory(page, page_text, page_number, cancel_callback=Non
             extracted = []
         rows = [[_clean(value) for value in (row or [])] for row in extracted]
         rows = [row for row in rows if row and any(row)]
+        rows = _drop_empty_pdf_table_columns(rows)
         header_index, best_score = None, 0
         for row_index, candidate in enumerate(rows[:6]):
             keys = {_header_key(value) for value in candidate}
@@ -2296,6 +2531,7 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
             for row in extracted
         ]
         normalized = [row for row in normalized if row and any(value for value in row)]
+        normalized = _drop_empty_pdf_table_columns(normalized)
         if len(normalized) < 2:
             continue
 
@@ -2325,12 +2561,72 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                 best_score = score
                 header_index = row_index
         if header_index is None or best_score < 2:
+            # A detected PDF table is still source evidence even when its
+            # columns are not recognizable. Preserve every cell in a neutral
+            # column layout instead of silently dropping the table.
+            source_table_index = table_index_start + local_index
+            raw_width = max((len(row) for row in normalized), default=0)
+            raw_headers = [f"Column {index + 1}" for index in range(raw_width)]
+            sections.append({
+                "section_type": "unknown",
+                "stat_group": None,
+                "source_page": page_number,
+                "source_table_index": source_table_index,
+                "source_table_heading": heading or None,
+                "source_table_caption": None,
+                "headers": raw_headers,
+                "rows": [
+                    {
+                        "source_row_index": row_index,
+                        "values": [
+                            row[column] if column < len(row) else ""
+                            for column in range(raw_width)
+                        ],
+                    }
+                    for row_index, row in enumerate(normalized, start=1)
+                ],
+                "source_locator": {
+                    "kind": "pdf_table", "page": page_number,
+                    "table_index": source_table_index,
+                    "bbox": list(bbox) if bbox else None,
+                },
+                "extraction_status": "pdf_table_extracted_unclassified",
+                "interpretation_status": "not_interpreted",
+            })
             continue
 
-        headers = normalized[header_index]
-        values_rows = normalized[header_index + 1:]
-        if not values_rows:
+        raw_headers = normalized[header_index]
+        raw_values_rows = normalized[header_index + 1:]
+        if not raw_values_rows:
             continue
+
+        # PDF table detection can create spacer columns between real columns
+        # when text is positioned near grid boundaries. Keep named columns
+        # aligned with the shared website contract, but never discard data
+        # found under an empty header: retain those cells as explicit
+        # unresolved source evidence on each row.
+        named_column_indexes = [
+            index for index, value in enumerate(raw_headers) if _clean(value)
+        ]
+        if len(named_column_indexes) < 2:
+            continue
+        headers = [raw_headers[index] for index in named_column_indexes]
+        unmapped_column_indexes = [
+            index for index, value in enumerate(raw_headers) if not _clean(value)
+        ]
+        values_rows = [
+            [row[index] if index < len(row) else "" for index in named_column_indexes]
+            for row in raw_values_rows
+        ]
+        unmapped_cells_by_row = [
+            [
+                {"source_column_index": index,
+                 "source_value": row[index][:500]}
+                for index in unmapped_column_indexes
+                if index < len(row) and row[index]
+            ]
+            for row in raw_values_rows
+        ]
         stat_group = (
             _classify_website_stat_group(heading, "", headers)
             or _classify_website_stat_group(page_text[:500], "", headers)
@@ -2356,7 +2652,9 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                 first_key = _header_key(headers[0]) if headers else ""
                 if first_key in {"", stat_group, "full game", "individual statistics"} or first_key.startswith(stat_group + " "):
                     headers[0] = "Player"
-        if section_type in {"unknown", "play_by_play"}:
+        # Preserve classified-but-unmapped table content as an unknown source
+        # section. PBP tables are represented by chronological event records.
+        if section_type == "play_by_play":
             continue
 
         source_table_index = table_index_start + local_index
@@ -2377,6 +2675,7 @@ def _extract_pdf_source_sections(page, page_text, page_number, table_index_start
                         for column, value in enumerate(values)
                         if column < len(headers) and _clean(headers[column]) and value
                     },
+                    "source_unmapped_cells": unmapped_cells_by_row[row_index - 1],
                 }
                 for row_index, values in enumerate(values_rows, start=1)
             ],
@@ -2405,7 +2704,10 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
             x0, y0, x1, y1 = map(float, word[:4])
         except (TypeError, ValueError):
             continue
-        positioned.append((y0, x0, x1, _clean(word[4])))
+        token = _clean(word[4])
+        if not token:
+            continue
+        positioned.append((y0, x0, x1, token))
     positioned.sort(key=lambda item: (item[0], item[1]))
 
     lines = []
@@ -2475,7 +2777,9 @@ def _extract_pdf_text_layout_sections(page, page_text, page_number, table_index_
                 first_key = _header_key(headers[0]) if headers else ""
                 if first_key in {"", stat_group, "full game", "individual statistics"}:
                     headers[0] = "Player"
-        if section_type in {"unknown", "play_by_play"}:
+        # If a layout-based PDF table is discoverable but cannot be
+        # classified, retain its cells as unresolved source evidence.
+        if section_type == "play_by_play":
             continue
 
         values_rows = []
@@ -2612,6 +2916,96 @@ def _extract_pdf_team_statistics_layout(page, page_number, table_index_start=0, 
     }
 
 
+
+def _extract_pdf_page_text(page, fitz, page_number):
+    """Extract selectable text and OCR image-backed pages with sparse text.
+
+    OCR is attempted on image-only pages and on image-backed pages whose text
+    layer is unusually sparse. When both layers exist, only OCR lines not
+    already represented in selectable text are appended as supplemental
+    evidence; original selectable text is never replaced.
+    """
+    diagnostic = {
+        "page_number": page_number,
+        "selectable_text_status": "unavailable",
+        "selectable_character_count": 0,
+        "selectable_word_count": 0,
+        "image_count": 0,
+        "ocr_attempted": False,
+        "ocr_status": "not_needed",
+        "ocr_character_count": 0,
+        "ocr_added_line_count": 0,
+        "error": None,
+    }
+    try:
+        text = page.get_text("text") or ""
+        diagnostic["selectable_text_status"] = "present" if _clean(text) else "empty"
+    except Exception as error:
+        text = ""
+        diagnostic["selectable_text_status"] = "failed"
+        diagnostic["error"] = f"selectable_text:{type(error).__name__}: {error}"
+    diagnostic["selectable_character_count"] = len(_clean(text))
+    diagnostic["selectable_word_count"] = len(_clean(text).split())
+    try:
+        diagnostic["image_count"] = len(page.get_images(full=True) or [])
+    except Exception:
+        diagnostic["image_count"] = 0
+
+    needs_ocr = (
+        not _clean(text)
+        or (
+            diagnostic["image_count"] > 0
+            and diagnostic["selectable_word_count"] < 35
+        )
+    )
+    mode = "pdf_text"
+    if not needs_ocr:
+        return text, mode, diagnostic
+
+    diagnostic["ocr_attempted"] = True
+    try:
+        import io
+        import pytesseract
+        from PIL import Image
+    except ImportError as error:
+        diagnostic["ocr_status"] = "dependency_missing"
+        diagnostic["error"] = f"{type(error).__name__}: {error}"
+        return text, mode, diagnostic
+
+    try:
+        pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+        image = Image.open(io.BytesIO(pixmap.tobytes("png")))
+        ocr_text = pytesseract.image_to_string(image) or ""
+        diagnostic["ocr_character_count"] = len(_clean(ocr_text))
+        if not _clean(ocr_text):
+            diagnostic["ocr_status"] = "completed_no_text"
+            return text, mode, diagnostic
+        diagnostic["ocr_status"] = "succeeded"
+        if not _clean(text):
+            mode = "pdf_ocr"
+            return ocr_text, mode, diagnostic
+
+        existing_lines = {
+            re.sub(r"\s+", " ", line).strip().casefold()
+            for line in text.splitlines() if _clean(line)
+        }
+        supplemental_lines = []
+        for line in ocr_text.splitlines():
+            normalized = re.sub(r"\s+", " ", line).strip().casefold()
+            if normalized and normalized not in existing_lines:
+                supplemental_lines.append(line)
+                existing_lines.add(normalized)
+        diagnostic["ocr_added_line_count"] = len(supplemental_lines)
+        if supplemental_lines:
+            mode = "pdf_text_ocr_supplement"
+            text = text.rstrip() + "\n" + "\n".join(supplemental_lines)
+        return text, mode, diagnostic
+    except Exception as error:
+        diagnostic["ocr_status"] = "failed"
+        diagnostic["error"] = f"{type(error).__name__}: {error}"
+        return text, mode, diagnostic
+
+
 def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any]]:
     """Extract every PDF page; use OCR when selectable text is unavailable."""
     try:
@@ -2635,26 +3029,16 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
+    page_extraction_diagnostics: list[dict[str, Any]] = []
     pdf_source_sections: list[dict[str, Any]] = []
     pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
-            page_text = page.get_text("text") or ""
-            page_extraction_mode = "pdf_text"
-            if not _clean(page_text):
-                try:
-                    import pytesseract
-                    from PIL import Image
-                    import io
-
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
-                    page_text = pytesseract.image_to_string(image) or ""
-                    if _clean(page_text):
-                        page_extraction_mode = "pdf_ocr"
-                except Exception:
-                    page_text = ""
+            page_text, page_extraction_mode, page_diagnostic = _extract_pdf_page_text(
+                page, fitz, page_number
+            )
+            page_extraction_diagnostics.append(page_diagnostic)
 
             if not _clean(page_text):
                 unreadable_pages.append(page_number)
@@ -2735,6 +3119,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
                 record.setdefault("source_section_type", page_section_type)
                 record.setdefault("source_stat_group", page_stat_group)
                 record["source_extraction_mode"] = page_extraction_mode
+                record["source_page_extraction_diagnostic"] = dict(page_diagnostic)
                 record["source_page_text"] = page_text
                 record["source_document_text"] = page_text
                 record["source_text"] = record.get("source_text") or record.get("description", "")
@@ -2744,16 +3129,35 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     finally:
         document.close()
 
+    if not records:
+        if unreadable_pages:
+            pages = ", ".join(str(page) for page in unreadable_pages)
+            raise ValueError(
+                "The PDF did not contain any readable pages. Pages without "
+                f"extractable text: {pages}. Install Tesseract OCR and "
+                "pytesseract/Pillow, or provide a text-based PDF."
+            )
+        raise ValueError("The PDF did not contain any readable pages.")
+    partial_extraction = bool(unreadable_pages)
+    extraction_warnings = []
     if unreadable_pages:
         pages = ", ".join(str(page) for page in unreadable_pages)
-        raise ValueError(
-            "The PDF contains pages with no extractable text (pages "
-            f"{pages}). These pages appear scanned or image-only. Install "
-            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
-            "the importer stopped rather than silently skipping source pages."
+        extraction_warnings.append(
+            "Some PDF pages could not be extracted and remain explicitly unresolved: "
+            f"{pages}. Install Tesseract OCR and pytesseract/Pillow or provide a "
+            "text-based PDF to attempt recovery."
         )
-    if not records:
-        raise ValueError("The PDF did not contain any readable pages.")
+
+    ocr_failure_pages = [
+        item["page_number"] for item in page_extraction_diagnostics
+        if item.get("ocr_status") in {"failed", "dependency_missing"}
+    ]
+    if ocr_failure_pages:
+        extraction_warnings.append(
+            "OCR recovery was attempted but failed or was unavailable on pages: "
+            + ", ".join(str(page) for page in ocr_failure_pages)
+            + ". Selectable text, if any, remains preserved."
+        )
 
     full_document_text = "\n\n".join(
         f"--- Page {page_number} ---\n{page_text}"
@@ -2784,7 +3188,7 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
     ocr_pages = sorted({
         record.get("source_page")
         for record in records
-        if record.get("source_extraction_mode") == "pdf_ocr"
+        if record.get("source_extraction_mode") in {"pdf_ocr", "pdf_text_ocr_supplement"}
     })
     coverage = {
         "page_count": document_page_count,
@@ -2793,6 +3197,11 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         "pages_without_play_rows": pages_without_records,
         "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
+        "page_extraction_diagnostics": page_extraction_diagnostics,
+        "ocr_attempted_pages": [item["page_number"] for item in page_extraction_diagnostics if item["ocr_attempted"]],
+        "ocr_failed_pages": [item["page_number"] for item in page_extraction_diagnostics if item["ocr_status"] in {"failed", "dependency_missing"}],
+        "partial_extraction": partial_extraction,
+        "extraction_warnings": extraction_warnings,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
         "tables_discovered": len(pdf_table_inventory),
@@ -2808,11 +3217,11 @@ def parse_pdf_file(path: str | Path, cancel_callback=None) -> list[dict[str, Any
         records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
-        record["source_document_page_count"] = len(page_texts)
+        record["source_document_page_count"] = document_page_count
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
         record["source_coverage"] = dict(coverage)
-    return records
+    return _compact_repeated_source_payloads(records)
 
 
 
@@ -2839,26 +3248,16 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     page_texts: list[tuple[int, str]] = []
     pages_with_play_rows: list[int] = []
     unreadable_pages: list[int] = []
+    page_extraction_diagnostics: list[dict[str, Any]] = []
     pdf_source_sections: list[dict[str, Any]] = []
     pdf_table_inventory: list[dict[str, Any]] = []
     try:
         for page_number, page in enumerate(document, start=1):
             _check_import_cancelled(cancel_callback)
-            page_text = page.get_text("text") or ""
-            page_extraction_mode = "pdf_text"
-            if not _clean(page_text):
-                try:
-                    import pytesseract
-                    from PIL import Image
-                    import io
-
-                    pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
-                    page_text = pytesseract.image_to_string(image) or ""
-                    if _clean(page_text):
-                        page_extraction_mode = "pdf_ocr"
-                except Exception:
-                    page_text = ""
+            page_text, page_extraction_mode, page_diagnostic = _extract_pdf_page_text(
+                page, fitz, page_number
+            )
+            page_extraction_diagnostics.append(page_diagnostic)
 
             if not _clean(page_text):
                 unreadable_pages.append(page_number)
@@ -2945,16 +3344,35 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     finally:
         document.close()
 
+    if not records:
+        if unreadable_pages:
+            pages = ", ".join(str(page) for page in unreadable_pages)
+            raise ValueError(
+                "The PDF did not contain any readable pages. Pages without "
+                f"extractable text: {pages}. Install Tesseract OCR and "
+                "pytesseract/Pillow, or provide a text-based PDF."
+            )
+        raise ValueError("The PDF did not contain any readable pages.")
+    partial_extraction = bool(unreadable_pages)
+    extraction_warnings = []
     if unreadable_pages:
         pages = ", ".join(str(page) for page in unreadable_pages)
-        raise ValueError(
-            "The PDF contains pages with no extractable text (pages "
-            f"{pages}). These pages appear scanned or image-only. Install "
-            "Tesseract OCR and pytesseract/Pillow, or provide a text-based PDF; "
-            "the importer stopped rather than silently skipping source pages."
+        extraction_warnings.append(
+            "Some PDF pages could not be extracted and remain explicitly unresolved: "
+            f"{pages}. Install Tesseract OCR and pytesseract/Pillow or provide a "
+            "text-based PDF to attempt recovery."
         )
-    if not records:
-        raise ValueError("The PDF did not contain any readable pages.")
+
+    ocr_failure_pages = [
+        item["page_number"] for item in page_extraction_diagnostics
+        if item.get("ocr_status") in {"failed", "dependency_missing"}
+    ]
+    if ocr_failure_pages:
+        extraction_warnings.append(
+            "OCR recovery was attempted but failed or was unavailable on pages: "
+            + ", ".join(str(page) for page in ocr_failure_pages)
+            + ". Selectable text, if any, remains preserved."
+        )
 
     full_document_text = "\n\n".join(
         f"--- Page {page_number} ---\n{page_text}"
@@ -2985,7 +3403,7 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
     ocr_pages = sorted({
         record.get("source_page")
         for record in records
-        if record.get("source_extraction_mode") == "pdf_ocr"
+        if record.get("source_extraction_mode") in {"pdf_ocr", "pdf_text_ocr_supplement"}
     })
     coverage = {
         "page_count": document_page_count,
@@ -2994,20 +3412,37 @@ def parse_pdf_bytes(data: bytes, cancel_callback=None) -> list[dict[str, Any]]:
         "pages_without_play_rows": pages_without_records,
         "ocr_pages": ocr_pages,
         "unreadable_pages": unreadable_pages,
+        "partial_extraction": partial_extraction,
+        "extraction_warnings": extraction_warnings,
         "coverage_complete": len(page_texts) == document_page_count,
         "extraction_mode": "pdf_text_and_ocr" if ocr_pages else "pdf_text",
+        "tables_discovered": len(pdf_table_inventory),
+        "tables_recognized": sum(
+            1 for item in pdf_table_inventory
+            if item.get("section_type") != "unknown"
+        ),
+        "unclassified_table_count": sum(
+            1 for item in pdf_table_inventory
+            if item.get("section_type") == "unknown"
+        ),
+        "unclassified_tables": [
+            item for item in pdf_table_inventory
+            if item.get("section_type") == "unknown"
+        ],
     }
     if records and pdf_source_sections:
         records[0]["source_sections"] = pdf_source_sections
+    if records and pdf_table_inventory:
+        records[0]["source_table_inventory"] = pdf_table_inventory
     if records and pdf_sections:
         records[0]["source_pdf_page_sections"] = pdf_sections
     for record in records:
         record["source_document_text"] = full_document_text
-        record["source_document_page_count"] = len(page_texts)
+        record["source_document_page_count"] = document_page_count
         record["source_pages_with_records"] = pages_with_records
         record["source_pages_without_records"] = pages_without_records
         record["source_coverage"] = dict(coverage)
-    return records
+    return _compact_repeated_source_payloads(records)
 
 
 def parse_source(source_type: str, *, text: str | None = None,
@@ -3033,6 +3468,7 @@ def _update_website_record_diagnostics(
     frame_kind: str | None = None,
     parent_page_url: str | None = None,
     warning: str | None = None,
+    response_metadata: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Attach consistent retrieval and extraction diagnostics to every staged row."""
     for record in records:
@@ -3053,6 +3489,12 @@ def _update_website_record_diagnostics(
         coverage["provider_kind"] = record.get("source_provider_kind")
         coverage["provider_confidence"] = record.get("source_provider_confidence")
         coverage["source_extraction_mode"] = extraction_mode
+        if response_metadata:
+            record["source_requested_url"] = response_metadata.get("requested_url")
+            record["source_resolved_url"] = response_metadata.get("resolved_url")
+            record["source_http_status"] = response_metadata.get("http_status")
+            record["source_content_type"] = response_metadata.get("content_type")
+            coverage["retrieval"] = dict(response_metadata)
         coverage["frame_kind"] = frame_kind
         coverage["frame_url"] = source_url if frame_kind else None
         coverage["parent_page_url"] = parent_page_url
@@ -3101,7 +3543,7 @@ def _parse_website_text_fallback(html: str, cancel_callback=None, source_url: st
 def _website_record_origin(record: Mapping[str, Any]) -> str:
     """Identify the exact page/frame before comparing otherwise similar rows."""
     frame_kind = _clean(record.get("source_frame_kind")).casefold()
-    if frame_kind == "embedded_frame":
+    if frame_kind.startswith("embedded_frame"):
         source = _clean(record.get("source_frame_url") or record.get("source_url"))
         return "frame:" + source.rstrip("/")
     source = _clean(
@@ -3118,6 +3560,7 @@ def _aggregate_website_source_coverage(
 ) -> dict[str, Any] | None:
     """Combine per-page/frame diagnostics without double-counting static/rendered copies."""
     grouped: dict[str, list[Mapping[str, Any]]] = {}
+    inventory_by_origin = {}
     for record in source_records:
         coverage = record.get("source_coverage")
         if not isinstance(coverage, Mapping):
@@ -3126,6 +3569,39 @@ def _aggregate_website_source_coverage(
             "unlocated:" + _clean(coverage.get("source_url"))
         )
         grouped.setdefault(origin, []).append(coverage)
+        inventory = record.get("source_table_inventory")
+        if isinstance(inventory, list) and inventory:
+            table_map = inventory_by_origin.setdefault(origin, {})
+            for table in inventory:
+                if not isinstance(table, Mapping):
+                    continue
+                table_id = _clean(table.get("source_table_id"))
+                table_index = table.get("source_table_index")
+                headers = tuple(str(value) for value in table.get("headers") or [])
+                samples = tuple(
+                    tuple(str(value) for value in row[:8])
+                    for row in (table.get("unclassified_sample_rows") or [])[:2]
+                    if isinstance(row, (list, tuple))
+                )
+                identity = (
+                    ("id", table_id) if table_id else (
+                        "locator", table_index,
+                        _clean(table.get("source_table_heading")),
+                        _clean(table.get("source_table_caption")),
+                        headers, samples,
+                    )
+                )
+                existing = table_map.get(identity)
+                if existing is None or int(table.get("row_count") or 0) > int(
+                    existing.get("row_count") or 0
+                ):
+                    table_map[identity] = {
+                        **dict(table),
+                        "_capture_source_url": record.get("source_url"),
+                        "_capture_frame_url": record.get("source_frame_url"),
+                        "_capture_interaction_kind": coverage.get("interaction_kind"),
+                        "_capture_interaction_label": coverage.get("interaction_label"),
+                    }
 
     if not grouped:
         return None
@@ -3144,6 +3620,30 @@ def _aggregate_website_source_coverage(
     warnings = set()
     source_frames = []
     for origin, captures in grouped.items():
+        # The initial DOM and its lazy-scroll snapshots are alternative views
+        # of one base state. Tab/disclosure/load-more captures are distinct
+        # source states and must contribute their discovered sections instead
+        # of being collapsed by a page-wide maximum.
+        state_groups = {}
+        for capture in captures:
+            interaction_kind = _clean(capture.get("interaction_kind"))
+            interaction_label = _clean(capture.get("interaction_label"))
+            if interaction_kind in {"", "main_document", "main_document_lazy_load"}:
+                state_key = ("base_dom", "")
+            else:
+                state_key = (interaction_kind, interaction_label)
+            state_groups.setdefault(state_key, []).append(capture)
+        state_best = {
+            state_key: max(
+                state_captures,
+                key=lambda item: (
+                    count(item, "pbp_rows_extracted"),
+                    count(item, "tables_recognized"),
+                    count(item, "tables_discovered"),
+                ),
+            )
+            for state_key, state_captures in state_groups.items()
+        }
         best = max(
             captures,
             key=lambda item: (
@@ -3180,15 +3680,23 @@ def _aggregate_website_source_coverage(
                     "kind": frame_kind or None,
                     "parent_page_url": item.get("parent_page_url"),
                 }
-                if frame not in source_frames:
+                if not any(
+                    existing.get("url") == frame["url"]
+                    and existing.get("parent_page_url") == frame["parent_page_url"]
+                    for existing in source_frames
+                ):
                     source_frames.append(frame)
             for table in item.get("unclassified_tables") or []:
                 candidate = dict(table)
                 candidate["source_origin"] = origin
                 candidate["source_url"] = item.get("source_url")
                 candidate["frame_url"] = item.get("frame_url")
+                candidate["interaction_kind"] = item.get("interaction_kind")
+                candidate["interaction_label"] = item.get("interaction_label")
                 identity = (
                     origin,
+                    item.get("interaction_kind"),
+                    item.get("interaction_label"),
                     candidate.get("table_index"),
                     candidate.get("table_id"),
                     candidate.get("heading"),
@@ -3196,6 +3704,8 @@ def _aggregate_website_source_coverage(
                 if not any(
                     (
                         existing.get("source_origin"),
+                        existing.get("interaction_kind"),
+                        existing.get("interaction_label"),
                         existing.get("table_index"),
                         existing.get("table_id"),
                         existing.get("heading"),
@@ -3204,25 +3714,186 @@ def _aggregate_website_source_coverage(
                 ):
                     unclassified_tables.append(candidate)
 
+        state_table_coverage = {
+            field: sum(
+                count(item.get("table_coverage") or {}, field)
+                for item in state_best.values()
+            )
+            for field in (
+                "tables_discovered", "tables_structurally_recognized",
+                "tables_classified", "pbp_tables_identified",
+                "tables_with_extracted_rows", "tables_unclassified",
+            )
+        }
+        extraction_statuses = {
+            status
+            for item in state_best.values()
+            for status in (
+                (item.get("table_coverage") or {}).get("by_extraction_status") or {}
+            )
+        }
+        state_table_coverage["by_extraction_status"] = {
+            status: sum(
+                count(
+                    (item.get("table_coverage") or {}).get("by_extraction_status") or {},
+                    status,
+                )
+                for item in state_best.values()
+            )
+            for status in extraction_statuses
+        }
+        unique_inventory = list(inventory_by_origin.get(origin, {}).values())
+        if not unique_inventory:
+            state_table_coverage.update({
+                "tables_discovered": sum(
+                    count(item, "tables_discovered") for item in state_best.values()
+                ),
+                "tables_structurally_recognized": sum(
+                    count(item, "tables_structurally_recognized")
+                    for item in state_best.values()
+                ),
+                "tables_classified": sum(
+                    count(item, "tables_classified") or count(item, "tables_recognized")
+                    for item in state_best.values()
+                ),
+                "pbp_tables_identified": sum(
+                    count(item, "pbp_tables_recognized") for item in state_best.values()
+                ),
+                "tables_with_extracted_rows": sum(
+                    count(item, "tables_with_extracted_rows")
+                    for item in state_best.values()
+                ),
+                "tables_unclassified": sum(
+                    count(item, "unclassified_table_count")
+                    for item in state_best.values()
+                ),
+            })
+        if unique_inventory:
+            state_table_coverage = {
+                "tables_discovered": len(unique_inventory),
+                "tables_structurally_recognized": sum(
+                    1 for table in unique_inventory if table.get("header_detected")
+                ),
+                "tables_classified": sum(
+                    1 for table in unique_inventory
+                    if table.get("classification_status") == "classified"
+                    or table.get("section_type") not in (None, "", "unknown")
+                ),
+                "pbp_tables_identified": sum(
+                    1 for table in unique_inventory
+                    if table.get("section_type") == "play_by_play"
+                ),
+                "tables_with_extracted_rows": sum(
+                    1 for table in unique_inventory
+                    if count(table, "extracted_row_count") > 0
+                ),
+                "tables_unclassified": sum(
+                    1 for table in unique_inventory
+                    if table.get("section_type") in (None, "", "unknown")
+                ),
+            }
+            unique_statuses = {
+                _clean(table.get("extraction_status")) or "not_reported"
+                for table in unique_inventory
+            }
+            state_table_coverage["by_extraction_status"] = {
+                status: sum(
+                    1 for table in unique_inventory
+                    if (_clean(table.get("extraction_status")) or "not_reported") == status
+                )
+                for status in unique_statuses
+            }
+            unclassified_tables = [
+                item for item in unclassified_tables
+                if item.get("source_origin") != origin
+            ]
+            for table in unique_inventory:
+                if table.get("section_type") not in (None, "", "unknown"):
+                    continue
+                unclassified_tables.append({
+                    "table_index": table.get("source_table_index"),
+                    "table_id": table.get("source_table_id"),
+                    "heading": table.get("source_table_heading"),
+                    "caption": table.get("source_table_caption"),
+                    "row_count": table.get("row_count", 0),
+                    "column_count": table.get("column_count", 0),
+                    "headers": list(table.get("unclassified_headers") or []),
+                    "sample_rows": list(table.get("unclassified_sample_rows") or []),
+                    "source_origin": origin,
+                    "source_url": table.get("_capture_source_url"),
+                    "frame_url": table.get("_capture_frame_url"),
+                    "interaction_kind": table.get("_capture_interaction_kind"),
+                    "interaction_label": table.get("_capture_interaction_label"),
+                })
+        retrieval_sources = []
+        for capture in captures:
+            retrieval = capture.get("retrieval")
+            if isinstance(retrieval, Mapping) and retrieval not in retrieval_sources:
+                retrieval_sources.append(dict(retrieval))
         source_documents.append({
             "origin": origin,
             "source_url": best.get("source_url"),
             "frame_url": best.get("frame_url"),
+            "retrieval_sources": retrieval_sources,
             "frame_kind": best.get("frame_kind"),
             "capture_modes": modes,
-            "tables_discovered": max(count(item, "tables_discovered") for item in captures),
-            "tables_recognized": max(count(item, "tables_recognized") for item in captures),
-            "pbp_tables_recognized": max(count(item, "pbp_tables_recognized") for item in captures),
-            "non_play_sections_extracted": max(
-                count(item, "non_play_sections_extracted") for item in captures
+            "interaction_states": [
+                {"kind": state[0], "label": state[1]}
+                for state in sorted(state_groups)
+            ],
+            "tables_discovered": state_table_coverage["tables_discovered"],
+            "tables_recognized": state_table_coverage["tables_classified"],
+            "tables_structurally_recognized": state_table_coverage["tables_structurally_recognized"],
+            "tables_classified": state_table_coverage["tables_classified"],
+            "pbp_tables_recognized": state_table_coverage["pbp_tables_identified"],
+            "pbp_extraction_sources": {
+                method: sum(
+                    count(item.get("pbp_extraction_sources") or {}, method)
+                    for item in state_best.values()
+                )
+                for method in ("html_table", "embedded_json", "visible_text", "other")
+            },
+            "table_coverage": state_table_coverage,
+            "table_coverage_by_interaction_state": {
+                f"{state[0]}:{state[1]}": dict(item.get("table_coverage") or {})
+                for state, item in state_best.items()
+            },
+            "non_play_sections_extracted": sum(
+                count(item, "non_play_sections_extracted") for item in state_best.values()
             ),
-            "unclassified_table_count": max(
-                count(item, "unclassified_table_count") for item in captures
-            ),
+            "unclassified_table_count": state_table_coverage["tables_unclassified"],
         })
 
     modes = sorted(extraction_modes)
     providers = sorted(provider_families)
+    aggregate_table_coverage = {
+        field: sum(
+            count(item.get("table_coverage") or {}, field)
+            for item in source_documents
+        )
+        for field in (
+            "tables_discovered", "tables_structurally_recognized",
+            "tables_classified", "pbp_tables_identified",
+            "tables_with_extracted_rows", "tables_unclassified",
+        )
+    }
+    aggregate_extraction_statuses = {
+        status
+        for item in source_documents
+        for status in (
+            (item.get("table_coverage") or {}).get("by_extraction_status") or {}
+        )
+    }
+    aggregate_table_coverage["by_extraction_status"] = {
+        status: sum(
+            count(
+                (item.get("table_coverage") or {}).get("by_extraction_status") or {},
+                status,
+            )
+            for item in source_documents
+        )
+        for status in aggregate_extraction_statuses
+    }
     primary_url = next(
         (
             _clean(record.get("source_parent_page_url"))
@@ -3242,6 +3913,16 @@ def _aggregate_website_source_coverage(
         "tables_discovered": sum(item["tables_discovered"] for item in source_documents),
         "tables_recognized": sum(item["tables_recognized"] for item in source_documents),
         "pbp_tables_recognized": sum(item["pbp_tables_recognized"] for item in source_documents),
+        "tables_structurally_recognized": sum(
+            item["tables_structurally_recognized"] for item in source_documents
+        ),
+        "tables_classified": sum(item["tables_classified"] for item in source_documents),
+        "table_coverage": aggregate_table_coverage,
+        # Top-level extraction-method counts reconcile to the deduplicated
+        # event records. Per-interaction-state discovery counts remain available
+        # on each source document above and may legitimately include repeated
+        # representations of the same event.
+        "pbp_extraction_sources": _website_pbp_extraction_source_counts(merged_records),
         "pbp_rows_extracted": sum(
             1 for record in merged_records
             if record.get("record_kind") != "source_page_context"
@@ -3258,6 +3939,16 @@ def _aggregate_website_source_coverage(
         "unclassified_tables": unclassified_tables[:10],
         "source_documents": source_documents,
         "source_frames": source_frames,
+        "retrieval": next((
+            retrieval
+            for document in source_documents
+            for retrieval in document.get("retrieval_sources") or []
+        ), None),
+        "retrieval_sources": [
+            retrieval
+            for document in source_documents
+            for retrieval in document.get("retrieval_sources") or []
+        ],
         "frame_url": source_frames[0]["url"] if len(source_frames) == 1 else None,
         "frame_kind": source_frames[0]["kind"] if len(source_frames) == 1 else None,
         "parent_page_url": (
@@ -3291,31 +3982,210 @@ def _merge_website_record_sets(
     """Merge static/rendered copies only within the same source page or frame."""
     merged: dict[tuple[Any, ...], dict[str, Any]] = {}
     unkeyed: list[dict[str, Any]] = []
+
+    def occurrence(record):
+        coverage = record.get("source_coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        return {
+            "source_url": record.get("source_url"),
+            "source_parent_page_url": record.get("source_parent_page_url"),
+            "source_frame_url": record.get("source_frame_url"),
+            "source_frame_kind": record.get("source_frame_kind"),
+            "interaction_kind": coverage.get("interaction_kind"),
+            "interaction_label": coverage.get("interaction_label"),
+            "source_extraction_mode": record.get("source_extraction_mode"),
+            "source_table_index": record.get("source_table_index"),
+            "source_table_id": record.get("source_table_id"),
+            "source_row_index": record.get("source_row_index"),
+            "source_record_index": record.get("source_record_index"),
+            "source_sequence": record.get("source_sequence"),
+            "source_page": record.get("source_page"),
+            "source_line_start": record.get("source_line_start"),
+            "source_line_end": record.get("source_line_end"),
+        }
+
+    def retain_occurrence(target, source):
+        candidate = occurrence(source)
+        occurrences = target.setdefault("source_occurrences", [])
+        if candidate not in occurrences:
+            occurrences.append(candidate)
+
+    def interaction_state(record):
+        coverage = record.get("source_coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        kind = _clean(coverage.get("interaction_kind"))
+        label = _clean(coverage.get("interaction_label"))
+        origin = _website_record_origin(record)
+        if kind in {"", "main_document", "main_document_lazy_load"}:
+            return (origin, "base_dom", "")
+        return (origin, kind, label)
+
+    def merge_document_metadata(target, source):
+        # A deduplicated play can be present in both static and rendered
+        # captures. Keep every distinct source representation and every
+        # document-level section/inventory from both captures.
+        for field in _SOURCE_DOCUMENT_FIELDS:
+            incoming = source.get(field)
+            if incoming in (None, ""):
+                continue
+            current = target.get(field)
+            current_values = list(current) if isinstance(current, (list, tuple)) else (
+                [current] if current not in (None, "") else []
+            )
+            incoming_values = list(incoming) if isinstance(incoming, (list, tuple)) else [incoming]
+            values = []
+            fingerprints = set()
+            for value in [*current_values, *incoming_values]:
+                if value in (None, ""):
+                    continue
+                text_value = (
+                    value.decode("utf-8", errors="replace")
+                    if isinstance(value, (bytes, bytearray)) else str(value)
+                )
+                fingerprint = hashlib.sha256(
+                    text_value.encode("utf-8", errors="replace")
+                ).hexdigest()
+                if fingerprint not in fingerprints:
+                    fingerprints.add(fingerprint)
+                    values.append(value)
+            if values:
+                if field == "source_document_text":
+                    target[field] = "\n\n".join(
+                        value.decode("utf-8", errors="replace")
+                        if isinstance(value, (bytes, bytearray)) else str(value)
+                        for value in values
+                    )
+                else:
+                    target[field] = values[0] if len(values) == 1 else values
+
+        list_fields = (
+            "source_sections", "source_table_inventory",
+            "source_embedded_data_inventory", "source_pdf_page_sections",
+        )
+        for field in list_fields:
+            current = target.get(field) or []
+            incoming = source.get(field) or []
+            if not isinstance(current, list):
+                current = []
+            if not isinstance(incoming, list):
+                continue
+            combined = list(current)
+            positions = {}
+
+            def item_key(item):
+                if not isinstance(item, Mapping):
+                    return repr(item)
+                state_kind = _clean(item.get("source_interaction_kind"))
+                state_label = _clean(item.get("source_interaction_label"))
+                state_origin = _clean(
+                    item.get("source_interaction_origin")
+                    or _website_record_origin(source)
+                )
+                if state_kind in {"", "main_document", "main_document_lazy_load"}:
+                    state = (state_origin, "base_dom", "")
+                else:
+                    state = (state_origin, state_kind, state_label)
+                if not state_kind:
+                    state = interaction_state(source)
+                if field == "source_sections":
+                    return (
+                        state, item.get("source_page"),
+                        item.get("source_table_index"), item.get("source_table_id"),
+                        item.get("section_type"), item.get("title"),
+                        item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()),
+                        repr(item.get("source_locator")), item.get("evidence_ref"),
+                    )
+                if field == "source_table_inventory":
+                    return (
+                        state, item.get("source_page"),
+                        item.get("source_table_index"), item.get("source_table_id"),
+                        item.get("source_table_heading"), item.get("source_table_caption"),
+                        repr(item.get("source_locator")),
+                    )
+                if field == "source_embedded_data_inventory":
+                    return (
+                        state, item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()),
+                        item.get("title"), repr(item.get("source_locator")),
+                    )
+                return (
+                    item.get("source_page"), item.get("section_type"),
+                    item.get("stat_group"), item.get("record_kind"),
+                )
+
+            def item_completeness(item):
+                if not isinstance(item, Mapping):
+                    return 0
+                return (
+                    len(item.get("rows") or []),
+                    int(item.get("extracted_row_count") or item.get("row_count") or 0),
+                    len(item.get("headers") or []),
+                )
+
+            for index, item in enumerate(combined):
+                positions[item_key(item)] = index
+            for item in incoming:
+                key = item_key(item)
+                if key not in positions:
+                    positions[key] = len(combined)
+                    combined.append(deepcopy(item))
+                elif item_completeness(item) > item_completeness(combined[positions[key]]):
+                    combined[positions[key]] = deepcopy(item)
+            if combined:
+                target[field] = combined
+
     for record in [*rendered_records, *static_records]:
+        retain_occurrence(record, record)
         description = _clean(record.get("description")).casefold()
         table_index = record.get("source_table_index")
         row_index = record.get("source_row_index")
         origin = _website_record_origin(record)
-        if description and _clean(record.get("clock")):
+        coverage = record.get("source_coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        interaction_kind = _clean(coverage.get("interaction_kind"))
+        interaction_label = _clean(coverage.get("interaction_label"))
+        if interaction_kind in {"", "main_document", "main_document_lazy_load"}:
+            interaction_key = ("base_dom", "")
+        else:
+            interaction_key = (interaction_kind, interaction_label)
+        if description and table_index is not None and row_index is not None:
             key = (
-                "event", origin, _clean(record.get("quarter")),
-                _clean(record.get("clock")), _clean(record.get("down")),
-                _clean(record.get("distance")),
+                "event_locator", origin, *interaction_key,
+                table_index, row_index,
+                _clean(record.get("quarter")), _clean(record.get("clock")),
+                _clean(record.get("down")), _clean(record.get("distance")),
+                _clean(record.get("possession_team_name")).casefold(), description,
+            )
+        elif description and record.get("source_sequence") not in (None, ""):
+            key = (
+                "event_sequence", origin, _clean(record.get("source_sequence")),
+                _clean(record.get("quarter")), _clean(record.get("clock")),
+                _clean(record.get("down")), _clean(record.get("distance")),
                 _clean(record.get("possession_team_name")).casefold(), description,
             )
         elif table_index is not None and row_index is not None:
             key = ("locator", origin, table_index, row_index, description)
         else:
-            # Same description without a reliable clock/locator is not proof
-            # of duplication. Preserve both rows rather than deleting plays.
+            # Repeated wording is not proof of duplication. Only collapse
+            # records that share a stable source locator or source sequence.
             unkeyed.append(record)
             continue
         if key not in merged:
             merged[key] = record
             continue
         existing = merged[key]
+        retain_occurrence(existing, record)
         if len(_clean(record.get("source_document_text"))) > len(_clean(existing.get("source_document_text"))):
-            merged[key] = record
+            replacement = record
+            replacement["source_occurrences"] = deepcopy(
+                existing.get("source_occurrences") or []
+            )
+            merge_document_metadata(replacement, existing)
+            retain_occurrence(replacement, record)
+            merged[key] = replacement
+        else:
+            merge_document_metadata(existing, record)
 
     records = [*merged.values(), *unkeyed]
     aggregate_coverage = _aggregate_website_source_coverage(
@@ -3346,6 +4216,168 @@ def _mark_static_website_fallback(
     return records
 
 
+def _website_response_metadata(response, requested_url):
+    """Retain safe HTTP retrieval facts, including redirect destinations."""
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        normalized_headers = {
+            str(key).casefold(): value
+            for key, value in headers.items()
+        }
+    except (AttributeError, TypeError, ValueError):
+        normalized_headers = {}
+    selected_headers = {}
+    for name in ("content-type", "last-modified", "etag", "date", "cache-control"):
+        value = normalized_headers.get(name)
+        if value not in (None, "") and not isinstance(value, (dict, list, tuple)):
+            selected_headers[name] = _clean(value)
+    raw_resolved_url = getattr(response, "url", None)
+    resolved_url = _clean(
+        raw_resolved_url if isinstance(raw_resolved_url, str) and raw_resolved_url
+        else requested_url
+    )
+    status = getattr(response, "status_code", None)
+    if status is None:
+        status = getattr(response, "status", None)
+    return {
+        "requested_url": _clean(requested_url),
+        "resolved_url": resolved_url,
+        "redirected": bool(resolved_url and resolved_url != _clean(requested_url)),
+        "http_status": status if isinstance(status, int) else None,
+        "content_type": selected_headers.get("content-type", ""),
+        "response_headers": selected_headers,
+    }
+
+
+def _capture_interactive_page_documents(
+    page, cancel_callback=None, *, kind_prefix="main_document", wait_page=None,
+    max_interactions=20
+):
+    """Capture bounded lazy-load, tab, and disclosure states from a rendered page.
+
+    Only semantic tab controls, explicit collapsed controls, and native details
+    summaries are activated. Navigation links and arbitrary page buttons are
+    never clicked. Every snapshot retains the same page URL and an interaction
+    label so duplicate reconciliation can preserve source provenance.
+    """
+    snapshots = []
+    seen_html = set()
+    remaining_interactions = max(0, int(max_interactions))
+
+    def capture(kind, label):
+        _check_import_cancelled(cancel_callback)
+        try:
+            html = page.content()
+        except Exception:
+            return
+        if not html or html in seen_html:
+            return
+        seen_html.add(html)
+        snapshots.append({
+            "url": _clean(getattr(page, "url", "")),
+            "html": html,
+            "kind": kind,
+            "interaction_label": label,
+        })
+
+    wait = getattr(wait_page or page, "wait_for_timeout", None)
+    evaluate = getattr(page, "evaluate", None)
+    if callable(evaluate):
+        for _ in range(3):
+            _check_import_cancelled(cancel_callback)
+            try:
+                evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            except Exception:
+                break
+            if callable(wait):
+                wait(250)
+        capture(f"{kind_prefix}_lazy_load", "bounded page-bottom scrolling")
+
+    locator_factory = getattr(page, "locator", None)
+    if not callable(locator_factory):
+        return snapshots
+
+    def activate(selector, kind, limit, label_prefix):
+        nonlocal remaining_interactions
+        try:
+            controls = locator_factory(selector)
+            count = min(int(controls.count()), limit, remaining_interactions)
+        except Exception:
+            return
+        for index in range(count):
+            if remaining_interactions <= 0:
+                break
+            remaining_interactions -= 1
+            _check_import_cancelled(cancel_callback)
+            try:
+                control = controls.nth(index)
+                label = (
+                    _clean(control.get_attribute("aria-label") or "")
+                    or _clean(control.inner_text(timeout=300))
+                    or f"{label_prefix} {index + 1}"
+                )
+                control.click(timeout=750)
+                if callable(wait):
+                    wait(100)
+                capture(kind, label)
+            except Exception:
+                # One inaccessible or detached control must not discard other
+                # page states or the original rendered document.
+                continue
+
+    activate(
+        '[role="tab"], [data-bs-toggle="tab"], [data-toggle="tab"]',
+        f"{kind_prefix}_tab", 8, "Tab",
+    )
+    activate(
+        'details:not([open]) > summary',
+        f"{kind_prefix}_disclosure", 4, "Disclosure",
+    )
+    activate(
+        'button[aria-expanded="false"][aria-controls], '
+        '[role="button"][aria-expanded="false"][aria-controls]',
+        f"{kind_prefix}_collapsible", 4, "Collapsible section",
+    )
+    try:
+        load_controls = locator_factory("button")
+        load_count = min(int(load_controls.count()), 40, remaining_interactions)
+    except Exception:
+        load_count = 0
+        load_controls = None
+    if load_controls is not None:
+        for index in range(load_count):
+            if remaining_interactions <= 0:
+                break
+            _check_import_cancelled(cancel_callback)
+            try:
+                control = load_controls.nth(index)
+                label = _clean(control.inner_text(timeout=300))
+                if not re.search(
+                    r"\b(?:load|show)\s+more\b|\bview\s+all\b|"
+                    r"\bmore\s+(?:plays|stats|events)\b|\bshow\s+all\b",
+                    label, re.I,
+                ):
+                    continue
+                remaining_interactions -= 1
+                control.click(timeout=750)
+                if callable(wait):
+                    wait(100)
+                capture(f"{kind_prefix}_load_more", label)
+            except Exception:
+                continue
+    # A second bounded scroll after activating controls can trigger content
+    # that is loaded only when a tab or disclosure becomes visible.
+    if callable(evaluate):
+        try:
+            evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            if callable(wait):
+                wait(250)
+            capture(f"{kind_prefix}_lazy_load", "post-interaction page-bottom scroll")
+        except Exception:
+            pass
+    return snapshots
+
+
 def fetch_website_records(
     url: str, timeout: int = 30, cancel_callback=None
 ) -> list[dict[str, Any]]:
@@ -3362,6 +4394,7 @@ def fetch_website_records(
     html = None
     response_content = None
     response_content_type = ""
+    response_metadata = None
     try:
         response = requests.get(
             normalized_url,
@@ -3369,6 +4402,7 @@ def fetch_website_records(
             headers={"User-Agent": "FootballModel/1.0 play-by-play importer"},
         )
         response.raise_for_status()
+        response_metadata = _website_response_metadata(response, normalized_url)
         _check_import_cancelled(cancel_callback)
         response_content = getattr(response, "content", None)
         response_content_type = _clean(
@@ -3391,6 +4425,11 @@ def fetch_website_records(
                 record["source_provider_kind"] = provider["provider_kind"]
                 record["source_provider_confidence"] = provider["confidence"]
                 record["source_extraction_mode"] = "website_pdf"
+                record["source_requested_url"] = response_metadata["requested_url"]
+                record["source_resolved_url"] = response_metadata["resolved_url"]
+                record["source_http_status"] = response_metadata["http_status"]
+                record["source_content_type"] = response_metadata["content_type"]
+                record.setdefault("source_coverage", {})["retrieval"] = dict(response_metadata)
             # The document-level archive consumes the original bytes once;
             # do not attach the full PDF payload to every parsed page record.
             pdf_records[0]["source_pdf_bytes"] = bytes(response_content)
@@ -3424,7 +4463,9 @@ def fetch_website_records(
             ) else "static_html_sections" if any(
                 record.get("record_kind") == "source_page_context" for record in static_records
             ) else "static_html_text_fallback",
+            response_metadata=response_metadata,
         )
+        _compact_repeated_source_payloads(static_records)
 
         # Static pages with actual football events do not need a browser.
         # Metadata-only shells and empty JavaScript app roots must continue to
@@ -3480,6 +4521,17 @@ def fetch_website_records(
                 return
             if response.status >= 400:
                 return
+            request = getattr(response, "request", None)
+            request_url = _clean(getattr(request, "url", "") or response_url)
+            redirect_request = request
+            redirect_seen = set()
+            while redirect_request is not None and id(redirect_request) not in redirect_seen:
+                redirect_seen.add(id(redirect_request))
+                previous_request = getattr(redirect_request, "redirected_from", None)
+                if previous_request is None:
+                    break
+                request_url = _clean(getattr(previous_request, "url", "") or request_url)
+                redirect_request = previous_request
             content_type = _clean(response.headers.get("content-type", "")).casefold()
             if "json" not in content_type:
                 return
@@ -3490,11 +4542,17 @@ def fetch_website_records(
             ):
                 return
             body = response.body()
-            if not body or len(body) > 8_000_000:
+            if (
+                not body or len(body) > 8_000_000
+                or captured_json_bytes + len(body) > 20_000_000
+            ):
                 return
             captured_json_bytes += len(body)
             captured_json_documents.append({
                 "url": response_url,
+                "requested_url": request_url,
+                "response_metadata": _website_response_metadata(response, request_url),
+                "http_status": response.status,
                 "content_type": content_type,
                 "body": bytes(body),
             })
@@ -3511,7 +4569,7 @@ def fetch_website_records(
             # Playwright's response event API. DOM extraction must still work.
             if callable(getattr(page, "on", None)):
                 page.on("response", capture_json_response)
-            page.goto(
+            navigation_response = page.goto(
                 normalized_url,
                 wait_until="domcontentloaded",
                 timeout=timeout * 1000,
@@ -3530,9 +4588,8 @@ def fetch_website_records(
                 _check_import_cancelled(cancel_callback)
                 page.wait_for_timeout(100)
             # Embedded live-stat providers (notably Presto/StatView) often
-            # render the actual tables in a child frame. page.content() only
-            # returns the parent document, so inspect each accessible frame as
-            # an independent source while retaining its URL and raw HTML.
+            # render the actual tables in a child frame. Also inspect bounded
+            # lazy-load, tab, and disclosure states before reading the DOM.
             main_document_url = _clean(
                 getattr(page, "url", normalized_url)
             ) or normalized_url
@@ -3540,14 +4597,24 @@ def fetch_website_records(
                 "url": main_document_url,
                 "html": page.content(),
                 "kind": "main_document",
+                "interaction_label": "initial rendered document",
             }]
+            for interaction_document in _capture_interactive_page_documents(
+                page, cancel_callback=cancel_callback
+            ):
+                interaction_document["url"] = (
+                    interaction_document.get("url") or main_document_url
+                )
+                rendered_documents.append(interaction_document)
             # Include both the requested URL and any redirect destination so
             # Playwright's main frame is not parsed a second time as an iframe.
             seen_frame_urls = {
                 normalized_url.rstrip("/"),
                 main_document_url.rstrip("/"),
             }
-            for frame in getattr(page, "frames", []) or []:
+            for frame_index, frame in enumerate(getattr(page, "frames", []) or []):
+                if frame_index >= 6:
+                    break
                 frame_url = _clean(getattr(frame, "url", ""))
                 if not frame_url or frame_url.rstrip("/") in seen_frame_urls:
                     continue
@@ -3565,6 +4632,17 @@ def fetch_website_records(
                         "html": frame_html,
                         "kind": "embedded_frame",
                     })
+                for interaction_document in _capture_interactive_page_documents(
+                    frame,
+                    cancel_callback=cancel_callback,
+                    kind_prefix="embedded_frame",
+                    wait_page=page,
+                    max_interactions=4,
+                ):
+                    interaction_document["url"] = (
+                        interaction_document.get("url") or frame_url
+                    )
+                    rendered_documents.append(interaction_document)
 
             rendered_records = []
             for document in rendered_documents:
@@ -3590,9 +4668,23 @@ def fetch_website_records(
                     record["source_rendered_html"] = document_html
                     record["source_frame_url"] = document_url
                     record["source_frame_kind"] = document["kind"]
+                    record["source_interaction_label"] = document.get("interaction_label")
+                    record["source_interaction_kind"] = document["kind"]
                     record["source_parent_page_url"] = normalized_url
                     if html is not None:
                         record["source_static_html"] = html
+                document_response_metadata = (
+                    _website_response_metadata(navigation_response, normalized_url)
+                    if document["kind"].startswith("main_document")
+                    else {
+                        "requested_url": normalized_url,
+                        "resolved_url": document_url,
+                        "redirected": document_url != normalized_url,
+                        "http_status": None,
+                        "content_type": "",
+                        "response_headers": {},
+                    }
+                )
                 _update_website_record_diagnostics(
                     document_records,
                     source_url=document_url,
@@ -3601,9 +4693,34 @@ def fetch_website_records(
                     ) else "rendered_html_sections" if any(
                         record.get("record_kind") == "source_page_context" for record in document_records
                     ) else "rendered_html_text_fallback",
-                    frame_kind=document["kind"],
+                    frame_kind=(
+                        "main_document" if document["kind"].startswith("main_document")
+                        else document["kind"]
+                    ),
                     parent_page_url=normalized_url,
+                    response_metadata=document_response_metadata,
                 )
+                for record in document_records:
+                    coverage = record.setdefault("source_coverage", {})
+                    coverage["interaction_kind"] = document["kind"]
+                    coverage["interaction_label"] = document.get("interaction_label")
+                    for field in (
+                        "source_sections", "source_table_inventory",
+                        "source_embedded_data_inventory", "source_pdf_page_sections",
+                    ):
+                        for source_item in record.get(field) or []:
+                            if isinstance(source_item, dict):
+                                source_item.setdefault(
+                                    "source_interaction_origin",
+                                    _website_record_origin(record),
+                                )
+                                source_item.setdefault(
+                                    "source_interaction_kind", document["kind"]
+                                )
+                                source_item.setdefault(
+                                    "source_interaction_label",
+                                    document.get("interaction_label"),
+                                )
                 rendered_records.extend(document_records)
 
             # Some providers keep the visible page shell empty and load the
@@ -3631,12 +4748,25 @@ def fetch_website_records(
                     record["source_json_response_index"] = json_index
                     record["source_parent_page_url"] = normalized_url
                     record["source_json_content_type"] = json_document["content_type"]
+                    record["source_http_status"] = json_document.get("http_status")
+                    record["source_requested_url"] = json_document.get(
+                        "requested_url"
+                    ) or json_document["url"]
+                    record["source_resolved_url"] = json_document["url"]
+                    retrieval_metadata = dict(
+                        json_document.get("response_metadata") or {}
+                    )
+                    retrieval_metadata["parent_page_url"] = normalized_url
+                    retrieval_metadata["response_kind"] = "captured_json_endpoint"
+                    record.setdefault("source_coverage", {})["retrieval"] = (
+                        retrieval_metadata
+                    )
                 rendered_records.extend(json_records)
 
             if rendered_records:
-                return _merge_website_record_sets(static_records, rendered_records)
+                return _compact_repeated_source_payloads(_merge_website_record_sets(static_records, rendered_records))
             if static_records and recognizable_static_event:
-                return static_records
+                return _compact_repeated_source_payloads(static_records)
             raise ValueError(
                 "The rendered page did not contain recognizable play-by-play rows."
             )
@@ -3658,6 +4788,29 @@ def fetch_website_records(
         ) from error
 
 
+def _quarter_order_value(value):
+    text = _clean(value).upper().replace("QUARTER", "").replace("Q", "").strip()
+    if not text:
+        return None
+    if text == "OT" or text.startswith("OVERTIME"):
+        return 5
+    match = re.match(r"^(\d+)", text)
+    if not match:
+        return None
+    number = int(match.group(1))
+    return 4 + number if "OT" in text or "OVERTIME" in text else number
+
+
+def _clock_seconds_remaining(value):
+    match = re.match(r"^\s*(\d{1,2}):(\d{2})(?:\.\d+)?", _clean(value))
+    if not match:
+        return None
+    minutes, seconds = int(match.group(1)), int(match.group(2))
+    if seconds > 59:
+        return None
+    return minutes * 60 + seconds
+
+
 def _is_combined_event(description: str) -> bool:
     """Flag likely concatenated play rows without trying to split them blindly."""
     down_markers = len(re.findall(
@@ -3676,7 +4829,10 @@ def _tokens(value: Any) -> set[str]:
 def _event_score(event: NormalizedPbpEvent, existing: Mapping[str, Any]) -> float:
     score = 0.0
     if event.quarter is not None and existing.get("quarter") is not None:
-        score += 2.0 if int(event.quarter) == int(existing["quarter"]) else -2.0
+        event_quarter = _quarter_order_value(event.quarter)
+        existing_quarter = _quarter_order_value(existing["quarter"])
+        if event_quarter is not None and existing_quarter is not None:
+            score += 2.0 if event_quarter == existing_quarter else -2.0
     if event.clock and existing.get("game_time"):
         score += 3.0 if event.clock == _clean(existing["game_time"]) else -1.0
     if event.down is not None and existing.get("down") is not None:
@@ -3714,6 +4870,41 @@ _SOURCE_DOCUMENT_FIELDS = (
     "original_clipboard",
 )
 
+def _compact_repeated_source_payloads(records):
+    """Keep each identical document/page blob once across its event records.
+
+    Source locators and per-event values remain on every record. Distinct page
+    and frame payloads are retained once each so archive construction can
+    recover every source representation without multiplying memory use.
+    """
+    seen = set()
+    for record in records or []:
+        for field in _SOURCE_DOCUMENT_FIELDS:
+            raw_values = record.get(field)
+            if raw_values in (None, ""):
+                continue
+            values = (
+                list(raw_values) if isinstance(raw_values, (list, tuple))
+                else [raw_values]
+            )
+            retained = []
+            for value in values:
+                if value in (None, ""):
+                    continue
+                raw = (
+                    bytes(value) if isinstance(value, (bytes, bytearray))
+                    else str(value).encode("utf-8", errors="replace")
+                )
+                identity = (field, hashlib.sha256(raw).hexdigest())
+                if identity not in seen:
+                    seen.add(identity)
+                    retained.append(value)
+            if retained:
+                record[field] = retained[0] if len(retained) == 1 else retained
+            else:
+                record.pop(field, None)
+    return records
+
 _SOURCE_DOCUMENT_RECORD_FIELDS = frozenset({
     *_SOURCE_DOCUMENT_FIELDS,
     "source_sections",
@@ -3735,7 +4926,7 @@ def _source_locator(record: Mapping[str, Any]) -> dict[str, Any]:
         "source_url", "source_frame_url", "source_frame_kind",
         "source_parent_page_url", "source_provider_family",
         "source_provider_label", "source_provider_kind",
-        "source_extraction_mode",
+        "source_extraction_mode", "source_occurrences",
     )
     return {key: record[key] for key in keys if record.get(key) is not None}
 
@@ -3793,14 +4984,81 @@ def _prepare_source_document(
 ) -> tuple[bytes | None, str | None, dict[str, Any]]:
     """Build one source archive payload per import, never one per event."""
     metadata: dict[str, Any] = {"source_type": source_type}
-    page_section_index = next(
-        (
-            record.get("source_sections")
-            or record.get("source_pdf_page_sections")
-            for record in records
-            if record.get("source_sections") or record.get("source_pdf_page_sections")
-        ),
-        None,
+
+    def collect_source_items(field):
+        collected = {}
+        for record in records:
+            raw_items = record.get(field) or []
+            if not isinstance(raw_items, list):
+                continue
+            coverage = record.get("source_coverage")
+            coverage = coverage if isinstance(coverage, Mapping) else {}
+            for item in raw_items:
+                if not isinstance(item, Mapping):
+                    continue
+                state_kind = _clean(
+                    item.get("source_interaction_kind")
+                    or coverage.get("interaction_kind")
+                )
+                state_label = _clean(
+                    item.get("source_interaction_label")
+                    or coverage.get("interaction_label")
+                )
+                state_origin = _clean(
+                    item.get("source_interaction_origin")
+                    or _website_record_origin(record)
+                )
+                state = (
+                    (state_origin, "base_dom", "")
+                    if state_kind in {"", "main_document", "main_document_lazy_load"}
+                    else (state_origin, state_kind, state_label)
+                )
+                if field == "source_sections":
+                    key = (
+                        state, item.get("source_page"), item.get("source_table_index"),
+                        item.get("source_table_id"), item.get("section_type"),
+                        item.get("title"), item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()),
+                        repr(item.get("source_locator")), item.get("evidence_ref"),
+                    )
+                elif field == "source_table_inventory":
+                    key = (
+                        state, item.get("source_page"), item.get("source_table_index"),
+                        item.get("source_table_id"), item.get("source_table_heading"),
+                        item.get("source_table_caption"), repr(item.get("source_locator")),
+                    )
+                elif field == "source_embedded_data_inventory":
+                    key = (
+                        state, item.get("source_json_script_index"),
+                        tuple(item.get("source_json_path") or ()), item.get("title"),
+                        repr(item.get("source_locator")),
+                    )
+                else:
+                    key = (
+                        item.get("source_page"), item.get("section_type"),
+                        item.get("stat_group"), item.get("record_kind"),
+                    )
+                completeness = (
+                    len(item.get("rows") or []),
+                    int(item.get("extracted_row_count") or item.get("row_count") or 0),
+                    len(item.get("headers") or []),
+                )
+                candidate = dict(item)
+                if state_kind:
+                    candidate.setdefault("source_interaction_kind", state_kind)
+                if state_label:
+                    candidate.setdefault("source_interaction_label", state_label)
+                if state_origin:
+                    candidate.setdefault("source_interaction_origin", state_origin)
+                previous = collected.get(key)
+                if previous is None or completeness > previous[0]:
+                    collected[key] = (completeness, candidate)
+        return [item for _score, item in collected.values()]
+
+    page_section_index = (
+        collect_source_items("source_sections")
+        or collect_source_items("source_pdf_page_sections")
+        or None
     )
     if supplied_content is not None:
         raw = (
@@ -3816,12 +5074,14 @@ def _prepare_source_document(
         if page_section_index:
             metadata["section_index"] = page_section_index
     else:
-        pdf_sources = {
-            bytes(record["source_pdf_bytes"])
-            for record in records
-            if isinstance(record.get("source_pdf_bytes"), (bytes, bytearray))
-            and record.get("source_pdf_bytes")
-        }
+        pdf_sources = set()
+        for record in records:
+            raw_pdf_values = record.get("source_pdf_bytes")
+            if not isinstance(raw_pdf_values, (list, tuple)):
+                raw_pdf_values = [raw_pdf_values]
+            for pdf_value in raw_pdf_values:
+                if isinstance(pdf_value, (bytes, bytearray)) and pdf_value:
+                    pdf_sources.add(bytes(pdf_value))
         if len(pdf_sources) > 1:
             raise ValueError("One website import returned conflicting original PDF documents.")
         if pdf_sources:
@@ -3839,35 +5099,33 @@ def _prepare_source_document(
             values = []
             seen_field = set()
             for record in records:
-                value = record.get(field)
-                if value is None or value == "":
-                    continue
-                text_value = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
-                identity = hashlib.sha256(
-                    text_value.encode("utf-8", errors="replace")
-                ).hexdigest()
-                if identity in seen_document_content:
-                    representation_aliases[field] = seen_document_content[identity]
-                    continue
-                if identity not in seen_field:
-                    seen_field.add(identity)
-                    seen_document_content[identity] = field
-                    values.append(text_value)
+                raw_values = record.get(field)
+                if not isinstance(raw_values, (list, tuple)):
+                    raw_values = [raw_values]
+                for value in raw_values:
+                    if value is None or value == "":
+                        continue
+                    text_value = (
+                        value.decode("utf-8", errors="replace")
+                        if isinstance(value, (bytes, bytearray)) else str(value)
+                    )
+                    identity = hashlib.sha256(
+                        text_value.encode("utf-8", errors="replace")
+                    ).hexdigest()
+                    if identity in seen_document_content:
+                        representation_aliases[field] = seen_document_content[identity]
+                        continue
+                    if identity not in seen_field:
+                        seen_field.add(identity)
+                        seen_document_content[identity] = field
+                        values.append(text_value)
             if values:
                 representations[field] = values[0] if len(values) == 1 else values
         # Store the structured interpretation beside the original page inside
         # the compressed source archive, not as oversized uncompressed JSON
         # metadata and not repeated inside every event payload.
-        extracted_sections = next(
-            (record.get("source_sections") for record in records
-             if record.get("source_sections")),
-            None,
-        )
-        table_inventory = next(
-            (record.get("source_table_inventory") for record in records
-             if record.get("source_table_inventory")),
-            None,
-        )
+        extracted_sections = collect_source_items("source_sections")
+        table_inventory = collect_source_items("source_table_inventory")
         if extracted_sections:
             representations["extracted_sections"] = json.dumps(
                 extracted_sections, ensure_ascii=False, separators=(",", ":"),
@@ -3876,11 +5134,7 @@ def _prepare_source_document(
             representations["table_inventory"] = json.dumps(
                 table_inventory, ensure_ascii=False, separators=(",", ":"),
             )
-        embedded_inventory = next(
-            (record.get("source_embedded_data_inventory") for record in records
-             if record.get("source_embedded_data_inventory")),
-            None,
-        )
+        embedded_inventory = collect_source_items("source_embedded_data_inventory")
         if embedded_inventory:
             representations["embedded_data_inventory"] = json.dumps(
                 embedded_inventory, ensure_ascii=False, separators=(",", ":"),
@@ -4801,6 +6055,24 @@ def _name_matches(source_name: str, participant: Mapping[str, Any]) -> bool:
     if source and source == full:
         return True
 
+    # Preferred names and globally verified aliases are explicit identity
+    # evidence. Provider-scoped or pending aliases are not loaded into this
+    # participant context by _load_game_participants.
+    aliases = participant.get("aliases") or []
+    if isinstance(aliases, (str, Mapping)):
+        aliases = [aliases]
+    alias_values = [
+        participant.get("preferred_name"),
+        participant.get("display_name"),
+        *aliases,
+    ]
+    for alias in alias_values:
+        if isinstance(alias, Mapping):
+            alias = alias.get("name") or alias.get("alias") or alias.get("value")
+        alias_key = re.sub(r"[^a-z]", "", _clean(alias).casefold())
+        if source and alias_key and source == alias_key:
+            return True
+
     # Support provider notation "Last,First" and shortened first-name
     # fragments only when the surname matches and the fragment is distinctive.
     if "," in _clean(source_name):
@@ -4905,7 +6177,10 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
             gp.jersey_number_snapshot,
             p.full_name,
             p.first_name,
+            p.middle_name,
             p.last_name,
+            p.suffix,
+            p.preferred_name,
             t.name AS team_name
         FROM game_player_participation gp
         JOIN players p
@@ -4924,7 +6199,9 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
     participants = [dict(zip(columns, row)) for row in cur.fetchall()]
     cur.execute(
         """
-        SELECT p.id, p.full_name, p.first_name, p.last_name
+        SELECT
+            p.id, p.full_name, p.first_name, p.middle_name,
+            p.last_name, p.suffix, p.preferred_name
         FROM players p
         JOIN games g
           ON g.organization_id = p.organization_id
@@ -4956,7 +6233,10 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
         """,
         (game_id, organization_id),
     )
-    for player_id, full_name, first_name, last_name in cur.fetchall():
+    for (
+        player_id, full_name, first_name, middle_name,
+        last_name, suffix, preferred_name,
+    ) in cur.fetchall():
         participants.append({
             "participation_id": None,
             "player_id": player_id,
@@ -4964,18 +6244,43 @@ def _load_game_participants(cur, organization_id: int, game_id: int):
             "jersey_number_snapshot": None,
             "full_name": full_name,
             "first_name": first_name,
+            "middle_name": middle_name,
             "last_name": last_name,
+            "suffix": suffix,
+            "preferred_name": preferred_name,
             "team_name": None,
             "identity_only": True,
         })
+    # Only organization-wide verified aliases are safe to use without a
+    # provider/data-source selector. Pending and provider-scoped aliases must
+    # never silently become global identity matches.
+    cur.execute(
+        """
+        SELECT player_id, alias_value
+        FROM player_identity_aliases
+        WHERE organization_id = %s
+          AND alias_type = 'name'
+          AND verification_status = 'verified'
+          AND data_source_id IS NULL
+        ORDER BY player_id, alias_value
+        """,
+        (organization_id,),
+    )
+    aliases_by_player = {}
+    for player_id, alias_value in cur.fetchall():
+        aliases_by_player.setdefault(player_id, []).append(alias_value)
+    for participant in participants:
+        participant["aliases"] = aliases_by_player.get(
+            participant.get("player_id"), []
+        )
     return participants
-
 
 
 def _load_game_team_context(cur, organization_id: int, game_id: int):
     cur.execute(
         """
-        SELECT t.id, t.name, COALESCE(t.abbreviation, '')
+        SELECT t.id, t.name, COALESCE(t.abbreviation, ''),
+               g.home_team_id, g.away_team_id
         FROM games g
         JOIN teams t
           ON t.organization_id = g.organization_id
@@ -4986,7 +6291,7 @@ def _load_game_team_context(cur, organization_id: int, game_id: int):
         (organization_id, game_id),
     )
     teams = []
-    for team_id, name, abbreviation in cur.fetchall():
+    for team_id, name, abbreviation, home_team_id, away_team_id in cur.fetchall():
         cur.execute(
             """
             SELECT alias
@@ -5003,6 +6308,11 @@ def _load_game_team_context(cur, organization_id: int, game_id: int):
             "name": name,
             "abbreviation": abbreviation,
             "aliases": aliases,
+            "game_role": (
+                "home" if team_id == home_team_id
+                else "away" if team_id == away_team_id
+                else None
+            ),
         })
     return teams
 
@@ -5455,6 +6765,18 @@ def _collect_player_mentions(
                 last = last or parts[-1]
         if full_name:
             variants.add(full_name)
+        aliases = participant.get("aliases") or []
+        if isinstance(aliases, (str, Mapping)):
+            aliases = [aliases]
+        for alias in (
+            participant.get("preferred_name"),
+            participant.get("display_name"),
+            *aliases,
+        ):
+            if isinstance(alias, Mapping):
+                alias = alias.get("name") or alias.get("alias") or alias.get("value")
+            if _clean(alias):
+                variants.add(_clean(alias))
         if first and last:
             variants.add(f"{first} {last}")
             variants.add(f"{first[0]}. {last}")
@@ -5919,6 +7241,112 @@ def build_reconciliation_plan(
 
     aligned.reverse()
 
+    # Sequence labels and exact-content repeats are audit signals, not grounds
+    # for dropping rows. Keep every source event in the alignment and expose
+    # possible duplicates/reordering for explicit human review.
+    sequence_anomalies = []
+    seen_sequences = {}
+    previous_numeric_sequence = None
+    previous_sequence_index = None
+    previous_sequence_quarter = None
+    seen_content = {}
+    for source_index, event in candidates:
+        raw_sequence = _clean(event.source_sequence)
+        numeric_sequence = int(raw_sequence) if raw_sequence.isdigit() else None
+        if numeric_sequence is not None:
+            sequence_scope = (event.quarter, numeric_sequence)
+            if sequence_scope in seen_sequences:
+                sequence_anomalies.append({
+                    "anomaly_type": "duplicate_source_sequence",
+                    "source_index": source_index,
+                    "related_source_index": seen_sequences[sequence_scope],
+                    "source_sequence": raw_sequence,
+                    "status": "review_required",
+                })
+            else:
+                seen_sequences[sequence_scope] = source_index
+            if event.quarter != previous_sequence_quarter:
+                previous_numeric_sequence = None
+                previous_sequence_index = None
+            if (
+                previous_numeric_sequence is not None
+                and numeric_sequence < previous_numeric_sequence
+            ):
+                sequence_anomalies.append({
+                    "anomaly_type": "source_sequence_out_of_order",
+                    "source_index": source_index,
+                    "related_source_index": previous_sequence_index,
+                    "source_sequence": raw_sequence,
+                    "previous_source_sequence": str(previous_numeric_sequence),
+                    "status": "review_required",
+                })
+            previous_numeric_sequence = numeric_sequence
+            previous_sequence_index = source_index
+            previous_sequence_quarter = event.quarter
+
+        normalized_description = re.sub(
+            r"[^a-z0-9]+", " ", _clean(event.description).casefold()
+        ).strip()
+        content_key = (
+            event.event_type, event.quarter, _clean(event.clock), event.down,
+            event.distance, _clean(event.yardline).casefold(), normalized_description,
+        )
+        if normalized_description and content_key in seen_content:
+            sequence_anomalies.append({
+                "anomaly_type": "duplicate_source_play_suspected",
+                "source_index": source_index,
+                "related_source_index": seen_content[content_key],
+                "source_sequence": raw_sequence or None,
+                "status": "review_required",
+            })
+        elif normalized_description:
+            seen_content[content_key] = source_index
+
+    # Football clocks count down within a quarter. Validate chronology
+    # independently of source sequence numbers so providers with missing or
+    # non-numeric sequences still expose obvious ordering conflicts.
+    previous_quarter_order = None
+    previous_clock_seconds = None
+    previous_clock_index = None
+    for source_index, event in candidates:
+        quarter_order = _quarter_order_value(event.quarter)
+        clock_seconds = _clock_seconds_remaining(event.clock)
+        if quarter_order is None:
+            continue
+        if (
+            previous_quarter_order is not None
+            and quarter_order < previous_quarter_order
+        ):
+            sequence_anomalies.append({
+                "anomaly_type": "source_quarter_out_of_order",
+                "source_index": source_index,
+                "related_source_index": previous_clock_index,
+                "quarter": event.quarter,
+                "previous_quarter_order": previous_quarter_order,
+                "status": "review_required",
+            })
+        if quarter_order != previous_quarter_order:
+            previous_clock_seconds = None
+            previous_clock_index = None
+        elif (
+            clock_seconds is not None
+            and previous_clock_seconds is not None
+            and clock_seconds > previous_clock_seconds + 1
+        ):
+            sequence_anomalies.append({
+                "anomaly_type": "source_clock_out_of_order",
+                "source_index": source_index,
+                "related_source_index": previous_clock_index,
+                "quarter": event.quarter,
+                "clock": event.clock,
+                "previous_clock_seconds_remaining": previous_clock_seconds,
+                "status": "review_required",
+            })
+        previous_quarter_order = quarter_order
+        if clock_seconds is not None:
+            previous_clock_seconds = clock_seconds
+            previous_clock_index = source_index
+
     # Non-play timeline records remain preserved but never become play-log rows.
     timeline = []
     for index, event in enumerate(events):
@@ -5948,9 +7376,11 @@ def build_reconciliation_plan(
                     "decision_status": "pending",
                 })
 
+    missing_existing.reverse()
     return {
         "proposals": sorted(aligned + timeline, key=lambda item: item["source_index"]),
         "missing_existing": missing_existing,
+        "sequence_anomalies": sequence_anomalies,
     }
 
 
@@ -7852,6 +9282,55 @@ def _persist_source_stat_observations(
 
 
 
+def _append_batch_review_event(
+    cur,
+    organization_id: int,
+    batch_id: int,
+    item_type: str,
+    item_id: int,
+    action: str,
+    reviewer_user_id: int | None,
+    before_payload: Mapping[str, Any] | None = None,
+    after_payload: Mapping[str, Any] | None = None,
+):
+    """Append a review event to the existing import-batch metadata archive."""
+    cur.execute(
+        """
+        UPDATE play_import_batches
+        SET source_metadata = jsonb_set(
+            COALESCE(source_metadata, '{}'::jsonb),
+            '{review_history}',
+            (
+                CASE
+                    WHEN jsonb_typeof(COALESCE(source_metadata->'review_history', '[]'::jsonb)) = 'array'
+                    THEN COALESCE(source_metadata->'review_history', '[]'::jsonb)
+                    ELSE '[]'::jsonb
+                END
+                || jsonb_build_array(jsonb_build_object(
+                    'item_type', %s::text,
+                    'item_id', %s::bigint,
+                    'action', %s::text,
+                    'reviewer_user_id', %s::integer,
+                    'reviewed_at', CURRENT_TIMESTAMP,
+                    'before_payload', %s::jsonb,
+                    'after_payload', %s::jsonb
+                ))
+            ),
+            TRUE
+        )
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            item_type, item_id, action, reviewer_user_id,
+            json.dumps(before_payload or {}, default=str),
+            json.dumps(after_payload or {}, default=str),
+            batch_id, organization_id,
+        ),
+    )
+    if cur.rowcount != 1:
+        raise ValueError("The import batch could not retain review history.")
+
+
 def map_source_stat_observations(
     connection_factory, organization_id, batch_id, source_stat_label,
     stat_scope, stat_group, stat_code, header_signature,
@@ -8040,8 +9519,29 @@ def map_source_stat_observations(
                     """,
                     tuple(update_params),
                 )
+                mapped_count = cur.rowcount
+                _append_batch_review_event(
+                    cur, organization_id, batch_id,
+                    "source_stat_mapping", observations[0][0], "mapping_applied",
+                    reviewer_user_id,
+                    {
+                        "source_stat_label": label,
+                        "stat_scope": scope,
+                        "stat_group": group,
+                        "header_signature": header_signature,
+                        "source_table_index": source_table_index,
+                        "previous_mapping_statuses": [row[4] for row in observations],
+                        "previous_stat_codes": [row[2] for row in observations],
+                    },
+                    {
+                        "stat_code": stat.code,
+                        "stat_definition_id": definition_id,
+                        "mapped_observation_ids": [row[0] for row in observations],
+                        "mapped_count": mapped_count,
+                    },
+                )
                 return {
-                    "mapped_count": cur.rowcount,
+                    "mapped_count": mapped_count,
                     "stat_code": stat.code,
                     "stat_label": stat.label,
                     "observation_ids": [row[0] for row in observations],
@@ -8202,6 +9702,19 @@ def apply_source_stat_observation_decision(
                     (observation_id, organization_id),
                 )
                 batch_id = cur.fetchone()[0]
+                _append_batch_review_event(
+                    cur, organization_id, batch_id,
+                    "source_stat_observation", observation_id, decision,
+                    reviewer_user_id,
+                    {
+                        "stat_scope": scope, "team_id": team_id,
+                        "game_player_participation_id": participation_id,
+                        "stat_definition_id": definition_id,
+                        "numeric_value": value, "source_stat_label": label,
+                        "raw_value": raw_value, "review_status_before": status,
+                    },
+                    {"accepted_stat_record_id": stat_record_id, "review_status": decision},
+                )
                 cur.execute(
                     """
                     UPDATE play_import_batches b
@@ -8254,7 +9767,7 @@ def resolve_source_stat_observation_identity(
             with connection.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT game_id, stat_scope, source_player_name,
+                    SELECT import_batch_id, game_id, stat_scope, source_player_name,
                            source_jersey_number, review_status
                     FROM play_import_stat_observations
                     WHERE id = %s AND organization_id = %s
@@ -8265,7 +9778,7 @@ def resolve_source_stat_observation_identity(
                 row = cur.fetchone()
                 if row is None:
                     raise ValueError("Source-stat observation was not found.")
-                game_id, scope, player_name, jersey, review_status = row
+                batch_id, game_id, scope, player_name, jersey, review_status = row
                 if review_status != "pending":
                     raise ValueError("Only pending source-stat observations can be resolved.")
                 cur.execute(
@@ -8318,6 +9831,24 @@ def resolve_source_stat_observation_identity(
                         observation_id, organization_id,
                     ),
                 )
+                _append_batch_review_event(
+                    cur, organization_id, batch_id,
+                    "source_stat_observation", observation_id, "identity_resolved",
+                    reviewer_user_id,
+                    {
+                        "source_player_name": player_name,
+                        "source_jersey_number": jersey,
+                        "review_status": review_status,
+                    },
+                    {
+                        "team_id": team_id,
+                        "player_id": player_match.get("player_id") if player_match else None,
+                        "game_player_participation_id": (
+                            player_match.get("participation_id") if player_match else None
+                        ),
+                        "identity_status": "matched",
+                    },
+                )
                 return {
                     "status": "resolved",
                     "team_id": team_id,
@@ -8330,20 +9861,219 @@ def resolve_source_stat_observation_identity(
 
 
 def normalize_import_event_records(records: list[Mapping[str, Any]]) -> list[NormalizedPbpEvent]:
-    """Normalize play/timeline records while retaining source-only context separately.
+    """Normalize every source record while preserving one-to-one source indexes.
 
-    Source-page context (box-score tables, drive charts, etc.) remains in the
-    original records for provenance and stat review, but must not become an
-    UNKNOWN play in the reconciliation plan. Source order keeps its original
-    position so gaps caused by context records remain traceable.
+    Source-page/statistics context receives an UNKNOWN envelope so source
+    records, normalized events, participant candidates, and reconciliation
+    indexes remain aligned. Callers must pass the original non-play record
+    indexes to build_reconciliation_plan; those records are never proposed as
+    canonical play-log rows.
     """
-    events = []
-    for source_order, record in enumerate(records, start=1):
-        record_kind = str(record.get("record_kind") or "").strip().casefold()
-        if record_kind == "source_page_context":
+    return [
+        normalize_event(record, source_order=source_order)
+        for source_order, record in enumerate(records, start=1)
+    ]
+
+def _source_document_review_item_key(item_type, item):
+    if item_type == "player_identity":
+        evidence = sorted(str(value) for value in item.get("evidence_refs") or [])
+        fallback = json.dumps({
+            "roles": sorted(str(value) for value in item.get("roles") or []),
+            "candidates": sorted(str(value) for value in item.get("candidate_player_ids") or []),
+        }, sort_keys=True)
+        return "player:" + json.dumps([
+            str(item.get("source_name") or "").strip().casefold(),
+            evidence or [fallback],
+        ], ensure_ascii=False, separators=(",", ":"))
+    return "team:" + json.dumps([
+        str(item.get("attribution_type") or ""),
+        str(item.get("evidence_ref") or ""),
+        str(item.get("source_label") or ""),
+        str(item.get("source_value") or ""),
+    ], ensure_ascii=False, separators=(",", ":"))
+
+
+def _source_document_review_item_snapshot(item_type, item):
+    if item_type == "player_identity":
+        source_evidence = item.get("source_evidence") or []
+        evidence_fingerprint = item.get("source_evidence_fingerprint") or hashlib.sha256(
+            json.dumps(
+                source_evidence, sort_keys=True, ensure_ascii=False, default=str
+            ).encode("utf-8", errors="replace")
+        ).hexdigest()
+        return {
+            "source_name": item.get("source_name"),
+            "evidence_refs": sorted(str(value) for value in item.get("evidence_refs") or []),
+            "candidate_player_ids": sorted(
+                str(value) for value in item.get("candidate_player_ids") or []
+            ),
+            "name_match_candidate_player_ids": sorted(
+                str(value) for value in item.get("name_match_candidate_player_ids") or []
+            ),
+            "roles": sorted(str(value) for value in item.get("roles") or []),
+            "jersey_numbers": sorted(str(value) for value in item.get("jersey_numbers") or []),
+            "source_evidence_fingerprint": evidence_fingerprint,
+        }
+    return {
+        "attribution_type": item.get("attribution_type"),
+        "source_label": item.get("source_label"),
+        "source_value": item.get("source_value"),
+        "source_excerpt": item.get("source_excerpt"),
+        "evidence_ref": item.get("evidence_ref"),
+        "candidate_team_ids": sorted(
+            str(value) for value in item.get("candidate_team_ids") or []
+        ),
+        "candidate_teams": sorted(
+            str(value) for value in item.get("candidate_teams") or []
+        ),
+    }
+
+
+def _apply_source_document_review_history(
+    reconstructed_document, supplied_document, participants=None, teams=None
+):
+    """Carry standalone source-review decisions into the staged batch document.
+
+    Decisions are replayed only when the rebuilt source evidence has the same
+    stable key and evidence snapshot. Stale decisions remain in history but do
+    not alter newly reconstructed identities or team assignments.
+    """
+    supplied_document = supplied_document if isinstance(supplied_document, dict) else {}
+    raw_history = supplied_document.get("review_history")
+    history = [entry for entry in raw_history if isinstance(entry, dict)] if isinstance(
+        raw_history, list
+    ) else []
+    collections = {
+        "player_identity": reconstructed_document.get("player_identities") or [],
+        "team_attribution": reconstructed_document.get("team_attributions") or [],
+    }
+    indexed = {}
+    for item_type, items in collections.items():
+        for item in items:
+            indexed[(item_type, _source_document_review_item_key(item_type, item))] = item
+    latest = {}
+    for entry in history:
+        item_type = entry.get("item_type")
+        if item_type not in collections:
             continue
-        events.append(normalize_event(record, source_order=source_order))
-    return events
+        key = (item_type, entry.get("item_key"))
+        if key in indexed:
+            latest[key] = entry
+    applied = 0
+    participant_ids = {
+        str(person.get("player_id", person.get("id")))
+        for person in (participants or [])
+        if person.get("player_id", person.get("id")) is not None
+    }
+    team_ids = {
+        str(team.get("id")) for team in (teams or [])
+        if team.get("id") is not None
+    }
+    for key, entry in latest.items():
+        item_type = key[0]
+        item = indexed[key]
+        if entry.get("source_snapshot") != _source_document_review_item_snapshot(item_type, item):
+            continue
+        action = entry.get("action")
+        after_payload = entry.get("after_payload")
+        if not isinstance(after_payload, dict):
+            continue
+        if item_type == "player_identity":
+            allowed_fields = {
+                "selected_player_id", "resolved_player_name",
+                "identity_resolution_status", "identity_review_status",
+                "review_status",
+            }
+            if action in {"accepted", "corrected"}:
+                selected_id = after_payload.get("selected_player_id")
+                if selected_id is None or str(selected_id) not in participant_ids:
+                    continue
+                candidate_ids = {
+                    str(value) for value in (
+                        item.get("candidate_player_ids")
+                        or item.get("name_match_candidate_player_ids") or []
+                    )
+                }
+                if action == "accepted" and str(selected_id) not in candidate_ids:
+                    continue
+            elif action in {"rejected", "ignored"}:
+                if after_payload.get("selected_player_id") is not None:
+                    continue
+            else:
+                continue
+        else:
+            allowed_fields = {
+                "selected_team_id", "selected_team_name",
+                "team_assignment_status", "review_status",
+            }
+            if action in {"accepted", "corrected"}:
+                selected_id = after_payload.get("selected_team_id")
+                if selected_id is None or str(selected_id) not in team_ids:
+                    continue
+                candidate_ids = {
+                    str(value) for value in item.get("candidate_team_ids") or []
+                }
+                if action == "accepted" and str(selected_id) not in candidate_ids:
+                    continue
+            elif action in {"rejected", "ignored"}:
+                if after_payload.get("selected_team_id") is not None:
+                    continue
+            else:
+                continue
+        filtered_payload = {
+            field: value for field, value in after_payload.items()
+            if field in allowed_fields
+        }
+        if not filtered_payload:
+            continue
+        item.update(filtered_payload)
+        applied += 1
+    reconstructed_document["review_history"] = history
+    coverage = reconstructed_document.setdefault("coverage", {})
+    identities = collections["player_identity"]
+    attributions = collections["team_attribution"]
+    coverage["identity_review_statuses"] = {
+        status: sum(
+            1 for item in identities
+            if item.get("identity_review_status", "not_reviewed") == status
+        )
+        for status in ("not_reviewed", "accepted", "rejected", "ignored", "corrected")
+    }
+    from game_source_reconstruction import validate_game_identity_team_attributions
+    coverage["game_identity_validation"] = validate_game_identity_team_attributions(
+        reconstructed_document.get("teams") or [], attributions
+    )
+    coverage["team_attribution_coverage_statuses"] = {
+        "source_reported": len(attributions),
+        "candidate": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "candidate"
+        ),
+        "resolved": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "resolved"
+            and item.get("selected_team_id") is not None
+            and item.get("review_status") in {"accepted", "corrected", "confirmed"}
+        ),
+        "unresolved": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "unresolved"
+        ),
+        "rejected": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "rejected"
+        ),
+        "ignored": sum(
+            1 for item in attributions
+            if item.get("team_assignment_status") == "ignored"
+        ),
+        "semantics": (
+            "A source team match is a candidate, not a resolved assignment. "
+            "Accepted or corrected assignments are resolved only after an explicit human decision."
+        ),
+    }
+    return applied
+
 
 def create_import_batch(
     connection_factory,
@@ -8440,6 +10170,48 @@ def create_import_batch(
                 )
                 if _clean(label)
             ]
+            # Build the same evidence-linked reconstruction used by the
+            # standalone workbench inside the actual staged import path.
+            from game_source_reconstruction import (
+                apply_source_intelligence_coverage,
+                build_game_source_document,
+            )
+            game_source_document = build_game_source_document(
+                records, events, teams=game_teams,
+                participants=participants, source_kind=source_type,
+            )
+            intelligence_metadata = dict(source_intelligence_metadata or {})
+            apply_source_intelligence_coverage(
+                game_source_document,
+                {
+                    "fields": intelligence_metadata.get("fields") or intelligence_metadata,
+                    "stats": (
+                        intelligence_metadata.get("stats")
+                        or intelligence_metadata.get("stat_intelligence")
+                        or {}
+                    ),
+                },
+            )
+            supplied_game_source_document = intelligence_metadata.get(
+                "game_source_document"
+            )
+            _apply_source_document_review_history(
+                game_source_document, supplied_game_source_document,
+                participants=participants, teams=game_teams,
+            )
+            compact_game_source_document = {
+                "schema_version": game_source_document.get("schema_version"),
+                "source_kind": game_source_document.get("source_kind"),
+                "teams": game_source_document.get("teams") or [],
+                "team_attributions": game_source_document.get("team_attributions") or [],
+                "player_identities": game_source_document.get("player_identities") or [],
+                "review_history": game_source_document.get("review_history") or [],
+                "drive_context": game_source_document.get("drive_context") or [],
+                "coverage": game_source_document.get("coverage") or {},
+                "fact_count": len(game_source_document.get("facts") or []),
+                "section_count": len(game_source_document.get("sections") or []),
+                "table_inventory_count": len(game_source_document.get("table_inventory") or []),
+            }
             source_documents = []
             for record in records:
                 for field in (
@@ -8481,6 +10253,7 @@ def create_import_batch(
                         "source_document_sha256": archive_hash,
                         "source_document_retention_days": 365 if source_document_id else None,
                         "source_intelligence": dict(source_intelligence_metadata or {}),
+                        "game_source_document": compact_game_source_document,
                         "team_detection_status": team_detection_status,
                         "detected_team_ids": detected_team_ids,
                         "detected_team_names": [
@@ -8715,6 +10488,24 @@ def create_import_batch(
                 proposal["proposed_payload"] = dict(
                     event_payloads[proposal["source_index"]]
                 )
+
+            # Existing batch JSON metadata is the durable audit location for
+            # source-order anomalies; no schema migration is required.
+            cur.execute(
+                """
+                UPDATE play_import_batches
+                SET source_metadata = COALESCE(source_metadata, '{}'::jsonb)
+                    || %s::jsonb
+                WHERE id = %s AND organization_id = %s
+                """,
+                (
+                    json.dumps({
+                        "sequence_anomalies": plan.get("sequence_anomalies") or [],
+                        "sequence_anomaly_count": len(plan.get("sequence_anomalies") or []),
+                    }, ensure_ascii=False),
+                    batch_id, organization_id,
+                ),
+            )
 
             source_ids: dict[int, int] = {}
             auto_player_cache = {}
@@ -9424,8 +11215,8 @@ def resolve_existing_player_candidate(
                 cur.execute(
                     """
                     SELECT
-                        game_id, source_player_name, source_jersey_number,
-                        match_status, notes
+                        game_id, source_record_id, source_player_name,
+                        source_jersey_number, match_status, notes
                     FROM play_import_participant_candidates
                     WHERE id = %s AND organization_id = %s
                     FOR UPDATE
@@ -9435,7 +11226,7 @@ def resolve_existing_player_candidate(
                 candidate = cur.fetchone()
                 if candidate is None:
                     raise ValueError("The player candidate was not found.")
-                game_id, source_name, jersey, match_status, previous_notes = candidate
+                game_id, source_record_id, source_name, jersey, match_status, previous_notes = candidate
                 if match_status not in {"ambiguous", "unmatched"}:
                     raise ValueError(
                         "Only unresolved or ambiguous player candidates can be manually bound."
@@ -9507,6 +11298,34 @@ def resolve_existing_player_candidate(
                 _refresh_action_possession_transitions_for_candidate(
                     cur, organization_id, participant_candidate_id
                 )
+                if source_record_id is not None:
+                    cur.execute(
+                        """
+                        SELECT import_batch_id
+                        FROM play_import_source_records
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (source_record_id, organization_id),
+                    )
+                    batch_row = cur.fetchone()
+                    if batch_row:
+                        _append_batch_review_event(
+                            cur, organization_id, batch_row[0],
+                            "player_identity_candidate", participant_candidate_id,
+                            "identity_resolved",
+                            reviewer_user_id,
+                            {
+                                "source_name": source_name,
+                                "source_jersey_number": jersey,
+                                "previous_match_status": match_status,
+                            },
+                            {
+                                "player_id": result["player_id"],
+                                "team_id": result["team_id"],
+                                "game_player_participation_id": result["participation_id"],
+                                "match_status": "confirmed",
+                            },
+                        )
                 cur.execute(
                     """
                     SELECT name
@@ -9617,6 +11436,27 @@ def correct_participant_candidate_role(
                 _refresh_action_possession_transitions_for_candidate(
                     cur, organization_id, participant_candidate_id
                 )
+                if source_record_id is not None:
+                    cur.execute(
+                        """
+                        SELECT import_batch_id
+                        FROM play_import_source_records
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (source_record_id, organization_id),
+                    )
+                    batch_row = cur.fetchone()
+                    if batch_row:
+                        _append_batch_review_event(
+                            cur, organization_id, batch_row[0],
+                            "participant_role", participant_candidate_id,
+                            "role_corrected", reviewer_user_id,
+                            {
+                                "role": previous_role,
+                                "side_of_ball": previous_side,
+                            },
+                            {"role": role_code, "side_of_ball": side},
+                        )
                 return {
                     "changed": True,
                     "previous_role": previous_role,
@@ -10788,6 +12628,64 @@ def _apply_split_correction(
     return first_play_id
 
 
+def _append_reconciliation_review_history(
+    cur,
+    organization_id: int,
+    batch_id: int,
+    reconciliation_id: int,
+    source_record_id: int | None,
+    existing_play_id: int | None,
+    decision: str,
+    reviewer_user_id: int | None,
+    before_payload: Mapping[str, Any] | None,
+    after_payload: Mapping[str, Any] | None,
+):
+    """Append an immutable-in-practice review event to existing batch JSONB metadata.
+
+    This deliberately uses the existing batch metadata column so review history
+    survives without introducing a schema migration or overwriting source facts.
+    """
+    cur.execute(
+        """
+        UPDATE play_import_batches
+        SET source_metadata = jsonb_set(
+            COALESCE(source_metadata, '{}'::jsonb),
+            '{reconciliation_review_history}',
+            (
+                CASE
+                    WHEN jsonb_typeof(
+                        COALESCE(source_metadata->'reconciliation_review_history', '[]'::jsonb)
+                    ) = 'array'
+                    THEN COALESCE(source_metadata->'reconciliation_review_history', '[]'::jsonb)
+                    ELSE '[]'::jsonb
+                END
+                || jsonb_build_array(jsonb_build_object(
+                    'reconciliation_id', %s::bigint,
+                    'source_record_id', %s::bigint,
+                    'existing_play_id', %s::bigint,
+                    'decision', %s::text,
+                    'reviewer_user_id', %s::integer,
+                    'reviewed_at', CURRENT_TIMESTAMP,
+                    'before_payload', %s::jsonb,
+                    'after_payload', %s::jsonb
+                ))
+            ),
+            TRUE
+        )
+        WHERE id = %s AND organization_id = %s
+        """,
+        (
+            reconciliation_id, source_record_id, existing_play_id,
+            decision, reviewer_user_id,
+            json.dumps(before_payload or {}, default=str),
+            json.dumps(after_payload or {}, default=str),
+            batch_id, organization_id,
+        ),
+    )
+    if cur.rowcount != 1:
+        raise ValueError("The import batch could not retain reconciliation review history.")
+
+
 def apply_reconciliation_decision(
     connection_factory,
     organization_id: int,
@@ -10905,13 +12803,22 @@ def apply_reconciliation_decision(
                         """,
                         (batch_id, organization_id),
                     )
+                    _append_reconciliation_review_history(
+                        cur, organization_id, batch_id, reconciliation_id,
+                        source_record_id, existing_play_id, "rejected",
+                        reviewer_user_id, proposed_payload,
+                        {
+                            "proposed_action": proposed_action,
+                            "record_status": "rejected",
+                        },
+                    )
                     _mark_source_document_preserved_if_batch_reviewed(
                         cur, organization_id, batch_id
                     )
                     return None
 
                 if proposed_action == "split" and decision == "corrected":
-                    return _apply_split_correction(
+                    play_id = _apply_split_correction(
                         connection,
                         cur,
                         organization_id,
@@ -10926,6 +12833,16 @@ def apply_reconciliation_decision(
                         overwrite_existing,
                         apply_participants,
                     )
+                    _append_reconciliation_review_history(
+                        cur, organization_id, batch_id, reconciliation_id,
+                        source_record_id, existing_play_id, "corrected",
+                        reviewer_user_id, proposed_payload,
+                        {
+                            "proposed_action": "split",
+                            "events": corrected_event if isinstance(corrected_event, list) else [corrected_event],
+                        },
+                    )
+                    return play_id
 
                 event = dict(corrected_event) if decision == "corrected" else (
                     normalized_payload or proposed_payload or {}
@@ -11088,6 +13005,21 @@ def apply_reconciliation_decision(
                         reconciliation_id, organization_id,
                     ),
                 )
+                if current_decision == "pending":
+                    _append_reconciliation_review_history(
+                        cur, organization_id, batch_id, reconciliation_id,
+                        source_record_id, existing_play_id,
+                        "corrected" if decision == "corrected" else "accepted",
+                        reviewer_user_id, proposed_payload,
+                        {
+                            "proposed_action": proposed_action,
+                            "record_status": (
+                                "ignored" if proposed_action in {"ignore", "unmatched"}
+                                else decision
+                            ),
+                            "event": event,
+                        },
+                    )
                 if source_record_id is not None:
                     cur.execute(
                         """

@@ -4,6 +4,8 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from bs4 import BeautifulSoup
+
 from play_by_play_core import (
     EVENT_ADMIN,
     EVENT_PENALTY_ONLY,
@@ -15,6 +17,13 @@ from play_by_play_core import (
 )
 from play_by_play_import import (
     _participant_candidates,
+    _capture_interactive_page_documents,
+    _apply_source_document_review_history,
+    _source_document_review_item_key,
+    _source_document_review_item_snapshot,
+    _append_batch_review_event,
+    _append_reconciliation_review_history,
+    _name_matches,
     _attach_drive_context_to_records,
     normalize_import_event_records,
     stage_reviewed_pbp_preview,
@@ -30,15 +39,20 @@ from play_by_play_import import (
     fetch_website_records,
     _detect_source_team_prefix,
     _source_names_compatible,
+    _aggregate_website_source_coverage,
     _merge_website_record_sets,
+    _prepare_source_document,
+    _website_record_origin,
     _extract_action_sequence,
     _persist_play_action_sequence,
     _resolve_candidate_team_context,
     _event_payload,
     _event_to_play_values,
     _prepare_source_document,
+    _compact_repeated_source_payloads,
     _strip_source_document_fields,
     _verify_source_document_archive,
+    _source_locator,
     _source_stat_header_code,
     _source_stat_components,
     _team_stat_label_column,
@@ -46,6 +60,7 @@ from play_by_play_import import (
     _source_section_player_identity,
     _classify_embedded_json_section,
     _extract_pdf_source_sections,
+    _extract_website_source_sections,
     _build_pdf_table_inventory,
     _extract_pdf_text_layout_sections,
     _classify_pdf_page_section,
@@ -58,6 +73,7 @@ from play_by_play_import import (
 )
 from player_identity import detect_team_mentions, normalize_team_name, resolve_player
 from play_by_play_intelligence import interpret_pbp_source_fields
+from game_source_reconstruction import build_game_source_document
 from play_by_play_standalone import (
     _aggregate_football_signals,
     _reconstruct_explicit_possession_drives,
@@ -92,7 +108,68 @@ class _WeakIdentityCursor:
         return None
 
 
+class _ReviewHistoryCursor:
+    def __init__(self):
+        self.query = None
+        self.params = None
+        self.rowcount = 1
+
+    def execute(self, query, params=None):
+        self.query = query
+        self.params = params
+
+
 class PlayByPlayParsingTests(unittest.TestCase):
+    def test_review_history_helpers_append_to_existing_batch_json_metadata(self):
+        cursor = _ReviewHistoryCursor()
+        _append_reconciliation_review_history(
+            cursor, 1, 20, 30, 40, 50, "corrected", 7,
+            {"yards_gained": 4}, {"yards_gained": 9},
+        )
+        self.assertIn("jsonb_set", cursor.query)
+        self.assertIn("reconciliation_review_history", cursor.query)
+        self.assertIn("jsonb_build_array", cursor.query)
+        self.assertEqual(cursor.params[0:5], (30, 40, 50, "corrected", 7))
+        self.assertEqual(cursor.params[-2:], (20, 1))
+
+        _append_batch_review_event(
+            cursor, 1, 20, "source_stat_observation", 60,
+            "identity_resolved", 7,
+            {"identity_status": "unmatched"},
+            {"identity_status": "matched"},
+        )
+        self.assertIn("review_history", cursor.query)
+        self.assertIn("jsonb_set", cursor.query)
+        self.assertEqual(cursor.params[0:4], (
+            "source_stat_observation", 60, "identity_resolved", 7,
+        ))
+        self.assertEqual(cursor.params[-2:], (20, 1))
+
+    def test_verified_player_aliases_match_across_play_and_stat_context(self):
+        participant = {
+            "player_id": 71,
+            "full_name": "Michael J Smith Jr.",
+            "first_name": "Michael",
+            "middle_name": "J",
+            "last_name": "Smith",
+            "suffix": "Jr.",
+            "preferred_name": "Mike Smith",
+            "aliases": ["M. Smith"],
+            "team_id": 11,
+            "team_name": "UAB",
+            "jersey_number_snapshot": "7",
+        }
+        self.assertTrue(_name_matches("Mike Smith", participant))
+        self.assertTrue(_name_matches("M. Smith", participant))
+        candidates = _participant_candidates(
+            "Mike Smith rushes left for 5 yards",
+            [participant],
+            team_labels=["UAB"],
+        )
+        self.assertTrue(candidates)
+        self.assertEqual(candidates[0]["player_id"], 71)
+        self.assertEqual(candidates[0]["match_status"], "matched")
+
     def test_standalone_drive_candidates_use_only_explicit_possession_labels(self):
         events = [
             {
@@ -244,16 +321,19 @@ class PlayByPlayParsingTests(unittest.TestCase):
             },
         ]
         events = normalize_import_event_records(records)
-        self.assertEqual(len(events), 2)
-        self.assertEqual([event.source_order for event in events], [2, 3])
-        self.assertTrue(all(event.event_type != "unknown" for event in events))
+        self.assertEqual(len(events), 3)
+        self.assertEqual([event.source_order for event in events], [1, 2, 3])
+        self.assertEqual(events[0].event_type, "unknown")
+        self.assertTrue(all(event.event_type != "unknown" for event in events[1:]))
 
-    def test_context_only_source_has_no_fake_unknown_event(self):
+    def test_context_only_source_keeps_aligned_unknown_envelope(self):
         events = normalize_import_event_records([{
             "record_kind": "source_page_context",
             "source_sections": [{"section_type": "team_statistics", "rows": []}],
         }])
-        self.assertEqual(events, [])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].event_type, "unknown")
+        self.assertEqual(events[0].source_order, 1)
 
     def test_embedded_json_website_extracts_plays_and_non_play_sections(self):
         html = """
@@ -821,6 +901,77 @@ class PlayByPlayParsingTests(unittest.TestCase):
             sections[0]["source_locator"]["kind"], "pdf_text_layout"
         )
 
+    def test_website_and_pdf_adapters_share_reconstruction_contract(self):
+        try:
+            import fitz
+        except ImportError:
+            self.skipTest("PyMuPDF is not installed")
+
+        html = """
+        <html><body>
+          <h2>Rushing Statistics</h2>
+          <table id="rushing">
+            <tr><th>Player</th><th>Att</th><th>Yds</th><th>TD</th></tr>
+            <tr><td>John Smith</td><td>12</td><td>85</td><td>1</td></tr>
+          </table>
+        </body></html>
+        """
+        website_records = parse_website_html(html, source_url="https://school.example/game")
+        self.assertTrue(website_records)
+        website_document = build_game_source_document(
+            website_records, [], source_kind="website"
+        )
+
+        pdf = fitz.open()
+        page = pdf.new_page()
+        page.insert_text((50, 90), "Rushing Statistics")
+        x_positions = (50, 190, 270, 350, 430)
+        y_positions = (120, 150, 180)
+        for x in x_positions:
+            page.draw_line((x, y_positions[0]), (x, y_positions[-1]))
+        for y in y_positions:
+            page.draw_line((x_positions[0], y), (x_positions[-1], y))
+        cells = [
+            ("Player", "Att", "Yds", "TD"),
+            ("John Smith", "12", "85", "1"),
+        ]
+        for row_index, row in enumerate(cells):
+            for column_index, value in enumerate(row):
+                page.insert_text(
+                    (x_positions[column_index] + 5, y_positions[row_index] + 20),
+                    value,
+                )
+        pdf_bytes = pdf.tobytes()
+        pdf.close()
+
+        pdf_records = parse_pdf_bytes(pdf_bytes)
+        self.assertTrue(pdf_records)
+        pdf_document = build_game_source_document(pdf_records, [], source_kind="pdf")
+
+        def semantic_sections(document):
+            return [
+                {
+                    "section_type": section["section_type"],
+                    "stat_group": section.get("stat_group"),
+                    "headers": section["headers"],
+                    "rows": [
+                        [cell["source_value"] for cell in row["values"]]
+                        for row in section["rows"]
+                    ],
+                }
+                for section in document["sections"]
+                if section["section_type"] == "player_statistics"
+            ]
+
+        website_sections = semantic_sections(website_document)
+        pdf_sections = semantic_sections(pdf_document)
+        self.assertTrue(website_sections)
+        self.assertTrue(pdf_sections)
+        self.assertEqual(website_sections[0]["section_type"], pdf_sections[0]["section_type"])
+        self.assertEqual(website_sections[0]["stat_group"], pdf_sections[0]["stat_group"])
+        self.assertEqual(website_sections[0]["headers"], pdf_sections[0]["headers"])
+        self.assertEqual(website_sections[0]["rows"], pdf_sections[0]["rows"])
+
     def test_pdf_bytes_pipeline_attaches_extracted_gamebook_stat_rows(self):
         import fitz
 
@@ -861,6 +1012,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertIn(
             rushing["extraction_status"],
             {"pdf_table_extracted", "pdf_text_layout_extracted"},
+        )
+        self.assertIn("source_table_inventory", records[0])
+        self.assertEqual(
+            records[0]["source_coverage"]["tables_discovered"],
+            len(records[0]["source_table_inventory"]),
         )
 
     def test_pdf_drive_chart_and_participation_reports_are_not_play_streams(self):
@@ -957,16 +1113,18 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
 
     def test_source_page_context_is_not_proposed_as_a_play(self):
-        events = normalize_events([
+        records = [
             {
+                "record_kind": "source_page_context",
                 "description": "Statistical sections were extracted from this page.",
-                "event_type": "unknown",
             },
             {
+                "record_kind": "event",
                 "description": "Quarterback rush for 5 yards",
                 "event_type": "scrimmage",
             },
-        ])
+        ]
+        events = normalize_import_event_records(records)
         plan = build_reconciliation_plan(
             events, [], non_play_source_indices=[0]
         )
@@ -1125,6 +1283,54 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertNotIn("source_document_text", compact)
         self.assertEqual(compact["source_text"], "QB rush for 4 yards")
         self.assertEqual(compact["source_line_start"], 4)
+
+    def test_repeated_source_document_payloads_are_compacted_without_losing_pages(self):
+        records = [
+            {
+                "description": "Play one",
+                "source_document_text": "complete document text",
+                "source_page_text": "page one text",
+                "source_html": "<html>same source</html>",
+            },
+            {
+                "description": "Play two",
+                "source_document_text": "complete document text",
+                "source_page_text": "page one text",
+                "source_html": "<html>same source</html>",
+            },
+            {
+                "description": "Play three",
+                "source_document_text": "complete document text",
+                "source_page_text": "page two text",
+                "source_html": "<html>same source</html>",
+            },
+        ]
+        compacted = _compact_repeated_source_payloads(records)
+        self.assertIs(compacted, records)
+        self.assertEqual(records[0]["source_document_text"], "complete document text")
+        self.assertNotIn("source_document_text", records[1])
+        self.assertNotIn("source_document_text", records[2])
+        self.assertEqual(records[0]["source_page_text"], "page one text")
+        self.assertNotIn("source_page_text", records[1])
+        self.assertEqual(records[2]["source_page_text"], "page two text")
+        self.assertEqual(records[0]["source_html"], "<html>same source</html>")
+        self.assertNotIn("source_html", records[1])
+        self.assertNotIn("source_html", records[2])
+        self.assertEqual([row["description"] for row in records], [
+            "Play one", "Play two", "Play three",
+        ])
+        archive, _digest, metadata = _prepare_source_document(compacted, "website")
+        archived_representations = json.loads(archive.decode("utf-8"))
+        self.assertEqual(
+            archived_representations["source_document_text"],
+            "complete document text",
+        )
+        self.assertEqual(
+            archived_representations["source_page_text"],
+            ["page one text", "page two text"],
+        )
+        self.assertIn("source_html", archived_representations)
+        self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
 
     def test_source_archive_decompression_verifies_fingerprint(self):
         import hashlib
@@ -1789,6 +1995,12 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(report["provider"]["provider_family"], "sidearm")
         self.assertEqual(report["extraction_mode"], "html_visible_pbp_with_structured_sections")
+        self.assertTrue(report["page_section_identified"])
+        self.assertEqual(
+            report["page_section_boundary_status"],
+            "start_heading_identified_end_unbounded",
+        )
+        self.assertFalse(report["page_section_coverage_complete"])
         self.assertEqual(report["non_play_sections_extracted"], 1)
         self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
         self.assertTrue(any(
@@ -1798,6 +2010,25 @@ class PlayByPlayParsingTests(unittest.TestCase):
         descriptions = [record.get("description", "") for record in report["records"]]
         self.assertTrue(any("Jennings,Jaylen rush" in value for value in descriptions))
         self.assertTrue(any("Schierholz,Jack pass complete" in value for value in descriptions))
+        first_play = next(
+            record for record in report["records"]
+            if "Jennings,Jaylen rush" in record.get("description", "")
+        )
+        second_play = next(
+            record for record in report["records"]
+            if "Schierholz,Jack pass complete" in record.get("description", "")
+        )
+        self.assertEqual(first_play.get("down"), "1")
+        self.assertEqual(first_play.get("distance"), "10")
+        self.assertEqual(first_play.get("yardline"), "UAP25")
+        self.assertEqual(first_play.get("yards_gained"), "6")
+        normalized_first_play = normalize_events([first_play])[0]
+        self.assertEqual(normalized_first_play.quarter, 1)
+        self.assertEqual(normalized_first_play.event_type, "scrimmage")
+        self.assertLess(
+            report["records"].index(first_play),
+            report["records"].index(second_play),
+        )
         self.assertFalse(any(
             "First Downs" in value or "Rushing Net" in value
             or "13:05 UAP" in value
@@ -1834,6 +2065,11 @@ class PlayByPlayParsingTests(unittest.TestCase):
         )
         self.assertEqual(report["provider"]["provider_family"], "sidearm")
         self.assertEqual(report["extraction_mode"], "html_visible_pbp_sequence_fallback")
+        self.assertFalse(report["page_section_identified"])
+        self.assertEqual(
+            report["page_section_boundary_status"],
+            "sequence_start_inferred_end_unbounded",
+        )
         self.assertFalse(report["page_section_coverage_complete"])
         self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
         descriptions = [record.get("description", "") for record in report["records"]]
@@ -2090,6 +2326,81 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ["Special event notes"],
         )
 
+    def test_website_coverage_separates_table_recognition_from_visible_pbp_extraction(self):
+        # A source may expose many recognized statistical tables while its
+        # chronological PBP lives in ordinary page elements rather than a table.
+        tables = "".join(
+            f'<table id="player-stats-{index}">'
+            '<tr><th>Player</th><th>ATT</th><th>YDS</th></tr>'
+            f'<tr><td>Player {index}</td><td>4</td><td>22</td></tr>'
+            '</table>'
+            for index in range(30)
+        )
+        html = (
+            "<html><body>"
+            + tables
+            + "<h2>Play By Play</h2>"
+            + "<div>1st and 10 at UAP25 (15:00) - Player One rush for 4 yards.</div>"
+            + "<div>2nd and 6 at UAP29 (14:22) - Player Two pass complete for 8 yards.</div>"
+            + "</body></html>"
+        )
+        report = parse_website_html_with_report(html)
+
+        self.assertEqual(report["tables_discovered"], 30)
+        self.assertEqual(report["tables_recognized"], 30)
+        self.assertEqual(report["pbp_tables_recognized"], 0)
+        self.assertGreaterEqual(report["pbp_rows_extracted"], 2)
+        self.assertEqual(report["table_coverage"]["tables_discovered"], 30)
+        self.assertEqual(report["table_coverage"]["tables_structurally_recognized"], 30)
+        self.assertEqual(report["table_coverage"]["tables_classified"], 30)
+        self.assertEqual(report["table_coverage"]["pbp_tables_identified"], 0)
+        self.assertEqual(report["table_coverage"]["tables_unclassified"], 0)
+        self.assertGreaterEqual(
+            report["pbp_extraction_sources"]["visible_text"], 2
+        )
+        self.assertEqual(report["pbp_extraction_sources"]["html_table"], 0)
+        self.assertTrue(all(
+            record.get("source_extraction_method") == "visible_text"
+            for record in report["records"]
+        ))
+
+    def test_website_table_inventory_exposes_each_processing_stage(self):
+        html = """
+        <html><body>
+          <table id="pbp">
+            <thead>
+              <tr><th>Qtr</th><th>Time</th><th>Down</th>
+                  <th>Distance</th><th>Play</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>12:00</td><td>1</td><td>10</td>
+                  <td>Quarterback rush for 4 yards</td></tr>
+            </tbody>
+          </table>
+          <table id="unknown">
+            <tr><td>Special notes</td></tr>
+            <tr><td>Unmapped source detail</td></tr>
+          </table>
+        </body></html>
+        """
+        report = parse_website_html_with_report(html)
+        inventory = {
+            item["source_table_id"]: item
+            for item in report["table_inventory"]
+        }
+
+        self.assertEqual(inventory["pbp"]["structural_status"], "header_detected")
+        self.assertEqual(inventory["pbp"]["classification_status"], "classified")
+        self.assertEqual(inventory["pbp"]["extraction_status"], "play_rows_extracted")
+        self.assertEqual(inventory["pbp"]["extracted_record_count"], 1)
+        self.assertEqual(inventory["pbp"]["interpretation_status"], "not_evaluated")
+        self.assertEqual(inventory["unknown"]["classification_status"], "unclassified")
+        self.assertEqual(
+            inventory["unknown"]["extraction_status"],
+            "unclassified_rows_extracted",
+        )
+        self.assertEqual(report["pbp_extraction_sources"]["html_table"], 1)
+
     def test_website_pbp_header_search_uses_thead_beyond_first_fifteen_rows(self):
         note_rows = "".join(
             f"<tr><td>Source note {index}</td></tr>" for index in range(16)
@@ -2229,6 +2540,129 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertTrue(any(p["proposed_action"] == "insert" for p in plan["proposals"]))
         self.assertFalse(plan["missing_existing"])
 
+    def test_reconciliation_flags_clock_and_quarter_chronology_conflicts(self):
+        events = normalize_events([
+            {
+                "source_sequence": "1", "quarter": 1, "clock": "10:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 10:00 QB rush for 4 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "down": 2, "distance": 6,
+                "description": "2nd and 6 Q1 11:00 QB rush for 3 yards",
+            },
+            {
+                "source_sequence": "3", "quarter": 2, "clock": "15:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q2 15:00 QB rush for 2 yards",
+            },
+            {
+                "source_sequence": "4", "quarter": 1, "clock": "14:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 14:00 QB rush for 1 yard",
+            },
+        ])
+        plan = build_reconciliation_plan(events, [])
+        anomaly_types = {item["anomaly_type"] for item in plan["sequence_anomalies"]}
+        self.assertIn("source_clock_out_of_order", anomaly_types)
+        self.assertIn("source_quarter_out_of_order", anomaly_types)
+
+    def test_missing_existing_plays_are_listed_in_game_order(self):
+        existing = [
+            {"id": 101, "quarter": 1, "game_time": "14:00", "down": 1},
+            {"id": 102, "quarter": 1, "game_time": "13:00", "down": 2},
+            {"id": 103, "quarter": 1, "game_time": "12:00", "down": 3},
+        ]
+        plan = build_reconciliation_plan([], existing)
+        self.assertEqual(
+            [item["existing_play_id"] for item in plan["missing_existing"]],
+            [101, 102, 103],
+        )
+
+    def test_integrated_reconciliation_keeps_missing_extra_reordered_duplicate_and_combined_rows(self):
+        events = normalize_events([
+            {
+                "source_sequence": "1", "quarter": 1, "clock": "13:00",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 13:00 QB rush for 4 yards",
+            },
+            {
+                "source_sequence": "3", "quarter": 1, "clock": "11:30",
+                "down": 2, "distance": 6,
+                "description": (
+                    "2nd and 6 Q1 11:30 QB pass complete for 8 yards; "
+                    "3rd and 10 Q1 10:50 RB rush for 2 yards"
+                ),
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "down": 3, "distance": 2,
+                "description": "3rd and 2 Q1 11:00 RB rush for 3 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "down": 3, "distance": 2,
+                "description": "3rd and 2 Q1 11:00 RB rush for 3 yards",
+            },
+            {
+                "source_sequence": "4", "quarter": 1, "clock": "10:30",
+                "down": 1, "distance": 10,
+                "description": "1st and 10 Q1 10:30 QB pass incomplete",
+            },
+        ])
+        existing = [{
+            "id": 901, "quarter": 1, "game_time": "11:30",
+            "down": 2, "distance": 6, "rpn": "P",
+            "yards_gained": 8, "event_type": EVENT_SCRIMMAGE,
+            "result_reason": "Pass complete for 8 yards",
+        }, {
+            "id": 900, "quarter": 4, "game_time": "00:10",
+            "down": 4, "distance": 1, "rpn": "R",
+            "yards_gained": 0, "event_type": EVENT_SCRIMMAGE,
+            "result_reason": "Existing play absent from source",
+        }]
+        plan = build_reconciliation_plan(events, existing)
+        anomaly_types = {item["anomaly_type"] for item in plan["sequence_anomalies"]}
+        proposal_types = {item["proposed_action"] for item in plan["proposals"]}
+        conflict_types = {item["conflict_type"] for item in plan["proposals"]}
+        self.assertEqual(len(plan["missing_existing"]), 1)
+        self.assertEqual(plan["missing_existing"][0]["existing_play_id"], 900)
+        self.assertIn("insert", proposal_types)
+        self.assertIn("split", proposal_types)
+        self.assertIn("extra_source_play", conflict_types)
+        self.assertIn("combined_play_suspected", conflict_types)
+        self.assertIn("source_sequence_out_of_order", anomaly_types)
+        self.assertIn("duplicate_source_sequence", anomaly_types)
+        self.assertIn("duplicate_source_play_suspected", anomaly_types)
+        self.assertEqual(len(plan["proposals"]), len(events))
+
+    def test_reconciliation_reports_duplicate_and_out_of_order_source_sequences(self):
+        events = normalize_events([
+            {
+                "source_sequence": "1", "quarter": 1, "clock": "12:00",
+                "description": "QB rush for 4 yards",
+            },
+            {
+                "source_sequence": "3", "quarter": 1, "clock": "11:30",
+                "description": "QB pass complete for 8 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "description": "RB rush for 3 yards",
+            },
+            {
+                "source_sequence": "2", "quarter": 1, "clock": "11:00",
+                "description": "RB rush for 3 yards",
+            },
+        ])
+        plan = build_reconciliation_plan(events, [])
+        anomaly_types = [item["anomaly_type"] for item in plan["sequence_anomalies"]]
+        self.assertIn("source_sequence_out_of_order", anomaly_types)
+        self.assertIn("duplicate_source_sequence", anomaly_types)
+        self.assertIn("duplicate_source_play_suspected", anomaly_types)
+        self.assertEqual(len(plan["proposals"]), 4)
+
     def test_timeline_event_is_not_treated_as_a_play(self):
         events = normalize_events([
             {"description": "Team timeout", "quarter": 1, "clock": "10:00"},
@@ -2320,6 +2754,234 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "static_html_fallback")
         self.assertIn("1st and 10", records[0]["source_document_text"])
         self.assertIn("T.Carter", records[0]["description"])
+
+    def test_staged_game_document_replays_only_matching_source_review_decisions(self):
+        rebuilt = {
+            "player_identities": [{
+                "source_name": "Deuce Bailey",
+                "candidate_player_ids": [71],
+                "name_match_candidate_player_ids": [71],
+                "roles": ["ball_carrier"],
+                "jersey_numbers": ["7"],
+                "evidence_refs": ["event:1/text:0-12"],
+                "source_evidence": [],
+                "source_evidence_fingerprint": "identity-evidence-hash",
+                "selected_player_id": None,
+                "identity_review_status": "not_reviewed",
+                "status": "matched",
+            }],
+            "team_attributions": [{
+                "attribution_type": "possession_team",
+                "source_label": "Possession Team",
+                "source_value": "UAB",
+                "source_excerpt": "Deuce Bailey rushes for 5 yards",
+                "candidate_team_ids": [11],
+                "candidate_teams": ["UAB"],
+                "evidence_ref": "record:1/field:possession_team/value:0",
+                "team_assignment_status": "candidate",
+                "review_status": "not_reviewed",
+                "status": "source_reported_team_candidate",
+            }],
+            "coverage": {},
+        }
+        supplied = json.loads(json.dumps(rebuilt))
+        identity = supplied["player_identities"][0]
+        identity_after = {
+            "selected_player_id": 71,
+            "resolved_player_name": "Deuce Bailey",
+            "identity_resolution_status": "accepted",
+            "identity_review_status": "accepted",
+            "review_status": "accepted",
+        }
+        identity.update(identity_after)
+        identity_after_payload = {
+            **identity_after,
+            "source_name": "Tampered Player",
+            "evidence_refs": [],
+        }
+        team = supplied["team_attributions"][0]
+        team_after = {
+            "selected_team_id": 11,
+            "selected_team_name": "UAB",
+            "team_assignment_status": "resolved",
+            "review_status": "accepted",
+        }
+        team.update(team_after)
+        team_after_payload = {
+            **team_after,
+            "source_value": "Tampered Team",
+            "evidence_ref": "tampered-evidence",
+        }
+        supplied["review_history"] = [
+            {
+                "item_type": "player_identity",
+                "item_key": _source_document_review_item_key("player_identity", identity),
+                "action": "accepted",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "player_identity", identity
+                ),
+                "after_payload": identity_after_payload,
+            },
+            {
+                "item_type": "team_attribution",
+                "item_key": _source_document_review_item_key("team_attribution", team),
+                "action": "accepted",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "team_attribution", team
+                ),
+                "after_payload": team_after_payload,
+            },
+        ]
+
+        applied = _apply_source_document_review_history(
+            rebuilt, supplied,
+            participants=[{"player_id": 71}],
+            teams=[{"id": 11}],
+        )
+        self.assertEqual(applied, 2)
+        self.assertEqual(rebuilt["player_identities"][0]["selected_player_id"], 71)
+        self.assertEqual(rebuilt["player_identities"][0]["source_name"], "Deuce Bailey")
+        self.assertEqual(
+            rebuilt["player_identities"][0]["evidence_refs"],
+            ["event:1/text:0-12"],
+        )
+        self.assertEqual(rebuilt["team_attributions"][0]["selected_team_id"], 11)
+        self.assertEqual(rebuilt["team_attributions"][0]["source_value"], "UAB")
+        self.assertEqual(
+            rebuilt["team_attributions"][0]["evidence_ref"],
+            "record:1/field:possession_team/value:0",
+        )
+        self.assertEqual(len(rebuilt["review_history"]), 2)
+        self.assertEqual(
+            rebuilt["coverage"]["team_attribution_coverage_statuses"]["resolved"],
+            1,
+        )
+
+        changed = json.loads(json.dumps(rebuilt))
+        changed["player_identities"][0]["source_evidence_fingerprint"] = "new-source-content"
+        changed["player_identities"][0]["selected_player_id"] = None
+        changed["player_identities"][0]["identity_review_status"] = "not_reviewed"
+        applied = _apply_source_document_review_history(
+            changed, supplied,
+            participants=[{"player_id": 71}],
+            teams=[{"id": 11}],
+        )
+        self.assertEqual(applied, 1)
+        self.assertIsNone(changed["player_identities"][0]["selected_player_id"])
+
+        changed_team = json.loads(json.dumps(rebuilt))
+        changed_team["team_attributions"][0]["candidate_team_ids"] = [11, 22]
+        changed_team["team_attributions"][0]["candidate_teams"] = ["UAB", "Florida A&M"]
+        changed_team["team_attributions"][0]["selected_team_id"] = None
+        changed_team["team_attributions"][0]["selected_team_name"] = None
+        changed_team["team_attributions"][0]["team_assignment_status"] = "candidate"
+        changed_team["team_attributions"][0]["review_status"] = "not_reviewed"
+        applied = _apply_source_document_review_history(
+            changed_team, supplied,
+            participants=[{"player_id": 71}],
+            teams=[{"id": 11}, {"id": 22}],
+        )
+        self.assertEqual(applied, 1)
+        self.assertIsNone(changed_team["team_attributions"][0]["selected_team_id"])
+        self.assertEqual(
+            changed_team["team_attributions"][0]["review_status"],
+            "not_reviewed",
+        )
+        self.assertEqual(changed["team_attributions"][0]["selected_team_id"], 11)
+        self.assertEqual(len(changed["review_history"]), 2)
+
+    def test_interactive_page_capture_expands_tabs_disclosures_and_lazy_content(self):
+        class FakeControl:
+            def __init__(self, page, label):
+                self.page = page
+                self.label = label
+
+            def get_attribute(self, name):
+                return self.label if name == "aria-label" else None
+
+            def inner_text(self, timeout=None):
+                return self.label
+
+            def click(self, timeout=None):
+                self.page.state.append(self.label)
+
+        class FakeLocator:
+            def __init__(self, controls):
+                self.controls = controls
+
+            def count(self):
+                return len(self.controls)
+
+            def nth(self, index):
+                return self.controls[index]
+
+        class FakePage:
+            url = "https://example.test/game"
+
+            def __init__(self):
+                self.state = []
+                self.scrolls = 0
+
+            def evaluate(self, script):
+                self.scrolls += 1
+                self.state.append(f"lazy-{self.scrolls}")
+
+            def wait_for_timeout(self, milliseconds):
+                return None
+
+            def locator(self, selector):
+                if "[role=\"tab\"]" in selector:
+                    return FakeLocator([
+                        FakeControl(self, "Play-by-Play"),
+                        FakeControl(self, "Box Score"),
+                    ])
+                if "details:not([open])" in selector:
+                    return FakeLocator([FakeControl(self, "Drive Chart")])
+                if "aria-expanded" in selector:
+                    return FakeLocator([FakeControl(self, "Scoring Summary")])
+                if selector == "button":
+                    return FakeLocator([FakeControl(self, "Load More Plays")])
+                return FakeLocator([])
+
+            def content(self):
+                return "<html><body>" + "|".join(self.state) + "</body></html>"
+
+        page = FakePage()
+        snapshots = _capture_interactive_page_documents(page)
+        kinds = [item["kind"] for item in snapshots]
+        labels = [item["interaction_label"] for item in snapshots]
+        self.assertGreaterEqual(page.scrolls, 2)
+        self.assertIn("main_document_lazy_load", kinds)
+        self.assertIn("main_document_tab", kinds)
+        self.assertIn("main_document_disclosure", kinds)
+        self.assertIn("main_document_collapsible", kinds)
+        self.assertIn("Play-by-Play", labels)
+        self.assertIn("Box Score", labels)
+        self.assertIn("Drive Chart", labels)
+        self.assertIn("Scoring Summary", labels)
+        self.assertIn("Load More Plays", labels)
+        self.assertIn("main_document_load_more", kinds)
+        self.assertTrue(all(item["url"] == page.url for item in snapshots))
+
+        frame_snapshots = _capture_interactive_page_documents(
+            page, kind_prefix="embedded_frame", wait_page=page,
+            max_interactions=2,
+        )
+        self.assertTrue(frame_snapshots)
+        self.assertTrue(all(
+            item["kind"].startswith("embedded_frame_")
+            for item in frame_snapshots
+        ))
+        self.assertEqual(
+            sum(item["kind"] == "embedded_frame_tab" for item in frame_snapshots),
+            2,
+        )
+        self.assertFalse(any(
+            item["kind"] == "embedded_frame_disclosure"
+            for item in frame_snapshots
+        ))
 
     def test_website_fetcher_uses_rendered_page_to_recover_dynamic_rows(self):
         static_html = """
@@ -2647,21 +3309,417 @@ class PlayByPlayParsingTests(unittest.TestCase):
                 "coverage_complete": False,
             },
         }
-        merged = _merge_website_record_sets([static], [rendered_main, embedded])
+        tab_capture = {
+            **common_event,
+            "source_url": page_url,
+            "source_frame_url": page_url,
+            "source_frame_kind": "main_document_tab",
+            "source_parent_page_url": page_url,
+            "source_interaction_label": "Box Score",
+            "source_interaction_kind": "main_document_tab",
+            "source_coverage": {
+                "source_url": page_url,
+                "frame_url": page_url,
+                "frame_kind": "main_document",
+                "parent_page_url": page_url,
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Box Score",
+                "provider_family": "prestosports",
+                "provider_label": "PrestoSports",
+                "source_extraction_mode": "rendered_html_tables",
+                "tables_discovered": 4,
+                "tables_recognized": 3,
+                "pbp_tables_recognized": 2,
+                "pbp_rows_extracted": 1,
+                "non_play_sections_extracted": 3,
+                "unclassified_table_count": 2,
+                "unclassified_tables": unclassified,
+                "source_retained": True,
+                "record_coverage_complete": True,
+                "page_section_coverage_complete": False,
+                "coverage_complete": False,
+            },
+        }
+        merged = _merge_website_record_sets(
+            [static], [rendered_main, tab_capture, embedded]
+        )
         self.assertEqual(len(merged), 2)
         coverage = merged[0]["source_coverage"]
         self.assertEqual(coverage["provider_family"], "prestosports")
         self.assertEqual(coverage["source_extraction_mode"], "mixed")
-        self.assertEqual(coverage["tables_discovered"], 4)
-        self.assertEqual(coverage["tables_recognized"], 3)
-        self.assertEqual(coverage["pbp_tables_recognized"], 2)
+        self.assertEqual(coverage["tables_discovered"], 8)
+        self.assertEqual(coverage["tables_recognized"], 6)
+        self.assertEqual(coverage["pbp_tables_recognized"], 4)
         self.assertEqual(coverage["pbp_rows_extracted"], 2)
-        self.assertEqual(coverage["non_play_sections_extracted"], 2)
-        self.assertEqual(coverage["unclassified_table_count"], 1)
-        self.assertEqual(len(coverage["unclassified_tables"]), 1)
+        self.assertEqual(coverage["non_play_sections_extracted"], 5)
+        self.assertEqual(coverage["unclassified_table_count"], 3)
+        self.assertEqual(len(coverage["unclassified_tables"]), 2)
         self.assertEqual(len(coverage["source_documents"]), 2)
         self.assertEqual(len(coverage["source_frames"]), 2)
+        self.assertIn(
+            {"kind": "main_document_tab", "label": "Box Score"},
+            coverage["source_documents"][0]["interaction_states"],
+        )
         self.assertFalse(coverage["coverage_complete"])
+
+    def test_interactive_iframe_snapshots_keep_frame_specific_origin(self):
+        record = {
+            "source_frame_url": "https://stats.example/frame/pbp",
+            "source_frame_kind": "embedded_frame_tab",
+            "source_parent_page_url": "https://school.example/game",
+            "source_url": "https://stats.example/frame/pbp",
+        }
+        self.assertEqual(
+            _website_record_origin(record),
+            "frame:https://stats.example/frame/pbp",
+        )
+
+    def test_website_merge_collapses_cross_capture_copies_but_preserves_duplicate_source_rows(self):
+        shared = {
+            "quarter": 1,
+            "clock": "10:15",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAB",
+            "description": "Deuce Bailey rushes left for 4 yards",
+            "source_sequence": "2",
+            "source_table_index": 0,
+            "source_document_text": "game book",
+            "source_parent_page_url": "https://school.example/game",
+        }
+        static_copy = {
+            **shared,
+            "source_row_index": 2,
+            "source_extraction_mode": "static_html_tables",
+        }
+        rendered_copy = {
+            **shared,
+            "source_row_index": 2,
+            "source_extraction_mode": "rendered_html_tables",
+        }
+        genuine_duplicate_row = {
+            **shared,
+            "source_sequence": "3",
+            "source_row_index": 3,
+            "source_extraction_mode": "rendered_html_tables",
+        }
+        merged = _merge_website_record_sets(
+            [static_copy], [rendered_copy, genuine_duplicate_row]
+        )
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(
+            {record["source_row_index"] for record in merged},
+            {2, 3},
+        )
+
+    def test_website_merge_retains_all_provenance_for_deduplicated_occurrences(self):
+        shared = {
+            "quarter": 1,
+            "clock": "10:15",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAB",
+            "description": "Deuce Bailey rushes left for 4 yards",
+            "source_sequence": "2",
+            "source_parent_page_url": "https://school.example/game",
+        }
+        static_copy = {
+            **shared,
+            "source_url": "https://school.example/game",
+            "source_table_index": 0,
+            "source_row_index": 2,
+            "source_extraction_mode": "static_html_tables",
+            "source_static_html": "<html>static</html>",
+            "source_sections": [{
+                "section_type": "team_statistics",
+                "source_table_index": 2,
+                "title": "Team Statistics",
+                "rows": [{"values": ["First Downs", "12"]}],
+            }],
+            "source_table_inventory": [{
+                "source_table_index": 2,
+                "source_table_heading": "Team Statistics",
+                "section_type": "team_statistics",
+                "row_count": 1,
+            }],
+        }
+        rendered_copy = {
+            **shared,
+            "source_url": "https://school.example/game",
+            "source_table_index": 0,
+            "source_row_index": 2,
+            "source_extraction_mode": "rendered_html_tables",
+            "source_rendered_html": "<html>rendered</html>",
+            "source_sections": [{
+                "section_type": "play_by_play",
+                "source_table_index": 0,
+                "title": "Play by Play",
+                "rows": [{"values": ["Rush for 4 yards"]}],
+            }],
+            "source_table_inventory": [{
+                "source_table_index": 0,
+                "source_table_heading": "Play by Play",
+                "section_type": "play_by_play",
+                "row_count": 1,
+            }],
+            "source_coverage": {
+                "interaction_kind": "main_document",
+                "interaction_label": "initial rendered document",
+            },
+        }
+        merged = _merge_website_record_sets([static_copy], [rendered_copy])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(len(merged[0]["source_occurrences"]), 2)
+        self.assertEqual(
+            {item["source_extraction_mode"] for item in merged[0]["source_occurrences"]},
+            {"static_html_tables", "rendered_html_tables"},
+        )
+        self.assertEqual(len(merged[0]["source_sections"]), 2)
+        self.assertEqual(len(merged[0]["source_table_inventory"]), 2)
+        self.assertEqual(merged[0]["source_static_html"], "<html>static</html>")
+        self.assertEqual(merged[0]["source_rendered_html"], "<html>rendered</html>")
+
+    def test_event_source_locator_carries_all_merged_occurrences(self):
+        occurrences = [
+            {
+                "source_url": "https://school.example/game",
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Play by Play",
+                "source_table_index": 0,
+                "source_row_index": 2,
+            },
+            {
+                "source_url": "https://school.example/game",
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Scoring Summary",
+                "source_table_index": 1,
+                "source_row_index": 4,
+            },
+        ]
+        locator = _source_locator({
+            "source_sequence": "2",
+            "source_occurrences": occurrences,
+        })
+        self.assertEqual(locator["source_occurrences"], occurrences)
+
+    def test_source_archive_retains_distinct_interactive_sections_and_representations(self):
+        base_section = {
+            "section_type": "team_statistics",
+            "source_table_index": 1,
+            "title": "Team Statistics",
+            "headers": ["Statistic", "UAB"],
+            "rows": [{"values": ["First Downs", "12"]}],
+        }
+        tab_section = {
+            "section_type": "scoring_summary",
+            "source_table_index": 2,
+            "title": "Scoring Summary",
+            "headers": ["Quarter", "Team", "Score"],
+            "rows": [{"values": ["1", "UAB", "7"]}],
+        }
+        base_table = {
+            "source_table_index": 1,
+            "source_table_heading": "Team Statistics",
+            "section_type": "team_statistics",
+            "row_count": 1,
+        }
+        tab_table = {
+            "source_table_index": 2,
+            "source_table_heading": "Scoring Summary",
+            "section_type": "scoring_summary",
+            "row_count": 1,
+        }
+        records = [
+            {
+                "source_rendered_html": "<html>base DOM</html>",
+                "source_static_html": "<html>static DOM</html>",
+                "source_sections": [base_section],
+                "source_table_inventory": [base_table],
+                "source_coverage": {"interaction_kind": "main_document"},
+            },
+            {
+                "source_rendered_html": "<html>scoring tab</html>",
+                "source_sections": [tab_section],
+                "source_table_inventory": [tab_table],
+                "source_coverage": {
+                    "interaction_kind": "main_document_tab",
+                    "interaction_label": "Scoring Summary",
+                },
+            },
+        ]
+        raw, digest, metadata = _prepare_source_document(records, "website")
+        self.assertTrue(raw)
+        self.assertTrue(digest)
+        representations = json.loads(raw)
+        self.assertEqual(
+            set(representations["source_rendered_html"]),
+            {"<html>base DOM</html>", "<html>scoring tab</html>"},
+        )
+        self.assertEqual(
+            representations["source_static_html"],
+            "<html>static DOM</html>",
+        )
+        archived_sections = json.loads(representations["extracted_sections"])
+        archived_tables = json.loads(representations["table_inventory"])
+        self.assertEqual(len(archived_sections), 2)
+        self.assertEqual(len(archived_tables), 2)
+        self.assertEqual(
+            {item["source_interaction_kind"] for item in archived_sections},
+            {"main_document", "main_document_tab"},
+        )
+        self.assertEqual(metadata["capture_method"], "document_level_extraction_snapshot")
+
+    def test_interactive_table_coverage_deduplicates_shared_inventory_across_tabs(self):
+        page_url = "https://school.example/game"
+        play_table = {
+            "source_table_index": 0,
+            "source_table_id": "play-by-play",
+            "source_table_heading": "Play by Play",
+            "section_type": "play_by_play",
+            "row_count": 10,
+            "header_detected": True,
+            "classification_status": "classified",
+            "extraction_status": "play_rows_extracted",
+            "extracted_row_count": 10,
+        }
+        stats_table = {
+            "source_table_index": 1,
+            "source_table_id": "team-stats",
+            "source_table_heading": "Team Statistics",
+            "section_type": "team_statistics",
+            "row_count": 5,
+            "header_detected": True,
+            "classification_status": "classified",
+            "extraction_status": "structured_section_extracted",
+            "extracted_row_count": 5,
+        }
+        unknown_table = {
+            "source_table_index": 2,
+            "source_table_id": "extra",
+            "source_table_heading": "Additional Information",
+            "section_type": "unknown",
+            "row_count": 2,
+            "header_detected": True,
+            "classification_status": "unclassified",
+            "extraction_status": "unclassified_rows_extracted",
+            "extracted_row_count": 2,
+            "unclassified_headers": ["Notes"],
+            "unclassified_sample_rows": [["Special teams note"]],
+        }
+        base = {
+            "source_url": page_url,
+            "source_frame_url": page_url,
+            "source_frame_kind": "main_document",
+            "source_parent_page_url": page_url,
+            "source_table_inventory": [play_table, stats_table],
+            "source_coverage": {
+                "source_url": page_url,
+                "frame_url": page_url,
+                "frame_kind": "main_document",
+                "parent_page_url": page_url,
+                "tables_discovered": 2,
+                "tables_recognized": 2,
+                "pbp_tables_recognized": 1,
+                "table_coverage": {
+                    "tables_discovered": 2,
+                    "tables_structurally_recognized": 2,
+                    "tables_classified": 2,
+                    "pbp_tables_identified": 1,
+                    "tables_with_extracted_rows": 2,
+                    "tables_unclassified": 0,
+                    "by_extraction_status": {
+                        "play_rows_extracted": 1,
+                        "structured_section_extracted": 1,
+                    },
+                },
+            },
+        }
+        tab = {
+            **base,
+            "source_table_inventory": [
+                {**play_table, "row_count": 12, "extracted_row_count": 12},
+                stats_table,
+                unknown_table,
+            ],
+            "source_coverage": {
+                **base["source_coverage"],
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "More Stats",
+                "tables_discovered": 3,
+                "tables_recognized": 2,
+                "unclassified_table_count": 1,
+                "table_coverage": {
+                    "tables_discovered": 3,
+                    "tables_structurally_recognized": 3,
+                    "tables_classified": 2,
+                    "pbp_tables_identified": 1,
+                    "tables_with_extracted_rows": 3,
+                    "tables_unclassified": 1,
+                    "by_extraction_status": {
+                        "play_rows_extracted": 1,
+                        "structured_section_extracted": 1,
+                        "unclassified_rows_extracted": 1,
+                    },
+                },
+            },
+        }
+        coverage = _aggregate_website_source_coverage(
+            [base, tab],
+            [
+                {"record_kind": "event", "source_extraction_method": "html_table"},
+                {"record_kind": "event", "source_extraction_method": "html_table"},
+            ],
+        )
+        self.assertEqual(coverage["tables_discovered"], 3)
+        self.assertEqual(coverage["table_coverage"]["tables_discovered"], 3)
+        self.assertEqual(coverage["tables_recognized"], 2)
+        self.assertEqual(coverage["pbp_tables_recognized"], 1)
+        self.assertEqual(coverage["unclassified_table_count"], 1)
+        self.assertEqual(len(coverage["unclassified_tables"]), 1)
+
+    def test_website_merge_keeps_same_table_row_locator_separate_between_tabs(self):
+        shared = {
+            "quarter": 1,
+            "clock": "10:15",
+            "down": 2,
+            "distance": 6,
+            "possession_team_name": "UAB",
+            "description": "Deuce Bailey rushes left for 4 yards",
+            "source_table_index": 0,
+            "source_row_index": 2,
+            "source_parent_page_url": "https://school.example/game",
+        }
+        first_tab = {
+            **shared,
+            "source_coverage": {
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Play by Play",
+            },
+        }
+        second_tab = {
+            **shared,
+            "source_coverage": {
+                "interaction_kind": "main_document_tab",
+                "interaction_label": "Scoring Summary",
+            },
+        }
+        merged = _merge_website_record_sets([], [first_tab, second_tab])
+        self.assertEqual(len(merged), 2)
+
+    def test_website_merge_preserves_repeated_unlocated_event_wording(self):
+        repeated = {
+            "quarter": 1,
+            "clock": "08:00",
+            "down": 1,
+            "distance": 10,
+            "description": "Rush for 5 yards",
+            "source_parent_page_url": "https://school.example/game",
+        }
+        merged = _merge_website_record_sets(
+            [{**repeated, "source_extraction_mode": "static_html_text"}],
+            [{**repeated, "source_extraction_mode": "rendered_html_text"}],
+        )
+        self.assertEqual(len(merged), 2)
 
     def test_website_merge_does_not_deduplicate_identical_rows_from_distinct_frames(self):
         shared = {
@@ -3146,7 +4204,7 @@ class PlayByPlayParsingTests(unittest.TestCase):
             ],
         )
 
-    def test_pdf_parser_refuses_to_silently_skip_image_only_pages(self):
+    def test_pdf_parser_preserves_readable_pages_and_reports_unreadable_pages(self):
         try:
             import fitz
         except ImportError:
@@ -3155,16 +4213,27 @@ class PlayByPlayParsingTests(unittest.TestCase):
         from pathlib import Path
 
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "scanned-pbp.pdf"
+            path = Path(directory) / "partially-scanned-pbp.pdf"
             document = fitz.open()
             document.new_page()
             page = document.new_page()
             page.insert_text((72, 72), "1st and 10 Q1 12:00 QB rush for 4 yards")
             document.save(path)
+            pdf_bytes = path.read_bytes()
             document.close()
 
-            with self.assertRaisesRegex(ValueError, "pages 1"):
-                parse_pdf_file(path)
+            file_records = parse_pdf_file(path)
+            byte_records = parse_pdf_bytes(pdf_bytes)
+
+        for records in (file_records, byte_records):
+            self.assertTrue(records)
+            coverage = records[0]["source_coverage"]
+            self.assertEqual(coverage["unreadable_pages"], [1])
+            self.assertTrue(coverage["partial_extraction"])
+            self.assertFalse(coverage["coverage_complete"])
+            self.assertTrue(coverage["extraction_warnings"])
+            self.assertTrue(any(record.get("source_page") == 2 for record in records))
+            self.assertIn("QB rush", records[0]["source_document_text"])
 
 
 
@@ -3218,6 +4287,226 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(records[0]["source_extraction_mode"], "pdf_ocr")
         self.assertEqual(records[0]["source_page"], 1)
         self.assertIn("T.Carter", records[0]["source_document_text"])
+
+    def test_pdf_parser_ocr_supplements_sparse_selectable_text(self):
+        class FakePixmap:
+            def tobytes(self, _format):
+                return b"fake-png"
+
+        class FakePage:
+            def get_text(self, _kind):
+                return "Game Book Header"
+
+            def get_images(self, full=True):
+                return [(1,)]
+
+            def get_pixmap(self, **_kwargs):
+                return FakePixmap()
+
+        class FakeDocument:
+            def __iter__(self):
+                return iter([FakePage()])
+
+            def close(self):
+                return None
+
+        fitz_module = ModuleType("fitz")
+        fitz_module.open = lambda _path: FakeDocument()
+        fitz_module.Matrix = lambda *_args: object()
+
+        pytesseract_module = ModuleType("pytesseract")
+        pytesseract_module.image_to_string = lambda _image: (
+            "Game Book Header\n"
+            "1st and 10 at UAPB35 Q1 12:00 #21 T.Carter rush for 5 yards"
+        )
+
+        pil_module = ModuleType("PIL")
+        pil_module.__path__ = []
+        image_module = ModuleType("PIL.Image")
+        image_module.open = lambda _stream: object()
+        pil_module.Image = image_module
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf_file:
+            with patch.dict(
+                "sys.modules",
+                {
+                    "fitz": fitz_module,
+                    "pytesseract": pytesseract_module,
+                    "PIL": pil_module,
+                    "PIL.Image": image_module,
+                },
+            ):
+                records = parse_pdf_file(pdf_file.name)
+
+        self.assertTrue(records)
+        self.assertEqual(records[0]["source_extraction_mode"], "pdf_text_ocr_supplement")
+        self.assertIn("Game Book Header", records[0]["source_document_text"])
+        self.assertIn("T.Carter", records[0]["source_document_text"])
+        diagnostic = records[0]["source_coverage"]["page_extraction_diagnostics"][0]
+        self.assertTrue(diagnostic["ocr_attempted"])
+        self.assertEqual(diagnostic["ocr_status"], "succeeded")
+        self.assertGreater(diagnostic["ocr_added_line_count"], 0)
+        self.assertEqual(diagnostic["selectable_text_status"], "present")
+        self.assertEqual(records[0]["source_coverage"]["ocr_pages"], [1])
+        self.assertEqual(records[0]["source_coverage"]["extraction_mode"], "pdf_text_and_ocr")
+
+
+    def test_website_fetcher_preserves_network_json_endpoint_redirect_metadata(self):
+        page_url = "https://school.example/game"
+        endpoint_requested = "https://api.example.test/old-play-feed"
+        endpoint_resolved = "https://api.example.test/game/play-by-play"
+        json_body = json.dumps({
+            "plays": [{
+                "description": "QB rush for 4 yards",
+                "quarter": 1,
+                "clock": "12:00",
+                "down": 1,
+                "distance": 10,
+            }]
+        }).encode("utf-8")
+        original_request = SimpleNamespace(
+            url=endpoint_requested,
+            redirected_from=None,
+        )
+        final_request = SimpleNamespace(
+            url=endpoint_resolved,
+            redirected_from=original_request,
+        )
+        json_response = SimpleNamespace(
+            url=endpoint_resolved,
+            status=200,
+            headers={
+                "content-type": "application/json",
+                "etag": '"feed-42"',
+            },
+            request=final_request,
+            body=lambda: json_body,
+        )
+        static_response = Mock()
+        static_response.text = "<html><body><div id='app'></div></body></html>"
+        static_response.content = static_response.text.encode("utf-8")
+        static_response.url = page_url
+        static_response.status_code = 200
+        static_response.headers = {"Content-Type": "text/html"}
+        static_response.raise_for_status.return_value = None
+
+        class FakePage:
+            url = page_url
+            frames = []
+
+            def on(self, event_name, callback):
+                if event_name == "response":
+                    self.response_callback = callback
+
+            def goto(self, *_args, **_kwargs):
+                self.response_callback(json_response)
+                return SimpleNamespace(
+                    url=page_url, status=200, headers={"content-type": "text/html"}
+                )
+
+            def wait_for_load_state(self, *_args, **_kwargs):
+                return None
+
+            def wait_for_timeout(self, *_args):
+                return None
+
+            def content(self):
+                return "<html><body><div id='app'></div></body></html>"
+
+        class FakeBrowser:
+            def new_page(self):
+                return FakePage()
+
+        class FakePlaywrightContext:
+            def __enter__(self):
+                return SimpleNamespace(
+                    chromium=SimpleNamespace(
+                        launch=lambda **_kwargs: FakeBrowser()
+                    )
+                )
+
+            def __exit__(self, *_args):
+                return False
+
+        playwright_module = ModuleType("playwright")
+        playwright_module.__path__ = []
+        sync_api_module = ModuleType("playwright.sync_api")
+        sync_api_module.sync_playwright = FakePlaywrightContext
+        playwright_module.sync_api = sync_api_module
+
+        with patch("play_by_play_import.requests.get", return_value=static_response):
+            with patch.dict(
+                "sys.modules",
+                {
+                    "playwright": playwright_module,
+                    "playwright.sync_api": sync_api_module,
+                },
+            ):
+                records = fetch_website_records(page_url)
+
+        json_records = [
+            record for record in records
+            if record.get("source_json_response_url") == endpoint_resolved
+        ]
+        self.assertTrue(json_records)
+        self.assertTrue(any(
+            record.get("source_extraction_method") == "network_json_endpoint"
+            for record in json_records
+        ))
+        self.assertTrue(any(
+            record.get("source_requested_url") == endpoint_requested
+            for record in json_records
+        ))
+        self.assertTrue(any(
+            record.get("source_resolved_url") == endpoint_resolved
+            for record in json_records
+        ))
+        retrieval_sources = next(
+            record["source_coverage"]["retrieval_sources"]
+            for record in records
+            if record.get("source_coverage", {}).get("retrieval_sources")
+        )
+        retrieval = next(
+            item for item in retrieval_sources
+            if item.get("response_kind") == "captured_json_endpoint"
+        )
+        self.assertEqual(retrieval["requested_url"], endpoint_requested)
+        self.assertEqual(retrieval["resolved_url"], endpoint_resolved)
+        self.assertTrue(retrieval["redirected"])
+        self.assertEqual(retrieval["http_status"], 200)
+        self.assertEqual(retrieval["response_headers"]["etag"], '"feed-42"')
+        self.assertEqual(retrieval["parent_page_url"], page_url)
+
+    def test_website_fetcher_preserves_redirect_and_http_response_metadata(self):
+        html = """
+        <table>
+          <tr><th>Qtr</th><th>Time</th><th>Down</th><th>Distance</th><th>Play</th></tr>
+          <tr><td>1</td><td>12:00</td><td>1</td><td>10</td><td>QB rush for 4 yards</td></tr>
+        </table>
+        """
+        response = Mock()
+        response.text = html
+        response.content = html.encode("utf-8")
+        response.url = "https://www.example.test/games/42/pbp"
+        response.status_code = 200
+        response.headers = {
+            "Content-Type": "text/html; charset=utf-8",
+            "ETag": '"game-42"',
+            "Last-Modified": "Sun, 13 Dec 2026 12:00:00 GMT",
+        }
+        response.raise_for_status.return_value = None
+        with patch("play_by_play_import.requests.get", return_value=response):
+            with patch.dict("sys.modules", {"playwright": None}):
+                records = fetch_website_records("https://example.test/old-pbp-url")
+        self.assertTrue(records)
+        metadata = records[0]["source_coverage"]["retrieval"]
+        self.assertEqual(metadata["requested_url"], "https://example.test/old-pbp-url")
+        self.assertEqual(metadata["resolved_url"], "https://www.example.test/games/42/pbp")
+        self.assertTrue(metadata["redirected"])
+        self.assertEqual(metadata["http_status"], 200)
+        self.assertEqual(metadata["content_type"], "text/html; charset=utf-8")
+        self.assertEqual(metadata["response_headers"]["etag"], '"game-42"')
+        self.assertEqual(records[0]["source_resolved_url"], metadata["resolved_url"])
 
     def test_website_fetcher_returns_complete_static_play_table(self):
         html = """
@@ -3814,6 +5103,127 @@ class PlayByPlayParsingTests(unittest.TestCase):
         self.assertEqual(interception[12], "interception")
 
 
+
+
+    def test_website_unknown_tables_preserve_all_rows_as_source_sections(self):
+        html = """
+        <table id="unmapped-game-table">
+          <tr><th>Tempo Marker</th><th>Custom Adjustment</th></tr>
+          <tr><td>Fast</td><td>42</td></tr>
+          <tr><td>Slow</td><td>17</td></tr>
+          <tr><td>Neutral</td><td>9</td></tr>
+        </table>
+        """
+        sections, inventory = _extract_website_source_sections(
+            BeautifulSoup(html, "html.parser")
+        )
+        self.assertEqual(len(inventory), 1)
+        self.assertEqual(inventory[0]["section_type"], "unknown")
+        self.assertEqual(len(sections), 1)
+        section = sections[0]
+        self.assertEqual(section["section_type"], "unknown")
+        self.assertEqual(
+            section["rows"],
+            [
+                {"source_row_index": 1, "values": ["Fast", "42"],
+                 "source_field_values": {"Tempo Marker": "Fast", "Custom Adjustment": "42"}},
+                {"source_row_index": 2, "values": ["Slow", "17"],
+                 "source_field_values": {"Tempo Marker": "Slow", "Custom Adjustment": "17"}},
+                {"source_row_index": 3, "values": ["Neutral", "9"],
+                 "source_field_values": {"Tempo Marker": "Neutral", "Custom Adjustment": "9"}},
+            ],
+        )
+
+    def test_website_and_pdf_tables_share_the_same_reconstruction_contract(self):
+        headers = ["Player", "Att", "Yds"]
+        values = [["Jordan Smith", "12", "84"], ["Alex Brown", "7", "31"]]
+        html = (
+            "<table><tr>" + "".join(f"<th>{value}</th>" for value in headers) + "</tr>"
+            + "".join(
+                "<tr>" + "".join(f"<td>{value}</td>" for value in row) + "</tr>"
+                for row in values
+            )
+            + "</table>"
+        )
+        website_sections, _inventory = _extract_website_source_sections(
+            BeautifulSoup(html, "html.parser")
+        )
+
+        class FakeTable:
+            bbox = (10, 20, 300, 120)
+
+            def extract(self):
+                return [headers, *values]
+
+        class FakePage:
+            def find_tables(self):
+                return SimpleNamespace(tables=[FakeTable()])
+
+            def get_text(self, kind):
+                return []
+
+        pdf_sections = _extract_pdf_source_sections(
+            FakePage(), "Rushing", page_number=1
+        )
+        self.assertEqual(len(website_sections), 1)
+        self.assertEqual(len(pdf_sections), 1)
+        website_section, pdf_section = website_sections[0], pdf_sections[0]
+        self.assertEqual(website_section["section_type"], "player_statistics")
+        self.assertEqual(pdf_section["section_type"], "player_statistics")
+        self.assertEqual(website_section["headers"], pdf_section["headers"])
+        self.assertEqual(
+            [row["values"] for row in website_section["rows"]],
+            [row["values"] for row in pdf_section["rows"]],
+        )
+
+        website_document = build_game_source_document(
+            [{"source_sections": website_sections}], [], source_kind="website"
+        )
+        pdf_document = build_game_source_document(
+            [{"source_sections": pdf_sections}], [], source_kind="pdf"
+        )
+        project = lambda document: [
+            (fact["source_label"], fact["source_value"], fact["destination_hint"])
+            for fact in document["facts"]
+        ]
+        self.assertEqual(project(website_document), project(pdf_document))
+
+    def test_pdf_tables_without_recognized_headers_are_preserved_unclassified(self):
+        class FakeTable:
+            bbox = (10, 20, 300, 120)
+
+            def extract(self):
+                return [
+                    ["Metric Alpha", "Metric Beta"],
+                    ["Unfamiliar value", "42"],
+                    ["Second value", "17"],
+                ]
+
+        class FakePage:
+            def find_tables(self):
+                return SimpleNamespace(tables=[FakeTable()])
+
+            def get_text(self, kind):
+                return []
+
+        sections = _extract_pdf_source_sections(
+            FakePage(), "Game notes", page_number=4, table_index_start=12
+        )
+        self.assertEqual(len(sections), 1)
+        section = sections[0]
+        self.assertEqual(section["section_type"], "unknown")
+        self.assertEqual(section["source_page"], 4)
+        self.assertEqual(section["source_table_index"], 12)
+        self.assertEqual(section["headers"], ["Column 1", "Column 2"])
+        self.assertEqual(
+            [row["values"] for row in section["rows"]],
+            [
+                ["Metric Alpha", "Metric Beta"],
+                ["Unfamiliar value", "42"],
+                ["Second value", "17"],
+            ],
+        )
+        self.assertEqual(section["extraction_status"], "pdf_table_extracted_unclassified")
 
 
 

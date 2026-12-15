@@ -24,6 +24,698 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
     def setUp(self):
         self.widget = PbpWorkbenchWidget()
 
+    def test_identity_and_team_review_controls_record_all_decision_types(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[
+                {"player_id": 71, "full_name": "Deuce Bailey", "team_id": 11},
+                {"player_id": 72, "full_name": "Clayton Coppock", "team_id": 22},
+            ],
+            teams=[
+                {"id": 11, "name": "UAB"},
+                {"id": 22, "name": "Florida A&M"},
+            ],
+            reviewer_user_id=9001,
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71],
+            "name_match_candidate_player_ids": [71],
+            "candidate_names": ["Deuce Bailey"],
+            "roles": ["ball_carrier"],
+            "jersey_numbers": ["7"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "selected_player_id": None,
+            "identity_review_status": "not_reviewed",
+            "status": "matched",
+        }
+        attribution = {
+            "attribution_type": "possession_team",
+            "source_label": "Possession Team",
+            "source_value": "UAB",
+            "candidate_team_ids": [11],
+            "candidate_teams": ["UAB"],
+            "selected_team_id": None,
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+            "status": "source_reported_team_candidate",
+            "evidence_ref": "record:1/field:possession_team/value:0",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [attribution],
+            "review_history": [],
+        }
+        self.widget.source_review_history = self.widget.game_source_document["review_history"]
+
+        self.widget._populate_identity_team_review()
+        self.assertIn("do not write", self.widget.source_review_scope_note.text())
+        self.assertEqual(self.widget.identity_review_table.rowCount(), 1)
+        self.assertEqual(self.widget.team_review_table.rowCount(), 1)
+        self.widget.identity_review_table.setCurrentCell(0, 0)
+        self.widget.team_review_table.setCurrentCell(0, 0)
+        self.widget._show_identity_review_detail()
+        self.widget._show_team_review_detail()
+        self.assertTrue(self.widget.accept_identity_button.isEnabled())
+        self.assertTrue(self.widget.correct_identity_button.isEnabled())
+        self.assertTrue(self.widget.accept_team_button.isEnabled())
+        self.assertTrue(self.widget.correct_team_button.isEnabled())
+
+        player_key = self.widget._source_review_key("player_identity", identity)
+        team_key = self.widget._source_review_key("team_attribution", attribution)
+        with self.assertRaisesRegex(ValueError, "Accept is limited"):
+            self.widget._record_source_review_decision(
+                "player_identity", player_key, "accepted", 72
+            )
+        self.assertEqual(self.widget.source_review_history, [])
+        self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
+        self.assertEqual(identity["selected_player_id"], 71)
+        self.assertEqual(identity["identity_review_status"], "accepted")
+        self.assertEqual(identity["source_name"], "Deuce Bailey")
+
+        self.widget._record_source_review_decision("player_identity", player_key, "corrected", 72)
+        self.assertEqual(identity["selected_player_id"], 72)
+        self.assertEqual(identity["resolved_player_name"], "Clayton Coppock")
+
+        self.widget._record_source_review_decision("team_attribution", team_key, "accepted", 11)
+        self.assertEqual(attribution["selected_team_id"], 11)
+        self.assertEqual(attribution["team_assignment_status"], "resolved")
+        self.assertEqual(attribution["status"], "source_reported_team_candidate")
+
+        self.widget._record_source_review_decision("team_attribution", team_key, "corrected", 22)
+        self.assertEqual(attribution["selected_team_id"], 22)
+        self.assertEqual(attribution["selected_team_name"], "Florida A&M")
+        self.assertEqual(attribution["status"], "source_reported_team_candidate")
+        self.assertEqual(
+            self.widget.game_source_document["coverage"]["team_attribution_coverage_statuses"]["resolved"],
+            1,
+        )
+
+        self.widget._record_source_review_decision("player_identity", player_key, "rejected")
+        self.assertIsNone(identity["selected_player_id"])
+        self.assertEqual(identity["identity_resolution_status"], "rejected")
+        self.widget._record_source_review_decision("team_attribution", team_key, "ignored")
+        self.assertEqual(attribution["team_assignment_status"], "ignored")
+        self.assertEqual(len(self.widget.source_review_history), 6)
+        self.assertEqual(self.widget.source_review_history[0]["reviewer_user_id"], 9001)
+        self.assertEqual(self.widget.source_review_history[-1]["before_payload"]["team_assignment_status"], "resolved")
+        self.assertEqual(self.widget.source_review_history[-1]["after_payload"]["team_assignment_status"], "ignored")
+        self.assertTrue(all(entry.get("source_snapshot") for entry in self.widget.source_review_history))
+        self.assertEqual(
+            self.widget.game_source_document["coverage"]["identity_review_statuses"]["rejected"],
+            1,
+        )
+        self.assertEqual(
+            self.widget.game_source_document["coverage"]["team_attribution_coverage_statuses"]["ignored"],
+            1,
+        )
+
+    def test_ambiguous_review_candidates_are_not_preselected(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[
+                {
+                    "player_id": 71, "full_name": "Deuce Bailey",
+                    "team_name": "UAB", "jersey_number_snapshot": "7",
+                },
+                {
+                    "player_id": 72, "full_name": "Deuce Bailey",
+                    "team_name": "Florida A&M", "jersey_number_snapshot": "11",
+                },
+            ],
+            teams=[
+                {"id": 11, "name": "UAB"},
+                {"id": 22, "name": "Florida A&M"},
+            ],
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71, 72],
+            "candidate_names": ["Deuce Bailey", "Deuce Bailey"],
+            "roles": ["ball_carrier"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "identity_review_status": "not_reviewed",
+            "status": "ambiguous",
+        }
+        attribution = {
+            "attribution_type": "credited_team",
+            "source_label": "Team",
+            "source_value": "UAB / Florida A&M",
+            "candidate_team_ids": [11, 22],
+            "candidate_teams": ["UAB", "Florida A&M"],
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+            "evidence_ref": "record:1/field:team/value:0",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        self.widget._populate_identity_team_review()
+        self.widget.identity_review_table.setCurrentCell(0, 0)
+        self.widget.team_review_table.setCurrentCell(0, 0)
+        self.widget._show_identity_review_detail()
+        self.widget._show_team_review_detail()
+        self.assertIsNone(self.widget.identity_player_choice.currentData())
+        self.assertIn("UAB", self.widget.identity_player_choice.itemText(1))
+        self.assertIn("Florida A&M", self.widget.identity_player_choice.itemText(2))
+        self.assertIsNone(self.widget.team_choice.currentData())
+        self.assertTrue(self.widget.accept_identity_button.isEnabled())
+        self.assertTrue(self.widget.accept_team_button.isEnabled())
+
+    def test_changed_identity_evidence_does_not_reapply_stale_review(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{"player_id": 71, "full_name": "Deuce Bailey"}],
+            teams=[{"id": 11, "name": "UAB"}],
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71],
+            "name_match_candidate_player_ids": [71],
+            "roles": ["ball_carrier"],
+            "jersey_numbers": ["7"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "source_evidence": [{
+                "evidence_ref": "event:1/text:0-12",
+                "source_excerpt": "Deuce Bailey rushes for 5 yards",
+                "source_role": "ball_carrier",
+            }],
+            "identity_review_status": "not_reviewed",
+            "status": "matched",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        key = self.widget._source_review_key("player_identity", identity)
+        self.widget._record_source_review_decision("player_identity", key, "accepted", 71)
+
+        changed_identity = dict(identity)
+        # The source wording and locator are unchanged; only the newly
+        # discovered review candidates changed. Old acceptance must not replay.
+        changed_identity["near_name_candidate_player_ids"] = [72]
+        changed_identity["source_identifier_candidate_player_ids"] = [73]
+        changed_identity["source_player_ids"] = ["provider-73"]
+        changed_identity["selected_player_id"] = None
+        changed_identity["identity_review_status"] = "not_reviewed"
+        self.widget.game_source_document = {
+            "player_identities": [changed_identity],
+            "team_attributions": [],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget._reapply_source_review_history()
+        self.assertIsNone(changed_identity.get("selected_player_id"))
+        self.assertEqual(changed_identity["identity_review_status"], "not_reviewed")
+        self.assertEqual(len(self.widget.source_review_history), 1)
+
+    def test_identity_review_table_labels_spelling_and_source_id_suggestions(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[
+                {"player_id": 71, "full_name": "Deuce Bailey", "team_name": "UAB"},
+                {"player_id": 72, "full_name": "Clayton Coppock", "team_name": "Florida A&M"},
+            ],
+            teams=[{"id": 11, "name": "UAB"}, {"id": 22, "name": "Florida A&M"}],
+        )
+        self.widget.game_source_document = {
+            "player_identities": [{
+                "source_name": "Deuce Baily",
+                "candidate_player_ids": [],
+                "name_match_candidate_player_ids": [],
+                "near_name_candidate_player_ids": [71],
+                "source_identifier_candidate_player_ids": [72],
+                "near_name_candidate_names": ["Deuce Bailey"],
+                "source_identifier_candidate_names": ["Clayton Coppock"],
+                "roles": ["ball_carrier"],
+                "evidence_refs": ["event:1/text:0-12"],
+                "identity_review_status": "not_reviewed",
+                "status": "unmatched",
+            }],
+            "team_attributions": [],
+            "coverage": {},
+        }
+        self.widget._populate_identity_team_review()
+        labels = self.widget.identity_review_table.item(0, 2).text()
+        self.assertIn("Deuce Bailey", labels)
+        self.assertIn("possible spelling", labels)
+        self.assertIn("Clayton Coppock", labels)
+        self.assertIn("source ID suggestion", labels)
+
+    def test_source_identifier_suggestion_can_be_accepted_and_replayed(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{"player_id": 73, "full_name": "Jordan Smith"}],
+            teams=[{"id": 11, "name": "UAB"}],
+        )
+        identity = {
+            "source_name": "Unlisted Source Name",
+            "candidate_player_ids": [],
+            "name_match_candidate_player_ids": [],
+            "near_name_candidate_player_ids": [],
+            "source_identifier_candidate_player_ids": [73],
+            "source_player_ids": ["provider-73"],
+            "roles": ["listed_participant"],
+            "jersey_numbers": [],
+            "evidence_refs": ["record:1/section:1/row:1"],
+            "source_evidence": [{
+                "evidence_ref": "record:1/section:1/row:1",
+                "source_excerpt": "Unlisted Source Name · provider-73",
+            }],
+            "identity_review_status": "not_reviewed",
+            "status": "unmatched",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        key = self.widget._source_review_key("player_identity", identity)
+        self.widget._record_source_review_decision(
+            "player_identity", key, "accepted", 73
+        )
+        self.assertEqual(identity["selected_player_id"], 73)
+        identity["selected_player_id"] = None
+        identity["identity_review_status"] = "not_reviewed"
+        identity["review_status"] = None
+        self.widget._reapply_source_review_history()
+        self.assertEqual(identity["selected_player_id"], 73)
+        self.assertEqual(identity["identity_review_status"], "accepted")
+
+    def test_changed_team_candidates_do_not_reapply_stale_review(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            teams=[
+                {"id": 11, "name": "UAB"},
+                {"id": 22, "name": "Florida A&M"},
+            ],
+        )
+        attribution = {
+            "attribution_type": "possession_team",
+            "source_label": "Possession Team",
+            "source_value": "UAB",
+            "source_excerpt": "Possession: UAB",
+            "candidate_team_ids": [11],
+            "candidate_teams": ["UAB"],
+            "evidence_ref": "record:1/field:possession_team/value:0",
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [],
+            "team_attributions": [attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        key = self.widget._source_review_key("team_attribution", attribution)
+        self.widget._record_source_review_decision(
+            "team_attribution", key, "accepted", 11
+        )
+
+        changed_attribution = dict(attribution)
+        changed_attribution["candidate_team_ids"] = [11, 22]
+        changed_attribution["candidate_teams"] = ["UAB", "Florida A&M"]
+        changed_attribution["selected_team_id"] = None
+        changed_attribution["team_assignment_status"] = "candidate"
+        changed_attribution["review_status"] = "not_reviewed"
+        self.widget.game_source_document = {
+            "player_identities": [],
+            "team_attributions": [changed_attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget._reapply_source_review_history()
+        self.assertIsNone(changed_attribution.get("selected_team_id"))
+        self.assertEqual(changed_attribution["review_status"], "not_reviewed")
+        self.assertEqual(len(self.widget.source_review_history), 1)
+
+    def test_review_replay_requires_current_game_participant_and_team(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{"player_id": 71, "full_name": "Deuce Bailey"}],
+            teams=[{"id": 11, "name": "UAB"}, {"id": 22, "name": "Florida A&M"}],
+        )
+        identity = {
+            "source_name": "Deuce Bailey",
+            "candidate_player_ids": [71],
+            "name_match_candidate_player_ids": [71],
+            "roles": ["ball_carrier"],
+            "jersey_numbers": ["7"],
+            "evidence_refs": ["event:1/text:0-12"],
+            "source_evidence": [{
+                "evidence_ref": "event:1/text:0-12",
+                "source_excerpt": "Deuce Bailey rushes for 5 yards",
+                "source_role": "ball_carrier",
+            }],
+            "identity_review_status": "not_reviewed",
+            "status": "matched",
+        }
+        attribution = {
+            "attribution_type": "possession_team",
+            "source_label": "Possession Team",
+            "source_value": "UAB",
+            "source_excerpt": "Possession: UAB",
+            "candidate_team_ids": [11],
+            "candidate_teams": ["UAB"],
+            "evidence_ref": "record:1/field:possession_team/value:0",
+            "team_assignment_status": "candidate",
+            "review_status": "not_reviewed",
+        }
+        self.widget.game_source_document = {
+            "player_identities": [identity],
+            "team_attributions": [attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.source_review_history = []
+        self.widget._record_source_review_decision(
+            "player_identity",
+            self.widget._source_review_key("player_identity", identity),
+            "accepted",
+            71,
+        )
+        self.widget._record_source_review_decision(
+            "team_attribution",
+            self.widget._source_review_key("team_attribution", attribution),
+            "accepted",
+            11,
+        )
+
+        stale_identity = dict(identity)
+        stale_identity["selected_player_id"] = None
+        stale_identity["identity_review_status"] = "not_reviewed"
+        stale_attribution = dict(attribution)
+        stale_attribution["selected_team_id"] = None
+        stale_attribution["team_assignment_status"] = "candidate"
+        stale_attribution["review_status"] = "not_reviewed"
+        self.widget.game_source_document = {
+            "player_identities": [stale_identity],
+            "team_attributions": [stale_attribution],
+            "coverage": {},
+            "review_history": [],
+        }
+        self.widget.game_participants = []
+        self.widget.game_teams = []
+
+        self.widget._reapply_source_review_history()
+
+        self.assertIsNone(stale_identity.get("selected_player_id"))
+        self.assertEqual(stale_identity["identity_review_status"], "not_reviewed")
+        self.assertIsNone(stale_attribution.get("selected_team_id"))
+        self.assertEqual(stale_attribution["review_status"], "not_reviewed")
+        self.assertEqual(len(self.widget.source_review_history), 2)
+
+    def test_source_identity_and_team_decisions_survive_same_source_reextraction(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{
+                "player_id": 71, "full_name": "Deuce Bailey",
+                "team_id": 11, "team_name": "UAB", "jersey_number_snapshot": "7",
+            }],
+            teams=[
+                {"id": 11, "name": "UAB", "abbreviation": "UAB", "aliases": []},
+                {"id": 22, "name": "Florida A&M", "abbreviation": "FAMU", "aliases": []},
+            ],
+        )
+        source = {
+            "record_kind": "event",
+            "description": "Deuce Bailey rushes left for 5 yards",
+            "possession_team_name": "UAB",
+            "source_sequence": 1,
+        }
+        self.widget._load_preview("clipboard", "same source payload", [source])
+        identity = self.widget.game_source_document["player_identities"][0]
+        attribution = self.widget.game_source_document["team_attributions"][0]
+        self.widget.identity_review_table.setCurrentCell(0, 0)
+        self.widget._show_identity_review_detail()
+        self.assertIn(
+            "Deuce Bailey rushes left for 5 yards",
+            self.widget.identity_review_detail.toPlainText(),
+        )
+        self.assertEqual(
+            self.widget.identity_review_table.rowCount(),
+            len(self.widget.game_source_document["player_identities"]),
+        )
+        self.widget.team_review_table.setCurrentCell(0, 0)
+        self.widget._show_team_review_detail()
+        self.assertIn(
+            "Deuce Bailey rushes left for 5 yards",
+            self.widget.team_review_detail.toPlainText(),
+        )
+        player_key = self.widget._source_review_key("player_identity", identity)
+        team_key = self.widget._source_review_key("team_attribution", attribution)
+        self.widget._record_source_review_decision("player_identity", player_key, "accepted", 71)
+        self.widget._record_source_review_decision("team_attribution", team_key, "accepted", 11)
+
+        self.widget._load_preview("clipboard", "different source payload", [dict(source)])
+        self.assertEqual(self.widget.game_source_document["review_history"], [])
+        self.widget._load_preview("clipboard", "same source payload", [dict(source)])
+        identity_after = self.widget.game_source_document["player_identities"][0]
+        attribution_after = self.widget.game_source_document["team_attributions"][0]
+        self.assertEqual(identity_after["selected_player_id"], 71)
+        self.assertEqual(identity_after["identity_review_status"], "accepted")
+        self.assertEqual(attribution_after["selected_team_id"], 11)
+        self.assertEqual(attribution_after["review_status"], "accepted")
+        self.assertEqual(len(self.widget.game_source_document["review_history"]), 2)
+        payload = self.widget._system_preview_payload()
+        self.assertEqual(
+            len(payload["game_source_document"]["review_history"]), 2
+        )
+        self.assertEqual(
+            len(payload["source_intelligence_metadata"]["game_source_document"]["review_history"]),
+            2,
+        )
+
+    def test_large_source_tables_are_paginated_and_remain_navigable(self):
+        table = self.widget.source_table
+        for index in range(450):
+            self.widget._add_row(
+                table,
+                [index, "event", "Test provider", 0, f"Source row {index}"],
+                {"source_record_index": index},
+            )
+        self.assertEqual(table.rowCount(), 200)
+        self.assertEqual(table._page_selector.count(), 3)
+        table._page_selector.setCurrentIndex(2)
+        self.assertEqual(table.rowCount(), 50)
+        self.assertEqual(table.item(0, 0).text(), "400")
+        self.assertEqual(
+            table.item(0, 0).data(standalone.Qt.ItemDataRole.UserRole),
+            {"source_record_index": 400},
+        )
+        self.widget._clear_table(table)
+        self.assertEqual(table.rowCount(), 0)
+        self.assertEqual(table._page_selector.count(), 1)
+
+    def test_standalone_reconstructs_game_document_and_compacts_event_evidence(self):
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            participants=[{
+                "player_id": 71, "full_name": "Deuce Bailey",
+                "team_id": 11, "team_name": "UAB",
+                "jersey_number_snapshot": "7",
+            }],
+            teams=[
+                {"id": 11, "name": "UAB", "abbreviation": "UAB", "aliases": []},
+                {"id": 22, "name": "Florida A&M", "abbreviation": "FAMU", "aliases": []},
+            ],
+        )
+        context = {
+            "record_kind": "source_page_context",
+            "source_rendered_html": "<html>" + ("x" * 50000) + "</html>",
+            "source_sections": [{
+                "section_type": "game_metadata",
+                "title": "Game Information",
+                "headers": ["Kickoff", "Stadium", "Wind"],
+                "rows": [{"values": ["6:00 PM", "Protective Stadium", "NW 8 mph"]}],
+            }],
+        }
+        event_record = {
+            "record_kind": "event",
+            "description": "Deuce Bailey rushes left for 5 yards",
+            "quarter": 1,
+            "yards_gained": 5,
+            "possession_team_name": "UAB",
+            "source_rendered_html": "<html>" + ("y" * 50000) + "</html>",
+        }
+        self.widget._load_preview("website", "https://example.test/game", [context, event_record])
+        event = self.widget.events[0]
+        self.assertNotIn("source_rendered_html", event["source_record"])
+        self.assertNotIn("raw_payload", event)
+        self.assertIn("source_rendered_html", self.widget.records[1])
+        document = self.widget.game_source_document
+        self.assertEqual(document["coverage"]["source_fact_count"], 3)
+        self.assertEqual(document["teams"][0]["name"], "UAB")
+        self.assertEqual(document["player_identities"][0]["candidate_player_ids"], [71])
+        payload = self.widget._system_preview_payload()
+        self.assertIn("game_source_document", payload)
+        self.assertEqual(payload["game_source_document"]["fact_count"], 3)
+        self.assertNotIn("facts", payload["game_source_document"])
+        self.assertNotIn("sections", payload["game_source_document"])
+        metadata = self.widget._source_intelligence_metadata()["game_source_document"]
+        self.assertEqual(metadata["fact_count"], 3)
+        self.assertIn("team_attributions", metadata)
+        self.assertTrue(metadata["team_attributions"])
+        self.assertNotIn("facts", metadata)
+        self.assertIn("Reconstructed Game", [self.widget.navigation.item(i).text()
+                                              for i in range(self.widget.navigation.count())])
+
+    def test_reconstructed_game_displays_ocr_confidence_as_not_scored(self):
+        self.widget._run_intelligence = lambda: None
+        self.widget._load_preview(
+            "pdf",
+            "ocr-confidence.pdf",
+            [{
+                "record_kind": "source_page_context",
+                "source_coverage": {
+                    "page_count": 1,
+                    "page_extraction_diagnostics": [{
+                        "page_number": 1,
+                        "selectable_text_status": "sparse",
+                        "selectable_word_count": 2,
+                        "ocr_attempted": True,
+                        "ocr_status": "succeeded",
+                        "ocr_added_line_count": 2,
+                    }],
+                },
+                "source_sections": [{
+                    "section_type": "game_metadata",
+                    "source_page": 1,
+                    "headers": ["Venue"],
+                    "rows": [{"values": ["Example Stadium"]}],
+                }],
+            }],
+        )
+        rendered = self.widget.game_document_text.toPlainText()
+        self.assertIn("confidence not scored", rendered)
+        self.assertIn("ocr_assisted_source_text_requires_review", rendered)
+        self.assertIn("TEAM ATTRIBUTION COVERAGE STATES", rendered)
+
+    def test_reconstructed_game_displays_source_relative_coverage_states(self):
+        self.widget._run_intelligence = lambda: None
+        self.widget.set_game_context(
+            "UAB vs Florida A&M",
+            teams=[
+                {"id": 11, "name": "UAB", "game_role": "home"},
+                {"id": 22, "name": "Florida A&M", "game_role": "away"},
+            ],
+        )
+        self.widget._load_preview(
+            "pdf",
+            "coverage-review.pdf",
+            [{
+                "record_kind": "source_page_context",
+                "source_table_inventory": [
+                    {"source_table_index": 1, "source_page": 1,
+                     "section_type": "unknown", "headers": ["Mystery"], "row_count": 1},
+                    {"source_table_index": 2, "source_page": 1,
+                     "section_type": "team_statistics", "headers": ["First Downs"], "row_count": 1},
+                    {"source_table_index": 3, "source_page": 2,
+                     "section_type": "player_statistics", "headers": ["Player", "YDS"], "row_count": 1},
+                ],
+                "source_sections": [{
+                    "section_type": "unknown", "source_table_index": 1,
+                    "source_page": 1, "headers": ["Mystery"],
+                    "rows": [{"values": ["unclassified"]}],
+                }, {
+                    "section_type": "player_statistics", "source_table_index": 3,
+                    "source_page": 2, "headers": ["Player", "YDS"],
+                    "rows": [{"values": ["Jane Player", "42"]}],
+                }],
+                "source_coverage": {
+                    "page_count": 2,
+                    "unreadable_pages": [2],
+                    "extraction_warnings": ["Page 2 text layer unavailable."],
+                    "page_extraction_diagnostics": [{
+                        "page_number": 1, "selectable_text_status": "present",
+                        "selectable_word_count": 8, "ocr_attempted": True,
+                        "ocr_status": "succeeded", "ocr_added_line_count": 2,
+                    }],
+                },
+            }],
+        )
+        rendered = self.widget.game_document_text.toPlainText()
+        self.assertIn("SOURCE COVERAGE STATES", rendered)
+        self.assertIn("Discovered Not Extracted: 1", rendered)
+        self.assertIn("Extracted Unclassified: 1", rendered)
+        self.assertIn("Extracted Not Interpreted: 1", rendered)
+        self.assertIn("Unavailable: 1", rendered)
+        self.assertIn("Unavailable pages: 2", rendered)
+        self.assertIn("Table 1", rendered)
+        self.assertIn("discovered_not_extracted", rendered)
+        self.assertIn("ROW AND FIELD PROCESSING COVERAGE", rendered)
+        self.assertIn("Rows Discovered: 3", rendered)
+        self.assertIn("PDF PAGE EXTRACTION DIAGNOSTICS", rendered)
+        self.assertIn("OCR status succeeded", rendered)
+        self.assertIn("SOURCE GAME IDENTITY VALIDATION", rendered)
+        self.assertIn("Overall: not_provided", rendered)
+
+    def test_preview_corrections_survive_reextracting_the_same_source(self):
+        source_record = {
+            "record_kind": "event",
+            "source_sequence": "7",
+            "description": "Deuce Bailey rush for 5 yards",
+            "quarter": 1,
+            "clock": "10:00",
+            "yards_gained": 5,
+        }
+        self.widget._load_preview(
+            "clipboard", "same original source", [source_record]
+        )
+        event = self.widget.events[0]
+        event["review_changes"] = [{
+            "yards_gained": {"before": 5, "after": 9},
+        }]
+        event["yards_gained"] = 9
+        event["review_status"] = "corrected_in_preview"
+
+        self.widget._load_preview(
+            "clipboard", "same original source", [source_record]
+        )
+        refreshed = self.widget.events[0]
+        self.assertEqual(refreshed["yards_gained"], 9)
+        self.assertEqual(refreshed["review_status"], "corrected_in_preview")
+        self.assertEqual(
+            refreshed["review_changes"][0]["yards_gained"]["after"], 9
+        )
+        self.assertEqual(
+            refreshed["source_record"]["yards_gained"], 5
+        )
+
+    def test_reconstructed_game_section_navigation_bounds_large_documents(self):
+        sections = [{
+            "section_type": "team_statistics",
+            "title": f"Team Statistics Page {index}",
+            "source_page": index,
+            "headers": ["First Downs"],
+            "rows": [{"values": [str(index)]}],
+        } for index in range(1, 61)]
+        self.widget._load_preview(
+            "pdf",
+            "large-gamebook.pdf",
+            [{
+                "record_kind": "source_page_context",
+                "source_sections": sections,
+            }],
+        )
+        self.assertEqual(self.widget.game_document_filter.count(), 61)
+        self.assertIn("first 50 of 60 sections", self.widget.game_document_text.toPlainText())
+        self.widget.game_document_filter.setCurrentIndex(60)
+        self.app.processEvents()
+        rendered = self.widget.game_document_text.toPlainText()
+        self.assertIn("Team Statistics Page 60", rendered)
+        self.assertNotIn("Team Statistics Page 1 ·", rendered)
+
     def test_main_import_dialog_uses_structured_review_tabs(self):
         dialog = PlayByPlayImportDialog(
             organization_id=1,
@@ -430,17 +1122,17 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("Unclassified Source", tab_names)
         self.assertIn("Unclassified Embedded Data", tab_names)
         embedded_index = tab_names.index("Unclassified Embedded Data")
-        embedded_table = self.widget.stats_tabs.widget(embedded_index)
+        embedded_table = self.widget.stats_tabs.widget(embedded_index).findChild(standalone.QTableWidget)
         self.assertEqual(embedded_table.rowCount(), 1)
         self.assertIn("coachInsights", embedded_table.item(0, 0).text())
         self.assertIn("Boundary adjustment", embedded_table.item(0, 4).text())
         other_index = tab_names.index("Game / Other")
-        other_table = self.widget.stats_tabs.widget(other_index)
+        other_table = self.widget.stats_tabs.widget(other_index).findChild(standalone.QTableWidget)
         self.assertEqual(other_table.rowCount(), 2)
         self.assertEqual(other_table.item(0, 2).text(), "Venue")
         self.assertEqual(other_table.item(0, 3).text(), "Stadium Field")
         unknown_index = tab_names.index("Unclassified Source")
-        unknown_table = self.widget.stats_tabs.widget(unknown_index)
+        unknown_table = self.widget.stats_tabs.widget(unknown_index).findChild(standalone.QTableWidget)
         self.assertEqual(unknown_table.rowCount(), 1)
         self.assertIn("Referee", unknown_table.item(0, 3).text())
         self.assertIn("Jane Official", unknown_table.item(0, 4).text())
@@ -895,6 +1587,54 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             standalone.parse_source = original
 
 
+    def test_preview_analysis_failure_does_not_open_modal_dialog_offscreen(self):
+        with mock.patch.object(
+            self.widget, "_load_preview", side_effect=RuntimeError("synthetic preview failure")
+        ), mock.patch.object(standalone, "record_exception", return_value="synthetic traceback"), \
+             mock.patch.object(standalone, "show_exception_dialog") as show_dialog:
+            self.widget._on_extraction_completed(
+                [], "clipboard", "synthetic source", "synthetic source"
+            )
+        self.assertIn("Preview analysis failed", self.widget.status.text())
+        show_dialog.assert_not_called()
+
+
+    def test_cancel_requests_worker_interruption_and_cleans_up_thread(self):
+        original = standalone.parse_source
+        observed = {"cancelled": False}
+
+        def cancellable_parse_source(kind, **kwargs):
+            cancel_callback = kwargs.get("cancel_callback")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if cancel_callback and cancel_callback():
+                    observed["cancelled"] = True
+                    raise RuntimeError("cancelled in test")
+                time.sleep(0.005)
+            return [{
+                "record_kind": "event",
+                "description": "Smith rushes left for 5 yards",
+                "quarter": 1,
+            }]
+
+        standalone.parse_source = cancellable_parse_source
+        try:
+            self.widget.source_type.setCurrentIndex(1)
+            self.widget.clipboard_input.setPlainText("sample clipboard text")
+            self.widget._extract()
+            self.widget._cancel_extract()
+            deadline = time.monotonic() + 5
+            while self.widget._extract_thread is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertTrue(observed["cancelled"])
+            self.assertIsNone(self.widget._extract_thread)
+            self.assertTrue(self.widget.extract_button.isEnabled())
+            self.assertIn("cancelled", self.widget.status.text().casefold())
+        finally:
+            standalone.parse_source = original
+
     def test_host_import_handoff_emits_preview_without_writing(self):
         payloads = []
         self.widget.import_requested.connect(payloads.append)
@@ -1062,11 +1802,11 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
             for index in range(self.widget.stats_tabs.count())
         ]
         self.assertEqual(labels, ["Team", "Scoring", "Rushing", "Passing"])
-        team_table = self.widget.stats_tabs.widget(0)
+        team_table = self.widget.stats_tabs.widget(0).findChild(standalone.QTableWidget)
         self.assertEqual(team_table.item(0, 1).text(), "First Downs")
         self.assertEqual(team_table.item(0, 2).text(), "18")
         self.assertEqual(team_table.item(0, 3).text(), "12")
-        passing_table = self.widget.stats_tabs.widget(3)
+        passing_table = self.widget.stats_tabs.widget(3).findChild(standalone.QTableWidget)
         passing_headers = [
             passing_table.horizontalHeaderItem(index).text()
             for index in range(passing_table.columnCount())
@@ -1091,7 +1831,7 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertEqual(source_record["source_text"], "Original drive row")
 
 
-    def test_system_preview_has_coach_readable_summary_and_raw_handoff(self):
+    def test_system_preview_shows_compact_summary_without_rendering_large_raw_handoff(self):
         self.widget.records = [{"record_kind": "source_page_context"}]
         self.widget.events = [{
             "event_type": "scrimmage",
@@ -1102,8 +1842,12 @@ class PlayByPlayWorkbenchTests(unittest.TestCase):
         self.assertIn("MODEL PREPARATION SUMMARY", summary)
         self.assertIn("Normalized play candidates: 1", summary)
         self.assertIn("IMPORT STATE", summary)
-        self.assertIn("RAW HANDOFF PAYLOAD", summary)
-        self.assertIn('"database_writes": false', summary)
+        self.assertIn("full reviewed payload is passed directly", summary)
+        self.assertNotIn("RAW HANDOFF PAYLOAD", summary)
+        self.assertNotIn('"database_writes": false', summary)
+        payload = self.widget._system_preview_payload()
+        self.assertFalse(payload["database_writes"])
+        self.assertIn("reviewed_source_records", payload)
 
 if __name__ == "__main__":
     unittest.main()

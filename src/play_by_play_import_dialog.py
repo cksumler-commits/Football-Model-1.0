@@ -571,12 +571,18 @@ class _PlayByPlayImportWorker(QObject):
                 records, source_type=self.source_type, source_url=source_url,
                 organization_id=self.organization_id, batch_id=str(uuid4()),
             )
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
             apply_confirmed_pbp_field_mappings(records, intelligence_report)
             stat_intelligence_report = interpret_pbp_source_stats(
                 records, source_type=self.source_type, source_url=source_url,
                 organization_id=self.organization_id,
                 batch_id=intelligence_report.get("intelligence_batch_id"),
             )
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
             intelligence_report["stat_intelligence"] = stat_intelligence_report
             self.progress.emit(
                 f"PBP intelligence: {intelligence_report.get('recognized_count', 0)} "
@@ -589,6 +595,12 @@ class _PlayByPlayImportWorker(QObject):
                 f"Extracted {len(records)} source records. Building player/team "
                 "matches and the game reconciliation plan..."
             )
+            # Do not begin persistent staging after a cancellation request.
+            # Once create_import_batch starts, its transaction is allowed to
+            # finish atomically rather than being interrupted mid-write.
+            if QThread.currentThread().isInterruptionRequested():
+                self.cancelled.emit()
+                return
             batch_id = create_import_batch(
                 self.connection_factory,
                 self.organization_id,
@@ -2082,7 +2094,8 @@ class PlayByPlayImportDialog(QDialog):
                             o.stat_code, o.raw_value, o.numeric_value,
                             o.identity_status, o.mapping_status, o.review_status,
                             o.source_row_payload, o.source_locator, o.notes,
-                            s.title, s.headers, s.rows
+                            s.title, s.headers, s.rows,
+                            o.import_batch_id
                         FROM play_import_stat_observations o
                         LEFT JOIN play_import_source_sections s
                           ON s.id = o.source_section_id
@@ -2095,6 +2108,43 @@ class PlayByPlayImportDialog(QDialog):
             if row is None:
                 self.stat_detail_preview.clear()
                 return
+            with self.get_connection() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT source_metadata
+                        FROM play_import_batches
+                        WHERE id = %s AND organization_id = %s
+                        """,
+                        (row[20], self.organization_id),
+                    )
+                    batch_row = cursor.fetchone()
+            batch_metadata = batch_row[0] if batch_row else {}
+            if isinstance(batch_metadata, str):
+                try:
+                    batch_metadata = json.loads(batch_metadata)
+                except (TypeError, ValueError):
+                    batch_metadata = {}
+            if not isinstance(batch_metadata, dict):
+                batch_metadata = {}
+            raw_review_history = batch_metadata.get("review_history")
+            matching_review_history = []
+            if isinstance(raw_review_history, list):
+                for history_item in raw_review_history:
+                    if not isinstance(history_item, dict):
+                        continue
+                    after_payload = history_item.get("after_payload")
+                    if not isinstance(after_payload, dict):
+                        after_payload = {}
+                    mapped_ids = after_payload.get("mapped_observation_ids") or []
+                    if (
+                        history_item.get("item_id") == observation_ids[0]
+                        or (
+                            isinstance(mapped_ids, list)
+                            and observation_ids[0] in mapped_ids
+                        )
+                    ):
+                        matching_review_history.append(history_item)
             detail = {
                 "section_type": row[0], "stat_group": row[1],
                 "scope": row[2], "source_team": row[3], "team_id": row[4],
@@ -2106,6 +2156,7 @@ class PlayByPlayImportDialog(QDialog):
                 "source_locator": row[15], "notes": row[16],
                 "section_title": row[17], "section_headers": row[18],
                 "section_rows": row[19],
+                "review_history": matching_review_history,
             }
             self.stat_detail_preview.setPlainText(
                 json.dumps(detail, indent=2, ensure_ascii=False, default=str)
@@ -2237,7 +2288,8 @@ class PlayByPlayImportDialog(QDialog):
                             s.source_text, s.normalized_event_type,
                             s.source_fingerprint, s.raw_payload,
                             b.source_type, b.source_reference, b.source_url,
-                            b.source_file_name, b.created_at
+                            b.source_file_name, b.created_at,
+                            b.source_metadata
                         FROM play_import_reconciliations r
                         JOIN play_import_batches b
                           ON b.id = r.import_batch_id
@@ -2258,8 +2310,16 @@ class PlayByPlayImportDialog(QDialog):
                 conflict, decision, before, proposed, source_record_id,
                 source_sequence, source_text, normalized_type, fingerprint,
                 raw_payload, source_type, source_reference, source_url,
-                source_file_name, imported_at,
+                source_file_name, imported_at, batch_source_metadata,
             ) = row
+            if isinstance(batch_source_metadata, str):
+                try:
+                    batch_source_metadata = json.loads(batch_source_metadata)
+                except (TypeError, ValueError):
+                    batch_source_metadata = {}
+            batch_source_metadata = batch_source_metadata or {}
+            if not isinstance(batch_source_metadata, dict):
+                batch_source_metadata = {}
             if isinstance(raw_payload, str):
                 try:
                     raw_payload = json.loads(raw_payload)
@@ -2304,6 +2364,23 @@ class PlayByPlayImportDialog(QDialog):
                     for item in current_candidates
                 ],
             }
+            raw_reconciliation_history = batch_source_metadata.get(
+                "reconciliation_review_history"
+            )
+            reconciliation_history = [
+                item for item in raw_reconciliation_history
+                if isinstance(item, dict)
+                and item.get("reconciliation_id") == selected[0]
+            ] if isinstance(raw_reconciliation_history, list) else []
+            raw_batch_history = batch_source_metadata.get("review_history")
+            batch_review_history = [
+                item for item in raw_batch_history if isinstance(item, dict)
+            ] if isinstance(raw_batch_history, list) else []
+            reconstructed_intelligence = batch_source_metadata.get(
+                "game_source_document"
+            )
+            if not isinstance(reconstructed_intelligence, dict):
+                reconstructed_intelligence = {}
             evidence_detail = {
                 "source_type": source_type,
                 "source_reference": source_reference,
@@ -2333,6 +2410,10 @@ class PlayByPlayImportDialog(QDialog):
                         "source_html", "source_static_html", "source_rendered_html",
                     }
                 },
+                "reconstructed_game_intelligence": reconstructed_intelligence,
+                "reconciliation_review_history": reconciliation_history,
+                "other_batch_review_history": batch_review_history[-100:],
+                "batch_review_history_total": len(batch_review_history),
             }
             self.detail_preview.setPlainText(
                 json.dumps(review_detail, indent=2, ensure_ascii=False, default=str)

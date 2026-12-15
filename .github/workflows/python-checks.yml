@@ -15,6 +15,7 @@ on:
       - feature/source-archive-retention
       - feature/multi-provider-website-pbp
       - feature/pbp-workbench-ui
+      - feature/pbp-source-reconstruction-intelligence
       - fix/player-directory-query-and-analysis-refresh
   pull_request:
     branches:
@@ -36,12 +37,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   python-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     services:
       postgres:
@@ -153,7 +155,10 @@ jobs:
                               REFERENCES organizations(id),
                           full_name TEXT NOT NULL,
                           first_name TEXT,
+                          middle_name TEXT,
                           last_name TEXT,
+                          suffix TEXT,
+                          preferred_name TEXT,
                           archived_at TIMESTAMPTZ
                       )
                   """)
@@ -808,20 +813,53 @@ jobs:
           PYTHONPATH: src
         run: python -m unittest test_stat_entry_grid
 
-      - name: Test play-by-play source parsing and reconciliation
+      - name: Test play-by-play core
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_play_by_play_core
+
+      - name: Test play-by-play import and reconciliation
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_play_by_play_import
+
+      - name: Test football play language
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v test_football_play_language
+
+      - name: Test play-by-play workbench with per-test diagnostics
         env:
           PYTHONPATH: src
         run: |
-          python -m unittest test_play_by_play_core
-          python -m unittest test_play_by_play_import
-          python -m unittest test_football_play_language
-          python -m unittest test_play_by_play_workbench
+          python - <<'PY'
+          import faulthandler
+          import importlib
+          import sys
+          import unittest
 
-      - name: Test live NCAA play-by-play website and PDF matrix
+          faulthandler.enable()
+          module = importlib.import_module("test_play_by_play_workbench")
+          test_class = module.PlayByPlayWorkbenchTests
+          loader = unittest.defaultTestLoader
+          test_names = loader.getTestCaseNames(test_class)
+
+          for test_name in test_names:
+              print(f"START workbench test: {test_name}", flush=True)
+              faulthandler.dump_traceback_later(120, repeat=True)
+              suite = unittest.TestSuite([test_class(test_name)])
+              result = unittest.TextTestRunner(verbosity=2).run(suite)
+              faulthandler.cancel_dump_traceback_later()
+              if not result.wasSuccessful():
+                  sys.exit(1)
+              print(f"PASS workbench test: {test_name}", flush=True)
+          PY
+
+      - name: Test game source reconstruction
         env:
           PYTHONPATH: src
-          FOOTBALL_MODEL_LIVE_PBP_TESTS: "1"
-        run: python -m unittest test_live_pbp_sources
+        run: python -m unittest -v test_game_source_reconstruction
+
 
       - name: Test Play Log automatic calculations
         env:
@@ -922,3 +960,40 @@ jobs:
 
           print("Intelligence schema, PBP vocabulary, and migration history passed")
           PY
+
+  # Run internet-dependent PBP acceptance checks independently of the full
+  # desktop/unit-test job. This prevents an unrelated regression from skipping
+  # the live source suite during a manual acceptance run.
+  live-pbp-source-checks:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install Qt runtime libraries for the parser dependency graph
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1
+
+      - name: Install PBP source parser dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests beautifulsoup4 PyMuPDF "psycopg[binary]" python-dotenv PySide6
+
+      - name: Test PBP workbench memory safety
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest -v test_pbp_workbench_memory
+
+      - name: Test live NCAA play-by-play website and PDF matrix
+        env:
+          PYTHONPATH: src
+          FOOTBALL_MODEL_LIVE_PBP_TESTS: "1"
+        run: python -m unittest -v test_live_pbp_sources

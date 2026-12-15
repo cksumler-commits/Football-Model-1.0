@@ -12,9 +12,13 @@ from statistics_repository import (
     set_custom_stat_active,
 )
 from player_identity import resolve_team, save_team_alias
+from game_source_reconstruction import build_game_source_document
 from play_by_play_import import (
     _insert_imported_play,
     _load_game_team_context,
+    _source_document_review_item_key,
+    _source_document_review_item_snapshot,
+    normalize_import_event_records,
     apply_reconciliation_decision,
     apply_source_stat_observation_decision,
     backfill_legacy_source_documents,
@@ -2569,6 +2573,198 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
         self.assertEqual(batch_status, "accepted")
 
 
+    def test_staged_batch_preserves_standalone_identity_and_team_review_history(self):
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO organizations (name) VALUES (%s) RETURNING id",
+                    ("source-review-handoff-test",),
+                )
+                organization_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "UAPB", "UAPB"),
+                )
+                home_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO teams (organization_id, name, abbreviation)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Prairie View A&M", "PVU"),
+                )
+                away_team_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO team_rosters (
+                        organization_id, team_id, season, status
+                    ) VALUES (%s, %s, 2026, 'active') RETURNING id
+                    """,
+                    (organization_id, away_team_id),
+                )
+                roster_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO players (
+                        organization_id, full_name, first_name, last_name
+                    ) VALUES (%s, %s, %s, %s) RETURNING id
+                    """,
+                    (organization_id, "Trey Carter", "Trey", "Carter"),
+                )
+                player_id = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    INSERT INTO roster_memberships (
+                        organization_id, roster_id, player_id, jersey_number
+                    ) VALUES (%s, %s, %s, '21')
+                    """,
+                    (organization_id, roster_id, player_id),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO games (
+                        organization_id, name, season, location,
+                        scouting_focus, home_team_id, away_team_id
+                    ) VALUES (%s, %s, 2026, 'Neutral', 'All', %s, %s)
+                    RETURNING id
+                    """,
+                    (
+                        organization_id, "Source review handoff game",
+                        home_team_id, away_team_id,
+                    ),
+                )
+                game_id = cursor.fetchone()[0]
+
+        records = [{
+            "record_kind": "event",
+            "source_order": 1,
+            "description": "Trey Carter rushes left for 5 yards",
+            "possession_team_name": "Prairie View A&M",
+            "quarter": 1,
+            "clock": "12:00",
+            "down": 1,
+            "distance": 10,
+            "yards_gained": 5,
+        }]
+        participants = [{
+            "player_id": player_id,
+            "full_name": "Trey Carter",
+            "team_id": away_team_id,
+            "team_name": "Prairie View A&M",
+            "jersey_number_snapshot": "21",
+        }]
+        teams = [
+            {"id": home_team_id, "name": "UAPB", "abbreviation": "UAPB", "aliases": []},
+            {
+                "id": away_team_id,
+                "name": "Prairie View A&M",
+                "abbreviation": "PVU",
+                "aliases": ["PVU"],
+            },
+        ]
+        source_document = build_game_source_document(
+            records,
+            normalize_import_event_records(records),
+            teams=teams,
+            participants=participants,
+            source_kind="website",
+        )
+        identity = next(
+            item for item in source_document["player_identities"]
+            if item["source_name"] == "Trey Carter"
+        )
+        identity_after = {
+            "selected_player_id": player_id,
+            "resolved_player_name": "Trey Carter",
+            "identity_resolution_status": "accepted",
+            "identity_review_status": "accepted",
+            "review_status": "accepted",
+        }
+        identity.update(identity_after)
+        attribution = next(
+            item for item in source_document["team_attributions"]
+            if item["attribution_type"] == "possession_team"
+        )
+        team_after = {
+            "selected_team_id": away_team_id,
+            "selected_team_name": "Prairie View A&M",
+            "team_assignment_status": "resolved",
+            "review_status": "corrected",
+        }
+        attribution.update(team_after)
+        source_document["review_history"] = [
+            {
+                "item_type": "player_identity",
+                "item_key": _source_document_review_item_key("player_identity", identity),
+                "action": "accepted",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "player_identity", identity
+                ),
+                "after_payload": identity_after,
+            },
+            {
+                "item_type": "team_attribution",
+                "item_key": _source_document_review_item_key("team_attribution", attribution),
+                "action": "corrected",
+                "reviewer_user_id": 9001,
+                "source_snapshot": _source_document_review_item_snapshot(
+                    "team_attribution", attribution
+                ),
+                "after_payload": team_after,
+            },
+        ]
+
+        batch_id = create_import_batch(
+            get_connection,
+            organization_id,
+            game_id,
+            "website",
+            records,
+            source_intelligence_metadata={"game_source_document": source_document},
+        )
+        with get_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT source_metadata -> 'game_source_document',
+                           source_metadata -> 'source_intelligence'
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                staged_document, source_intelligence = cursor.fetchone()
+                cursor.execute(
+                    "SELECT COUNT(*) FROM plays WHERE organization_id = %s AND game_id = %s",
+                    (organization_id, game_id),
+                )
+                canonical_play_count = cursor.fetchone()[0]
+        self.assertEqual(len(staged_document["review_history"]), 2)
+        staged_identity = next(
+            item for item in staged_document["player_identities"]
+            if item["source_name"] == "Trey Carter"
+        )
+        staged_attribution = next(
+            item for item in staged_document["team_attributions"]
+            if item["attribution_type"] == "possession_team"
+        )
+        self.assertEqual(staged_identity["identity_review_status"], "accepted")
+        self.assertEqual(staged_identity["selected_player_id"], player_id)
+        self.assertEqual(staged_attribution["review_status"], "corrected")
+        self.assertEqual(staged_attribution["selected_team_id"], away_team_id)
+        self.assertEqual(
+            staged_document["coverage"]["team_attribution_coverage_statuses"]["resolved"],
+            1,
+        )
+        self.assertEqual(
+            len(source_intelligence["game_source_document"]["review_history"]), 2
+        )
+        self.assertEqual(canonical_play_count, 0)
+
     def test_prestosports_html_flows_through_sections_and_stat_observations(self):
         with get_connection() as connection:
             with connection.cursor() as cursor:
@@ -2700,6 +2896,26 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
             records,
             source_url=source_url,
             source_document_content=html,
+            source_intelligence_metadata={
+                "recognized_mappings": [{
+                    "source_label": "Down",
+                    "canonical_field": "down",
+                    "source": "local_rules",
+                    "confidence": 0.99,
+                }],
+                "stat_intelligence": {
+                    "recognized_mappings": [{
+                        "source_label": "YDS",
+                        "stat_scope": "player",
+                        "stat_group": "passing",
+                        "source_table_index": player_section.get("source_table_index"),
+                        "canonical_stat_code": "pass_yards",
+                        "source": "local_stat_catalog",
+                        "confidence": 0.99,
+                    }],
+                    "review_labels": [],
+                },
+            },
         )
 
         with get_connection() as connection:
@@ -2734,12 +2950,34 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (organization_id, batch_id),
                 )
                 pending_plays = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    SELECT source_metadata
+                    FROM play_import_batches
+                    WHERE organization_id = %s AND id = %s
+                    """,
+                    (organization_id, batch_id),
+                )
+                batch_metadata = cursor.fetchone()[0]
+        if isinstance(batch_metadata, str):
+            batch_metadata = json.loads(batch_metadata)
 
         self.assertEqual(
             stored_sections,
             {"team_statistics": 1, "player_statistics": 1},
         )
         self.assertEqual(pending_plays, 1)
+        reconstructed = batch_metadata["game_source_document"]
+        self.assertEqual(reconstructed["source_kind"], "website")
+        self.assertGreater(reconstructed["section_count"], 0)
+        self.assertGreater(reconstructed["fact_count"], 0)
+        self.assertTrue(reconstructed["team_attributions"])
+        self.assertTrue(reconstructed["player_identities"])
+        self.assertGreaterEqual(
+            reconstructed["coverage"]["coverage_statuses"]["mapped"], 1
+        )
+        self.assertNotIn("facts", reconstructed)
+        self.assertNotIn("sections", reconstructed)
         by_stat = {
             (scope, code, team, player): (float(value), raw, mapping, identity)
             for scope, code, value, raw, team, player, mapping, identity in observations
@@ -2944,7 +3182,8 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                 cursor.execute(
                     """
                     SELECT b.import_status, sd.intelligence_status,
-                           sd.content_bytes, sd.content_encoding
+                           sd.content_bytes, sd.content_encoding,
+                           b.source_metadata
                     FROM play_import_batches b
                     JOIN source_documents sd
                       ON sd.id = b.source_document_id
@@ -2953,8 +3192,19 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     """,
                     (organization_id, batch_id),
                 )
-                batch_status, archive_status, archived_bytes, encoding = cursor.fetchone()
+                (
+                    batch_status, archive_status, archived_bytes,
+                    encoding, batch_metadata,
+                ) = cursor.fetchone()
 
+        if isinstance(batch_metadata, str):
+            batch_metadata = json.loads(batch_metadata)
+        reconciliation_history = batch_metadata.get("reconciliation_review_history") or []
+        self.assertTrue(any(
+            item.get("reconciliation_id") == reconciliation_ids[0]
+            and item.get("decision") == "accepted"
+            for item in reconciliation_history
+        ), reconciliation_history)
         self.assertIsNotNone(play)
         play_id, possession_team_id, quarter, clock, down, distance, yards = play
         self.assertEqual(possession_team_id, pvu_team_id)
@@ -3680,6 +3930,7 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     "stat_scope": "player",
                     "stat_group": "passing",
                     "canonical_stat_code": "pass_yards",
+                    "source_table_index": 1,
                     "confidence": 0.99,
                     "source": "shared_intelligence",
                     "explanation": "Contextual passing-yard mapping.",
@@ -3857,9 +4108,35 @@ class PlayByPlayDatabaseTests(unittest.TestCase):
                     (stat_record_id, organization_id),
                 )
                 accepted_credit = cursor.fetchone()
+                cursor.execute(
+                    """
+                    SELECT source_metadata -> 'review_history',
+                           source_metadata -> 'game_source_document'
+                    FROM play_import_batches
+                    WHERE id = %s AND organization_id = %s
+                    """,
+                    (batch_id, organization_id),
+                )
+                review_history, reconstructed_metadata = cursor.fetchone()
         self.assertEqual(float(accepted_credit[0]), 30.0)
         self.assertEqual(accepted_credit[1], "official_box_score")
         self.assertEqual(accepted_credit[2], "accepted")
+        self.assertGreaterEqual(
+            reconstructed_metadata["coverage"]["coverage_statuses"]["mapped"], 1
+        )
+        self.assertTrue(any(
+            item.get("action") == "mapping_applied"
+            and unknown_observation[0] in (
+                (item.get("after_payload") or {}).get("mapped_observation_ids") or []
+            )
+            for item in review_history
+        ), review_history)
+        self.assertTrue(any(
+            item.get("item_type") == "source_stat_observation"
+            and item.get("item_id") == unknown_observation[0]
+            and item.get("action") == "accepted"
+            for item in review_history
+        ), review_history)
 
 
 if __name__ == "__main__":
