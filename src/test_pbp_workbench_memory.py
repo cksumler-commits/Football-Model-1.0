@@ -68,6 +68,21 @@ class PbpWorkbenchEvidenceMemoryTests(unittest.TestCase):
             self.record,
         )
 
+    def test_normalized_event_payload_is_not_stripped(self):
+        event = {
+            "source_order": 1, "event_type": "scrimmage",
+            "description": "Pass complete", "action_sequence": [{"participant_role": "receiver"}],
+            "review_changes": [{"yards_gained": {"before": 4, "after": 8}}],
+        }
+        self.assertIs(self.widget._compact_table_payload(event), event)
+
+    def test_table_cells_are_bounded_without_mutating_archive(self):
+        oversized = "evidence" * 20_000
+        bounded = self.widget._bounded_table_values([oversized])[0]
+        self.assertLess(len(bounded), 11_000)
+        self.assertIn("display truncated", bounded)
+        self.assertEqual(len(oversized), 160_000)
+
     def test_pagination_retains_compact_payloads(self):
         host = QWidget()
         layout = QVBoxLayout(host)
