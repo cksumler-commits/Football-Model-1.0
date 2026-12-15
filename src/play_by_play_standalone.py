@@ -1033,6 +1033,7 @@ class PbpWorkbenchWidget(QWidget):
         self.source_kind = kind
         self.raw_source = value if kind == "clipboard" else ""
         self.records = [dict(item) for item in extracted]
+        self._index_source_evidence()
         self.events = []
         self.selected_play = None
         self.selected_event = None
@@ -1204,10 +1205,107 @@ class PbpWorkbenchWidget(QWidget):
 
     def _request_import(self):
         if self.import_button.isEnabled() and self.records:
-            payload = self._system_preview_payload()
+            payload = self._system_preview_payload(include_source_records=True)
             payload["source_document_content"] = self._source_document_content
             self.import_requested.emit(payload)
+    def _index_source_evidence(self):
+        """Index the retained archive once so Qt rows can hold small integer references."""
+        self._source_record_refs = {}
+        self._source_section_refs = {}
+        self._source_row_refs = {}
+        self._source_table_refs = {}
+        for record_index, record in enumerate(self.records):
+            self._source_record_refs[id(record)] = record_index
+            for section_index, section in enumerate(record.get("source_sections") or []):
+                self._source_section_refs[id(section)] = (record_index, section_index)
+                for row_index, source_row in enumerate(section.get("rows") or []):
+                    self._source_row_refs[id(source_row)] = (record_index, section_index, row_index)
+            for table_index, source_table in enumerate(record.get("source_table_inventory") or []):
+                self._source_table_refs[id(source_table)] = (record_index, table_index)
+
+    def _compact_table_payload(self, payload):
+        """Replace archive objects in Qt item data with stable references."""
+        if not isinstance(payload, dict):
+            return payload
+        compact = {}
+        record = payload.get("source_record")
+        if isinstance(record, dict):
+            record_index = self._source_record_refs.get(id(record))
+            if record_index is not None:
+                compact["source_record_ref"] = record_index
+        section = payload.get("section")
+        if isinstance(section, dict):
+            section_ref = self._source_section_refs.get(id(section))
+            if section_ref is not None:
+                compact["section_ref"] = section_ref
+        source_row = payload.get("row")
+        if isinstance(source_row, dict):
+            row_ref = self._source_row_refs.get(id(source_row))
+            if row_ref is not None:
+                compact["row_ref"] = row_ref
+        source_table = payload.get("source_table")
+        if isinstance(source_table, dict):
+            table_ref = self._source_table_refs.get(id(source_table))
+            if table_ref is not None:
+                compact["source_table_ref"] = table_ref
+        # Keep only small, display/review-specific values. The original row
+        # and its full values remain in self.records and are resolved on demand.
+        for key, value in payload.items():
+            if key in {"source_record", "section", "row", "source_table", "values"}:
+                continue
+            if isinstance(value, (str, int, float, bool, type(None))):
+                compact[key] = value
+        return compact
+
+    def _resolve_table_payload(self, payload):
+        """Resolve lightweight table references against the single retained archive."""
+        if not isinstance(payload, dict):
+            return payload
+        resolved = dict(payload)
+        record_index = payload.get("source_record_ref")
+        if isinstance(record_index, int) and 0 <= record_index < len(self.records):
+            resolved["source_record"] = self.records[record_index]
+        section_ref = payload.get("section_ref")
+        if isinstance(section_ref, (tuple, list)) and len(section_ref) == 2:
+            record_index, section_index = section_ref
+            if 0 <= record_index < len(self.records):
+                sections = self.records[record_index].get("source_sections") or []
+                if 0 <= section_index < len(sections):
+                    resolved["section"] = sections[section_index]
+        row_ref = payload.get("row_ref")
+        if isinstance(row_ref, (tuple, list)) and len(row_ref) == 3:
+            record_index, section_index, row_index = row_ref
+            if 0 <= record_index < len(self.records):
+                sections = self.records[record_index].get("source_sections") or []
+                if 0 <= section_index < len(sections):
+                    rows = sections[section_index].get("rows") or []
+                    if 0 <= row_index < len(rows):
+                        resolved["row"] = rows[row_index]
+        table_ref = payload.get("source_table_ref")
+        if isinstance(table_ref, (tuple, list)) and len(table_ref) == 2:
+            record_index, table_index = table_ref
+            if 0 <= record_index < len(self.records):
+                tables = self.records[record_index].get("source_table_inventory") or []
+                if 0 <= table_index < len(tables):
+                    resolved["source_table"] = tables[table_index]
+        if "section" in resolved and "row" in resolved:
+            section = resolved["section"]
+            source_row = resolved["row"]
+            headers = [str(value or "").strip() for value in section.get("headers") or []]
+            raw_values = source_row.get("values") if isinstance(source_row, dict) else source_row
+            if isinstance(raw_values, dict):
+                resolved["values"] = raw_values
+            elif isinstance(raw_values, (list, tuple)):
+                resolved["values"] = {
+                    headers[index] if index < len(headers) and headers[index] else f"Column {index + 1}": value
+                    for index, value in enumerate(raw_values)
+                }
+            else:
+                resolved["values"] = {"Value": raw_values}
+        return resolved
+
     def _add_row(self, table, values, payload):
+        payload = self._compact_table_payload(payload)
         if hasattr(table, "_paged_rows"):
             rows = table._paged_rows
             rows.append((list(values), payload))
@@ -2032,6 +2130,7 @@ class PbpWorkbenchWidget(QWidget):
         payload = item.data(Qt.ItemDataRole.UserRole) if item else None
         if payload is None:
             return
+        payload = self._resolve_table_payload(payload)
         if table is self.source_table:
             # The Source Evidence page is the only place where raw wording and
             # full provider payloads are intentionally shown.
@@ -3129,8 +3228,8 @@ class PbpWorkbenchWidget(QWidget):
             "table_inventory_count": len(document.get("table_inventory") or []),
         }
         return metadata
-    def _system_preview_payload(self):
-        return {
+    def _system_preview_payload(self, include_source_records=False):
+        payload = {
             "mode": "preview_only",
             "database_writes": False,
             "source_type": self.source_kind,
@@ -3143,13 +3242,12 @@ class PbpWorkbenchWidget(QWidget):
             "source_file_name": Path(self.source_path).name if self.source_kind == "pdf" and self.source_path else None,
             "source_record_count": len(self.records),
             "event_record_count": len(self.events),
-            "reviewed_source_records": self._reviewed_source_records(),
             "source_intelligence_metadata": self._source_intelligence_metadata(),
             "source_field_audit": _build_source_field_audit(self.records),
-            "source_context_records": [
-                record for record in self.records
+            "source_context_record_count": sum(
+                1 for record in self.records
                 if record.get("record_kind") == "source_page_context"
-            ],
+            ),
             "reviewed_event_count": sum(
                 1 for event in self.events if event.get("review_changes")
             ),
@@ -3189,6 +3287,15 @@ class PbpWorkbenchWidget(QWidget):
             "commit_status": "not_connected",
             "reviewed_corrections_are_preview_only": True,
         }
+        if include_source_records:
+            # Build the full archive handoff only after the coach explicitly
+            # requests import; never emit/copy it during routine UI refreshes.
+            payload["reviewed_source_records"] = self._reviewed_source_records()
+            payload["source_context_records"] = [
+                record for record in self.records
+                if record.get("record_kind") == "source_page_context"
+            ]
+        return payload
 
     def _performance_summary(self):
         source_performance = (
